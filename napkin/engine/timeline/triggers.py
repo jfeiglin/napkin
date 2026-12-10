@@ -134,18 +134,21 @@ kept answer again and compares.
 
 **The predictions that the run keeps.** A prediction is a function of its condition, of what it read
 and of the time from which it searched (its origin). The run keeps each one (`forecasts`) with what
-it read: the stamp of each name (`Run.stamps`); the course of each instance of the ways that it read
-(`Way.course`, `Ways.noted`), which grows where what the instance gives for a time at or after its
-own can change (a step made, committed or cut, a decision, a line started again, a set that leaves);
-what it read of the plan of the run (`_consulted`): each name that its condition reads, through its
-formulas, the members of its dynamic reads and the fields of the rates, each name that these are
-under, each occurrence that owns one of them, and the source of each dynamic collection whose
-members it consulted; and how far the plan of the run had changed (`RunPlan.structure`) and the
-names that the sets held (`Ways.registered`) where it was made or last held. The window of its
-search ends where what it reads can change whatever the moments before do: at the next event of
-each way that it reads, at the band of the next key time of a keyed read by the time, or at the band
-of the horizon (`_kept_window`), not at the next moment. At the end of each moment (`predict_all`)
-the prediction of each watched condition is kept where all of these hold, and else it is made again:
+it read: the stamp of each name (`Run.stamps`); the course of each set of the ways that it read
+(`Way.course_of`, `Ways.noted`), which grows where what the set gives for a time at or after the time
+of its instance can change, or its next event (a step made, committed or cut, a decision, a line
+started again, a set that leaves); one instance can hold the lines of several sets (the family, the
+lines), and a change of one of them leaves the course of the others as it is; what it read of the
+plan of the run (`_consulted`): each name that its condition reads, through its formulas, the
+members of its dynamic reads and the fields of the rates, each name that these are under, each
+occurrence that owns one of them, and the source of each dynamic collection whose members it
+consulted; and how far the plan of the run had changed (`RunPlan.structure`) and the names that the
+sets held (`Ways.registered`) where it was made or last held. The window of its search ends where
+what it reads can change whatever the moments before do: at the next event of each set that it reads
+(`Way.peek_of`, not at an event of another set of its instance), at the band of the next key time of
+a keyed read by the time, or at the band of the horizon (`_kept_window`), not at the next moment. At
+the end of each moment (`predict_all`) the prediction of each watched condition is kept where all of
+these hold, and else it is made again:
 
 - it is of the same condition, and it changed nothing while it was made (not `volatile`: it drew,
   or a stamp, an entry of the trace or a course changed, or its search failed and was made again in
@@ -155,8 +158,8 @@ the prediction of each watched condition is kept where all of these hold, and el
   of a collection that it does not read, a definition of a value that it does not read, and a
   finish of an occurrence that owns no name that it reads (where the formulas of the occurrence
   freeze) keep it. What a setting that opens, an endpoint declared late, an allocation or a store
-  that starts to move changes of the ways, the course of each instance that it read and the names
-  of the sets say;
+  that starts to move changes of the ways, the course of each set that it read and the names of
+  the sets say;
 - nothing that it found came (`_unreached`), in the band of now: no window of its comparisons ended,
   and no root, change or entry into a band came; the difference of each line is on the side of its
   band where it was; and each comparison of an assertion reads the sides of its band that it read
@@ -391,9 +394,9 @@ class _Atom(NamedTuple):
 class _Forecast(NamedTuple):
     """A prediction of a watched condition (`_predicted`): the condition, the part of it that the
     prediction reads (`_reachable`), the time from which it searched (its origin), what it found of
-    each comparison (`_Atom`), and what it read: the names (`Run.reading`) and the course of the
-    instance of each set (`Way.course`); whether it changed something while it was made (`volatile`:
-    it is never kept). Then what tells this process that what it read holds: the stamp of each name
+    each comparison (`_Atom`), and what it read: the names (`Run.reading`) and the course of each
+    set (`Ways.course`); whether it changed something while it was made (`volatile`: it is never
+    kept). Then what tells this process that what it read holds: the stamp of each name
     (`Run.stamps`), the length of the structure of the plan of the run and the names that the sets
     hold (`Ways.registered`) at which it was made or last held, and what it read of the plan
     (`facts`, `Triggers._consulted`); and whether its windows end at the next moment that the run
@@ -1001,21 +1004,22 @@ class Triggers:
 
     def _unchanged(self, forecast):
         """Whether nothing that a prediction read changed since it was made (or loaded, `load`): the
-        stamp of each name that it read, the course of each instance that it read, and no change of
-        the plan of the run and no name that joined or left a set since reaches what it read of the
-        plan (`facts`, `kept.Since`). So a change of the members of a collection that its condition
-        does not read, a definition of a value that it does not read, and a finish of an occurrence
-        that owns no name that it reads (whose formulas froze) keep it."""
+        stamp of each name that it read, the course of each set that it read (`Ways.course`), and no
+        change of the plan of the run and no name that joined or left a set since reaches what it read
+        of the plan (`facts`, `kept.Since`). So a change of the members of a collection that its
+        condition does not read, a definition of a value that it does not read, a finish of an
+        occurrence that owns no name that it reads (whose formulas froze), and a change of another set
+        of an instance that it read keep it."""
         run = self.run
         if not self.since.holds(forecast.position, forecast.registry, forecast.facts):
             return False
         stamps = run.stamps
         if any(stamps.get(name, 0) != stamp for name, stamp in forecast.stamps):
             return False
-        sets = run.ways.sets
-        for key, course in forecast.courses:
-            found = sets.get(key)
-            if found is None or found[1] is None or found[1].course != course:
+        course = run.ways.course
+        for key, read in forecast.courses:
+            found = course(key)
+            if found is None or found != read:
                 return False
         return True
 
@@ -1199,8 +1203,8 @@ class Triggers:
             run.reading = reading
         if reading is not None:
             reading.update(names)
-        sets, stamps = run.ways.sets, run.stamps
-        courses = tuple(sorted((key, _course(sets.get(key))) for key in noted))
+        course, stamps = run.ways.course, run.stamps
+        courses = tuple(sorted((key, course(key)) for key in noted))
         read = tuple(sorted(name for name in names if isinstance(name, str)))
         facts = self._consulted(node, read)
         volatile = (
@@ -1973,23 +1977,31 @@ class Triggers:
             found |= {leaf for leaf in leaves if plan.lookup_moves(leaf, held)}
         return sorted(found)
 
-    def _giver(self, name):
-        """The instance that moves a read (`moving_reads`), by what the read is, not by its spelling:
-        a store's set, a rate's flow's set, or the set of the declared solver of a result (its own
-        unknown, or a stored number that it determines); None for the time."""
+    def _giving(self, name):
+        """The id of the set that moves a read (`moving_reads`), by what the read is, not by its
+        spelling: a store's set, a rate's flow's set, or the set of the declared solver of a result
+        (its own unknown, or a stored number that it determines); None for the time. A prediction that
+        is made reads the set (`Ways.note`)."""
         ways = self.run.ways
-        if name in ways.set_of:
-            return ways.instance_of(name)
-        if name in ways.result_of:
-            key = ways.result_of[name]
-            if ways.noting is not None:
-                ways.note(key)
-            return ways.sets[key][1]
-        return ways.instance_of(name.rsplit('.', 1)[0])
+        key = ways.set_of.get(name)
+        if key is None:
+            key = ways.result_of.get(name)
+        if key is None:
+            key = ways.set_of.get(name.rsplit('.', 1)[0])
+        if key is not None and ways.noting is not None:
+            ways.note(key)
+        return key
+
+    def _giver(self, name):
+        """The instance that moves a read (`_giving`), or None for the time."""
+        key = self._giving(name)
+        return None if key is None else self.run.ways.sets[key][1]
 
     def _window(self, moving):
         """The time until which the trajectories of the moving reads hold: the next moment that the
-        run knows, or the next event of an instance that moves one of them."""
+        run knows, or the next event of an instance that moves one of them. It is the window of the
+        search of the moment (`_of_the_moment`), as a run that makes each prediction at each moment
+        searches: an event of another set of the instance ends it too."""
         until = self.run.limit
         for name in moving:
             instance = None if name == 't' else self._giver(name)
@@ -2000,8 +2012,9 @@ class Triggers:
     def _kept_window(self, moving):
         """The window of the search of a prediction that the run keeps (`_predicted`): the time until
         which the trajectories of the moving reads hold whatever the moments before it do, which do not
-        end a step that they leave as it is (`Way.stands`): the next event of an instance that moves
-        one of them, the band of the next time at which a keyed read by the time changes (no write
+        end a step that they leave as it is (`Way.stands`): the next event of the instance that can
+        change what a set that moves one of them gives (`Way.peek_of`: not an event of another set of
+        the instance), the band of the next time at which a keyed read by the time changes (no write
         marks that change), or the band of the horizon. A moment that changes what the prediction read
         makes it again (`_kept_forecast`)."""
         run = self.run
@@ -2010,10 +2023,12 @@ class Triggers:
         after = bisect_right(keys, run.now)
         if after < len(keys):
             until = min(until, run.clock.reach(keys[after]))
+        sets = run.ways.sets
         for name in moving:
-            instance = None if name == 't' else self._giver(name)
+            key = None if name == 't' else self._giving(name)
+            instance = None if key is None else sets[key][1]
             if instance is not None:
-                until = min(until, instance.peek())
+                until = min(until, instance.peek_of(key))
         return until
 
     def _linear(self, moving):
@@ -2143,11 +2158,6 @@ def _summed(names):
 
 def _untested(node):
     return None
-
-
-def _course(found):
-    """The course of the instance of a set of the ways (`Ways.sets`), or None for none."""
-    return None if found is None or found[1] is None else found[1].course
 
 
 def _agree(one, other, end, tolerance):

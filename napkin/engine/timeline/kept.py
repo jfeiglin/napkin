@@ -38,8 +38,8 @@ and a change can make a finding different where the finding read one of them:
 So a finding that read the members of a collection, a name or an occurrence is made again where they
 change, and at no other change; a finding that reads a table whole is made again at each change of
 that table. What a finding reads of the sets themselves (the rate of a flow, the level of a store)
-is no part of the plan: the course of each instance that it read says where that changes
-(`Way.course`).
+is no part of the plan: the course of each set that it read says where that changes
+(`Way.course_of`).
 
 What an occurrence declares is new: no finding that was made before it read it. So a start of an
 occurrence changes, for what was found before, the members of the collections that it joins, the

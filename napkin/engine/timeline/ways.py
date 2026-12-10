@@ -130,8 +130,8 @@ class Ways:
         self.version = 0
         # What `registered` found, and whether a set joined or left since (`_register`, `retire`).
         self._registered, self._stale = None, True
-        # The sets whose instances a prediction reads while it is made, each with the course of its
-        # instance at the first read (`noted`), or None while no prediction is made.
+        # The sets that a prediction reads while it is made, each with its course at the first read
+        # (`noted`, `course`), or None while no prediction is made.
         self.noting = None
         # What the constructors of the instances found of the structure of their sets, each kept
         # until what it read changes, or an occurrence that owns a name of its key finishes
@@ -171,16 +171,22 @@ class Ways:
             self.note(found)
         return self.sets[found][1]
 
+    def course(self, key):
+        """The course of the set `key` in its instance (`Way.course_of`), or None where no instance
+        holds it: what a prediction keeps of each set that it read, and compares (`Triggers`)."""
+        found = self.sets.get(key)
+        return None if found is None or found[1] is None else found[1].course_of(key)
+
     def note(self, key):
-        """While a prediction is made (`noting`): the set `key` is read, with the course of its
-        instance (`Way.course`), and so is each set whose stores that instance follows
-        (`Way.following`): what the instance gives reads their steps."""
+        """While a prediction is made (`noting`): the set `key` is read, with its course (`course`),
+        and so is each set whose stores its instance follows (`Way.following`): what the instance
+        gives reads their steps."""
         noting = self.noting
         if key in noting:
             return
+        noting[key] = self.course(key)
         found = self.sets.get(key)
         instance = None if found is None else found[1]
-        noting[key] = None if instance is None else instance.course
         if instance is not None:
             for name in instance.following:
                 found = self.set_of.get(name)

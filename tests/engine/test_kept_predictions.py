@@ -4,8 +4,8 @@ Between two moments, each watched condition gives the first time after now at wh
 comparisons on moving values can change its answer (`Triggers.predict`). What a prediction gives is
 a function of the condition, of the steps of the ways that move what it reads, of the values that it
 reads and of the time from which it searches. The run keeps each prediction (`Triggers.forecasts`)
-with what it read: the stamp of each name (`Run.stamps`) and the course of each instance of the ways
-(`Way.course`), which grows where what the instance gives can change. At a moment that changes none
+with what it read: the stamp of each name (`Run.stamps`) and the course of each set of the ways
+(`Way.course_of`), which grows where what the set gives can change. At a moment that changes none
 of these and at which nothing that the prediction found came, the prediction holds, and its search
 does not run again. Where a search places a crossing depends on its window: at a moment before which
 no other moment that the run knows comes before a time that the prediction found, the prediction is

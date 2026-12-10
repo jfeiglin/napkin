@@ -395,27 +395,35 @@ class Family(HeldLines):
         self.dead[k] = True
         self.version[k] += 1
         self.alive = not self.dead.all()
-        self.next_course()
+        self.next_course((key,))
+
+    def peek_of(self, key):
+        """The time of the next event of the row of the set `key`, or inf: the events of the other rows
+        change nothing that a read of it gives (`Way.peek_of`)."""
+        return self.lines.peek_of({self.set_rows[key]})
 
     def answers_at(self, t, incoming, flows):
         return {f'{flow}.actual_rate': float(self.rate[self.row[flow]]) for flow in flows}
 
     def step(self, levels=()):
         """The next row that reaches its bound: the store is put on its bound, and the flow stops
-        there. Gives the stores and the rates that change."""
-        self.next_course()
+        there. Gives the stores and the rates that change. The course of the set of the row grows,
+        and so does that of each row whose store starts its line again (`Way.next_course`)."""
         self.lines.prune()
         reach, k, _, bounded = heapq.heappop(self.due)
         for end in (self.source[k], self.sink[k]):
             if end >= 0:
                 self.y[end], self.since[end] = self.lines.value(end, reach), reach
         put_bounds(self, self.y, self._bounds(reach, k, bounded))
+        rows = {k}
         for name in levels:
             # A store whose grouped placement kept its incoming level starts its line again there.
             if name in self.place:
                 end = self.place[name]
                 self.y[end], self.since[end] = levels[name], reach
+                rows.update(np.flatnonzero((self.source == end) | (self.sink == end)).tolist())
         self._start(k, reach)
+        self.next_course(self.keys[row] for row in sorted(rows))
         stores = [self.stores[end] for end in (self.source[k], self.sink[k]) if end >= 0]
         return stores, [f'{self.flows[k]}.actual_rate'], True
 
@@ -424,12 +432,13 @@ class Family(HeldLines):
             yield reach, self.stores[end], kind
 
     def snap(self, t=None, through=None):
-        """Put the rows whose contact is due on their bounds at the moment's time."""
-        self.next_course()
-        changed, met = [], []
+        """Put the rows whose contact is due on their bounds at the moment's time. The course of the set
+        of each grows (`Way.next_course`)."""
+        changed, met, rows = [], [], []
         self.lines.prune()
         while self.due:
             reach, k, _, bounded = heapq.heappop(self.due)
+            rows.append(k)
             at = reach if t is None else t
             for end in (self.source[k], self.sink[k]):
                 if end >= 0:
@@ -443,4 +452,5 @@ class Family(HeldLines):
             self.lines.prune()
             if not self.due or self.due[0][0] > through:
                 break
+        self.next_course(self.keys[k] for k in rows)
         return changed, met

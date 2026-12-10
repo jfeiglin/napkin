@@ -248,7 +248,7 @@ a keyed read that changes there builds the set again, whether it stood or not. E
 read on the settled state of each round. Once the rounds are done, the run keeps each prediction of
 a condition whose reads did not change and whose contact did not come, and makes the others again
 from the moment (`Triggers.predict_all`, `Triggers.forecasts`): a prediction holds while the stamps
-of the names that it read and the course of each instance of the ways that it read (`Way.course`)
+of the names that it read and the course of each set of the ways that it read (`Way.course_of`)
 hold, and no change of the plan reaches what it read of the plan (`kept.reached`): the members of
 the collections that it read, the definitions of the names that it read, and the occurrences that
 own them, which finish. A prediction that gives a time before the next moment that the run knows is

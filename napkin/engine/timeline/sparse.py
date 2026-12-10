@@ -2360,10 +2360,11 @@ class Sparse(MovingTransfers, Way):
         (`Way.course`). A decision again at the same course changes nothing: a way that a checkpoint
         made again decides again from its saved state (`decided` is derived, `decision_course` is
         saved), and a way without stores decides at each call, where what changes is the steps of its
-        producers, which have courses of their own."""
-        if decided and self.decision_course != self.course:
+        producers, which have courses of their own. The sets of the way move together: each change
+        grows the course of each of them, and that of its first set is the course of the way."""
+        if decided and self.decision_course != self.course_of(self.key):
             self.next_course()
-            self.decision_course = self.course
+            self.decision_course = self.course_of(self.key)
 
     def _decided(self):
         """A read of a way that has no step reads the decision of its next segment, which the door made
@@ -2893,7 +2894,7 @@ class Sparse(MovingTransfers, Way):
                 self.evaluations,
                 self.decided,
                 self.decision_cost,
-                self.course,
+                self.course if self.course is None else dict(self.course),
                 self.decision_course,
             ),
         )

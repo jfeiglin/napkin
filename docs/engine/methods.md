@@ -721,24 +721,31 @@ searched, what it found of each comparison (the root of a line and the side of i
 crossing of a curve and its first entry into the band, where the difference of a comparison that the
 moment read within its band leaves it, the first change of an assertion and the sides of the band
 that each of its comparisons reads), and what it read: the stamps of the names, and the course of
-each instance of the ways (`Way.course`), and what it read of the plan of the run: each name that
-the condition reads through its formulas, each name that these are under, each occurrence that owns
-one of them, and the dynamic collections whose members it consulted. An instance grows its course
-where what it gives for a time at or after its own can change: a step or a segment made, committed
-or cut, a decision of the start of a segment, a line that starts again, a set that leaves. A read, a
-restore, the rest of a step that a moment keeps and a trial that a way puts back change no course
-(`tests/architecture/test_courses.py`). The window of the search is what holds whatever the moments
-before its end do: the next event of each instance that it reads, the end of the window of the next
-key time of a keyed read by the time, or the end of the window of the horizon (`Clock.reach`). At
-the end of a moment a prediction is kept where nothing that it read changed, nothing that it found
-came, and each comparison is within its band now where it was when the prediction was made; else it
-is made again. One rule says what a change of the plan reaches (`kept.reached`): the members of a
+each set of the ways (`Way.course_of`), and what it read of the plan of the run: each name that the
+condition reads through its formulas, each name that these are under, each occurrence that owns one
+of them, and the dynamic collections whose members it consulted. A set grows its course where what
+it gives for a time at or after the time of its instance can change, or its next event: a step or a
+segment made, committed or cut, a decision of the start of a segment, a line that starts again, a
+set that leaves. A read, a restore, the rest of a step that a moment keeps and a trial that a way
+puts back change no course (`tests/architecture/test_courses.py`). One instance can hold the lines
+of several sets (`Way.gathers`): a change of the family grows the course of the sets of the rows
+that it makes again, and a change of the lines the course of the sets whose lines it reaches, and
+of each set with a store that left a bound, whose part the next event of the lines solves again
+(`Lines.stale`). The sets that integrate together on the sparse integrator move at each step, and
+are made again together: each change reaches each of them
+(`tests/engine/test_sets_of_one_instance.py`). The window of the search is what holds whatever the
+moments before its end do: the next event of each set that it reads (`Way.peek_of`), the end of the
+window of the next key time of a keyed read by the time, or the end of the window of the horizon
+(`Clock.reach`). At the end of a moment a prediction is kept where nothing that it read changed,
+nothing that it found came, and each comparison is within its band now where it was when the
+prediction was made; else it is made again. One rule says what a change of the plan reaches
+(`kept.reached`): the members of a
 collection where they change, a name where it gets a definition, an occurrence where it finishes
 (its formulas freeze there), and the names of the scales that a run evaluated. So a start or a
 finish of an occurrence of an event that a condition does not read, and a definition of a value that
 it does not read, keep its prediction. What a setting that an occurrence opens, an endpoint declared
-late, an allocation and a store that starts to move change of the ways, the course of each instance
-and the registry of the sets say. The last problem of a declared solver and a read of a round ask
+late, an allocation and a store that starts to move change of the ways, the course of each set and
+the registry of the sets say. The last problem of a declared solver and a read of a round ask
 the same rule (`kept.holds`). Where a search places a crossing depends on the time from which it
 searched and on its window. So where a prediction gives a time up to the end of the window of the
 next moment that the run knows, it is made again from the moment in the window to that moment, and

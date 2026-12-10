@@ -1,11 +1,14 @@
 """What a read of an instance of the ways gives changes only where its course grows (`Way.course`).
 
-A prediction keeps the course of each instance that it read, and holds while each course holds
-(`Triggers.forecasts`). So each function of a method that changes what a read of an instance gives
-for a time at or after its own time grows the course of the instance (`Way.next_course`). The reads
-of an instance are the operations through which the run and its predictions read it (`READS`); the
-state of these reads is each attribute of the instance that they read, through the methods of its
-class that they call.
+A prediction keeps the course of each set that it read (`Way.course_of`), and holds while each course
+holds (`Triggers.forecasts`). So each function of a method that changes what a read of an instance
+gives for a time at or after its own time, or the next event of a set (`Way.peek_of`), grows the
+course of the sets that it reaches (`Way.next_course`). Which sets a function names is not a thing
+that a scan of the source finds: the checked run (`failures.FAST_PATHS_CHECKED`) makes each kept
+prediction again and compares, and `tests/engine/test_sets_of_one_instance.py` changes one set of an
+instance and keeps the predictions on the others. The reads of an instance are the operations
+through which the run and its predictions read it (`READS`); the state of these reads is each
+attribute of the instance that they read, through the methods of its class that they call.
 
 The test finds, for each class of a method (`ways.WAYS`) and each function that its instances run
 (the first definition of each name through the classes that it inherits), the writes of that state:
@@ -47,12 +50,14 @@ from tests.architecture.test_state import CHANGES, CHANGING, _targets
 ROOT = Path(__file__).resolve().parents[2]
 TIMELINE = ROOT / 'napkin' / 'engine' / 'timeline'
 # The operations through which the run and its predictions read an instance for a time at or after
-# its own (`Ways.value`, `Ways.rate`, `Ways.linear`, `Ways.held_rate`, `Triggers`).
+# its own (`Ways.value`, `Ways.rate`, `Ways.linear`, `Ways.held_rate`, `Triggers`), and the next event
+# of a set (`Triggers._kept_window`).
 READS = (
     'level_at',
     'rate_at',
     'linear',
     'peek',
+    'peek_of',
     'motion',
     'breaks',
     'contacts_at',
@@ -376,12 +381,14 @@ def test_reads_and_a_restore_keep_the_course(method):
     while isinstance(found, Checkpoint):
         stops += 1
         assert {connected.way for connected, _ in made.ways.sets.values()} == {method}
-        courses = [way.course for way in made.ways.instances]
-        assert courses and all(course > 0 for course in courses)
+        courses = [dict(way.course) for way in made.ways.instances]  # a copy: a change grows it in place
+        assert courses and all(way.course_of(key) > 0 for way in made.ways.instances for key in way.keys)
         for way in made.ways.instances:
             for name in way.stores:
                 way.level_at(name, made.now)
             way.peek()
+            for key in way.keys:
+                way.peek_of(key)
         assert [way.course for way in made.ways.instances] == courses  # a read changes no course
         again = Run.restored(Plan.of(model.program, configuration), loads(dumps(found)))
         assert [way.course for way in again.ways.instances] == courses  # nor does a restore

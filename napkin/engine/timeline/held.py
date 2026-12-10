@@ -79,6 +79,15 @@ class HeldState:
             return due[0][0]
         return min((entry[0] for entry in due if entry[2] == self.version[entry[1]]), default=math.inf)
 
+    def peek_of(self, indexes):
+        """The time of the next event of the lines of `indexes` (a set of indexes), or inf: a read.
+        The earliest entry of the queue that holds, of one of them."""
+        version = self.version
+        return min(
+            (entry[0] for entry in self.due if entry[1] in indexes and entry[2] == version[entry[1]]),
+            default=math.inf,
+        )
+
 
 class HeldLines(Way):
     """The interface of a method whose values hold between moments, where it reads the lines of its

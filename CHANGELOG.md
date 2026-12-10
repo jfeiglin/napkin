@@ -1597,7 +1597,10 @@ of the engine after the repair. Each item below names its package of work.
   This held only in part: each change of the plan of the run but a finish of an occurrence made
   each kept prediction again (`RunPlan.changed_since`), also where the change did not reach what
   the prediction read, and so did each formula that froze. On the guard family of `tools/bench` at
-  size 40, the run kept none of its 1,681 predictions (A3).
+  size 40, the run kept none of its 1,681 predictions (A3). The course was of the whole instance:
+  where one instance of the family or of the lines held the lines of several sets, a set that was
+  made again, and an event of one set, made again the predictions that read only the other sets
+  (A5).
 
 - **A kept prediction is made again only where a change of the plan reaches what it read.** A1 keeps
   a prediction until what it read changes. But each change of the plan of the run other than a
@@ -1638,6 +1641,9 @@ of the engine after the repair. Each item below names its package of work.
   before); on washington_dc it keeps 65,534 of 66,376 (1,883 before). The records of tests/engine
   are the same, bit for bit (15,922 records); 55 checkpoints differ only in the kept predictions
   that they hold. The quick set and the timing set are the same, bit for bit (A3).
+  This held only in part: in `opened`, the prediction on a store that the change does not touch was
+  made again too (the test said so), because one instance of the family held its set and the set
+  that was made again, and the course was of the whole instance (A5).
 
 - **Fixed: a comparison that a moment read within its band made a moment at its root on a curve, and
   none where it left its band on a line; a time at the end of the window of a moment was both in it
@@ -1667,6 +1673,40 @@ of the engine after the repair. Each item below names its package of work.
   empty moment, 22 gain a moment where a line leaves its band and its answer changes (the trace is
   the same), and 9 read a band exit one float time later, past the window of the moment. The quick
   set is the same bit for bit (W17).
+
+- **A change of one set of an instance of the ways keeps the predictions on the other sets.** One
+  instance of the ways can hold the lines of several sets: the family and the lines run the sets of
+  one level that a build makes in one instance (`Way.gathers`). A1 kept the course of the whole
+  instance (`Way.course`), and the window of a kept prediction ended at the next event of the
+  instance. So a set that was made again, and an event of one set, made again each prediction that
+  read only another set of the instance: in `opened` of `tests/engine/test_changes_of_the_plan.py`
+  the prediction on `yard.b` was made again where the set of `site` was made again (A3), and on the
+  family `instances` of `tools/bench` at size 40, each tank that empties made again the prediction
+  on each tank that had not (780 of 2,280 predictions). Now the course is of each set of the
+  instance (`Way.course`, by the id of the set, read by `Way.course_of`), and one function grows it
+  (`Way.next_course`): with no set named, each set of the instance (a method with one set, and the
+  sets of the sparse integrator, which integrate together, move at each step and are made again
+  together); the family names the set of each row that a change makes again (`Family.retire`,
+  `step`, `snap`), and the lines the sets of the stores whose parts a change solves again, with each
+  set that has a store that left a bound, whose part the next event of the lines, of any set, solves
+  again (`Lines._reached`, `Lines.stale`). The window of a kept prediction ends at the next event
+  that can change what a read of each set that it reads gives (`Way.peek_of`: the due event of the
+  row, of the lines of the set, or of the lines where a store of the set left a bound); the window of
+  the search of the moment is that of the instance, as before (`Triggers._window`). One reader gives
+  a prediction the course of each set that it reads and compares it (`Ways.course`). A checkpoint
+  holds the course of each set. In the test (`tests/engine/test_sets_of_one_instance.py`), on the
+  family and on the lines, for a set made again by a stage, by a moment and at an event that settles
+  in its instance, the prediction on the other set is searched one time (two times before), also in
+  a run resumed from a checkpoint; a prediction on a set whose flow reads the set that changed is
+  made again; on the sparse integrator the two sets change together; and each program is the run
+  that makes each prediction at each moment bit for bit, also in the checked run. On the family
+  `instances` at size 40 the run keeps 2,160 predictions (1,380 before) and searches 279 times (1,059
+  before). On heat_wave none of the 197 predictions that a course made again came from this sharing:
+  each read a set that was made again; heat_wave, juneau, washington_dc and the prototype at 1 year
+  keep and search as before. The records of tests/engine are the same, bit for bit (16,582 records);
+  2,955 checkpoints differ only in the course of each instance (`8` before, `{0: 8}` after) and in
+  the kept predictions that they hold. The quick set and the timing set are the same, bit for bit,
+  but for the course in the checkpoints of two cases of the quick set (A5).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

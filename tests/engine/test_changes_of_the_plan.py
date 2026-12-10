@@ -337,9 +337,10 @@ def test_a_change_makes_again_the_predictions_that_read_what_it_changed_and_no_o
     assert changes[2.0] == kinds  # what the change at 2 h changed of the plan
     assert found[reads] == [0, 2]
     assert found[TIME] == [0]
-    # In `opened`, one instance of the ways holds the lines of the sets of `site` and of `yard`, and its
-    # course grows where the set of the flow whose capacity opened is made again (`Way.course`).
-    assert found[FULL] == ([0, 2] if name == 'opened' else [0])
+    # In `opened`, one instance of the ways holds the lines of the sets of `site` and of `yard`: the set
+    # of the flow whose capacity opened is made again, and the course of the set of `yard` holds
+    # (`Way.course_of`, `tests/engine/test_sets_of_one_instance.py`).
+    assert found[FULL] == [0]
 
 
 @pytest.mark.parametrize('name', sorted(PROGRAMS))

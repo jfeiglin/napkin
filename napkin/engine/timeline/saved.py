@@ -23,11 +23,12 @@ of a run reads is here, or is made again from what is here by the same code:
   settling), **the triggers** (armed, rearm, firings) and **the moment** (its round, the stages held);
 - **the ways**: each connected set by its id and level; each instance by its method (`ways.WAYS`),
   the ids of its live sets and its state (`Way.state`): the arguments of its constructor, then each
-  path that its class declares saved, with its value (its course, `Way.course`, too); and each
-  declared solver's program and basis (`solve.Solver`) with its last problem (a digest) and answer;
+  path that its class declares saved, with its value (the course of each of its sets, `Way.course`,
+  too); and each declared solver's program and basis (`solve.Solver`) with its last problem (a
+  digest) and answer;
 - **the predictions** that the run keeps (`Triggers.saved`): each with its condition, the time from
   which it searched, what it found of each comparison, and what it read (the names, and the course
-  of each instance of the ways). The restore loads them last (`Triggers.load`), and makes no
+  of each set of the ways). The restore loads them last (`Triggers.load`), and makes no
   prediction: what each read holds from there as the stamps, the plan and the ways of the process
   give it, so the run that resumes keeps the predictions that the run that did not stop keeps.
 

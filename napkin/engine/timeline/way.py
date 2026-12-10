@@ -180,11 +180,13 @@ class Way(ABC):
     # `restored` makes it again. Every way saves its course (`course`).
     saved = 'course'
     derived = 'run clock_rates arrival_amounts'
-    # The course of the instance: a count that grows where what a read of the instance gives for a
-    # time at or after its own time can change (`next_course`). A prediction keeps the course of each
-    # instance that it read, and holds while each course holds (`triggers.py`). A checkpoint saves
-    # it, so a restored instance has the course of the instance that did not stop.
-    course = 0
+    # The course of each set of the instance, by the id of the set: a count that grows where what a
+    # read of the set gives for a time at or after the time of the instance can change, or its next
+    # event (`next_course`, `peek_of`). A change that reaches one set of an instance leaves the course
+    # of each other set as it is. A prediction keeps the course of each set that it read, and holds
+    # while each course holds (`triggers.py`). A checkpoint saves it, so a restored instance has the
+    # courses of the instance that did not stop. None: no course grew yet, and each set is at 0.
+    course = None
 
     @classmethod
     def state(cls):
@@ -204,12 +206,29 @@ class Way(ABC):
     def restored(self):  # noqa: B027 (most methods derive nothing from their saved state)
         """At load, after each saved path has its value again (`saved`): make what derives from them."""
 
-    def next_course(self):
-        """What a read of the instance gives can change from here (`course`): a step or a segment made,
-        committed or ended, a decision taken, a line started again, a set that leaves. A read, a
-        restore, the rest of a step that a moment keeps and a trial that a way undoes change no
-        course."""
-        self.course += 1
+    def next_course(self, keys=None):
+        """What a read of the sets `keys` of the instance gives, or their next event, can change from
+        here (`course`): a step or a segment made, committed or ended, a decision taken, a line started
+        again, a set that leaves. With no `keys`, the change reaches each set of the instance: each
+        change of an instance whose sets move together (one set, or the sets that integrate together),
+        and the start of an instance. A method that holds the lines of sets apart (the family's and the
+        lines') names the sets whose lines or rates a change reaches. A read, a restore, the rest of a
+        step that a moment keeps and a trial that a way undoes change no course."""
+        course = self.course
+        if course is None:
+            course = self.course = {}
+        for key in self.keys if keys is None else keys:
+            course[key] = course.get(key, 0) + 1
+
+    def course_of(self, key):
+        """The course of the set `key` of the instance (`course`): a read."""
+        return 0 if self.course is None else self.course.get(key, 0)
+
+    def peek_of(self, key):
+        """The time of the next event of the instance that can change what a read of the set `key`
+        gives, or inf: a read. Each event of an instance whose sets move together (`peek`); a method
+        that holds the lines of sets apart gives the next event of the lines of the set."""
+        return self.peek()
 
     # State that only some methods hold, at its value for the others.
     pending = None  # the next step or segment, made and not yet committed, of a way that moves
