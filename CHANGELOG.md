@@ -1155,6 +1155,24 @@ of the engine after the repair. Each item below names its package of work.
   failure (`Run._go`). The exit check also measures a closed form of Component that stops. No case
   of the quick set changes, bit for bit, and each of 1,584 records and checkpoints of 20 test files is
   the same (W8).
+- **Fixed: a closed form of compartments gave wrong levels at a held stock whose flows local sharing
+  changes.** A stock that its segment holds on a bound, whose flows cancel, keeps a row of zero, and
+  W1 let the closed form take it. But the closed form takes each flow at its own form, with the
+  shares of the start frozen, and local sharing gives the flows of such a stock other rates where it
+  clips them, or where a pull or a push raises one to its capacity: where a flow there moves with
+  the state, so do the shares. A stock held at 0 whose outflows ask w + 1, with a capped inflow
+  that the pull raises to 1.5, gave the stock behind it 0.75, 3.75 and 8.25 at 1, 5 and 11 h, where
+  the exact solution, 15 (ln(1 + e^(t / 10)) - ln 2) to 10 ln 2 h and then a rate of 1, gives
+  0.7687, 4.2139 and 10.1505; its recorded rate was right, so its level was not the integral of its
+  rate. The mirror at an upper bound, and a pull that passes through two held stocks, did the same.
+  This was so before the review. No closed form of compartments holds now where local sharing gives
+  a flow at a group of held stocks another rate than it asks, and a flow there moves
+  (`kernels._shares_held`); the loop integrates the segment. A held stock whose flows ask what they
+  carry, as a pass-through, keeps its closed form. A shape where a pull raises an inflow that has no
+  capacity was right on the closed form, and goes to the loop now: its answer stays right, within
+  the tolerances of the loop. The exit check also pins that a chain of compartments takes one
+  closed form after its release, which no test did. No case of the quick set changes, bit for bit,
+  and each of 1,584 records and checkpoints of 20 test files is the same (W9).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

@@ -140,10 +140,13 @@ class _Start:
 class _Rates:
     """What the closed forms read of the field of a set (`kernels`): the rate of each store at a time
     and a state, from the field of Sparse, and what each flow delivers there (`delivered`, in the
-    order of the flows of the system); the values of the formulas there (`environment`)."""
+    order of the flows of the system), and what it asks there (`asked`: its request, below its
+    capacity), which local sharing changes where it clips the flow or raises it, or None where no
+    instant of local sharing gave the rates (a rest); the values of the formulas there
+    (`environment`)."""
 
     def __init__(self, way):
-        self.way, self.delivered = way, None
+        self.way, self.delivered, self.asked = way, None, None
 
     def environment(self, t, y):
         return self.way.context.environment(t, y, self.way.store)
@@ -152,6 +155,10 @@ class _Rates:
         way = self.way
         change = way.field(t, y)
         self.delivered = way.last_carried[way.flow_rows].astype(float)
+        instant = way.given
+        if instant is not None:
+            asked = instant.asked
+            self.asked = np.minimum(asked.request, asked.capacity)[way.flow_rows].astype(float)
         return change
 
 

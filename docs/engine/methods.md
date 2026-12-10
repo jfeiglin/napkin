@@ -238,6 +238,17 @@ closed form. In a chain of linear compartments of which only the first holds som
 start, each other stock starts on its lower bound: the loop integrates until the first of them
 leaves the band of its bound, and one closed form gives the rest of the run.
 
+A closed form of compartments takes each flow at its own form, and keeps the shares that local
+sharing gave at its start. At a held stock, local sharing clips the flows, or a pull or a push
+raises one to its capacity, and where a flow there moves with the state, the shares move too: the
+stock keeps its level, but its flows deliver other rates. So no closed form of compartments holds
+where local sharing gives a flow at a group of held stocks another rate than it asks, bit for bit,
+and a flow at that group moves (`kernels._shares_held`). The held stocks that a flow joins are one
+group, as a pull or a push passes through a held stock. The loop integrates such a segment. Where
+each flow at the group carries what it asks, the zero rows of the group balance what its flows ask
+at every state of the segment, and the closed form holds. An affine segment keeps the rates of its
+start, and the flags hold a stock only where its rate is zero there, so it moves no held stock.
+
 A closed form ends at the horizon or where a stock reaches a bound. A moment of the run that does not
 change the set keeps the rest of the closed form, as it keeps the rest of a step of the loop, a later
 moment inside it leaves the set as it stands, and a run resumed from such a moment does the same

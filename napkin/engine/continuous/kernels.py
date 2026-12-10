@@ -459,11 +459,59 @@ def _moves_held(run, moved):
     return any(moved[i] for i, _ in run.active_bounds)
 
 
+def _shares_held(system, run, field, moving):
+    """Whether local sharing gives a flow at a group of held stores another rate than it asks, where
+    a flow at that group moves with the state (`moving`: the positions of the flows of the system
+    whose form reads a store). No closed form of compartments holds then.
+
+    A closed form takes each flow at its own form, with what local sharing gave at the start frozen
+    in its constant (`compartment_solution`). At a store that the segment holds on a bound, local
+    sharing clips the flows, or a pull or a push raises one to its capacity, and the shares that it
+    gives then move with the state where a flow there moves: a held store whose row is zero keeps
+    its level, but not the rates that its flows deliver. A pull or a push passes through a held store
+    and not through a free one, so the held stores that a flow joins are one group. Where each flow at
+    a group carries at the start what it asks (`field.asked`, bit for bit), the zero rows of the group
+    balance what its flows ask at every state of the segment, and local sharing changes none of them;
+    where no flow at the group moves, the shares of the start hold."""
+    held = {i for i, _ in run.active_bounds}
+    if not held:
+        return False
+    index = system.index
+    ends = [
+        [index[end] for end in (flow.source, flow.target) if end and index[end] in held]
+        for flow in system.flows.values()
+    ]
+    group = {i: i for i in held}
+
+    def root(i):
+        while group[i] != i:
+            i = group[i]
+        return i
+
+    for met in ends:
+        if len(met) == 2:
+            group[root(met[0])] = root(met[1])
+    moves, changed = set(), set()
+    for j, met in enumerate(ends):
+        if met:
+            joined = root(met[0])
+            if j in moving:
+                moves.add(joined)
+            if field.asked is None or field.delivered[j] != field.asked[j]:
+                changed.add(joined)
+    return not moves.isdisjoint(changed)
+
+
 def affine_segment(system, run, classifier, derivative, descriptors, end):
     """The constant-rate solution up to the first bound crossing, or None when a rate moves within
-    the segment, or when a rate moves a store that the segment holds on a bound (`_moves_held`).
+    the segment.
 
     Returns the segment end, the solution and the bounds that the solution reaches at that end.
+
+    It moves no store that the segment holds on a bound (`_moves_held`), and else it is None. No known
+    state of a run gives it one: the flags of a segment hold a store only where its rate is zero at
+    the start (`surfaces.held_flags`, `Sparse._net`), and an affine segment keeps the rates of its
+    start. The test stays, as the loop integrates such a segment right.
     """
     s, y, time = system, run.y, run.time
     if any(classifier.dynamic(f.rate) for f in s.flows.values()):
@@ -556,7 +604,8 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
 
     Returns the segment end, the solution and the bounds that it reaches at that end, or None where
     no closed form of compartments holds, where it would move a store that the segment holds on a
-    bound (`_moves_held`), or where its exponential would move more than `EXPONENTIAL_MOST_STORES`
+    bound (`_moves_held`), where local sharing gives a flow at held stores a rate that moves
+    (`_shares_held`), or where its exponential would move more than `EXPONENTIAL_MOST_STORES`
     stores (`numerics.py`), which cost more than the loop: the integration loop integrates the
     segment then.
     """
@@ -787,8 +836,11 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
             return None
     exact_targets = []
     # A store that the segment holds on a bound stays there, or no closed form holds: a row of the
-    # matrix moves it, and so does a constant rate.
+    # matrix moves it, and so does a constant rate. And the flows at it keep their own forms, or
+    # local sharing gives them rates that move, which the frozen shares of the start do not.
     if _moves_held(run, np.any(linear_part, axis=1) | (matrix[:dimension, dimension] != 0)):
+        return None
+    if _shares_held(s, run, field, {j for j, _ in leg_terms}):
         return None
     for kind, desc in descriptors:
         if kind == 'bound':
