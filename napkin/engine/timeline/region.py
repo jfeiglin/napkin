@@ -87,9 +87,10 @@ class Region:
 
 
 def key_surfaces(plan, names, moving, formulas):
-    """Each lookup's key comparisons and the switches that change its member selection."""
+    """Each lookup's key comparisons and the switches that change its member selection, in the order
+    of the names of the lookups (`names` may be a set, whose order differs in each process)."""
     result = {}
-    for name in names:
+    for name in sorted(names):
         keyed = plan.collections.get(name)
         if keyed is None or not keyed.indexed:
             continue

@@ -1002,7 +1002,8 @@ of the engine after the repair. Each item below names its package of work.
   two test runs of one commit gave different checkpoint bytes for a run that stops in a moment
   in which two tanks empty. Fresh processes of four hash seeds now write the same file for each
   checkpoint of each method of the timeline, and of a run in which eight stocks meet their
-  bounds in the moment of a stop (`tests/engine/test_checkpoint_bytes.py`) (W6).
+  bounds in the moment of a stop (`tests/engine/test_checkpoint_bytes.py`) (W6). Other sets of
+  names still gave their order to the file and to the trace (W11).
 - The family, the lines and a declared solver whose problem holds each wrote the operations that
   only read the lines of their stocks: the rate of a flow, the line of a stock, the time of the
   next event, the contacts of the lines, and a cut that commits nothing. The three now derive
@@ -1191,6 +1192,23 @@ of the engine after the repair. Each item below names its package of work.
   takes 1000.9 away rounds its sum to the spacing of 1000, which no read shows. Its logarithm and its
   inverse had no value from 0 h, and have one now to 1.0501 h and 0.9497 h, of 1.0536 h. No case of
   the quick set changes, bit for bit (W10).
+- **Fixed: the file of a checkpoint, and the trace of a record, still took an order from a set of
+  names.** Python gives a set of names another order in each process. Three walks of such a set
+  reached the saved state or the trace. The switches of a moving set took the order of the formulas
+  that an expression reads (`integrate.surfaces_of`), and with them the signs and the kept regions
+  that a checkpoint saves, and the order of the `rest` and `repel` entries of switches that rest in
+  one decision. The lookups of a moving set took the order of a set of their names
+  (`region.key_surfaces`). Flows that join and leave in one moment published their rates of zero in
+  the order of a set (`Ways.restart_at_moment`). So two processes wrote other files for one stop:
+  14 of 51 programs of a sweep of the quick set and of the families of `tools/bench`, each stopped
+  at the first stages of its events, did. And where two tanks rest on their switches in one decision,
+  the trace gave their `rest` entries in either order, so a checkpoint resumed in a process of
+  another seed gave the trace of that process and not that of the run that did not stop. Each walk
+  now takes the order of the names. Fresh processes of four seeds write the same files and the same
+  records, and each resumes the files of the others to the record of the run that did not stop, for
+  the cases of the checkpoint tests and for a switch that two formulas read, two lookups whose key
+  moves, and two flows that join and leave in one moment (`tests/engine/test_checkpoint_bytes.py`).
+  No case of the quick set changes, bit for bit (W11).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

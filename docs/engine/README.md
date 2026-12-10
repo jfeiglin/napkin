@@ -591,6 +591,12 @@ band still applies. The
 - The same run is deterministic. The same code, configuration, seed and thread settings on one
   machine give the same record, bit for bit. So does a run that resumes from a checkpoint with no
   edit ([change 39](../design/decisions.md#change-39)).
+- The process does not matter. Python gives a set of names another order in each process (the seed
+  of the hash of its strings, `PYTHONHASHSEED`), and no such order reaches the record, the file of
+  a checkpoint or an answer: where the engine walks a set, it walks it in the order of the names or
+  of the program. Two processes write the same file for one stop and the same record for one run,
+  and a checkpoint resumed in another process gives the record of the run that did not stop
+  (`tests/engine/test_checkpoint_bytes.py`).
 - Anything else agrees within the stated tolerances, not bit for bit:
   - a sample alone or in a batch
   - another platform

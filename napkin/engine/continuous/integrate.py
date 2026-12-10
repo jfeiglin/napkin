@@ -79,7 +79,10 @@ def surfaces_of(sources, formulas, moving):
     """The switching surfaces of some expressions and of the formulas that they read (`formulas`: a
     name -> the node that computes it), in their first order: each pair of operands whose order selects
     a piece or a yes/no of an operation (`switch_pairs`), of which one side moves (`moving(node)`:
-    whether it reads the time or a quantity that moves, through formulas)."""
+    whether it reads the time or a quantity that moves, through formulas). The formulas that an
+    expression reads are taken in the order of their names: a set of names has another order in each
+    process, and this order is that of the switches of a set, which its checkpoint saves and its
+    trace follows."""
     found, seen, pending = [], set(), list(sources)
     while pending:
         expr = pending.pop()
@@ -87,7 +90,7 @@ def surfaces_of(sources, formulas, moving):
             continue
         seen.add(expr)
         found.append(expr)
-        pending += [formulas[n] for n in names_in(expr) if n in formulas]
+        pending += [formulas[n] for n in sorted(names_in(expr)) if n in formulas]
     surfaces = {}
     for expr in found:
         for a, b in _switches_in(expr):

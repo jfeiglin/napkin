@@ -505,9 +505,10 @@ class Ways:
             for store, value in values.items():
                 if store not in stay:
                     run.hold(store, value)
-            for flow in left:
+            # In the order of their names: a set of names has another order in each process.
+            for flow in sorted(left):
                 run.flow_left(flow)
-            for flow in joined:
+            for flow in sorted(joined):
                 if flow not in left:
                     run.tolerate(self.plan.flows[flow])
         run.settled()
