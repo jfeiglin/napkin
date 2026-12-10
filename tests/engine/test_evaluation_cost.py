@@ -7,12 +7,15 @@ for the values of a set, the schedule of its names (`Vector.schedule`). Each doo
 that it had done:
 
 - The function of a node that is kept took a lock and moved the node to the end of the table. It
-  now takes it from the table: the table drops its oldest function when it is full.
+  now takes it from the table: the table drops its oldest function when it is full, with no walk
+  over the table.
 - `lazily` passed the checks of a source that a program writes (a text, a number, a set of units
   that is no registry) before each evaluation. It now gives the node to `checked_value`, with the
-  same failures.
-- A unit literal (`0.1 cup`) was converted at each evaluation, through the decimal of its number.
-  A registry now converts a literal one time, and keeps the number by the node of the literal.
+  same failures. The reader of a record and the held piece of a formula read through it too.
+- A unit literal (`0.1 cup`, `-0.1 cup`, `1/3 cup`) was converted at each evaluation, through the
+  decimal of its number, by the function of a node and by the evaluator of many instances
+  (`core/arrays`). A registry now converts a literal one time, and keeps the number by the node of
+  the literal.
 - A sum asked at each evaluation whether its operands are all literals. A registry now decides
   that one time for a node, until a definition or the comparison factor changes.
 - The schedule of a fixed list of names was found by the list each time, which reads each name of
@@ -20,14 +23,17 @@ that it had done:
 """
 
 import threading
+from collections import Counter
 from dataclasses import replace
 
+import numpy as np
 import pytest
 
-from napkin.core import comparisons, evaluation, expr
+from napkin.core import arrays, comparisons, evaluation, expr
 from napkin.core.errors import ExpressionError
 from napkin.core.units import UnitRegistry, UnitSystem
-from napkin.engine.timeline import Plan, Run, reads
+from napkin.engine.timeline import Plan, Run, reads, record
+from napkin.engine.timeline.record import Reader
 from napkin.model.compile import compile_text
 from tests import texts
 
@@ -86,6 +92,28 @@ def test_the_function_of_a_kept_node_takes_no_lock_and_keeps_its_place(functions
     assert evaluation.function(first)({'x.level': 2}, UnitSystem({})) == 6
 
 
+def test_the_table_drops_its_oldest_function_with_no_walk(monkeypatch):
+    """At its limit the table drops its oldest function for each function that it makes. A table that
+    finds its oldest entry by a walk from its first walks over each entry that it dropped since it
+    last grew: at the limit of 65,536 functions, up to about 109,000 for each new function, which
+    costs more than to make the function."""
+    walks = []
+
+    class Walked(type(evaluation._FUNCTIONS)):
+        def __iter__(self):
+            walks.append(len(self))
+            return super().__iter__()
+
+    table = Walked()
+    monkeypatch.setattr(evaluation, '_FUNCTIONS', table)
+    monkeypatch.setattr(evaluation, 'LIMIT', 4)
+    made = [texts.read(f'x.level * {k}') for k in range(2, 50)]
+    for node in made:
+        evaluation.function(node)
+    assert walks == []
+    assert list(table) == made[-4:]
+
+
 def test_a_lazy_read_gives_its_node_to_the_checked_value(monkeypatch):
     units = UnitSystem({})
     node = texts.read('1 / x.level')
@@ -103,37 +131,155 @@ def test_a_lazy_read_gives_its_node_to_the_checked_value(monkeypatch):
     assert reads.lazily(texts.read("q(2, 'cup')"), {}.__getitem__, CUPS) == 0.5
 
 
-def test_a_registry_converts_a_unit_literal_one_time(monkeypatch):
+# The numbers of a unit literal, as a text and a builder write them (`expr.written`, `build.q`), with
+# their values in Python: one constant, a number below zero (`-0.1` is `-(0.1)`), and a fraction,
+# the quotient of two whole numbers (as the lowering writes a decimal with more digits than its
+# float). A product of constants is a unit literal too.
+NUMBERS = {'0.1': 0.1, '-0.1': -0.1, '1 / 3': 1 / 3, '2 * 0.05': 2 * 0.05}
+
+
+def _one_instance(node, units):
+    return evaluation.checked_value(node, {'x.level': 1.0}, units)
+
+
+def _many_instances(node, units):
+    return arrays.values(node, {'x.level': np.array([1.0, 2.0])}, units, 2).tolist()
+
+
+@pytest.mark.parametrize('number', NUMBERS, ids=list(NUMBERS))
+@pytest.mark.parametrize('evaluate', [_one_instance, _many_instances], ids=['one instance', 'arrays'])
+def test_a_registry_converts_a_unit_literal_one_time(monkeypatch, number, evaluate):
+    """The function of a node and the evaluator of many instances (`core/arrays`, which the method
+    of a family uses) each convert the literal one time for a registry, to the number that a
+    conversion at each evaluation gave."""
     units = UnitSystem(CUPS)
-    node = texts.read("x.level + q(0.1, 'cup')")
+    node = texts.read(f"x.level + q({number}, 'cup')")
+    level = 1.0 if evaluate is _one_instance else np.array([1.0, 2.0])
+    expected = np.add(level, UnitSystem(CUPS).normalize(NUMBERS[number], 'cup')).tolist()
     converted = counted(monkeypatch, UnitRegistry, 'normalize')
-    values = {evaluation.checked_value(node, {'x.level': 1.0}, units) for _ in range(1000)}
-    assert values == {1.025}
+    values = [evaluate(node, units) for _ in range(1000)]
+    assert all(value == expected for value in values)
     assert len(converted) == 1
     # A registry with another scale converts for itself.
     other = UnitSystem({'cup': {'dimensions': {'volume': 1}, 'scale': 5}})
-    assert evaluation.checked_value(node, {'x.level': 1.0}, other) == 1.5
-    assert evaluation.checked_value(node, {'x.level': 1.0}, units) == 1.025
+    evaluate(node, other)
+    assert evaluate(node, units) == expected
     assert len(converted) == 2
 
 
+def test_the_two_evaluators_share_the_number_of_a_literal(monkeypatch):
+    """A registry keeps one number for a literal, whichever evaluator converted it."""
+    units = UnitSystem(CUPS)
+    converted = counted(monkeypatch, UnitRegistry, 'normalize')
+    for number in NUMBERS:
+        node = texts.read(f"x.level + q({number}, 'cup')")
+        first = _many_instances(node, units)
+        assert [_one_instance(node, units), _many_instances(node, units)[1]] == first
+    assert len(converted) == len(NUMBERS)
+
+
 def test_each_literal_keeps_its_own_number():
-    """Two literals whose numbers are equal are two nodes: a zero keeps its sign, and a number that
-    is no quantity fails at each evaluation."""
+    """Two literals whose numbers are equal are two nodes: a zero keeps its sign. A number that is no
+    quantity, a unit that the registry does not have and a number whose computation fails each fail
+    at each evaluation, and the registry keeps none of them."""
     units = UnitSystem(CUPS)
 
     def literal(number):
-        return expr.call('q', (expr.const(number), expr.const('cup')))
+        return expr.call('q', (number, expr.const('cup')))
 
-    plus = evaluation.checked_value(literal(0.0), {}, units)
-    minus = evaluation.checked_value(literal(-0.0), {}, units)
-    assert (str(plus), str(minus)) == ('0.0', '-0.0')
-    assert evaluation.checked_value(literal(2), {}, units) == 0.5
+    plus = evaluation.checked_value(literal(expr.const(0.0)), {}, units)
+    minus = evaluation.checked_value(literal(expr.const(-0.0)), {}, units)
+    written = evaluation.checked_value(literal(expr.written(-0.0)), {}, units)
+    assert (str(plus), str(minus), str(written)) == ('0.0', '-0.0', '-0.0')
+    assert evaluation.checked_value(literal(expr.const(2)), {}, units) == 0.5
     for _ in range(2):
         with pytest.raises(ExpressionError):
-            evaluation.checked_value(literal(True), {}, units)
+            evaluation.checked_value(literal(expr.const(True)), {}, units)
         with pytest.raises(ExpressionError):
             evaluation.checked_value(expr.call('q', (expr.const(1), expr.const('spoon'))), {}, units)
+        with pytest.raises(ExpressionError) as failure:
+            evaluation.checked_value(literal(texts.read('1 / 0')), {}, units)
+        assert isinstance(failure.value.__cause__, ZeroDivisionError)
+    assert sorted(map(str, units.converted.values())) == ['-0.0', '-0.0', '0.0', '0.5']
+
+
+def test_a_literal_is_found_by_its_structure_and_fails_where_it_is_computed():
+    """The function of a node finds a unit literal by the structure of its node, and computes nothing
+    of it when it is made. A number beyond the range of a float, on a side of a choice that an
+    evaluation does not take, fails nothing; where an evaluation takes that side, it fails there, at
+    each evaluation, and the registry keeps nothing of it."""
+    units = UnitSystem(CUPS)
+    far = expr.call('q', (expr.const(10**400), expr.const('cup')))
+    node = expr.if_else(texts.read('x > 0'), expr.const(1.0), far)
+    assert evaluation.checked_value(node, {'x': 1}, units) == 1.0
+    assert evaluation.program([], [node])({'x': 1}, units) == (1.0,)
+    for _ in range(2):
+        with pytest.raises(ExpressionError) as failure:
+            evaluation.checked_value(node, {'x': -1}, units)
+        assert isinstance(failure.value.__cause__, OverflowError)
+    assert units.converted == {}
+
+
+RECORDED = """scenario "A tank"
+    horizon 6 h
+yard:
+    a: L = 10 L in [0,]
+    b: L = 1 L in [0,]
+    c: L = 3 L in [0,]
+    half = formula(this.a / 2 + -0.1 cup)
+    third = formula(this.c + 0.10000000000000000000001 cup)
+    flow ab: this.a -> this.b
+        request = formula(this.half / (5 h))
+    flow leak: SOURCE -> SINK
+        request = formula(this.third / (10 h))
+        capacity = 100 L/h
+"""
+RECORDED_UNITS = {'L': {'volume': 1}, 'cup': ({'volume': 1}, 0.25), 'h': {'time': 1}}
+
+
+def _recorded():
+    model = compile_text(RECORDED, RECORDED_UNITS)
+    plan = Plan.of(model.program, replace(model.configuration, method='sparse'))
+    # The model writes `-0.1 cup` as the negation of a number, and its decimal of 23 digits as the
+    # quotient of two whole numbers.
+    for name, kind in (('yard.half', expr.Unary), ('yard.third', expr.Binary)):
+        (literal,) = [part for part in expr.walk(plan.values[name].node) if isinstance(part, expr.Call)]
+        assert isinstance(literal.args[0], kind)
+    return model, plan
+
+
+def test_a_run_and_the_reader_of_its_record_convert_a_unit_literal_one_time(monkeypatch):
+    """Each registry of a run and of the reader of its record converts each unit literal one time,
+    however many times it evaluates the formula: the reader evaluates both formulas at 61 times."""
+    model, plan = _recorded()
+    converted = counted(monkeypatch, UnitRegistry, 'normalize')
+    result = Run(plan).run()
+    assert result.failure is None
+    reader = Reader(result, model.program)
+    for k in range(61):
+        reader.at('yard.half', k / 10)
+        reader.at('yard.third', k / 10)
+    literals = Counter((id(registry), value, unit) for registry, value, unit in converted if unit == 'cup')
+    assert {(value, unit) for _, value, unit in literals} == {(-0.1, 'cup'), (0.1, 'cup')}
+    assert any(key[0] == id(reader.units) for key in literals)
+    assert set(literals.values()) == {1}
+
+
+def test_the_record_reads_a_formula_through_lazily(monkeypatch):
+    """The reader of a record and the held piece of a formula of the recorder (a formula whose inputs
+    all hold at its start) read the names of a formula through `reads.lazily`. They wrote its old
+    body out, with the checks of a source that a program writes (`expressions.evaluate`) at each
+    evaluation."""
+    model, plan = _recorded()
+    through = counted(monkeypatch, record, 'evaluate')
+    held = counted(monkeypatch, record, '_held_formula')
+    result = Run(plan).run()
+    reader = Reader(result, model.program)
+    for k in range(61):
+        reader.at('yard.half', k / 10)
+        reader.at('yard.third', k / 10)
+    assert held
+    assert [args for args in through if isinstance(args[0], expr.Node)] == []
 
 
 def test_a_registry_decides_one_time_whether_a_sum_is_of_literals(monkeypatch):

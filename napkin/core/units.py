@@ -201,7 +201,7 @@ class UnitRegistry:
     def __init__(self, definitions: Mapping):
         self.comparisons = Comparisons(self)
         self._units, self._exact = {}, {}
-        self._literals = {}  # the node of a unit literal -> its number in execution units (`literal`)
+        self.converted = {}  # the node of a unit literal -> its number in execution units (`literal`)
         for name, spec in definitions.items():
             dimensions = spec.get('dimensions', spec.get('dimension'))
             if not isinstance(dimensions, Mapping):
@@ -298,18 +298,19 @@ class UnitRegistry:
         (`Comparisons.copied`)."""
         found = object.__new__(type(self))
         vars(found).update(vars(self))
-        found._literals = dict(self._literals)
+        found.converted = dict(self.converted)
         return found
 
-    def literal(self, node):
-        """The number of a unit literal `q(number, unit)` in execution units (`normalize`), converted
-        one time for the scales of this registry and kept by the node of the literal. Two literals
-        whose numbers are equal are two nodes (`core/expr.py`), so a zero keeps its sign. A literal
-        that has no number (its unit is none of the registry) fails at each call."""
-        found = self._literals.get(node)
-        if found is None:
-            number, unit = node.args
-            found = self._literals[node] = self.normalize(number.value, unit.value)
+    def literal(self, node, number):
+        """The number of a unit literal (`unit_literal`) in execution units: `number`, the value of
+        its number as the evaluator computed it, converted for the scales of this registry
+        (`normalize`) and kept in `converted` by the node of the literal. An evaluator reads
+        `converted` first, and it computes the number and calls this only where the literal is not
+        there, so a registry converts a literal one time. The number of a unit literal follows from
+        its node alone, so the kept number serves each evaluator. Two literals whose numbers are
+        equal are two nodes (`core/expr.py`), so a zero keeps its sign. A failure is not kept: a
+        literal whose unit is none of the registry fails at each evaluation."""
+        found = self.converted[node] = self.normalize(number, node.args[1].value)
         return found
 
 
@@ -349,6 +350,39 @@ def literal(node):
     ):
         return node.value
     return None
+
+
+# The operations of the number of a unit literal besides its constants (`unit_literal`). A text and a
+# builder write a number below zero as a negation (`expr.written`), and a fraction as a quotient
+# (`lowering._number`, `build.q`). Each of these gives a value of its operands alone, with one
+# rounding at most, and the evaluator of one node and the evaluator of many instances give the same
+# value. A sum is not one of them: the comparisons of a registry can round a sum
+# (`Comparisons.literal_sum`), and a definition changes them.
+LITERAL_NUMBER = frozenset({'neg', 'pos', 'mul', 'div'})
+
+
+def unit_literal(node):
+    """Whether a quantity `q(number, unit)` is a unit literal, which a registry converts one time
+    (`UnitRegistry.literal`): its unit is a written name, and its number reads no name. The number is
+    an int or a float, or it is made of them by the operations of `LITERAL_NUMBER`. This reads the
+    structure only and computes nothing: a number that fails (a quotient by zero, an int beyond the
+    range of a float) fails where an evaluation computes it."""
+    if len(node.args) != 2:
+        return False
+    number, unit = node.args
+    if not isinstance(unit, expr.Const) or not isinstance(unit.value, str):
+        return False
+    pending = [number]
+    while pending:
+        part = pending.pop()
+        if isinstance(part, expr.Const):
+            if type(part.value) not in (int, float):
+                return False
+        elif not isinstance(part, expr.Unary | expr.Binary) or part.op not in LITERAL_NUMBER:
+            return False
+        else:
+            pending += part.children
+    return True
 
 
 def _numbers(units, message):

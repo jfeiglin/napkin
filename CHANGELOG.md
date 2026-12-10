@@ -913,15 +913,22 @@ of the engine after the repair. Each item below names its package of work.
   is kept is read from its table with no lock (`evaluation.function`); the table drops its oldest
   function when it is full, where it dropped the one used least recently. A read of the engine
   (`reads.lazily`) gives its node to `evaluation.checked_value`, with the same failures, and passes
-  none of the checks of a source that a program writes. A registry converts a unit literal one
-  time and keeps the number by the node of the literal (`UnitRegistry.literal`): the function of a
-  node converted `0.1 cup` at each evaluation, through the decimal of its number. A copy of a
-  registry has a table of its own. `Comparisons.literal_sum` decides one time for a node whether
-  the operands of a sum are all literals, until a definition or the comparison factor changes. A
-  vector finds the schedule of a list of names that it holds by the list itself, and reads no name
-  of the list again (`Vector.schedule`). In the test, 1,000 evaluations of one formula converted
-  its literal 1,000 times and asked about its sum 1,000 times: now one time each. The answers are
-  the same, bit for bit (S3).
+  none of the checks of a source that a program writes. A registry converts a unit literal whose
+  number is one constant one time for the function of a node, and keeps the number by the node of
+  the literal (`UnitRegistry.literal`): the function of a node converted `0.1 cup` at each
+  evaluation, through the decimal of its number. A copy of a registry has a table of its own.
+  `Comparisons.literal_sum` decides one time for a node whether the operands of a sum are all
+  literals, until a definition or the comparison factor changes. A vector finds the schedule of a
+  list of names that it holds by the list itself, and reads no name of the list again
+  (`Vector.schedule`). In the test, 1,000 evaluations of one formula converted its literal 1,000
+  times and asked about its sum 1,000 times: now one time each. The answers are the same, bit for
+  bit (S3). This held only in part (S8). The table found its oldest function by a walk over the
+  entries that it had dropped, so at its limit each new function cost more than before. A number
+  below zero (`-0.1 cup`) and a fraction (the quotient of two whole numbers) are not one constant,
+  and the evaluator of many instances (`core/arrays`) used no table: these literals were still
+  converted at each evaluation. A literal whose whole number is beyond the range of a float failed
+  when its function was made, not where an evaluation reaches it. The reader of a record and the
+  held piece of a formula did not read through `reads.lazily`.
 - A long step of Sparse or Component whose settings do not move keeps the answer of the first read
   of its step cap (`Sparse._read_field`). Each later read of the step counts as an evaluation and
   leaves what a read leaves (the instant, the notes of the sharing, the last rates, the sample of
@@ -1223,6 +1230,28 @@ of the engine after the repair. Each item below names its package of work.
   kind such as `sharing_undetermined` after a time of seven digits; a shortened text now keeps two
   thirds of its length from its start (`measure.shortened`). The tests run the survey and the
   sample of a paired timing on a run that stops (W12).
+- A registry converts each unit literal one time, in each evaluator, and the table of the functions
+  of nodes drops its oldest function in a constant time. A unit literal is a quantity whose unit is
+  a written name and whose number reads no name: an int or a float, or a negation, a sign, a
+  product or a quotient of them (`units.unit_literal`). So `-0.1 cup`, which a text and a builder
+  write as the negation of `0.1`, and a fraction, which they write as the quotient of two whole
+  numbers, are literals too: after S3 they were still converted at each evaluation. The function of
+  a node reads the number of a literal from the table of its registry (`UnitRegistry.converted`).
+  Only where the table does not have it, the code computes the number, with its checks, and the
+  registry converts it and keeps it (`UnitRegistry.literal`). The evaluator of many instances
+  (`core/arrays`, which the method of a family uses) does the same, and the two share the number.
+  A failure is not kept. A literal is found by its structure, so nothing of it is computed when a
+  function is made: a literal whose whole number is beyond the range of a float fails where an
+  evaluation reaches it, as before S3. The table of functions keeps its order in an `OrderedDict`
+  and drops its oldest with `popitem`, under the lock; a hit reads it with no lock and moves
+  nothing, as after S3. A plain dict found its oldest by a walk over each entry that it had
+  dropped: at the limit of 65,536 functions, a new function took 21.2 µs, now 12.2 µs. The reader
+  of a record and the held piece of a formula read the names of a formula through `reads.lazily`.
+  In the test, 1,000 evaluations of a formula with `-0.1 cup` or a fraction of a cup, by the
+  function of a node or over arrays, converted the literal 1,000 times: now one time. In a run and
+  in the reader of its record, a registry converted `-0.1 cup` up to 333 times: now one time. One
+  evaluation of a formula with `-0.1 cup` took 2.8 µs, now 0.35 µs, and one evaluation over arrays
+  11.7 µs, now 6.1 µs. The answers are the same, bit for bit (S8).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

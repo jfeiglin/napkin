@@ -567,7 +567,7 @@ def _held_formula(node, names, histories, start, boolean, units):
         return values[name]
 
     try:
-        value = evaluate(node, Reads(names, read, start), units)
+        value = lazily(node, read, units, start)
     except _NeedsHistory:
         return None
     except FAILURES as problem:
@@ -2556,7 +2556,7 @@ class Reader:
                 sure = self._always[id(value.node)] = always(value.node)
             self._ready(sure, t)
             try:
-                found = evaluate(value.node, Reads(nodes.names(value.node), read, t), self.units)
+                found = lazily(value.node, read, self.units, t)
                 found = bool(found) if value.boolean else found if isinstance(found, str) else float(found)
             except FAILURES as problem:
                 found = Unavailable(str(problem))

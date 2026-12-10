@@ -36,6 +36,7 @@ from scipy import special
 from . import expr, ops
 from .comparisons import ORDER, Comparisons, against, band_from_floor_width
 from .errors import ExpressionError
+from .units import unit_literal
 
 NOT_FINITE = 'Expression produced a nonfinite or non-real value'
 # What `_Pass.ready` gives for a part that needs a computation of its own.
@@ -476,11 +477,20 @@ def _absolute(run, node, chosen):
 
 
 def _quantity(run, node, chosen):
+    """A unit literal (`units.unit_literal`) is converted one time by the registry, as the function
+    of a node converts it (`evaluation._quantity`): its number is read from the table of the registry
+    by its node (`UnitRegistry.converted`), and where the table does not have it, the number is
+    computed here, with its checks, and the registry converts it and keeps it."""
+    found = run.registry.converted.get(node)  # the table holds unit literals only
+    if found is not None:
+        return found
     value = yield node.args[0], chosen
     unit = yield node.args[1], chosen
     if not isinstance(unit, str):
         raise ExpressionError('The unit of a quantity is a written name')
     if not isinstance(value, np.ndarray):
+        if unit_literal(node):
+            return run.registry.literal(node, value)
         return run.registry.normalize(value, unit)
     if value.dtype.kind not in 'fiu':
         # A yes/no is no quantity, as for one instance.

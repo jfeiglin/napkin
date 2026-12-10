@@ -29,12 +29,13 @@ from threading import RLock
 from . import expr, ops
 from .comparisons import ORDER
 from .errors import ExpressionError
+from .units import unit_literal
 
 # The value of code that a program computes when it runs.
 UNKNOWN = object()
 # The number of nodes whose functions `function` keeps.
 LIMIT = 65536
-_FUNCTIONS = {}  # node -> its function, the oldest first
+_FUNCTIONS = OrderedDict()  # node -> its function, the oldest first
 _LOCK = RLock()
 
 
@@ -501,22 +502,24 @@ _normalized = _call(lambda args: f'R.normalize({args[0]}, {args[1]})', _converte
 
 def _quantity(writer, node):
     """The handler of a quantity `q(number, unit)`. Code that has no registry (the function of a
-    node, which every registry can run) cannot convert a unit literal when it is made. It asks the
-    registry of each evaluation for the literal by its node (`UnitRegistry.literal`), which converts
-    it one time. A literal is a finite number that is no yes/no, with the name of a unit: any other
-    quantity is converted at each evaluation, and fails there as it did."""
-    if writer.units is None and len(node.args) == 2:
-        number, unit = node.args
-        if (
-            isinstance(number, expr.Const)
-            and isinstance(unit, expr.Const)
-            and type(number.value) in (int, float)
-            and math.isfinite(number.value)
-            and isinstance(unit.value, str)
-        ):
-            index = len(writer.operands)
-            writer.operands.append(node)
-            return writer.checked(f'R.literal(_operands[{index}])'), UNKNOWN
+    node, which every registry can run) cannot convert a unit literal (`units.unit_literal`: `0.1
+    cup`, `-2 L`, or a fraction of a cup, the quotient of two whole numbers) when it is made. It
+    reads the number of the literal from the table of the registry of each evaluation
+    (`UnitRegistry.converted`), by the node of the literal. Where the table does not have it, the
+    code computes the number, with its checks, and the registry converts it and keeps it
+    (`UnitRegistry.literal`): so a registry converts a literal one time. Any other quantity is
+    converted at each evaluation. A number that fails, fails where the code computes it, and the
+    table keeps nothing of it."""
+    if writer.units is None and unit_literal(node):
+        number = writer.sure(writer.code(node.args[0])[0])
+        index = len(writer.operands)
+        writer.operands.append(node)
+        writer.count += 1
+        kept = f'_k{writer.count}'
+        return writer.checked(
+            f'({kept} if ({kept} := R.converted.get(_operands[{index}])) is not None'
+            f' else R.literal(_operands[{index}], {number}))'
+        ), UNKNOWN
     return _normalized(writer, node)
 
 
@@ -612,8 +615,11 @@ def function_text(node, *, operands=None, read=from_environment):
 def function(node):
     """`f(E, R)`: the value of a node in the environment `E` (name → value), with the registry of units
     `R` for its quantities. The functions of the last `LIMIT` nodes that were made are kept. A kept
-    function is read from the table as it is, with no lock: the table gives a whole entry or none.
-    One is made under the lock, and the oldest goes when the table is full."""
+    function is read from the table as it is, with no lock and no change of its place: the table
+    gives a whole entry or none. One is made under the lock, and the oldest goes when the table is
+    full, also where it is in use (it is made again when it is asked again). The table keeps its
+    order in a list of its own (`OrderedDict`), so the oldest goes in a constant time. A plain dict
+    finds its first entry by a walk over each entry that it dropped since it last grew."""
     found = _FUNCTIONS.get(node)
     if found is not None:
         return found
@@ -641,7 +647,7 @@ def function(node):
         found = scope['_bind'](operands, *names)
         _FUNCTIONS[node] = found
         while len(_FUNCTIONS) > LIMIT:
-            del _FUNCTIONS[next(iter(_FUNCTIONS))]
+            _FUNCTIONS.popitem(last=False)
         return found
 
 
