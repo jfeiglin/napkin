@@ -353,7 +353,11 @@ def test_a_grouped_clock_switch_stays_consumed_through_two_short_subsequent_wait
 
 
 @pytest.mark.parametrize('capped', [False, True], ids=['component', 'sparse'])
-def test_one_read_samples_only_its_moving_set_and_a_stop_keeps_the_samples(capped, monkeypatch):
+def test_each_moving_set_publishes_one_time_at_each_moment_and_a_stop_keeps_the_samples(capped, monkeypatch):
+    """Each set whose answers move between moments publishes them one time where the run arrives at a
+    moment (`Ways.opening`, `Ways.sample`), and no read publishes. A run that stops at a moment has
+    published there: the run that resumes, in this process or from the file, does not publish there
+    again, and gives the same readings."""
     builder = Builder(UNITS)
     for name in ('tank', 'garden'):
         builder.entity(
@@ -379,26 +383,26 @@ def test_one_read_samples_only_its_moving_set_and_a_stop_keeps_the_samples(cappe
     samples = []
     publish = Ways.publish
 
-    def counted(ways, instance, at, incoming=False, flows=None):
+    def counted(ways, instance, at, incoming=False, flows=None, held=False):
         if incoming:
             samples.append((at, tuple(instance.flows)))
-        return publish(ways, instance, at, incoming, flows)
+        return publish(ways, instance, at, incoming, flows, held)
 
     monkeypatch.setattr(Ways, 'publish', counted)
     direct = run(program, config)
-    expected = [(2, ('tank.fill',)), (3, ('garden.fill',))]
+    expected = [(at, (name,)) for at in (1, 2, 3, 4) for name in ('tank.fill', 'garden.fill')]
     assert samples == expected
 
     samples.clear()
     paused = Run(Plan.of(program, config), [Breakpoint('clinic.look.step[1]')])
     stop = paused.run()
     assert isinstance(stop, Checkpoint)
-    assert sorted(samples) == [(2, ('garden.fill',)), (2, ('tank.fill',))]
+    assert samples == expected[:4]
     restored = Run.restored(Plan.of(program, config), loads(dumps(stop)))
     for simulation in (paused, restored):
         samples.clear()
         result = simulation.resume()
-        assert samples == expected[1:]
+        assert samples == expected[4:]
         assert read(result, program, ['clinic.seen'], [1, 2, 3]) == read(
             direct, program, ['clinic.seen'], [1, 2, 3]
         )
