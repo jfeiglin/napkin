@@ -1707,6 +1707,11 @@ of the engine after the repair. Each item below names its package of work.
   2,955 checkpoints differ only in the course of each instance (`8` before, `{0: 8}` after) and in
   the kept predictions that they hold. The quick set and the timing set are the same, bit for bit,
   but for the course in the checkpoints of two cases of the quick set (A5).
+  This held only in part: a change of the lines, of any set, grew the course of each set that had a
+  store that left a bound, and the window of a prediction on such a set ended at the next event of
+  the lines, although the solve of its part at that event gives it the line that it has. So where
+  each store left its bound, each prediction on a store of the lines was made again at each moment
+  (A6).
 
 - **A prediction whose contact cannot be the next moment is not searched again from now.** At the
   end of each moment, a prediction that gives a time up to the band of the next moment that the run
@@ -1742,6 +1747,40 @@ of the engine after the repair. Each item below names its package of work.
   tests/engine are the same, bit for bit (16,740 records); 491 checkpoints differ only in the mark
   `exact` of the kept predictions that they hold. The quick set and the timing set are the same, bit
   for bit (A4).
+
+- **A store of the lines that left a bound keeps the predictions on its set.** On the lines, a store
+  that a moment leaves flagged on a bound while its net rate moves it off has left the bound: the
+  next moment of the lines, of any set, solves its part again from where it is then (`Lines.stale`).
+  A5 grew the course of each set that had such a store at each change of the lines, and the window
+  of a prediction on such a set ended at the next event of the lines (`Lines._reached`,
+  `Lines.peek_of`). So where each store left its bound, each prediction on a store of the lines was
+  made again at each moment: in `tests/engine/test_searches_of_the_moment.py`, with n tanks that
+  left their bound 0 L and no clock, a condition was searched 9 times for 8 tanks and 25 times for
+  24 (51 and 347 searches in all). But that solve gives the part the values that it has: the flag of
+  a store that left a bound gives no value of its part another number (on the closed form of groups,
+  the outflows of a store at its lower bound carry their requests within their capacities, as those
+  of a free store do, `sharing.downstream`, `sharing.water`; on the general path, a store that
+  couples its connections is free at once, `network.Instant.settle`, so the flag of one that left a
+  bound is in no point of its part). Now a moment of the lines grows the course of the sets whose
+  lines it started again, ended or put on a bound, and of the sets of the flows whose values or
+  rates it changed, as the solve gives them (`Lines._moved`, `_reached`), and the window of a
+  prediction ends at the next event of the lines of its set (`Lines.peek_of`). A solve that changed
+  a line all the same would grow the course of its set at that moment, which the run meets before
+  any time after it. In the test, a condition on a store of the lines is searched at most 4 times
+  for 8 and for 24 tanks (30 and 94 searches in all), as on the family, the component and a declared
+  solver; where the part of a store that left its bound is solved again at an event of another store
+  of its set, which changes its line, its prediction is made again; and each program is the run that
+  makes each prediction at each moment bit for bit, also in the checked run. In
+  `tests/engine/test_sets_of_one_instance.py`, a store of the lines that left a bound keeps the
+  prediction on its set through a moment and an event of another set (one search; two before). A
+  moving declared solver still makes each prediction on a store again at each moment: each moment
+  ends its segment and integrates a new one from there (`MovingDeclared.cut`, `make_next`), and the
+  new curve gives other values after the moment (by 4.4e-16 L to 1.8e-15 L in a probe), so a kept
+  prediction would not be the prediction that the run makes there; the test expects that failure. No
+  family of `tools.bench` uses the lines or a declared solver; heat_wave, juneau and washington_dc
+  search and keep as before. The records of tests/engine are the same, bit for bit (16,762
+  records); of 3,123 checkpoints one differs, only in the course of one set of the lines (`2` before,
+  `1` after). The quick set and the timing set are the same, bit for bit (A6).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

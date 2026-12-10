@@ -23,12 +23,21 @@ one condition, which comes true at k h for the k-th tank: `t >= k h` (on the tim
 - On the time, each condition is searched a number of times that does not depend on n, on each
   method.
 - On a moving store, each condition is searched from now (the search of the moment) a number of
-  times that does not depend on n, on each method. Where a moment changes the course of the set
-  that a condition reads (`Way.course_of`: on the lines, each tank left its bound 0 L, and a set
-  that leaves grows the course of each set that has a store that left a bound, `Lines._reached`;
-  a moving solver changes its course at each moment), its prediction is made again at each moment,
-  which is no search of the moment. On the sparse integrator the store moves on a curve, and the
-  search of the moment stays, so the number grows with n: the test expects that failure.
+  times that does not depend on n, on each method. On the sparse integrator the store moves on a
+  curve, and the search of the moment stays, so the number grows with n: the test expects that
+  failure.
+- On a moving store, each condition is made again and searched, in all, a number of times that does
+  not depend on n: a prediction is made again only where the course of a set that it reads grows
+  (`Way.course_of`). On the lines each tank left its bound 0 L, and its part is solved again at the
+  next event of the lines, of any set (`Lines.stale`): that solve gives it the same line, and the
+  course of its set holds (`Lines._reached`). On the sparse integrator each step is a new curve of
+  each set of its group. A moving solver ends its segment at each moment and integrates a new curve
+  from there (`MovingDeclared.cut`, `make_next`), which gives other values after the moment in their
+  last digits: its course grows at each moment, so its prediction is made again there, and a search
+  of the moment of its curve would stay. The test expects these two failures.
+- Where what a condition reads changes, its prediction is made again: on the lines, where the part
+  of a store that left its bound is solved again at the event of another store of its set, and on a
+  moving solver, where it decides again with a store on its bound.
 - Each program is the run that makes each prediction at each moment, bit for bit, and the checked
   run (`failures.FAST_PATHS_CHECKED`), which makes the search from now of each prediction that the
   run does not search again and compares it, bit for bit, gives the same record.
@@ -47,7 +56,7 @@ from napkin.core import expr as nodes
 from napkin.engine import failures, run
 from napkin.engine.failures import InternalFault
 from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.plan import DECLARED, MOVING_DECLARED, SPARSE
+from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
 from napkin.engine.timeline.triggers import Triggers
 from napkin.model.compile import compile_text
 from napkin.program.canonical import value_bytes
@@ -186,6 +195,141 @@ def test_the_run_and_the_checked_run_are_the_run_that_makes_each_prediction_agai
     # On the time, the checked run makes the search from now of each prediction that the run does not
     # search again.
     assert on != 'time' or sum(again.values()) > sum(found.values())
+
+
+def left_their_bound(program, configuration):
+    """The stores of the lines that left their bound and whose parts the next event of the lines
+    solves again (`Lines.stale`), where the run first predicts."""
+    found, predict = [], Triggers.predict_all
+
+    def predicting(self):
+        if not found:
+            found.append(
+                sorted(
+                    way.stores[s] for way in self.run.ways.instances if way.method == LINES for s in way.stale
+                )
+            )
+        return predict(self)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Triggers, 'predict_all', predicting)
+        assert run(program, configuration).failure is None
+    return found[0]
+
+
+@pytest.mark.parametrize(
+    'method',
+    [
+        pytest.param(
+            method,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason=(
+                    'each step of the integrator is a new curve of each set of its group'
+                    if method == SPARSE
+                    else 'a moment ends the segment of the solver and integrates a new curve from there'
+                ),
+            ),
+        )
+        if method in (SPARSE, MOVING_DECLARED)
+        else method
+        for method in METHODS
+    ],
+)
+def test_a_condition_on_a_store_is_made_again_a_number_of_times_that_does_not_grow_with_n(method):
+    """Each search of a condition, the search that the run keeps and the search of the moment: a
+    prediction is made again only where what it read changed, and searched from now only where its
+    contact can be the next moment. On the lines each tank left its bound 0 L, and its part is solved
+    again at the next event of the lines: that solve gives the same line, and the course of its set
+    holds."""
+    counts = []
+    for n in SIZES:
+        program, configuration = conditions(n, 'store', method)
+        if method == LINES:
+            assert len(left_their_bound(program, configuration)) == n
+        found, _, record, ways = searched(program, configuration)
+        assert record.failure is None and ways == {method}
+        assert fired(record) == pytest.approx(list(range(1, n + 1)), rel=1e-9)
+        assert len(found) == n
+        counts.append(most(found))
+    assert counts[0] == counts[-1]
+
+
+# Two sets of one instance of the lines: `second.s` starts on its lower bound and fills from
+# `second.u`, which empties at 2 h, when `first.r` empties too. The capacity of the outflow of `first.r`
+# makes each moment of the lines solve whole parts (`Lines.closed`).
+SOLVED_AGAIN = """scenario "A part solved again"
+    horizon 4 h
+first:
+    r: L = 2 L in [0,]
+        outflow.capacity = 5 L/h
+    flow drain: this.r -> SINK
+        request = 1 L/h
+second:
+    u: L = 2 L in [0,]
+    s: L = 0 L in [0,]
+    flow pass: this.u -> this.s
+        request = 1 L/h
+    full = event():
+        when this.s >= 3 L:
+            this.full.start()
+"""
+# A tank that a moving solver drains into another until it is empty at 2 h: the solver decides there
+# again, with the tank on its bound.
+DECIDED = """scenario "A decision of a moving solver"
+    horizon 4 h
+tank:
+    water: L = 2 L in [0,]
+    out: L = 0 L in [0,]
+    flow drain: this.water -> this.out
+        request = 1 L/h
+    full = event():
+        when this.out >= 3 L:
+            this.full.start()
+owner:
+    share = solver:
+        inputs:
+            pipe = tank.drain
+        solve_for:
+            pipe.actual_rate
+"""
+
+
+@pytest.mark.parametrize(
+    ('text', 'method', 'condition'),
+    [(SOLVED_AGAIN, LINES, "second.s >= q(3, 'L')"), (DECIDED, MOVING_DECLARED, "tank.out >= q(3, 'L')")],
+    ids=['lines', 'moving_declared'],
+)
+def test_where_what_a_condition_reads_changes_its_prediction_is_made_again(
+    text, method, condition, monkeypatch
+):
+    """On the lines, the part of `second.s`, which left its bound, is solved again at 2 h, the event of
+    `first.r`, where `second.u` meets its bound too: `pass` stops, and the line of `s` changes there. On
+    the moving solver the tank meets its bound at 2 h, and the solver decides again there. The
+    prediction is made again there, and each run is the run that makes each prediction at each moment,
+    bit for bit, also in the checked run."""
+    model = compile_text(text, UNITS)
+    configuration = replace(model.configuration, method=method)
+    if method == LINES:
+        assert left_their_bound(model.program, configuration) == ['second.s']
+    times = []
+    search = Triggers._next
+
+    def counting(self, node, *args, **kwargs):
+        if nodes.text(node) == condition:
+            times.append(self.run.now)
+        return search(self, node, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Triggers, '_next', counting)
+        record = run(model.program, configuration)
+    assert record.failure is None and fired(record) == []
+    assert 0.0 in times and any(t == pytest.approx(2.0) for t in times)
+    with monkeypatch.context() as patch:
+        patch.setattr(failures, 'FAST_PATHS_CHECKED', True, raising=False)
+        assert value_bytes(run(model.program, configuration)) == value_bytes(record)
+    as_before(monkeypatch)
+    assert value_bytes(run(model.program, configuration)) == value_bytes(record)
 
 
 def test_the_checked_run_refuses_a_prediction_on_a_curve_that_is_not_searched_again(monkeypatch):

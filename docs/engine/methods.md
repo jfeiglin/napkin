@@ -729,9 +729,10 @@ segment made, committed or cut, a decision of the start of a segment, a line tha
 set that leaves. A read, a restore, the rest of a step that a moment keeps and a trial that a way
 puts back change no course (`tests/architecture/test_courses.py`). One instance can hold the lines
 of several sets (`Way.gathers`): a change of the family grows the course of the sets of the rows
-that it makes again, and a change of the lines the course of the sets whose lines it reaches, and
-of each set with a store that left a bound, whose part the next event of the lines solves again
-(`Lines.stale`). The sets that integrate together on the sparse integrator move at each step, and
+that it makes again, and a change of the lines the course of the sets whose lines or rates it
+changes (`Lines._reached`). The part of a stock that left a bound is solved again at the next event
+of the lines, of any set (`Lines.stale`), and that solve gives it the line that it has: it reaches
+no set. The sets that integrate together on the sparse integrator move at each step, and
 are made again together: each change reaches each of them
 (`tests/engine/test_sets_of_one_instance.py`). The window of the search is what holds whatever the
 moments before its end do: the next event of each set that it reads (`Way.peek_of`), the end of the

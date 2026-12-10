@@ -15,7 +15,9 @@ while it holds exactly that value and its sharing keeps it there; one that its s
 bound is free just after, and its part is solved with it free (where that would move it back past its
 bound, no rates hold just after, and the run stops by name). A store that the closed form of groups
 moves off a bound (below), which a release would not change, leaves it, and its part is solved again
-at the next moment of the lines (the horizon is one), from where it is then.
+at the next moment of the lines (the horizon is one), from where it is then. That solve gives the part
+the values that it has, so it changes no line and no rate: a change of the lines grows the course of
+the sets whose lines or rates it changes, and of no other (`Lines._reached`).
 
 **Downstream only.** Where every flow of the sets is directed and rigid (it never carries more than
 its request: `Plan.rigid`) and no endpoint has a capacity or a request, every part has the closed
@@ -133,7 +135,8 @@ class Lines(HeldLines):
     )
     derived = (
         't0 sets keys plan recorder columns net recorded flows stores requests request_nodes capped '
-        'capacities end_settings stepped y lines lower upper faces instant place row leg_rows owner'
+        'capacities end_settings stepped y lines lower upper faces instant place row leg_rows owner '
+        'flow_owner'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -187,9 +190,13 @@ class Lines(HeldLines):
         self.leg_rows = (
             self.row if self.net.plain else {name: k for k, name in enumerate(self.net.connections)}
         )
-        # The stores of each set, by its id, and the stores whose sets left the lines.
+        # The stores of each set, by its id, and the stores whose sets left the lines; the set of each
+        # store and of each flow.
         self.members = {key: [place[name] for name in connected.stores] for key, connected in zip(keys, sets)}
         self.owner = [key for key, connected in zip(keys, sets) for _ in connected.stores]  # by store
+        self.flow_owner = {
+            self.row[name]: key for key, connected in zip(keys, sets) for name in connected.flows
+        }
         self.dead = np.zeros(len(stores), dtype=bool)
         self.dead_flows = np.zeros(len(self.flows), dtype=bool)
         self.flows_of = {
@@ -399,12 +406,23 @@ class Lines(HeldLines):
         self.stale -= flagged
         return touched
 
+    def _moved(self, t, forced=()):
+        """A moment of the lines at time t (`_moment`) for the stores `forced`, and the course of each
+        set whose lines or rates it changed grows (`_reached`). Gives the stores whose lines started
+        again and the flows whose values changed, as indexes."""
+        versions, values, rates = self.lines.version.copy(), self.value.copy(), self.rate.copy()
+        self._moment(t, (), forced=forced)
+        stores = np.flatnonzero(self.lines.version != versions).tolist()
+        flows = np.flatnonzero(self.value != values).tolist()
+        carried = self.net.of[np.flatnonzero(self.rate != rates)].tolist()
+        self.next_course(self._reached(stores, (*flows, *carried)))
+        return stores, flows
+
     def finish(self, t):
         """At the horizon, as at any moment: the parts of the stores that left a bound are solved
         again, so the values read at the horizon follow the state there."""
-        self.next_course()
         self.stale -= {s for s in self.stale if self.dead[s]}
-        self._moment(t, ())
+        self._moved(t)
 
     # ---- the interface of a way (`ways.py`) ------------------------------------------------------
 
@@ -439,19 +457,14 @@ class Lines(HeldLines):
         """The next line that reaches its bound, where the run stands (`Run._settle_event`): the store
         is put on its bound, and the parts of its flows are solved again. Gives the stores whose lines
         and the rates whose values change. The moment solves again the parts of the store, of the
-        stores whose lines start again (`levels`) and of the stores that left a bound (`stale`): the
-        course of each of their sets grows (`_reached`)."""
+        stores whose lines start again (`levels`) and of the stores that left a bound (`stale`), and
+        the course of each set whose lines or rates it changed grows (`_moved`)."""
         reach = self.peek()
         (store,) = put_lines(self, invalidate=False)
         s = self.place[store]
-        before = self.value.copy()
-        versions = self.lines.version.copy()
         forced = (s, *continued_lines(self, levels, reach)) if levels else (s,)
-        self.next_course(self._reached(forced))
-        self._moment(reach, (), forced=forced)
-        stores = [self.stores[k] for k in np.flatnonzero(self.lines.version != versions).tolist()]
-        rates = [self.recorded[g] for g in np.flatnonzero(self.value != before).tolist()]
-        return stores, rates, True
+        stores, flows = self._moved(reach, forced)
+        return [self.stores[k] for k in stores], [self.recorded[g] for g in flows], True
 
     def snap(self, t=None, through=None):
         """Put each due store on its bound at the time of the moment. The course of the set of each grows
@@ -463,19 +476,31 @@ class Lines(HeldLines):
     def peek_of(self, key):
         """The time of the next event of the lines of the stores of the set `key`, or inf
         (`Way.peek_of`). A store that left a bound has its part solved again at the next event of the
-        lines, of any set (`stale`): the next event of a set that has one is the next event of the
-        lines."""
-        stores = self.members[key]
-        if self.stale.intersection(stores):
-            return self.peek()
-        return self.lines.peek_of(set(stores))
+        lines, of any set (`stale`), but that solve gives it the same line (`_reached`): the next event
+        of its set is the next event of its own lines too."""
+        return self.lines.peek_of(set(self.members[key]))
 
-    def _reached(self, stores):
-        """The ids of the sets whose course a change of the stores `stores` (indexes of `place`) grows
-        (`Way.next_course`), in their order: the sets of those stores, and each set that has a store
-        that left a bound (`stale`), whose next event is the next event of the lines (`peek_of`), which
-        the change can move."""
-        return sorted({self.owner[s] for s in (*stores, *self.stale)})
+    def _reached(self, stores, flows=()):
+        """The ids of the sets whose course a change grows (`Way.next_course`), in their order: the sets
+        of the stores `stores` (indexes of `place`) whose lines it started again, ended or put on a
+        bound, and of the flows `flows` (rows of `value`) whose values or rates it changed. A change
+        reaches no other set.
+
+        A store that left a bound (`stale`) has its part solved again at the next moment of the lines,
+        of any set, from where it is then: off its bound, with its flag cleared. Its flag gave no value
+        of its part another number. On the closed form of groups, the outflows of a store at its lower
+        bound that their requests do not empty carry their requests within their capacities, as those
+        of a free store do (`sharing.downstream`, `sharing.water`). On the general path, a store that
+        its net rate moves off a bound and that couples its connections is free at once
+        (`network.Instant.settle`), so one that left a bound there couples none, and its flag is in no
+        point of its part. The flags of the other stores of its part hold until an event of theirs,
+        and an event at the time of the moment is a store that the moment puts on its bound too
+        (`step`). So that solve gives the part the values that it has: it changes no line and reaches
+        no set, and the window of a prediction on its set does not end there (`peek_of`). The course
+        of each set grows where a moment changes one of its lines or values (`_moved`), so a solve
+        that changed one all the same would grow it there, at an event that the run meets before any
+        time after it."""
+        return sorted({*(self.owner[s] for s in stores), *(self.flow_owner[f] for f in flows)})
 
 
 def exempt_of(net):

@@ -161,18 +161,17 @@ def test_a_change_of_a_set_that_the_prediction_reads_makes_it_again(method, chan
     assert value_bytes(machine(method, change, reading=READING).run()) == value_bytes(record)
 
 
-@pytest.mark.parametrize(('method', 'searches'), [(FAMILY, [0]), (LINES, [0, 3.0])])
+@pytest.mark.parametrize('method', [FAMILY, LINES])
 @pytest.mark.parametrize('change', ['moment', 'event'])
-def test_a_store_of_the_lines_that_left_a_bound_is_solved_again_at_the_next_event_of_the_lines(
-    method, change, searches
-):
+def test_a_store_that_left_a_bound_keeps_its_prediction_through_an_event_of_another_set(method, change):
     """`yard.b` starts on its lower bound, and fills. On the lines, a store that left a bound has its
-    part solved again at the next event of the lines, of any set (`Lines.stale`): the next event of
-    its set is the next event of the lines (`Lines.peek_of`), and its course grows there. The family
-    solves each row by itself."""
+    part solved again at the next event of the lines, of any set (`Lines.stale`): here the event of
+    `site` at 3 h. That solve gives `yard.b` the same line, so the course of its set holds, and the next
+    event of its set is the next event of its own lines (`Lines.peek_of`). The family solves each row by
+    itself."""
     found, _, record = searched(machine(method, change, start='0 L'))
     assert record.failure is None
-    assert found[YARD] == searches
+    assert found[YARD] == [0]
 
 
 @pytest.mark.parametrize('change', sorted(CHANGES))
