@@ -53,7 +53,7 @@ Exit 0 ok, 1 diagnostics, 2 usage."""
 
 EXAMPLES = """\
 example:
-  napkin sample examples/piano_tuners --value tunings_done --samples 1000 --exceed tunings_done=3000"""
+  napkin sample model.scn --value tunings_done --samples 1000 --exceed tunings_done=3000"""
 
 # The values of the far tail: (percentile, its name). Each shows only when at least BEYOND samples lie
 # beyond it (`shown_tails`): from 1000 samples for p99 and from 2000 for p99.5.

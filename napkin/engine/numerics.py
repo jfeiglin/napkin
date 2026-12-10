@@ -11,6 +11,7 @@ defines a number at module level, except a value that is not a tolerance, such a
 of a formula (tests/architecture/test_numerics.py).
 """
 
+import math
 import sys
 from fractions import Fraction
 
@@ -147,12 +148,44 @@ JUST_AFTER = 1e-6
 # Lagrange basis, which is below 5 on the step.
 STAGE_BASIS_HALF = 2.5
 """Half the bound of the sum of the absolute Lagrange basis values of the stages of a step (`rate_guard`)."""
+STAGE_ROUNDOFF = 16 * EPSILON
+"""The roundoff of the quadratic through the stage rates, as a part of its absolute terms (`rate_guard`)."""
 QUADRATURE_RELATIVE = 1e-13
 """The relative tolerance of the quadrature of a rate over a step (`transfers.certified_amount`)."""
+QUADRATURE_PIECES = 50
+"""The most pieces of that quadrature, and two more for each break point inside the step (`limit` of quad)."""
 EXPONENT_SERIES = 1e-3
 """Below this size of their exponent, the integrals of exp over a piece take their series (`dense`)."""
 EXP_FINITE = 709.0
 """exp of a float below this is finite; from it on, `dense._expm1` gives infinity."""
+
+# The location of a contact (`locate`).
+
+SHORT_ROOT_TOLERANCE = np.finfo(float).tiny
+"""The absolute tolerance of the root search of a short interval from the time 0 (`locate._root`)."""
+TURN_ROUNDOFF = 8 * EPSILON
+"""The roundoff of the discriminant of the turns of a cubic, as a part of its terms (`locate._turns`)."""
+CUBIC_ROUNDOFF = 8 * EPSILON
+"""The roundoff of a cubic at a point, as a part of the sum of its absolute terms (`locate._signed`)."""
+SIGNED_LEAST = math.ulp(0.0)
+"""The size of a value of a cubic that rounds to zero but whose sign is exact (`locate._signed`)."""
+ARRIVAL_ROOT_TOLERANCE = math.ulp(0.0)
+"""The absolute tolerance of the root search of a first arrival of a cubic (`locate._first_arrival`)."""
+ARRIVAL_ROOT_ITERATIONS = 1100
+"""The most iterations of the root search of a first arrival of a cubic (`locate._first_arrival`)."""
+ENCLOSURE_WIDENING = 1 + 4 * EPSILON
+"""The factor that rounds the reach of a row over a step outward (`locate.bound_crossings`)."""
+
+# The switches of a step (`surfaces`).
+
+LEAVING_STEP = math.sqrt(EPSILON)
+"""The step of the difference by which a switch leaves its band, as a part of the time (`leaving`)."""
+SLOPE_ROUNDOFF = 4 * EPSILON
+"""The roundoff of the rate of change of a switch, as a part of its absolute parts (`Slope.along`)."""
+DIFFERENCE_STEP = EPSILON ** (1 / 3)
+"""The step of the one-sided difference of a switch, as a part of the time (`surfaces.difference`)."""
+DIFFERENCE_OPERANDS_ROUNDOFF = 4 * EPSILON
+"""The roundoff of the operands of that difference, as a part of their weighted sizes (`difference`)."""
 
 # Local sharing (`sharing`, `timeline.network`).
 
@@ -177,6 +210,8 @@ SHARING_SEARCH = 5000
 # 708 h). Nor does it size a part.
 CLAIM_FLOOR = float(np.finfo(float).tiny)
 """A request at or below this, the smallest normal float, is no claim (`network.is_claim`)."""
+REQUEST_MOST = np.finfo(float).max
+"""The upper end of the range of the request of an end, which is finite: the largest float (`Sparse`)."""
 
 # The solve library (`solve`).
 

@@ -11,7 +11,7 @@ The public Python API is the names of `_EXPORTS`:
 
     import napkin
 
-    model = napkin.load_scenario('examples/piano_tuners')
+    model = napkin.load_scenario('model.scn')
     record = napkin.run(model.program, model.configuration)
     found = napkin.report(record, model.program, model.configuration, ['tunings_done'], [0, 8760],
                           table=model.table)

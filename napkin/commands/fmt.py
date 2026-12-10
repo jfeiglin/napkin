@@ -24,7 +24,7 @@ Format .scn files in place; --check only lists the files that would change, exit
 
 EXAMPLES = """\
 example:
-  napkin fmt --check examples/piano_tuners"""
+  napkin fmt --check model.scn"""
 
 
 def configure(parser):

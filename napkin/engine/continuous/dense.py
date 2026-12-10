@@ -86,7 +86,9 @@ def held(values, weights):
 def is_step(output):
     """Whether a dense output is that of a step of Radau, with the polynomial of the step (`Q`:
     `scipy_adapter`), and not that of a step of no length, which holds one state
-    (`scipy.integrate.ConstantDenseOutput`). This is the one place that asks an output which it is."""
+    (`scipy.integrate.ConstantDenseOutput`). This is the one place that asks an output whether it is
+    that of a step; `scipy_adapter.fast_reads` asks for the exact class of the output of a step, to
+    which it gives its fast reads."""
     return hasattr(output, 'Q')
 
 

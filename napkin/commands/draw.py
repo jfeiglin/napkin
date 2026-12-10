@@ -35,7 +35,7 @@ fragment (amsmath, longtable, hyperref). Exit 0 ok, 1 diagnostics, 2 usage."""
 
 EXAMPLES = """\
 example:
-  napkin draw examples/piano_tuners -o tuners.svg"""
+  napkin draw model.scn -o model.svg"""
 
 
 def configure(parser):

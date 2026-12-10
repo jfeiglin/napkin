@@ -571,7 +571,9 @@ factor is `Numerics.comparison_factor`, the larger of `rtol` and `atol_factor`.
 
 No configuration sets the tolerances and the limits of the numerical methods themselves. They are
 the constants of `napkin/engine/numerics.py`, with one name and one line of text for each
-meaning. No other module of the engine defines a tolerance (`tests/architecture/test_numerics.py`).
+meaning. No other module of the engine writes a number that is no integer, but the plain numbers
+of arithmetic and the listed numbers of mathematics, or an integer that it gives SciPy as a
+setting, or the roundoff of a float (`tests/architecture/test_numerics.py`).
 
 A declared `scale` can change only three things ([change 33](../design/decisions.md#change-33)):
 

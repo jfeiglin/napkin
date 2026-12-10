@@ -17,13 +17,14 @@ import numpy as np
 from ...core import derivatives, expr, intervals, ops
 from ...core.comparisons import against
 from ...core.errors import ExpressionError
-from ..failures import SimulationError
-from ..numerics import EPSILON, PROOF_HALVINGS, STAGE_BASIS_HALF
+from ..failures import UNREAD, SimulationError
+from ..numerics import PROOF_HALVINGS, STAGE_BASIS_HALF, STAGE_ROUNDOFF
 from .scipy_adapter import C, retry_shorter, shortest_step, snapshot
 from .transfers import _WEIGHTS
 
-# What a proof can raise when a bound is unavailable.
-_UNPROVED = (ExpressionError, ArithmeticError, LookupError, TypeError, ValueError, RecursionError)
+# What a proof can raise when a bound is unavailable: what a read raises where the state cannot read
+# it (`failures.UNREAD`), and the depth of a recursion.
+_UNPROVED = (*UNREAD, RecursionError)
 
 
 def _bind(run, name, definition, fixed, aliases, operands, sides):
@@ -224,7 +225,7 @@ def _stage_range(stages, a, b):
         points.append(-c1 / (2 * c2))
     values = [c0 + x * (c1 + x * c2) for x in points]
     spread = STAGE_BASIS_HALF * max(high - low for low, high in stages)
-    spread += 16 * EPSILON * float(np.sum(np.abs(_WEIGHTS) @ np.abs(middles)))
+    spread += STAGE_ROUNDOFF * float(np.sum(np.abs(_WEIGHTS) @ np.abs(middles)))
     if not all(map(math.isfinite, (*values, spread))):
         return intervals.WHOLE
     return min(values) - spread, max(values) + spread
@@ -253,15 +254,7 @@ class RateGuard:
             if rows:
                 try:
                     node = _bind(run, name, definition, self.fixed, aliases, self.operands, self.sides)
-                except (
-                    ExpressionError,
-                    ArithmeticError,
-                    LookupError,
-                    TypeError,
-                    ValueError,
-                    SimulationError,
-                    RecursionError,
-                ):
+                except (*_UNPROVED, SimulationError):
                     # A fixed input can be unavailable on an untaken time branch.
                     # Preserve the runtime's lazy semantics and mark an unproved trial.
                     node = None

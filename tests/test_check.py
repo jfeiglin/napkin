@@ -508,6 +508,13 @@ def test_the_touched_tier_lints_then_runs_the_smoke_tests_then_the_guards_with_t
     assert 'Guarding tests: 1\n  tests/engine/\n' in out
 
 
+def test_the_default_base_of_the_touched_tier_is_a_branch_of_the_repository():
+    """`--touched` with no `--base` compares HEAD with its merge base with the branch into which work
+    merges, which a clone of the repository has (`main`, or `origin/main`): git can list the changes
+    since it."""
+    assert check.changed_files(check.TOUCHED_BASE) is not None
+
+
 def test_the_plan_of_the_touched_tier_runs_nothing_and_an_empty_list_runs_no_stage(monkeypatch, capsys):
     calls = stub_touched(monkeypatch, {'smoke': ['tests/test_s.py']}, changed=())
     assert check.main(['--touched', '--plan', '--base', 'main']) == 0

@@ -72,7 +72,17 @@ from ..expressions import names_in
 from .continuous.integrate import comparison_side, steps, switched
 from .continuous.loop import stopped
 from .failures import UNREAD, SimulationError
-from .numerics import EPSILON, RELEASE_EXACT_FACTOR, RELEASE_FACTOR, SLIDING_CONDITION, SUM_ROUNDOFF
+from .numerics import (
+    DIFFERENCE_OPERANDS_ROUNDOFF,
+    DIFFERENCE_STEP,
+    EPSILON,
+    LEAVING_STEP,
+    RELEASE_EXACT_FACTOR,
+    RELEASE_FACTOR,
+    SLIDING_CONDITION,
+    SLOPE_ROUNDOFF,
+    SUM_ROUNDOFF,
+)
 
 # The cases of a switch at a contact that are not a side (`classify`).
 REST, REPEL = 'rest', 'repel'
@@ -131,7 +141,7 @@ def leaving(slopes, rates, t, y, first):
     derivative of g that is not zero, to the fourth; and where a field is the same at the middle and at
     the end of the step, the state moves on the line. 0 where that is in its band too."""
     here = [slope(t, y, first) for slope in slopes]
-    h = math.sqrt(EPSILON) * max(1.0, abs(t))
+    h = LEAVING_STEP * max(1.0, abs(t))
     line = y + h * first
     end = rates(t + h, line)
     later = [slope(t + h, line, end) for slope in slopes]
@@ -242,7 +252,7 @@ class Slope:
         parts = by_rows * rates[self.rows]
         sigma = float(np.sum(parts)) + by_time
         band = factor * (float(np.sum(np.abs(by_rows) * traffic[self.rows])) + abs(by_time))
-        return sigma, band + 4 * EPSILON * (float(np.sum(np.abs(parts))) + abs(by_time))
+        return sigma, band + SLOPE_ROUNDOFF * (float(np.sum(np.abs(parts))) + abs(by_time))
 
 
 def _value(read, node):
@@ -356,13 +366,15 @@ def difference(pair, side_at, t, y, rates, factor):
     the line of the field, with h the cube root of ε times the time (at least one hour), where the errors
     of the difference and of the roundoff of the operands are about the same. Its band is the comparison
     factor of the change of each operand and the roundoff of the operands."""
-    h = EPSILON ** (1 / 3) * max(1.0, abs(t))
+    h = DIFFERENCE_STEP * max(1.0, abs(t))
     reads = [side_at(t + k * h, y + k * h * rates) for k in range(3)]
     a = [read(pair[0]) for read in reads]
     b = [read(pair[1]) for read in reads]
     left = 4 * (a[1] - a[0]) - (a[2] - a[0])
     right = 4 * (b[1] - b[0]) - (b[2] - b[0])
-    roundoff = 4 * EPSILON * sum(w * (abs(x) + abs(z)) for w, x, z in zip((3, 4, 1), a, b, strict=True))
+    roundoff = DIFFERENCE_OPERANDS_ROUNDOFF * sum(
+        w * (abs(x) + abs(z)) for w, x, z in zip((3, 4, 1), a, b, strict=True)
+    )
     return (left - right) / (2 * h), (factor * (abs(left) + abs(right)) + roundoff) / (2 * h)
 
 

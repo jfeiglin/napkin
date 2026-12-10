@@ -99,7 +99,7 @@ from .region import Region, key_surfaces
 from .way import MovingTransfers, Way
 
 # What a probe of a switch meets where the state cannot read it, or where a side has no answer.
-_UNREAD = (ExpressionError, TypeError, ValueError, ArithmeticError, LookupError, SimulationError)
+_UNREAD = (*failures.UNREAD, SimulationError)
 
 
 class DeclaredWay(HeldLines):

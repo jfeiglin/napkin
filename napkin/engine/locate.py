@@ -63,7 +63,18 @@ from scipy.optimize import brentq
 from ..core.errors import digits
 from .continuous.dense import is_step
 from .failures import SimulationError
-from .numerics import DIFFERENCE_ROUNDOFF, EPSILON, PREDICTION_HALVINGS, ROOT_TOLERANCE
+from .numerics import (
+    ARRIVAL_ROOT_ITERATIONS,
+    ARRIVAL_ROOT_TOLERANCE,
+    CUBIC_ROUNDOFF,
+    DIFFERENCE_ROUNDOFF,
+    ENCLOSURE_WIDENING,
+    PREDICTION_HALVINGS,
+    ROOT_TOLERANCE,
+    SHORT_ROOT_TOLERANCE,
+    SIGNED_LEAST,
+    TURN_ROUNDOFF,
+)
 
 # How a change is placed (see the module).
 ROOT, OUTSIDE, CROSSING = 'root', 'outside', 'crossing'
@@ -397,7 +408,7 @@ def _root(gap, start, end, *, side=None, exact=None, speed=None, within=None, en
             lambda h: difference(start + h),
             0,
             end - start,
-            xtol=math.ulp(start) if start else np.finfo(float).tiny,
+            xtol=math.ulp(start) if start else SHORT_ROOT_TOLERANCE,
             rtol=ROOT_TOLERANCE,
         )
         at = max(math.nextafter(start, end), start + length)
@@ -474,7 +485,7 @@ def _turns(c, b, a):
     if aa == 0:
         return ((-cc / (2 * bb), b > 0),) if bb else ()
     discriminant = bb * bb - aa * cc
-    if abs(discriminant) <= 8 * EPSILON * (bb * bb + abs(aa * cc)):
+    if abs(discriminant) <= TURN_ROUNDOFF * (bb * bb + abs(aa * cc)):
         # A double root of the derivative is a stationary inflection, not a turn.
         exact = Fraction(b) ** 2 - 3 * Fraction(a) * Fraction(c)
         if exact <= 0:
@@ -517,7 +528,7 @@ def _signed(initial, level, sign, c, b, a):
         nonlocal exact_d
         value = ((a * x + b) * x + c) * x + d
         size = ((abs(a) * x + abs(b)) * x + abs(c)) * x + abs(d)
-        if abs(value) > 8 * EPSILON * size:
+        if abs(value) > CUBIC_ROUNDOFF * size:
             return value
         if exact_d is None:
             # Subtracting a small nonzero bound from a much larger initial
@@ -525,11 +536,11 @@ def _signed(initial, level, sign, c, b, a):
             exact_d = (Fraction(initial) - Fraction(level)) * int(sign)
         if minimum is not None:
             side = _turn_sign(exact_d, c, b, a, minimum)
-            return math.copysign(max(abs(value), math.ulp(0.0)), side) if side else 0.0
+            return math.copysign(max(abs(value), SIGNED_LEAST), side) if side else 0.0
         at = Fraction(x)
         exact = ((Fraction(a) * at + Fraction(b)) * at + Fraction(c)) * at + exact_d
         rounded = float(exact)
-        return rounded if rounded or not exact else math.copysign(math.ulp(0.0), 1 if exact > 0 else -1)
+        return rounded if rounded or not exact else math.copysign(SIGNED_LEAST, 1 if exact > 0 else -1)
 
     return gap, d
 
@@ -559,7 +570,9 @@ def _first_arrival(initial, level, sign, c, b, a, start, end, last):
                     return final
                 return gap(x)
 
-            return brentq(bracket, before, after, xtol=math.ulp(0.0), maxiter=1100)
+            return brentq(
+                bracket, before, after, xtol=ARRIVAL_ROOT_TOLERANCE, maxiter=ARRIVAL_ROOT_ITERATIONS
+            )
         before, first = after, final
     return None
 
@@ -624,7 +637,7 @@ def bound_crossings(output, start, end, rows, levels, directions, bands=None, *,
     # moving rows (including ones whose accepted endpoint certifies a contact).
     # A row in its band can leave it past its face: its band widens the enclosure.
     reach = np.abs(coefficients).sum(axis=1)
-    nearby = (reach > 0) & (np.abs(offsets) <= np.nextafter((reach + bands) * (1 + 4 * EPSILON), np.inf))
+    nearby = (reach > 0) & (np.abs(offsets) <= np.nextafter((reach + bands) * ENCLOSURE_WIDENING, np.inf))
     final = None
     if accepted_end is not None:
         final = (np.asarray(accepted_end)[rows] - levels) * directions

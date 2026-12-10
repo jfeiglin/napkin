@@ -24,7 +24,7 @@ from ...core.fold import walked
 from ...core.literals import Literals, node_parts
 from ...core.units import rational
 from ..failures import InternalFault, SimulationError
-from ..numerics import QUADRATURE_RELATIVE
+from ..numerics import QUADRATURE_PIECES, QUADRATURE_RELATIVE
 from .scipy_adapter import C, newton_norm, newton_tolerance, watch_rates
 
 
@@ -128,7 +128,7 @@ def certified_amount(rate, a, b, label, points=()):
             epsrel=QUADRATURE_RELATIVE,
             full_output=True,
             points=inner,
-            limit=50 + 2 * len(inner),
+            limit=QUADRATURE_PIECES + 2 * len(inner),
         )
     else:
         answer = quad(rate, a, b, epsabs=0, epsrel=QUADRATURE_RELATIVE, full_output=True)

@@ -263,10 +263,10 @@ change:
 | Catalogue | `python -B -m pytest scenarios/tests/test_catalogue.py` | Each scenario: it compiles, it runs, it keeps its format, and its oracles agree with its runs | After a change of the catalogue. `tools.check --all` and `--scenario ID` run it |
 | Deep | `python -B -m pytest -m deep` | Only the tests with the mark `deep`: detailed or slow checks. The generated corpus runs 88,000 pairs of a seed and a transformation, and each notebook of the catalogue runs. | By hand, before a release |
 
-**The touched tier** compares HEAD with its merge base with the branch of the repair
-(`TOUCHED_BASE`), or with `--base REV`. `--touched --plan` shows the selection and runs nothing. The
-tier does not run a changed test file for itself: give it with `--tests PATH`. When you add a module
-or a better guard of a module, add it to `tools/guards.py`.
+**The touched tier** compares HEAD with its merge base with `main`, the branch into which work
+merges (`TOUCHED_BASE`), or with `--base REV`. `--touched --plan` shows the selection and runs
+nothing. The tier does not run a changed test file for itself: give it with `--tests PATH`. When you
+add a module or a better guard of a module, add it to `tools/guards.py`.
 
 **The gate of a package of work** also says if the package changes answers
 ([the repair](docs/progress.md#how-the-repair-works)). A refactor keeps each result of

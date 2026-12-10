@@ -38,7 +38,7 @@ model's style.toml too. Exit 0 ok, 1 diagnostics."""
 
 EXAMPLES = """\
 example:
-  napkin compile examples/piano_tuners"""
+  napkin compile model.scn"""
 
 # The kinds of value of a program, as the summary groups them.
 # Each kind of value of a program (`napkin.program.parts.KINDS`) and the group of the summary that

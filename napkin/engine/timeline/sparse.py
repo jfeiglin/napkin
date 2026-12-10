@@ -84,7 +84,7 @@ from ..continuous.scipy_adapter import C, end_at, step_solution
 from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
 from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, OUTSIDE, Line, first_change, rule
-from ..numerics import FIT_LEAST_TOLERANCE, FIT_RATE_TOLERANCE, SUM_ROUNDOFF, bound_band
+from ..numerics import FIT_LEAST_TOLERANCE, FIT_RATE_TOLERANCE, REQUEST_MOST, SUM_ROUNDOFF, bound_band
 from ..requests import within_band
 from ..surfaces import (
     REPEL,
@@ -962,7 +962,7 @@ class Sparse(MovingTransfers, Way):
         of_ends = np.array([which == 'request' for _, _, which in self.end_settings], dtype=bool)
         self.setting_ranges = (
             np.r_[np.where(free, -math.inf, 0.0), np.zeros(len(of_ends))],
-            np.r_[np.full(len(free), math.inf), np.where(of_ends, np.finfo(float).max, math.inf)],
+            np.r_[np.full(len(free), math.inf), np.where(of_ends, REQUEST_MOST, math.inf)],
         )
         if self.stores:
             self.amounts.clock_legs(self.net.connections, place, plan, run.env)

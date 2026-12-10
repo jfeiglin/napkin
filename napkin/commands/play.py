@@ -43,9 +43,9 @@ saved stop. Exit 0 at the end, 1 diagnostics, 2 usage, 3 when the input ends bef
 
 EXAMPLES = """\
 examples:
-  napkin play examples/reservoir --break operator.decide
-  napkin play examples/reservoir --break 'operator.decide.step[0]@operator' --value reservoir.water
-  napkin play examples/reservoir --from stop.checkpoint"""
+  napkin play model.scn --break operator.decide
+  napkin play model.scn --break 'operator.decide.step[0]@operator' --value reservoir.water
+  napkin play model.scn --from stop.checkpoint"""
 
 # The exit code when the input ends before the run does.
 UNFINISHED = 3

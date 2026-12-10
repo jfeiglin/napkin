@@ -66,9 +66,9 @@ at the start and the horizon (or at each of --at). Exit 0 ok, 1 diagnostics, 2 u
 
 EXAMPLES = """\
 examples:
-  napkin run examples/piano_tuners
-  napkin run examples/piano_tuners --value tunings_done,tuners.due --at 0h,6months,1year
-  napkin run examples/piano_tuners --value tunings_done --lag tunings_done=1month..2months"""
+  napkin run model.scn
+  napkin run model.scn --value tunings_done,tuners.due --at 0h,6months,1year
+  napkin run model.scn --value tunings_done --lag tunings_done=1month..2months"""
 
 # The fields of a flow that a run records, in the order in which they are listed; a route records
 # them, then those of its two legs, which read the positive part of its rate and its request.

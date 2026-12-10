@@ -14,11 +14,11 @@ it rests on no record, the compiler's `no_record` warning (the evidence rule, ch
 the datum that its record cites, its `datum` warning: another number, or a value that only the run
 computes, which a datum, being a number, cannot be.
 
---touched checks the changes since the merge base of HEAD with --base REV (default: the branch of
-the repair, `TOUCHED_BASE`). It runs ruff on the changed Python files, the tests marked `smoke`, and
-then the tests that guard the changed source files (`tools/guards.py`) with the tests of `ALWAYS`
-that exist, each with 2 workers. It does not run a changed test file for itself: check it with
---tests PATH. --touched --plan shows the selection.
+--touched checks the changes since the merge base of HEAD with --base REV (default: the branch into
+which work merges, `TOUCHED_BASE`). It runs ruff on the changed Python files, the tests marked
+`smoke`, and then the tests that guard the changed source files (`tools/guards.py`) with the tests
+of `ALWAYS` that exist, each with 2 workers. It does not run a changed test file for itself: check
+it with --tests PATH. --touched --plan shows the selection.
 
 --all retains the complete tests and catalogue publication comparison.
 --all --deep also runs exhaustive admission tests and replays three stored simulations.
@@ -54,7 +54,7 @@ THREADS = {name: '1' for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MK
 LINTED = ('napkin', 'tools', 'tests', 'scenarios', 'docs', 'conftest.py')
 # The touched tier (--touched): its default base, its pytest workers, and the tests that it runs for
 # any change, when they exist.
-TOUCHED_BASE = 'claude/beautiful-mayer-k9x8gb'
+TOUCHED_BASE = 'main'
 TOUCHED_JOBS = 2
 ALWAYS = ('tests/audit/', 'tests/engine/test_differential.py', 'tests/architecture/test_general.py')
 # A line that marks a test function `smoke` (the marker of pyproject.toml).

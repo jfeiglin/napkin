@@ -1008,8 +1008,10 @@ of the engine after the repair. Each item below names its package of work.
   how an event names a store, the words of an event, the events of its step, the amounts of its
   legs and its incoming state. Three other places that wrote the tests of a held store by hand
   now call the one definition. The errors of an expression that a state cannot read had five
-  lists in the engine; they have one name (`failures.UNREAD`). Guards read the classes
-  (`tests/architecture/test_ways.py`) and the lists (`tests/architecture/test_single_homes.py`).
+  lists in the engine; they have one name (`failures.UNREAD`), but three longer lists that add
+  an error of their own still wrote the five by hand (D8). Guards read the classes that define
+  an operation (`tests/architecture/test_ways.py`) and a list of the five names exactly
+  (`tests/architecture/test_single_homes.py`).
   The answers are the same, bit for bit (D1).
 - The file of a checkpoint did not have the same bytes in each process. A moment that puts
   stocks on their bounds keeps the level of each one, and it kept them in the order of a set of
@@ -1041,8 +1043,9 @@ of the engine after the repair. Each item below names its package of work.
   sample when it published. Each of these changes is now a method of `Ways` (`restore_sets`,
   `restore_instance`, `restore_solvers`, `projection`, `replace`, `solver`, `answered`, `refer`,
   and the sample in `Ways.publish`), and a new instance and a restored one enter the registries
-  through one function (`_enrol`). A rule fails when another module writes a registry
-  (`tests/architecture/test_single_homes.py`). The answers are the same, bit for bit (D3).
+  through one function (`_enrol`). A rule fails when another module writes a registry of a
+  `Ways` that it reaches by the name `ways` (`tests/architecture/test_single_homes.py`; D8 reads
+  a `Ways` under any name). The answers are the same, bit for bit (D3).
 - **One function decides a condition through its boolean structure.** The truth of a condition
   (`Triggers._truth`) and its near-ties (`moment.near_ties`) each walked a condition with the
   same rules: a name through the boolean formula that defines it, the terms of `and` and `or`
@@ -1050,9 +1053,10 @@ of the engine after the repair. Each item below names its package of work.
   is now one function (`timeline/reads.py` `decided`). The two readers give it their own reading
   of a name and of a chain of comparisons, and the near-ties give it the list that keeps the
   ties of the parts that decide the answer. A rule fails when a second function of the engine
-  answers a condition through its boolean forms (`tests/architecture/test_single_homes.py`). The
-  answers are the same, bit for bit, and the time of a run with many conditions is the same
-  (D4).
+  names the class of a boolean operation and a membership and makes no boolean operation
+  (`tests/architecture/test_single_homes.py`; D8 lists each function that reads the boolean
+  form). The answers are the same, bit for bit, and the time of a run with many conditions is
+  the same (D4).
 - **One definition says whether the rates of a set move between moments.** The class of each
   method says it (`Way.moves`). Three other spellings said it again from the names of the
   methods: a list of the methods that move in the registry of the sets, the same list in the
@@ -1061,8 +1065,9 @@ of the engine after the repair. Each item below names its package of work.
   directly. Now `ways.moves` asks the class of the method of a set, and
   `Ways.moving_result` says whether a name is a result of a solver whose problem moves; the
   field, the registry and the triggers call them. A rule fails when a module but the plan lists
-  the methods, joins the way of a set with its flag, or reads the flag of a registered set
-  (`tests/architecture/test_single_homes.py`). The answers are the same, bit for bit (D5).
+  the methods, joins the way of a set with its flag, or reads the flag of a registered set, each
+  in one spelling (`tests/architecture/test_single_homes.py`; D8 reads the other spellings). The
+  answers are the same, bit for bit (D5).
 - **Three small mechanisms have one home each.** The count of the evaluations of the rates
   against the budget of the run was written three times (two in the sparse integrator, one in a
   declared solver whose problem moves), each with the words of the failure; it is one method
@@ -1070,25 +1075,28 @@ of the engine after the repair. Each item below names its package of work.
   (`failures.budget_spent`). Two readers asked an error for an attribute `kind` to see whether it
   was that failure; they call `failures.is_budget`, which reads the kind as `failures.kind_of`
   gives it. Three readers asked a dense output for its attribute `Q` to see whether it was a
-  step of the solver or a step of no length; they call `dense.is_step`. Rules fail when a second
-  function reads the budget, when another module names the kind or the words of its failure,
-  when a module asks an error for a `kind`, and when a second place asks an output for `Q`
-  (`tests/architecture/test_single_homes.py`). The answers are the same, bit for bit, also
-  those of a run that spends its budget (D6).
-- **A function of the engine writes no tolerance.** The rule of the numbers of the engine read
-  the names at the level of a module only, so a tolerance written inside a function passed it.
-  The rule now reads each function and each class: a float there is a plain number of
-  arithmetic (0, 1/2, 1, 2), a number of a formula of mathematics that the rule lists with its
-  formula (three), or it has a name in `engine/numerics.py`. Sixteen numbers of functions got
-  their names (the margin and the floor of the next step, the bound of the basis of the stages,
+  step of the solver or a step of no length; they call `dense.is_step` (`scipy_adapter.fast_reads`
+  asks for the exact class of the output of a step, to give it its fast reads). Rules fail when
+  a second function reads the budget, when another module names the whole kind or the whole
+  words of its failure, when a module asks an error for a `kind` with `getattr` or `hasattr`, and
+  when a second place asks an output for `Q` with them (`tests/architecture/test_single_homes.py`;
+  D8 reads the other spellings). The answers are the same, bit for bit, also those of a run that
+  spends its budget (D6).
+- **A function of the engine writes no tolerance as a float literal.** The rule of the numbers
+  of the engine read the names at the level of a module only, so a tolerance written inside a
+  function passed it. The rule now reads each function and each class: a float literal there is
+  a plain number of arithmetic (0, 1/2, 1, 2), a number of a formula of mathematics that the
+  rule lists with its formula (three), or it has a name in `engine/numerics.py` (a tolerance in
+  another spelling passed it: D8). Thirteen new names of `numerics.py` give fourteen numbers of
+  functions (the margin and the floor of the next step, the bound of the basis of the stages,
   the tolerance of the quadrature of a rate, the limit of the series of the integrals of exp and
   of a finite exp, the tolerance of the exact search of rule E, the step and the orders of the
   weights of the distance stage, the floor and the default of the tolerance of a fit, the
   roundoff of a seam of the record, the end of a series of a moment), and the confidence of an
   interval that a caller does not choose has one name (`estimators.CONFIDENCE`, written seven
   times before). The roundoff of a float is `numerics.EPSILON` in each function: four functions
-  asked the float type for it. Each number has the value that it had: the answers are the
-  same, bit for bit (D7).
+  asked the float type for it (the rule read five spellings of the question). Each number has
+  the value that it had: the answers are the same, bit for bit (D7).
 - **The values of a run change at its doors only.** The values that a run holds between
   moments (`run.env`), the values of its finished occurrences (`run.frozen`) and the times of
   the commits that changed a value (`run.changes`) had seventeen writes in eleven functions of
@@ -1350,6 +1358,47 @@ of the engine after the repair. Each item below names its package of work.
   again and each kept read of the cap is made again, and each must be the same. The answers, the
   evaluations and the checkpoints are the same, bit for bit, and a run resumed from a checkpoint is
   the run that did not stop (S9).
+- **The guards of track D hold what they say, and the texts say what the code does.** Track D gave
+  each mechanism of the engine one home and a rule that keeps it there. A review found that many of
+  the rules passed a plain re-spelling of the step that they guard, and that some texts were false.
+  The rules now read the syntax of the engine with the objects that its names are at run time, and
+  each has texts of tests that write its step in other spellings, which it must find, and texts of
+  other code, which it must not (`tests/architecture/test_single_homes.py`, `test_ways.py`,
+  `test_numerics.py`, `test_failures.py`, `test_general.py`). The registries of the ways: a `Ways`
+  under any name or attribute, each form of a binding, and each change (an assignment, a method
+  that is no read, `setattr`, a call that takes a registry); an instance publishes through
+  `Ways.publish`, which takes the time of its sample. The walk of a condition: each function that
+  reads the boolean form of a condition is listed, with what it does with it. The methods that
+  move: the name of a method in any spelling, a join of the way of a set with its flag, and a read
+  of `moves`. The restart of a line: the method `reaches` taken without a call or by its name, a
+  push onto the heap of the lines, and the start and the contact of a line written by hand. The
+  operations that the methods that move share: the search of the exits from the bands, the tests of
+  the held stores and the words of a segment that makes no progress, at their homes only. The
+  classes of the methods: a class before `MovingTransfers` or `HeldLines` among the bases of a
+  method gives it an operation (`inspect.getattr_static`); `level_at` is an operation of the lines,
+  which `DeclaredWay` extends and calls; the readers of `HeldState` and the arithmetic of a line
+  have one home. The budget of evaluations: a second count, the budget read by its name, the
+  failure read by a part of its words or of its kind, and a failure made with a kind that is no
+  text. The questions to an error for its kind and to a dense output for which it is: a handler of
+  `AttributeError`, an attribute that only one output has, and a test of the class of an output.
+  `scipy_adapter.fast_reads` asks for the exact class of the output of a step, and the docstring
+  of `dense.is_step` now says so. The errors that a state cannot read: any list of classes that
+  take all five. Three longer lists still wrote the five by hand (`rate_guard._UNPROVED`, a handler
+  of `RateGuard`, `declared._UNREAD`); they are `(*UNREAD, ...)` now. The rule of the plain errors
+  reads the classes, also through a starred or an imported list, and so it found that
+  `floors.UNRESOLVED` takes plain errors with a failure of the run; it is listed with its reason.
+  The numbers of the engine: the value of each constant expression, in a function, a class or at
+  module level (a power of ten, a string, the float type, a scaled name, an integer that SciPy
+  takes as a setting), each number of mathematics by its function and by its count, and the
+  roundoff of a float by its value. Fifteen numbers of five modules have fourteen new names in
+  `numerics.py`, each with the value that it had. The guard of generality finds the name of a
+  model, a scenario, an example, a fixture, a run or a family of the benchmark in each spelling
+  (a part of a name, spaced, hyphenated, CamelCase), and no word of English that the package
+  writes in its own sense; the help of the commands names `model.scn`, not an example of the
+  repository, and the docstring of the savepoint gives no measured number. The touched tier
+  compares with `main` by default. `docs/engine/owners.md` names the shared definitions of
+  `MovingTransfers`, and the items of D1 to D7 say what their rules read. The answers are the
+  same, bit for bit (D8).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

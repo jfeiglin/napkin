@@ -15,6 +15,7 @@ of a run catches a fault (`HANDLERS`), and when a fault does not stop a run with
 """
 
 import ast
+import builtins
 import importlib
 import pickle
 import re
@@ -22,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from napkin.core.errors import ExpressionError
 from napkin.engine import methods_for, run
 from napkin.engine.failures import KINDS, InternalFault, SimulationError, kind_of
 from napkin.engine.timeline import Plan
@@ -402,33 +404,42 @@ def test_a_fault_of_the_engine_is_no_error_that_a_handler_of_the_engine_catches(
 # `evaluation.DomainError`), so no handler of a failure of the model takes a plain error: it would stop a
 # run with the kind `evaluation` in place of `internal`, or show a value as unavailable with the message
 # of a defect.
-PLAIN_ERRORS = {'ValueError', 'LookupError', 'KeyError'}
+PLAIN_ERRORS = (ValueError, LookupError, KeyError)
 # The handlers of a failure of the model that still take a plain error, each with its reason, by where
 # the error is written: a tuple of the module (`FAILURES`), or the function of the handler.
 PLAIN = {
     'napkin/engine/continuous/rate_guard.py::_UNPROVED': (
         'ValueError, LookupError: a proof of a bound that cannot read a value gives up, and the step '
-        'goes on without it'
-    ),
-    'napkin/engine/continuous/rate_guard.py::RateGuard.__init__': (
-        'ValueError, LookupError: a fixed input that has no value on a branch that the run does not '
-        'take leaves its rate unproved'
+        'goes on without it; and a fixed input that has no value on a branch that the run does not '
+        'take leaves its rate unproved (`RateGuard.__init__`)'
     ),
     'napkin/engine/timeline/declared.py::_UNREAD': (
         'ValueError, LookupError: a probe of a switch gives up where the state cannot read the switch, '
         'or where a side has no answer'
     ),
+    'napkin/engine/timeline/former.py::Former.same': (
+        'ValueError, LookupError: a read of a kept problem that fails at the new time gives up the kept '
+        'problem, and the problem is formed again, which raises the same error with its words'
+    ),
+    'napkin/engine/timeline/floors.py::UNRESOLVED': (
+        'KeyError, LookupError, ValueError: resolving a path or a read on a member that no occurrence '
+        'holds yet raises them, and such a read counts with the size of its unit'
+    ),
 }
 
 
-def _plain_catches(tree):
+def _plain_catches(tree, scope):
     """Where a handler of a failure of the model takes a plain error (`PLAIN_ERRORS`): (line, where, the
-    error) for each one. Such a handler names `SimulationError` and `ExpressionError`, also through a
-    tuple of its module (`except (*FAILURES, TypeError)`): it takes a failure of the run or of an
-    expression, to stop the run with it, to take a step again, or to hold a value as unavailable. A
-    handler that gives up a shortcut where a value cannot be read (a near tie, an exact root) names no
-    `SimulationError`. A plain error is found where it is written: in a tuple of the module, by the name
-    of the tuple, or in the handler, by its function."""
+    class that takes it) for each one. The rule reads the classes, not their names: each name of the
+    handler resolves in the module (`scope`, its globals at run time), also an imported tuple
+    (`*UNREAD`, `failures.UNREAD`), and a class takes an error that is it or derives from it. Such a
+    handler takes a `SimulationError` and an `ExpressionError` by classes of theirs or above them, but
+    not by `Exception` (`except (*UNREAD, SimulationError)`, `except (SimulationError, ValueError)`): it
+    takes a failure of the run or of an expression, to stop the run with it, to take a step again, or to
+    hold a value as unavailable. A handler that gives up a shortcut where a value cannot be read (a near
+    tie, an exact root) takes no `SimulationError`. A plain error is found where it is written: in a
+    tuple of the module, by the name of the tuple, or in the handler (also through an imported tuple),
+    by its function."""
     tuples = {
         node.targets[0].id: node.value
         for node in tree.body
@@ -438,12 +449,34 @@ def _plain_catches(tree):
         and isinstance(node.value, ast.Tuple)
     }
 
-    def names(node, where, seen):
-        for each in ast.walk(node):
-            if isinstance(each, ast.Name) and each.id in tuples and each.id not in seen:
-                yield from names(tuples[each.id], each.id, seen | {each.id})
-            elif isinstance(each, ast.Name):
-                yield each.id, where, each.lineno
+    def value(node):
+        if isinstance(node, ast.Name):
+            return scope[node.id] if node.id in scope else getattr(builtins, node.id, None)
+        if isinstance(node, ast.Attribute):
+            base = value(node.value)
+            return getattr(base, node.attr, None) if base is not None else None
+        return None
+
+    def classes(node, where, seen):
+        """(class, where it is written, line) of each class that an expression of a handler names."""
+        if isinstance(node, ast.Tuple):
+            for each in node.elts:
+                yield from classes(each, where, seen)
+        elif isinstance(node, ast.Starred):
+            yield from classes(node.value, where, seen)
+        elif isinstance(node, ast.Name) and node.id in tuples and node.id not in seen:
+            yield from classes(tuples[node.id], node.id, seen | {node.id})
+        else:
+            found = value(node)
+            for each in found if isinstance(found, tuple) else (found,):
+                if isinstance(each, type) and issubclass(each, BaseException):
+                    yield each, where, node.lineno
+
+    def takes(caught, error, everything=True):
+        return any(
+            issubclass(error, each) and (everything or each not in (Exception, BaseException))
+            for each, _, _ in caught
+        )
 
     found = set()
 
@@ -451,9 +484,13 @@ def _plain_catches(tree):
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             path = (*path, node.name)
         if isinstance(node, ast.ExceptHandler) and node.type is not None:
-            caught = list(names(node.type, '.'.join(path), frozenset()))
-            if {'SimulationError', 'ExpressionError'} <= {name for name, _, _ in caught}:
-                found.update((line, where, name) for name, where, line in caught if name in PLAIN_ERRORS)
+            caught = list(classes(node.type, '.'.join(path), frozenset()))
+            if takes(caught, SimulationError, False) and takes(caught, ExpressionError, False):
+                found.update(
+                    (line, where, each.__name__)
+                    for each, where, line in caught
+                    if any(issubclass(error, each) for error in PLAIN_ERRORS)
+                )
         for child in ast.iter_child_nodes(node):
             visit(child, path)
 
@@ -465,7 +502,8 @@ def test_no_handler_of_a_failure_of_the_model_takes_a_plain_error():
     found, kept = [], set()
     for path, tree in _sources('napkin/engine'):
         rel = path.relative_to(ROOT).as_posix()
-        for line, where, name in _plain_catches(tree):
+        module = '.'.join(path.relative_to(ROOT).with_suffix('').parts).removesuffix('.__init__')
+        for line, where, name in _plain_catches(tree, vars(importlib.import_module(module))):
             if f'{rel}::{where}' in PLAIN:
                 kept.add(f'{rel}::{where}')
             else:
@@ -486,12 +524,36 @@ def test_no_handler_of_a_failure_of_the_model_takes_a_plain_error():
         ('try:\n    g()\nexcept FAILURES:\n    pass', [('FAILURES', 'LookupError')]),
         # A shortcut that gives up where a value cannot be read takes no failure of the run.
         ('try:\n    g()\nexcept (ExpressionError, ArithmeticError, LookupError):\n    pass', []),
+        # The one list of what a read raises, with a failure of the run.
+        (
+            'try:\n    g()\nexcept (*UNREAD, SimulationError):\n    pass',
+            [('f', 'LookupError'), ('f', 'ValueError')],
+        ),
+        (
+            'try:\n    g()\nexcept (*failures.UNREAD, failures.SimulationError):\n    pass',
+            [('f', 'LookupError'), ('f', 'ValueError')],
+        ),
+        # A plain error that takes an `ExpressionError` too.
+        ('try:\n    g()\nexcept (SimulationError, ValueError):\n    pass', [('f', 'ValueError')]),
+        (
+            'try:\n    g()\nexcept (SimulationError, ExpressionError, Exception):\n    pass',
+            [('f', 'Exception')],
+        ),
+        # No failure of the model: `Exception` alone takes it, and is no handler of it.
+        ('try:\n    g()\nexcept Exception:\n    pass', []),
     ],
 )
 def test_the_scan_finds_a_plain_error_that_a_handler_of_a_failure_of_the_model_takes(body, found):
-    module = 'FAILURES = (ExpressionError, LookupError, SimulationError)\n\n\ndef f():\n'
+    module = (
+        'from napkin.core.errors import ExpressionError\n'
+        'from napkin.engine import failures\n'
+        'from napkin.engine.failures import UNREAD, SimulationError\n'
+        'FAILURES = (ExpressionError, LookupError, SimulationError)\n\n\ndef f():\n'
+    )
     tree = ast.parse(module + ''.join(f'    {line}\n' for line in body.split('\n')))
-    assert [(where, name) for _, where, name in _plain_catches(tree)] == found
+    scope = {}
+    exec(compile(ast.Module(tree.body[:3], []), '<text>', 'exec'), scope)
+    assert sorted((where, name) for _, where, name in _plain_catches(tree, scope)) == found
 
 
 def _tank():
