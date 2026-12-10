@@ -92,6 +92,15 @@ SHARED = (
     '_drifted',
     '_record_pieces',
     'linear',
+    # Whether a moment leaves the next step or segment as it is (`Sparse.cut`, `Sparse.stands`,
+    # `MovingDeclared.cut`), and the plain data of the rest of a step or a segment that it keeps.
+    'outlasts',
+    '_event_data',
+    '_event_of',
+    '_output_data',
+    '_output_of',
+    # The last amounts of the legs that a read of the pending step or segment made (`_pending_amounts`).
+    '_amounts',
 )
 # The one class of a method that moves which extends an operation of `SHARED`, and why: its own
 # definition calls the shared one (`super()`) for what it shares.

@@ -32,14 +32,15 @@ of a run reads is here, or is made again from what is here by the same code:
   prediction: what each read holds from there as the stamps, the plan and the ways of the process
   give it, so the run that resumes keeps the predictions that the run that did not stop keeps.
 
-At each moment, each way that moves books its step through the moment, and its solver stops. A step
-that goes on past the band of the moment keeps the rest, with the decision of its segment, as plain
-data (`Sparse.kept`), and the next step starts a new solver at its end; any other step ends at the
-moment, and the next step starts a new solver there. The new solver starts from the state of the
-step (`way.MovingTransfers`: the time, the levels, the first step of the next solver, the
+At each moment, each way that moves books its step through the moment, and its solver stops. A step or
+a segment that goes on past the band of the moment, with no contact of its set in that band
+(`MovingTransfers.outlasts`), keeps the rest, with the decision of its segment, as plain data
+(`Sparse.kept`, `MovingDeclared.kept`), and the next step starts a new solver at its end; any other
+step ends at the moment, and the next step starts a new solver there. The new solver starts from the
+state of the step (`way.MovingTransfers`: the time, the levels, the first step of the next solver, the
 evaluations, the count of the stall rule, the held comparisons; `continuous/loop.py`). A checkpoint
-saves that state and the step that a way keeps, and a restored way starts its solvers from them, so
-the live run and the restored run make the same steps (change 39).
+saves that state and the step that a way keeps, and a restored way starts its solvers from them, so the
+live run and the restored run make the same steps (change 39).
 A declared solver makes a fresh HiGHS instance for each solve, from the basis that it holds as data
 (`solve.Solver`), so a restored solver answers as the solver that did not stop. After a restore, the
 engine processes the sets in the same order (`moment.Moment.settle`). A way is made again by its constructor from its arguments and

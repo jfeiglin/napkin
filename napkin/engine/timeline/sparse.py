@@ -80,7 +80,7 @@ from ...program.record import Unavailable
 from .. import failures, sharing
 from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
-from ..continuous.scipy_adapter import C, end_at, step_solution
+from ..continuous.scipy_adapter import C, end_at
 from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
 from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, OUTSIDE, Line, first_change, rule
@@ -110,12 +110,7 @@ from .plan import FORMULA, SPARSE
 from .reads import Held, lazily
 from .record import collocated, fitted
 from .region import Region, key_surfaces
-from .way import MovingTransfers, Way
-
-
-def _texts(pair):
-    """The texts of the two sides of a switch: its name in the plain data of a kept step (`Sparse.kept`)."""
-    return nodes.text(pair[0]), nodes.text(pair[1])
+from .way import MovingTransfers, Way, switch_texts
 
 
 def _opening(row):
@@ -845,7 +840,6 @@ class Sparse(MovingTransfers, Way):
     # The start of the step of the solver whose kink the way found last, and the time of the kink: the
     # step that the loop takes again ends there (`_kinks`). A new solver has none (`_new_solver`).
     kink_cut = None
-    _amount_read = None  # (the dense output, the start, the end, the amounts) of the last read (`_amounts`)
     # The last answer of the network to a read of the rates (`_read_values`): (what it is a function of,
     # as numbers and bytes; the objects of the decision that it read; the values; the rates of the
     # connections; the instant that it left, or `_NO_INSTANT`; the notes of rule E of its sharing;
@@ -867,8 +861,7 @@ class Sparse(MovingTransfers, Way):
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
         'contacted contacts band_contacts rest noted jumps slopes parts structure last_carried last_rates held_since '
         'held_slopes '
-        'sharing_notes kept_limit limits given answered netted cap_reads kink_cut rate_rows _amount_read '
-        '_rates_read'
+        'sharing_notes kept_limit limits given answered netted cap_reads kink_cut rate_rows _rates_read'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -1373,7 +1366,9 @@ class Sparse(MovingTransfers, Way):
         if self.constant_requests:
             line = float(self.held_since), tuple(self.held_slopes.tolist())
         if self.region.lookups:
-            ranks = tuple((_texts(pair), tuple(sorted(flows))) for pair, flows in self.rank_switches.items())
+            ranks = tuple(
+                (switch_texts(pair), tuple(sorted(flows))) for pair, flows in self.rank_switches.items()
+            )
         return (
             ('step', (float(start), float(end), tuple(y.tolist()), bool(ended))),
             ('solution', self._solution_data(solution)),
@@ -1382,13 +1377,16 @@ class Sparse(MovingTransfers, Way):
             ('recorded', self.recorded_through),
             ('flags', (tuple(self.lower_flags.tolist()), tuple(self.upper_flags.tolist()))),
             ('levels', tuple(self.held_levels.tolist())),
-            ('rest', None if self.rest is None else tuple(map(_texts, self.rest.pairs))),
+            ('rest', None if self.rest is None else tuple(map(switch_texts, self.rest.pairs))),
             ('line', line),
-            ('branches', tuple((_texts(pair), int(sign)) for pair, sign in self.vector.branches.items())),
-            ('region', tuple((_texts(pair), int(sign)) for pair, sign in self.region.signs.items())),
+            (
+                'branches',
+                tuple((switch_texts(pair), int(sign)) for pair, sign in self.vector.branches.items()),
+            ),
+            ('region', tuple((switch_texts(pair), int(sign)) for pair, sign in self.region.signs.items())),
             ('ranks', ranks),
-            ('contacted', tuple(map(_texts, self.contacted))),
-            ('clocks', tuple((_texts(pair), float(at)) for pair, at in self.contact_clocks.items())),
+            ('contacted', tuple(map(switch_texts, self.contacted))),
+            ('clocks', tuple((switch_texts(pair), float(at)) for pair, at in self.contact_clocks.items())),
             ('limit', self.kept_limit),
         )
 
@@ -1398,7 +1396,7 @@ class Sparse(MovingTransfers, Way):
         and the live way does when a moment keeps the step, so that both hold the same numbers. The
         branches of the field and of the switches are installed again from their data."""
         found = dict(data)
-        pairs = {_texts(pair): pair for pair in (*self.surfaces, *self.signs)}
+        pairs = {switch_texts(pair): pair for pair in (*self.surfaces, *self.signs)}
         start, end, y, ended = found['step']
         solution = self._solution_of(found['solution'])
         self.pending = loop.Step(start, end, solution, np.array(y, dtype=float), ended)
@@ -1426,57 +1424,25 @@ class Sparse(MovingTransfers, Way):
 
     def _solution_data(self, solution):
         """The dense output of a step of the solver as plain data (`kept`): the parts from which
-        `scipy_adapter.step_solution` makes it again, what the network gave at the start and at the
-        nodes of the step (`CollocationRates`: its samples, whose carried rates are the rates of its
-        legs), and the notes of the rate guard (`rate_guard.mark`)."""
+        `scipy_adapter.step_solution` makes it again (`_output_data`), what the network gave at the start
+        and at the nodes of the step (`CollocationRates`: its samples, whose carried rates are the rates
+        of its legs), and the notes of the rate guard (`rate_guard.mark`)."""
         samples = tuple(
             (tuple(carried.tolist()), tuple(rates.tolist())) for carried, rates, *_ in solution.samples
         )
-        notes = getattr(solution, 'rate_warnings', None) or {}
-        notes = tuple(
-            (name, (reason, float(allowance), float(bound), float(total)))
-            for name, (reason, allowance, bound, total) in notes.items()
-        )
-        q = tuple(map(tuple, solution.Q.tolist()))
-        return (
-            'radau',
-            float(solution.t_old),
-            float(solution.t),
-            tuple(solution.y_old.tolist()),
-            q,
-            samples,
-            notes,
-        )
+        parts, notes = self._output_data(solution)
+        return ('radau', *parts, samples, notes)
 
     def _solution_of(self, data):
         """The dense output of a step again from its plain data (`_solution_data`)."""
         _, t_old, t, y_old, q, samples, notes = data
-        solution = step_solution(t_old, t, np.array(y_old, dtype=float), np.array(q, dtype=float))
+        solution = self._output_of((t_old, t, y_old, q), notes)
         solution.samples = tuple(
             (np.array(carried, dtype=float), np.array(primary, dtype=float), None)
             for carried, primary in samples
         )
         solution.leg_rates = tuple(sample[0] for sample in solution.samples[1:])
-        if notes:
-            solution.rate_warnings = dict(notes)
         return solution
-
-    @staticmethod
-    def _event_data(event):
-        """A contact of a step as plain data (`kept`): its time, its owner (the place of a store, the name
-        of a keyed read, or the texts of a switch) and its kind."""
-        at, owner, kind = event
-        if isinstance(owner, tuple):
-            owner = _texts(owner)
-        elif not isinstance(owner, str):
-            owner = int(owner)
-        return float(at), owner, kind
-
-    @staticmethod
-    def _event_of(data, pairs):
-        """A contact again from its plain data (`_event_data`), with each switch of `pairs` by its texts."""
-        at, owner, kind = data
-        return at, pairs[owner] if isinstance(owner, tuple) else owner, kind
 
     def answers_at(self, t, incoming, flows):
         """The answers of the set at time t (`Way.answers_at`): of its incoming step, or, where it has no
@@ -3191,18 +3157,6 @@ class Sparse(MovingTransfers, Way):
     def _pending_end(self):
         return self.pending[1]
 
-    def _amounts(self, solution, start, end):
-        """The amounts of the legs on the pending step from start to end (`_transfer_amount`): the
-        last ones are kept, by the dense output of the step and the two ends, as the last state is
-        (`_dense`), read-only. The reads of a moment ask for one leg each, with the same ends."""
-        kept = self._amount_read
-        if kept is None or kept[0] is not solution or kept[1] != start or kept[2] != end:
-            amounts = self._transfer_amount(solution, start, end)
-            if isinstance(amounts, np.ndarray):
-                amounts.flags.writeable = False
-            kept = self._amount_read = (solution, start, end, amounts)
-        return kept[3]
-
     def _pending_amounts(self, t):
         return self._amounts(self.pending[2], self.amounts.through, t)
 
@@ -3348,29 +3302,29 @@ class Sparse(MovingTransfers, Way):
 
     def stands(self, t):
         """Whether a moment at time t leaves the way as it is (`Way.stands`): the rest of a step that an
-        earlier moment kept (`cut`), with the decision of its segment, goes on past the band of t with
-        no contact in it, and the way has booked nothing at t. The moment neither books, records, cuts
-        nor decides it again. A way that a checkpoint at t makes again holds the same step (`kept`), so
-        both runs start the same solvers (docs/design/decisions.md, change 39)."""
+        earlier moment kept (`cut`), with the decision of its segment, is one that this moment keeps
+        too (`MovingTransfers.outlasts`: it goes on past the band of t with no contact in it), and the
+        way has booked nothing at t. The moment neither books, records, cuts nor decides it again. A
+        way that a checkpoint at t makes again holds the same step (`kept`), so both runs start the
+        same solvers (docs/design/decisions.md, change 39)."""
         pending = self.pending
         if pending is None or self.solver is not None or not self.stores or not pending[0] < self.t < t:
             return False
-        through = self.run.clock.reach(t)
-        return pending[1] > through and not any(self.contacts_at(t, through))
+        return self.outlasts(t)
 
     def cut(self, t):
         """The run stands at time t. The work of the step through t is booked and recorded, and the
-        solver goes. A step that goes on past the band of t (`Clock.reach`) keeps the rest, with the
-        decision of its segment (`kept`): the next step starts a new solver at its end. Any other step
-        ends at t: the next step starts a new solver there, from the state of the step at t. A way
-        that a checkpoint at t makes again holds the same step, and so starts the same solvers
-        (docs/design/decisions.md, change 39)."""
+        solver goes. A step that the moment keeps (`MovingTransfers.outlasts`: it goes on past the band of
+        t with no contact in it) keeps the rest, with the decision of its segment (`kept`): the next
+        step starts a new solver at its end. Any other step ends at t: the next step starts a new
+        solver there, from the state of the step at t. A way that a checkpoint at t makes again holds
+        the same step, and so starts the same solvers (docs/design/decisions.md, change 39)."""
         pending = self.pending
         if pending is not None:
             self.advance(min(t, pending[1]))
             if t > pending[0]:
                 self.contacted = ()
-            if self.stores and pending[1] > self.run.clock.reach(t):
+            if self.stores and self.outlasts(t):
                 if self.solver is not None:
                     limit = self.step_cap.limit
                     self.kept_limit = float(limit.allowed), limit.wait, limit.after

@@ -1780,7 +1780,9 @@ of the engine after the repair. Each item below names its package of work.
   family of `tools.bench` uses the lines or a declared solver; heat_wave, juneau and washington_dc
   search and keep as before. The records of tests/engine are the same, bit for bit (16,762
   records); of 3,123 checkpoints one differs, only in the course of one set of the lines (`2` before,
-  `1` after). The quick set and the timing set are the same, bit for bit (A6).
+  `1` after). The quick set and the timing set are the same, bit for bit (A6). Since A8,
+  a moving declared solver keeps the rest of its segment through a moment that does not touch it,
+  and makes a prediction again only where its segment ends.
 
 - **Fixed: a band entry was a contact of a curve and not of a line, and a trigger rearmed at a fixed
   time after a fire.** docs/language/numerics.md says that a trigger's condition changes where the
@@ -1811,6 +1813,41 @@ of the engine after the repair. Each item below names its package of work.
   second fire in one band, 2 gain a near-tie, and 42 are of test programs that changed. 17 of the 28
   cases of the quick set and 6 of the 7 cases of the timing set change, each where a slow comparison
   enters its band (W18).
+
+- **A moving declared solver keeps the rest of its segment through a moment that does not touch it.**
+  The solver ended its segment at each moment, also at a moment that changed nothing that it reads,
+  and integrated a new curve from there (`MovingDeclared.cut`, `make_next`). The new curve gives other
+  values after the moment, in their last digits (by up to 4.5e-10 L in tests/engine, 9.0e-11 of the
+  store), so the course of its set grew at each moment, and each prediction on its stores was made
+  again there. In tests/engine, 5,313 of the 9,604 cuts inside a segment, in 70 tests, came at a
+  moment that changed nothing that the solver reads. Now one rule says, for the sparse integrator and
+  the moving declared solver, whether a moment leaves the next step or segment of a way as it is
+  (`MovingTransfers.outlasts`): the step or the segment goes on past the band of the moment, and no
+  contact of the way is due in that band. A moment that changes what the solver reads builds its set
+  again, as before (`Moment._region`). The solver keeps the rest of such a segment: the moment books
+  and records it through its time before its stages, as before, because its record solves its problem
+  again and a stage can write what the problem reads; the stores stand at their levels on the segment;
+  and the next booking, the next record and the next read of the legs start at the moment. A
+  checkpoint holds the rest of a kept segment as plain data (`MovingDeclared.kept`). The rule, the
+  plain data of a step of Radau and of its events, and the last amounts of the legs that a read made
+  have one definition, which the sparse integrator shares (`MovingTransfers.outlasts`, `_output_data`,
+  `_event_data`, `_amounts`). In `tests/engine/test_kept_segments.py`, a pond beside a tank, each with
+  its own solver: where the alarms of the tank touch nothing of the pond, the pond integrates one
+  segment and makes its prediction one time; where an alarm writes the valve of the pond, its segment
+  ends there; and a stop at an alarm resumes, in place and from its checkpoint, to the record of the
+  run that did not stop, bit for bit. In `tests/engine/test_searches_of_the_moment.py` the run makes
+  23 and 71 predictions for 8 and 24 tanks, at most 3 of one condition (72 and 600, at most 9 and 25,
+  before), and integrates 16 and 48 segments (72 and 600), with 968 and 4,259 evaluations of the rates
+  (1,969 and 23,392). The stores of the solver move on curves, so a kept prediction is searched again
+  from now at each moment (`Triggers._of_the_moment`), and a condition is still searched up to 9 and
+  25 times: the two tests of these searches expect that failure, as on the sparse integrator. Of the
+  20,311 records of tests/engine that both sides make, 35 change, each within the tolerance of the
+  solver: the levels by 9.0e-10 L at most (1.8e-10 of the store), the fires and the solves by 3.8e-10
+  h at most, but one fire that moves 1e-8 h from its band entry to its root, which is its contact (an
+  entry 10 × 1e-9 h before a root at 10 h is not more than the crossing tolerance before it). Each of
+  the 225 checkpoints of the solver holds the new field; 4 differ also in the course of the set, the
+  evaluations and the kept predictions. No case of the quick set or the timing set uses the solver,
+  and both are the same, bit for bit (A8).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

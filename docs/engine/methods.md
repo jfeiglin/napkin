@@ -10,7 +10,9 @@ one constructor, `(run, sets, values, t, keys, saved)`, for every method:
 - `peek()`, the time of the next event inside the instance, and `step()`, which commits it;
 - `timing_events`, the contacts that the instance located, and `snap`, which puts them on their
   bounds;
-- `cut(t)`, which commits a segment that went past a moment up to that moment;
+- `cut(t)`, which commits a segment that went past a moment up to that moment; a method that moves
+  keeps the rest of the step or the segment where the moment leaves it as it is
+  (`MovingTransfers.outlasts`);
 - `retire(key)`, when a set leaves the instance.
 
 `Way` also declares `rates(t, y)`: the rate of each stock of the instance at the time `t` and the
@@ -365,6 +367,14 @@ state of a step, by the solver of the set. The engine does not trace these trial
   comparison gives it away from its bound (`MovingDeclared._moving`). A segment ends where a stock
   reaches a bound, where a held stock leaves the band of its bound, or where a comparison changes
   branch.
+- A moment of the run that does not change the set keeps the rest of the segment, by the rule of
+  Sparse (`MovingTransfers.outlasts`: the segment goes on past the band of the moment, and no contact
+  of the set is due in that band). The moment books and records the segment through its time before
+  its stages (`Ways.accept_incoming`), since the record solves the problem again and a stage can
+  write what the problem reads; the stocks stand at their levels on the segment there
+  (`MovingDeclared.cut`). No new curve starts at the moment, so the course of the set holds, and a
+  checkpoint there saves the rest of the segment as plain data (`MovingDeclared.kept`). A moment that
+  changes what the problem reads builds the set again (`Moment._region`).
 - The engine finds each event on the dense solution of the step, and solves the problem there with
   the new flags.
 - A segment also ends where a request that is a line on the clock meets a hard limit that is a line
@@ -693,9 +703,9 @@ kept level serves the opening stages of its moment and ends where the arrival is
 read takes the write of a stage or the level of the method.
 A method that moves reads its pending step through the dense output of the step. It keeps the last
 state that the output gave, by the output and the time (`MovingTransfers._dense`), and the last
-amounts of its legs, by the output and the two ends (`Sparse._amounts`). The answers that a set
-publishes (`answers_at`) and the state that the books take (`commit_through`) read the state there
-too. Sparse and Component also keep the last answer of the network to a read of the rates
+amounts of its legs, by the output and the two ends (`MovingTransfers._amounts`). The answers that a
+set publishes (`answers_at`) and the state that the books take (`commit_through`) read the state
+there too. Sparse and Component also keep the last answer of the network to a read of the rates
 (`rate_at`, `incoming_rates`, `answers_at`), by the time, the state and the decision of the segment
 (`Sparse._read_values`). So the reads of one time evaluate the step one time, and the network one
 time. A set with no stores that follows the steps of another way evaluates its rates at each read: what
@@ -740,11 +750,11 @@ condition reads through its formulas, each name that these are under, each occur
 of them, and the dynamic collections whose members it consulted. A set grows its course where what
 it gives for a time at or after the time of its instance can change, or its next event: a step or a
 segment made, committed or cut, a decision of the start of a segment, a line that starts again, a
-set that leaves. A read, a restore, the rest of a step that a moment keeps and a trial that a way
-puts back change no course (`tests/architecture/test_courses.py`). One instance can hold the lines
-of several sets (`Way.gathers`): a change of the family grows the course of the sets of the rows
-that it makes again, and a change of the lines the course of the sets whose lines or rates it
-changes (`Lines._reached`). The part of a stock that left a bound is solved again at the next event
+set that leaves. A read, a restore, the rest of a step or a segment that a moment keeps and a trial
+that a way puts back change no course (`tests/architecture/test_courses.py`). One instance can hold
+the lines of several sets (`Way.gathers`): a change of the family grows the course of the sets of
+the rows that it makes again, and a change of the lines the course of the sets whose lines or rates
+it changes (`Lines._reached`). The part of a stock that left a bound is solved again at the next event
 of the lines, of any set (`Lines.stale`), and that solve gives it the line that it has: it reaches
 no set. The sets that integrate together on the sparse integrator move at each step, and
 are made again together: each change reaches each of them

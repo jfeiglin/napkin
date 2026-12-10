@@ -27,18 +27,20 @@ exact is exact too (`Triggers._line_entry`): a search from each time before it f
 - On the time, each condition is searched a number of times that does not depend on n, on each
   method.
 - On a moving store, each condition is searched from now (the search of the moment) a number of
-  times that does not depend on n, on each method. On the sparse integrator the store moves on a
-  curve, and the search of the moment stays, so the number grows with n: the test expects that
+  times that does not depend on n, on each method. On the sparse integrator and on the moving
+  declared solver the store moves on a curve, and the search of the moment stays, so the number grows
+  with n: the test expects these two failures.
+- On a moving store, each prediction is made again a number of times that does not depend on n: a
+  prediction is made again only where the course of a set that it reads grows (`Way.course_of`). On
+  the lines each tank left its bound 0 L, and its part is solved again at the next event of the
+  lines, of any set (`Lines.stale`): that solve gives it the same line, and the course of its set
+  holds (`Lines._reached`). A moment that touches nothing that a moving solver reads keeps the rest
+  of its segment (`MovingDeclared.cut`, `MovingTransfers.outlasts`), and the course of its set holds.
+  On the sparse integrator each step is a new curve of each set of its group: the test expects that
   failure.
 - On a moving store, each condition is made again and searched, in all, a number of times that does
-  not depend on n: a prediction is made again only where the course of a set that it reads grows
-  (`Way.course_of`). On the lines each tank left its bound 0 L, and its part is solved again at the
-  next event of the lines, of any set (`Lines.stale`): that solve gives it the same line, and the
-  course of its set holds (`Lines._reached`). On the sparse integrator each step is a new curve of
-  each set of its group. A moving solver ends its segment at each moment and integrates a new curve
-  from there (`MovingDeclared.cut`, `make_next`), which gives other values after the moment in their
-  last digits: its course grows at each moment, so its prediction is made again there, and a search
-  of the moment of its curve would stay. The test expects these two failures.
+  not depend on n. On the sparse integrator and on the moving declared solver the store moves on a
+  curve, and its prediction is searched from now at each moment: the test expects these two failures.
 - Where what a condition reads changes, its prediction is made again: on the lines, where the part
   of a store that left its bound is solved again at the event of another store of its set, and on a
   moving solver, where it decides again with a store on its bound.
@@ -173,17 +175,14 @@ def test_a_condition_on_the_time_is_searched_a_number_of_times_that_does_not_gro
     assert counts[0] == counts[-1]
 
 
+CURVE = 'a curve: two searches can place one crossing more than the time tolerance apart'
+
+
 @pytest.mark.parametrize(
     'method',
     [
-        pytest.param(
-            method,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason='a curve: two searches can place one crossing more than the time tolerance apart',
-            ),
-        )
-        if method == SPARSE
+        pytest.param(method, marks=pytest.mark.xfail(strict=True, reason=CURVE))
+        if method in (SPARSE, MOVING_DECLARED)
         else method
         for method in METHODS
     ],
@@ -234,19 +233,48 @@ def left_their_bound(program, configuration):
     return found[0]
 
 
+NEW_CURVES = 'each step of the integrator is a new curve of each set of its group'
+
+
+@pytest.mark.parametrize(
+    'method',
+    [
+        pytest.param(method, marks=pytest.mark.xfail(strict=True, reason=NEW_CURVES))
+        if method == SPARSE
+        else method
+        for method in METHODS
+    ],
+)
+def test_a_prediction_on_a_store_is_made_again_a_number_of_times_that_does_not_grow_with_n(method):
+    """Each prediction that the run makes of a condition (`Triggers._predicted`), not the searches of the
+    moment: a prediction is made again only where what it read changed. On the moving declared solver
+    the moments of the other tanks touch nothing that the solver of a tank reads, so the segment of the
+    tank goes on through them and the prediction on its store holds."""
+    counts = []
+    for n in SIZES:
+        made, predict = Counter(), Triggers._predicted
+
+        def making(self, node, *args, **kwargs):
+            made[nodes.text(node)] += 1
+            return predict(self, node, *args, **kwargs)
+
+        program, configuration = conditions(n, 'store', method)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(Triggers, '_predicted', making)
+            _, _, record, ways = searched(program, configuration)
+        assert record.failure is None and ways == {method}
+        expected = contacts(n, configuration.numerics)
+        assert fired(record) == pytest.approx(expected, rel=0, abs=configuration.numerics.crossing)
+        assert len(made) == n
+        counts.append(most(made))
+    assert counts[0] == counts[-1]
+
+
 @pytest.mark.parametrize(
     'method',
     [
         pytest.param(
-            method,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason=(
-                    'each step of the integrator is a new curve of each set of its group'
-                    if method == SPARSE
-                    else 'a moment ends the segment of the solver and integrates a new curve from there'
-                ),
-            ),
+            method, marks=pytest.mark.xfail(strict=True, reason=NEW_CURVES if method == SPARSE else CURVE)
         )
         if method in (SPARSE, MOVING_DECLARED)
         else method

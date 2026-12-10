@@ -278,12 +278,12 @@ def test_the_state_that_is_kept_is_read_only_and_no_checkpoint_holds_it(method):
     t = 0.5 * (way.amounts.through + way.pending.end)
     assert way.amounts.single is None
     assert not way._pending_amounts(t).flags.writeable
-    kept = {'_dense_read'}
+    assert way._amount_read[3] is way._pending_amounts(t)
+    kept = {'_dense_read', '_amount_read'}
     if method != 'moving_declared':
-        assert not way._amount_read[3].flags.writeable
         way.rate_at(rates(way)[0], run.now)
         assert not any(found.flags.writeable for found in way._rates_read[2:4])
-        kept |= {'_amount_read', '_rates_read'}
+        kept |= {'_rates_read'}
     saved, derived = type(way).state()
     assert kept <= derived and not kept & set(saved)
 
@@ -297,16 +297,10 @@ def test_the_amounts_of_the_legs_at_one_time_are_made_one_time(method, monkeypat
     assert through == run.now
     t = 0.5 * (through + way.pending.end)
     rows = sorted(way.leg_rows.values())
-    if method == 'moving_declared':
-        calls = counted(monkeypatch, type(solution), '__call__')  # its state holds the amounts
-    else:
-        calls = counted(monkeypatch, type(way), '_transfer_amount')
+    calls = counted(monkeypatch, type(way), '_transfer_amount')
     found = [[way._pending_amount(row, t) for row in rows] for _ in range(3)]
     assert len(calls) == 1
-    if method == 'moving_declared':
-        expected = [solution(t)[len(way.stores) + row] for row in rows]
-    else:
-        expected = [way._transfer_amount(solution, through, t)[row] for row in rows]
+    expected = [way._transfer_amount(solution, through, t)[row] for row in rows]
     assert found == [expected] * 3 and all(amount > 0 for amount in expected)
 
 

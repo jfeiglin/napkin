@@ -217,7 +217,7 @@ DECIDED = {
     met_beside_a_solver: [
         (0.0, 0, 'solve', 'provider.share'),
         (0.75, 1, 'rest', 'plant.water against 1.5 L'),
-        (1.2500000000186586, 1, 'solve', 'provider.share'),
+        (1.2500000001311586, 1, 'solve', 'provider.share'),
     ],
     ticked: _rest_ticks(
         (2.111110995, 1, 'commit', 'plant.tick.step[6]'),

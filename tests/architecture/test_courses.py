@@ -74,7 +74,10 @@ UNDONE = {
     'lookahead': (MOVING, 'its trial steps end with `_restore`'),
     'rates': (MOVING, 'the rates at a state for a reader: it puts back what it changed (`finally`)'),
     'restored': ((*MOVING, MOVING_DECLARED), 'a restore: it makes again what the saved state gives'),
-    'kept.setter': (MOVING, 'the rest of a step that a moment keeps, from its data: the same step'),
+    'kept.setter': (
+        (*MOVING, MOVING_DECLARED),
+        'the rest of a step or of a segment that a moment keeps, from its data: the same step or segment',
+    ),
 }
 # What an evaluation keeps for itself or for the next read at the same time, so that no read gives
 # another value for it: the methods whose instances hold it, and why.

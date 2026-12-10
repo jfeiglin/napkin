@@ -241,11 +241,18 @@ step starts a new solver, as a resumed run does, and goes on with that decision 
 ends the step there (`Sparse.step`). A later moment inside the same step whose band holds no contact
 of the set leaves the set as it stands (`Way.stands`): the moment neither books, records, cuts nor
 decides it again, and reads its values on the kept step; a checkpoint there saves the step as it is
-(`Sparse.kept`). Every other instance stands at the moment's time: each books its transfers through
-it, and a step of a method that moves ends there. The settling builds again the sets that the round
-touched (`Moment._region`): a stage that writes what a set reads, a flow that joins or leaves it, or
-a keyed read that changes there builds the set again, whether it stood or not. Every condition is
-read on the settled state of each round. Once the rounds are done, the run keeps each prediction of
+(`Sparse.kept`). A segment of the moving declared solver keeps the rest of its span by the same rule
+(`MovingDeclared.cut`, `MovingTransfers.outlasts`: the segment goes on past the band of the moment,
+and no contact of the set is due in that band). Each moment inside it books and records it through
+the moment's time before the stages, since its record solves its problem again and a stage can
+write what the problem reads; its stores stand at their levels on the segment there, and a
+checkpoint there saves the rest of the segment (`MovingDeclared.kept`). No new curve starts at such
+a moment, so the course of the set holds. Every other instance stands at the moment's time: each
+books its transfers through it, and any other step or segment of a method that moves ends there.
+The settling builds again the sets that the round touched (`Moment._region`): a stage that writes
+what a set reads, a flow that joins or leaves it, or a keyed read that changes there builds the set
+again, whether it stood or not. Every condition is read on the settled state of each round. Once the
+rounds are done, the run keeps each prediction of
 a condition whose reads did not change and whose contact did not come, and makes the others again
 from the moment (`Triggers.predict_all`, `Triggers.forecasts`): a prediction holds while the stamps
 of the names that it read and the course of each set of the ways that it read (`Way.course_of`)
@@ -534,9 +541,10 @@ resume without an edit, the record is the record of the uninterrupted run, bit f
 ([Reproducibility](../language/numerics.md#reproducibility)): every solver starts again at the
 same points, from the state of its step, which a checkpoint saves with the rest of a step that a
 moment kept and the decision of its segment, the switches at rest included (`continuous/loop.py`,
-`Sparse.cut`, `Sparse.kept`). A stage that stopped runs again from its start. Its draws use the same
-keys, so they are the same. A checkpoint of another program or another engine version is refused
-with `CheckpointError`.
+`Sparse.cut`, `Sparse.kept`), and with the rest of a segment of a moving declared solver that a
+moment kept (`MovingDeclared.kept`). A stage that stopped runs again from its start. Its draws use
+the same keys, so they are the same. A checkpoint of another program or another engine version is
+refused with `CheckpointError`.
 
 If the counted pieces exceed the budget at a breakpoint, the engine returns a budget failure.
 Otherwise, it returns the checkpoint. The

@@ -13,11 +13,18 @@ from ...core import expr as nodes
 from ...core.errors import ExpressionError
 from ...core.units import rational
 from ..continuous import dense, integrate, loop, rate_guard
+from ..continuous.scipy_adapter import step_solution
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
 from ..failures import UNREAD, InternalFault, SimulationError, budget_spent
 from ..surfaces import case, on_switch
 from .rate_scope import clock_rates, rate_node
 from .reads import Held
+
+
+def switch_texts(pair):
+    """The texts of the two sides of a switch: its name in the plain data of a step or a segment that a
+    moment keeps (`Sparse.kept`, `MovingDeclared.kept`)."""
+    return nodes.text(pair[0]), nodes.text(pair[1])
 
 
 class Way(ABC):
@@ -82,7 +89,11 @@ class Way(ABC):
     def stands(self, t):
         """Whether a moment at time t leaves the way as it is: the moment neither books, records nor
         cuts it (`Ways.accept_incoming`, `Ways.observe`), and the way keeps its step and the decision
-        of its segment. None does here: every moment touches every way of these methods."""
+        of its segment. None does here: every moment books, records and cuts every way of these
+        methods. A moving declared solver keeps the rest of a segment that the moment leaves as it is
+        (`MovingTransfers.outlasts`, `MovingDeclared.cut`), but the moment books and records it all the
+        same, before its stages: its record solves its problem again, and a stage can write what the
+        problem reads."""
         return False
 
     @abstractmethod
@@ -441,9 +452,11 @@ class MovingTransfers(Way):
     (`pending`). Each such method does the operations below that are abstract. What the methods share
     has one definition here (the comparisons that a bound holds, the rows that the step cap compares,
     the releases of a step, the words of a stop, the switches located on a step, the tests of a held
-    store, the amount of a leg, the level on the incoming step): a method gives its own part of one at
-    a hook (`_held_flags`, `_operand_moves`, `_side`, `_event_store`, `_event_words`, `_stopped_way`,
-    `_located`, `_pending_amounts`, `_incoming_state`)."""
+    store, the amount of a leg, the level on the incoming step, whether a moment leaves the next step
+    or segment as it is, and the plain data of a step or a segment that a moment keeps): a method gives
+    its own part of one at a hook (`_held_flags`, `_operand_moves`, `_side`, `_event_store`,
+    `_event_words`, `_stopped_way`, `_located`, `_pending_amounts`, `_incoming_state`,
+    `_pending_end`)."""
 
     moves = True
     _selected_guard = None  # the guard of the arms that the solver last selected (`guard_for`)
@@ -453,8 +466,9 @@ class MovingTransfers(Way):
     # solver (`last_step`, `loop.accept_step`), its evaluations of the rates, the count of the stall
     # rule (`brief`, `brief_from`) and the held comparisons of its segment.
     saved = 't last_step evaluations brief brief_from held_comparisons'
-    derived = 'pending recorded_through _selected_guard _authored_guard _dense_read'
+    derived = 'pending recorded_through _selected_guard _authored_guard _dense_read _amount_read'
     _dense_read = None  # (the dense output, the time, the state there) of the last read (`_dense`)
+    _amount_read = None  # (the dense output, the start, the end, the amounts) of the last read (`_amounts`)
 
     def _spend(self, count, each=False):
         """Count `count` evaluations of the rates against the budget of the run
@@ -659,6 +673,18 @@ class MovingTransfers(Way):
             state.flags.writeable = False
             kept = self._dense_read = (solution, t, state)
         return kept[2]
+
+    def _amounts(self, solution, start, end):
+        """The amounts of the legs on the pending step or segment from start to end (`_transfer_amount`):
+        the last ones are kept, by the dense output and the two ends, as the last state is (`_dense`),
+        read-only. The reads of a moment ask for one leg each, with the same ends (`_pending_amounts`)."""
+        kept = self._amount_read
+        if kept is None or kept[0] is not solution or kept[1] != start or kept[2] != end:
+            amounts = self._transfer_amount(solution, start, end)
+            if isinstance(amounts, np.ndarray):
+                amounts.flags.writeable = False
+            kept = self._amount_read = (solution, start, end, amounts)
+        return kept[3]
 
     @cached_property
     def _authored_guard(self):
@@ -884,6 +910,67 @@ class MovingTransfers(Way):
 
     def _pending_end(self):
         return self.pending.end
+
+    def outlasts(self, t):
+        """Whether a moment at time t leaves the next step or segment of the way as it is: it goes on past
+        the band of t (`Clock.reach`), and no contact of the way is due in that band. This is the one
+        rule of the methods that move (`Sparse.cut`, `Sparse.stands`, `MovingDeclared.cut`). A moment
+        that changes what the way reads builds its set again after its stages (`Moment._region`): a
+        stage that writes what it reads, a flow that joins or leaves it, a collection that it reads
+        whose members or fields change, a store of the set that the moment puts on a level, a set
+        whose rates it reads that is built again. And a step of a way that it follows that ends in
+        that band ends its segment there too, since the segment ends no later. So the rest of a step
+        or a segment that a moment keeps reads what it read when it was made: no new curve starts at
+        the moment, and the course of the set holds (`Way.next_course`)."""
+        if self.pending is None:
+            return False
+        through = self.run.clock.reach(t)
+        return self._pending_end() > through and not any(self.contacts_at(t, through))
+
+    @staticmethod
+    def _event_data(event):
+        """An event of a step or a segment as plain data (`kept`): its time, its owner (the place of a
+        store, the name of a store or of a keyed read, or the texts of a switch) and its kind."""
+        at, owner, kind = event
+        if isinstance(owner, tuple):
+            owner = switch_texts(owner)
+        elif not isinstance(owner, str):
+            owner = int(owner)
+        return float(at), owner, kind
+
+    @staticmethod
+    def _event_of(data, pairs):
+        """An event again from its plain data (`_event_data`), with each switch of `pairs` by its texts."""
+        at, owner, kind = data
+        return at, pairs[owner] if isinstance(owner, tuple) else owner, kind
+
+    @staticmethod
+    def _output_data(output):
+        """The dense output of a step of Radau as plain data (`kept`): its start, its end, the state at
+        its start and the matrix of its polynomial, from which `scipy_adapter.step_solution` makes it
+        again; and the notes of the rate guard on it (`rate_guard.mark`)."""
+        notes = getattr(output, 'rate_warnings', None) or {}
+        notes = tuple(
+            (name, (reason, float(allowance), float(bound), float(total)))
+            for name, (reason, allowance, bound, total) in notes.items()
+        )
+        parts = (
+            float(output.t_old),
+            float(output.t),
+            tuple(output.y_old.tolist()),
+            tuple(map(tuple, output.Q.tolist())),
+        )
+        return parts, notes
+
+    @staticmethod
+    def _output_of(parts, notes):
+        """The dense output of a step again from its plain data (`_output_data`): at each time, the
+        floats of the output that the data came from."""
+        t_old, t, y_old, q = parts
+        output = step_solution(t_old, t, np.array(y_old, dtype=float), np.array(q, dtype=float))
+        if notes:
+            output.rate_warnings = dict(notes)
+        return output
 
     @property
     def probe_until(self):

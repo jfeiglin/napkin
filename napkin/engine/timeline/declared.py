@@ -94,7 +94,7 @@ from .plan import DECLARED, FORMULA, MOVING_DECLARED, RATE
 from .reads import lazily
 from .record import fitted
 from .region import Region, key_surfaces
-from .way import MovingTransfers, Way
+from .way import MovingTransfers, Way, switch_texts
 
 # What a probe of a switch meets where the state cannot read it, or where a side has no answer.
 _UNREAD = (*failures.UNREAD, SimulationError)
@@ -565,8 +565,9 @@ class Segment:
         self.start, self.end, self.solution, self.event = start, end, solution, event
         self.plain = plain
         self.followed = False
-        # The levels of the stores at the start of a held problem's segment, which its history opens
-        # with: read when the segment is made, while the run stands there (`MovingDeclared._pieces`).
+        # The levels of the stores at which the history of a held problem's segment opens: at its start,
+        # or at the moment that kept it last (`MovingDeclared.cut`); read while the run stands there
+        # (`MovingDeclared._pieces`).
         self.openings = openings
 
     def due(self, through):
@@ -579,19 +580,20 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     through a request, a capacity, a relation or a domain, or the time. Its rates follow the state, as
     every rate that reads a moving quantity does (spec, "A rate can follow a moving quantity"; D3).
     The integration loop integrates its stores (`continuous/loop.py`), and its field is the answer of
-    the selection order at each trial state of a step, solved by the solver of the set (`Ways.kept`)
-    and not traced (spec, "Rounds": evaluations at trial states are separate from the
-    once-in-a-round rule). The rules of the loop hold: an evaluation that fails at a trial state makes
-    the step shorter, the step cap reads the field inside a long step, and the stall rule and the
-    progress rule stop the run by kind. A segment is the steps of the loop from one event to the next
-    (`_next`). A trial state is read within the stores' bounds (a store that the solver puts a
-    tolerance past a bound is at its bound: `_held`). The flags of the bounds hold through a segment:
-    a held store moves at the rate that the departure comparison gives it away from its bound
-    (`_moving`). A segment ends where a store reaches a bound, where a held store leaves the band of
-    its bound (`StockFaces.armed`) or its held comparison, and where a physical comparison changes
-    branch; the problem is solved there with the new flags (a traced solve). Its pieces are fitted to
-    each segment (`record.fitted`): the stores from the dense output of the loop, the rates and the
-    results from solves at the fitted times.
+    the selection order at each trial state of a step, solved by the solver of the set (`Ways.kept`) and
+    not traced (spec, "Rounds": evaluations at trial states are separate from the once-in-a-round rule).
+    The rules of the loop hold: an evaluation that fails at a trial state makes the step shorter, the
+    step cap reads the field inside a long step, and the stall rule and the progress rule stop the run
+    by kind. A segment is the steps of the loop from one event to the next (`_next`). A moment that
+    leaves the segment as it is keeps the rest of it, as the sparse integrator keeps the rest of its
+    step (`cut`, `MovingTransfers.outlasts`). A trial state is read within the stores' bounds (a store
+    that the solver puts a tolerance past a bound is at its bound: `_held`). The flags of the bounds
+    hold through a segment: a held store moves at the rate that the departure comparison gives it away
+    from its bound (`_moving`). A segment ends where a store reaches a bound, where a held store leaves
+    the band of its bound (`StockFaces.armed`) or its held comparison, and where a physical comparison
+    changes branch; the problem is solved there with the new flags (a traced solve). Its pieces are
+    fitted to each segment (`record.fitted`): the stores from the dense output of the loop, the rates
+    and the results from solves at the fitted times.
 
     Each evaluation of the rates is a whole solve, and SciPy's Jacobian by differences costs one for
     each store, so a step costs a few solves times the stores. A set of any size runs (change 3): each
@@ -614,8 +616,9 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     method = MOVING_DECLARED
     samples_at_opening = True
     # Its state (`Way.state`) beyond the state of its step (`MovingTransfers`): the flags of its stores,
-    # and the branches and keyed rows of its region, which `restored` installs again.
-    saved = 'low high region.signs region.rows'
+    # the branches and keyed rows of its region, which `restored` installs again, and the rest of a
+    # segment that a moment kept (`kept`).
+    saved = 'low high region.signs region.rows kept'
     derived = (
         'region switch_layers switch_origins jumps held_problem still_rows atol step_atol rtol cap_turns '
         'prefix snapped trial armed following'
@@ -838,7 +841,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             return super().answers_at(t, incoming, flows)
         # Prepare the fit before the stages change any inputs. Commit it only after the
         # entire incoming answer succeeds, including the solve at the endpoint.
-        pieces = list(self._pieces(t)) if incoming and t > self.pending.start else None
+        pieces = list(self._pieces(t)) if incoming and t > self.t else None
         answer = self._at(t, self._state(t))
         if pieces is not None:
             self.prefix = t, pieces, answer
@@ -1165,14 +1168,18 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                     break
 
     def _state(self, t):
+        """The state of the stores at time t, each within its bounds (`_held`): at the time of the way and
+        before it, its present state; after it, on the next segment."""
         segment = self.pending
-        if segment is None or t <= segment.start:
+        if segment is None or t <= self.t:
             return self._held(self.y)
         return self._held(self._dense(segment.solution, min(t, segment.solution.ts[-1])))
 
     def _pieces(self, end):
-        """Fit the incoming stores, flow rates and solver results using their segment's inputs."""
-        start = self.pending.start
+        """Fit the incoming stores, flow rates and solver results using their segment's inputs, from the
+        time of the way to `end`: from the start of the segment, or from the moment that kept it last
+        (`cut`)."""
+        start = self.t
 
         def states(times):
             return np.array([self._state(at) for at in np.asarray(times).tolist()])
@@ -1206,29 +1213,35 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             yield from zip(names, fitted(answers, start, end, tolerance, names))
 
     def commit_through(self, end):
-        """Book the incoming segment through `end`, before the stages of a moment there."""
+        """Book the incoming segment through `end`, before the stages of a moment there: from the time of
+        the way, which is the start of the segment or the moment that kept it last (`cut`), each part
+        of the segment once."""
         segment = self.pending
-        if segment is None or end <= max(segment.start, self.amounts.through):
+        if segment is None or end <= max(self.t, self.amounts.through):
             return
-        # The legs are integrated from the segment's start, so a segment is booked once, from there.
-        if self.amounts.through != segment.start:
+        if self.amounts.through != self.t:
             raise InternalFault(
-                f'the legs are booked through {digits(self.amounts.through)} h, not through the start '
-                f'of the segment, {digits(segment.start)} h'
+                f'the legs are booked through {digits(self.amounts.through)} h, not through the time of '
+                f'the way, {digits(self.t)} h'
             )
-        self._book(segment.solution, segment.start, end)
+        self._book(segment.solution, self.t, end)
 
     def _transfer_amount(self, solution, start, end):
-        """What the legs carry from the start of a segment to end: they are integrated with the stores,
-        from the start of the segment, and read through the kept state (`_dense`). The books take it
-        (`commit_through`), and a read of the pending segment (`_pending_amounts`)."""
-        return self._dense(solution, end)[len(self.stores) :]
+        """What the legs carry from start to end of a segment: they are integrated with the stores, from
+        the start of the segment, and read through the kept state (`_dense`). From a later start (the
+        moment that kept the segment last, `cut`), what they carried to end less what they carried to
+        start. The books take it (`commit_through`), and a read of the pending segment, which keeps the
+        last amounts (`_pending_amounts`, `_amounts`)."""
+        carried = self._dense(solution, end)[len(self.stores) :]
+        if start == solution.t_min:
+            return carried
+        return carried - self._dense(solution, start)[len(self.stores) :]
 
     def record_through(self, end, recorder=None):
         """Record the incoming answer, to the booked position at most, while the trial solves still see
         their original inputs."""
         end = min(end, self.amounts.through)
-        if self.pending is None or end <= self.pending.start or self.reached(end):
+        if self.pending is None or end <= self.t or self.reached(end):
             return
         pieces = self.prefix[1] if self.prefix is not None and self.prefix[0] == end else self._pieces(end)
         self._record_pieces(pieces, end, recorder)
@@ -1291,9 +1304,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             if name in self.place:
                 self.y[self.place[name]] = levels[name]
         if passing:
-            flows, results, _, self.former.requests, _ = answer
-            self.value[:] = flows
-            self.results.update(results)
+            self._present(answer)
         if segment.plain or passing:
             return list(self.stores), sorted(set(self.recorded) | set(self.connected.results)), False
         contacted = {pair: at for at, pair, kind in due if kind == 'switch'}
@@ -1334,30 +1345,108 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         return [*self.stores, *self.flows, *self.recorded, *self.connected.results], met
 
     def cut(self, t):
-        """The run stands at time t inside the next segment: the segment up to t is committed, and
-        the answer there is the present. A segment that starts at t is made again after the moment."""
+        """The run stands at time t. A segment that the moment keeps (`MovingTransfers.outlasts`: it goes on
+        past the band of t with no contact in it) keeps its rest, as a step of the sparse integrator
+        does (`Sparse.cut`): the moment books and records it through t before its stages
+        (`Ways.accept_incoming`), since its record solves its problem again and a stage can write
+        what the problem reads; the stores stand at their levels on the segment there, and the answer
+        there is the present. No new curve starts at t, and the course of the set holds. The rest of
+        the segment is the plain data that a checkpoint saves (`kept`). Any other segment ends at t:
+        the segment up to t is committed, the answer there is the present, and the next segment starts
+        there; a segment that starts at t is made again after the moment."""
         segment = self.pending
         self.snapped = False
-        if segment is None or t <= segment.start:
-            if segment is not None:
-                self.pending = None
-                self.next_course()
+        if segment is None:
             return
-        answer = (
-            self.prefix[2] if self.prefix is not None and self.prefix[0] == t else self._at(t, self._state(t))
-        )
+        if self.outlasts(t):
+            if t > self.t:
+                answer = self._answer_at(t)
+                first = segment.start == self.t
+                self.advance(t)
+                self.y, self.t, self.prefix = self._state(t), t, None
+                if self.held_problem:
+                    segment.openings = dict(zip(self.stores, self._held(self.y).tolist()))
+                self._present(answer)
+                if first:
+                    self.kept = self.kept  # the numbers that a way made again from the data holds
+            return
+        if t <= self.t:
+            self.pending = None
+            self.next_course()
+            return
+        answer = self._answer_at(t)
         self._commit(t)
+        self._present(answer)
+
+    def _answer_at(self, t):
+        """The answer at time t on the next segment (`_at`): the one that the opening of a moment there
+        gave (`answers_at`), else a solve there."""
+        if self.prefix is not None and self.prefix[0] == t:
+            return self.prefix[2]
+        return self._at(t, self._state(t))
+
+    def _present(self, answer):
+        """An answer at the time of the way (`_at`) is the present: the values of its flows, its results
+        and the requests of its problem."""
         flows, results, _, self.former.requests, _ = answer
         self.value[:] = flows
         self.results.update(results)
 
-    def _pending_amounts(self, t):
+    @property
+    def kept(self):
+        """The rest of a segment that a moment kept (`cut`), as plain data (numbers, texts, yes/no, None and
+        tuples of them), which a checkpoint saves: its start, its end, whether it is plain and whether it
+        ends where a step of a way that it follows ends, the times of its steps and the dense output of
+        each (`_output_data`), its events (`_event_data`), and the levels at which the history of a held
+        problem opens. None where no moment kept the segment."""
         segment = self.pending
-        return self._transfer_amount(segment.solution, segment.start, t)
+        if segment is None or not segment.start < self.t:
+            return None
+        solution, openings = segment.solution, segment.openings
+        return (
+            (
+                'segment',
+                (float(segment.start), float(segment.end), bool(segment.plain), bool(segment.followed)),
+            ),
+            ('times', tuple(solution.ts.tolist())),
+            ('steps', tuple(map(self._output_data, solution.interpolants))),
+            ('events', None if segment.event is None else tuple(map(self._event_data, segment.event))),
+            (
+                'openings',
+                None if openings is None else tuple((name, float(openings[name])) for name in openings),
+            ),
+        )
+
+    @kept.setter
+    def kept(self, data):
+        """Install a kept segment from its data (`kept`): a way that a checkpoint makes again does at load,
+        and the live way does where a moment first keeps the segment, so that both hold the same
+        numbers. Each switch of its events is the switch of the region of the way."""
+        found = dict(data)
+        start, end, plain, followed = found['segment']
+        steps = [self._output_of(parts, notes) for parts, notes in found['steps']]
+        pairs = {switch_texts(pair): pair for pair in (*self.region.surfaces, *self.region.signs)}
+        events = found['events']
+        if events is not None:
+            events = [self._event_of(event, pairs) for event in events]
+        openings = found['openings']
+        segment = Segment(
+            start,
+            end,
+            OdeSolution(found['times'], steps),
+            events,
+            plain,
+            None if openings is None else dict(openings),
+        )
+        segment.followed = followed
+        self.pending = segment
+
+    def _pending_amounts(self, t):
+        return self._amounts(self.pending.solution, self.amounts.through, t)
 
     def _incoming_state(self, t):
         segment = self.pending
-        return None if segment is None or t <= segment.start else self._dense(segment.solution, t)
+        return None if segment is None or t <= self.t else self._dense(segment.solution, t)
 
     def level_at(self, name, t):
         """The value of a store, or of a result, at a time inside the present window; of a store,
@@ -1369,7 +1458,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             if self.pending is None and t > self.t:
                 return self._drifted(s, t)
             return float(self._state(t)[s])
-        if self.pending is None or t <= self.pending.start:
+        if self.pending is None or t <= self.t:
             return self.results[name]
         return self._read(t, self._state(t))[1][name]
 
@@ -1399,7 +1488,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
         def piece(start, end):
             segment = self.pending
-            if segment is None or end <= segment.start:
+            if segment is None or end <= self.t:
                 return dense.held(self._held(self.y)[rows], w)
             solution = segment.solution
             k = int(np.searchsorted(solution.ts, 0.5 * (start + end), side='right')) - 1
@@ -1411,7 +1500,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     def rate_at(self, name, t):
         """What the solver gives of a flow at a time inside the present window."""
         f = self.row[name.rsplit('.', 1)[0]]
-        if self.pending is None or t <= self.pending.start:
+        if self.pending is None or t <= self.t:
             return float(self.value[f])
         return float(self._read(t, self._state(t))[0][f])
 
