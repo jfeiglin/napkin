@@ -1107,7 +1107,12 @@ of the engine after the repair. Each item below names its package of work.
   value that a method of the ways holds stamps the name too. So what the engine finds from the
   value of a name can be kept until the name has a later stamp. A checkpoint does not hold the
   stamps: a run that is made again starts them again. The answers and the checkpoints are the
-  same, bit for bit (F1).
+  same, bit for bit (F1). This held only in part (F4). The savepoint of a commit
+  (`moment._Savepoint.discard`) took back `env` and `changes` through a name that a loop bound and
+  through a function that it gave `run.changes`. The guard saw a write through `run`, `<x>.run` or,
+  in `Run`, `self`, and through a name that a plain assignment bound to the table; not through a
+  copy of the run or another name of it, a tuple, an assignment expression, a loop, `dict.update`,
+  `operator.setitem`, `setattr`, `vars`, `getattr`, or a function that is given the table.
 - **A read of the engine only reads.** Three reads wrote. The next event of a way (`peek`) made
   the next step of its solver, or dropped the void entries of the queue of its lines, which a
   checkpoint holds. A read of a published rate (`Ways.shared_value`) took the sample of its set at
@@ -1429,6 +1434,26 @@ of the engine after the repair. Each item below names its package of work.
   an answer: the comparison scales of a record prefix hold only declared values, whose names have no
   `|`, and the floors set a name with `|` apart before they ask its occurrence. The quick set is the
   same (W14).
+- **The tables of the values of a run change at its doors only, and a write outside them raises.**
+  F1 put the writes of `env`, `frozen` and `changes` behind the doors of `Run`, and a rule of the
+  syntax kept them there. The rule did not see a write through a copy or another name of the run, a
+  tuple, an assignment expression, a loop, `dict.update`, `operator.setitem`, `setattr`, `vars`,
+  `getattr`, or a function that is given the table. The savepoint of a commit
+  (`moment._Savepoint.discard`) wrote through a loop and through a function that it gave
+  `run.changes`. Two more tables had no door: the writes of the commits of a round to the stores of
+  the sets (`written`), and the answers that the ways publish (`published`), which `Way.publish`,
+  `Run.flow_left` and the restore wrote. Now the five tables are the run's own (`_env`, `_frozen`,
+  `_changes`, `_written`, `_published`), and a reader gets a view of each (`MappingProxyType`; in
+  `changes`, the times of a value are a tuple). A write through a view raises, whatever name the
+  table has there. The doors are `put`, `freeze`, `_changed_now`, `write`, `settled`, `share`,
+  `take_back`, `load_values` and `projected`. Each door stamps the name that takes a value, and
+  `settled` now stamps each store that `written` held. `share` grows the version of the ways
+  (`Ways.changed`): no kept read of a round gives a published answer of before. A commit that fails
+  gets its values back through `Run.savepoint` and `Run.take_back`. The projection of a checkpoint
+  (`saved.at_stop`) runs on a copy of the run that has a copy of each table and of the stamps
+  (`Run.projected`), so it writes no table of the run that goes on. The rule of the syntax stays as
+  a second check, and it now finds each of the forms above (`tests/architecture/test_state.py`). The
+  answers, the checkpoints and the records are the same, bit for bit (F4).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

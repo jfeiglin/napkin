@@ -280,8 +280,9 @@ class _Savepoint:
     failure in the commit discards the whole stage (spec: "If the stage fails, its writes and queued
     starts are discarded"). A failure ends the run, so what is taken back is what its record reads:
     the trace from the end of the stage's statements (its commit or firing entry, its edits, moves
-    and starts, the draws of its children's entries), the pieces and the times of change of what it
-    writes, the definitions that it gives, and the transfers of its edits. The children that it
+    and starts, the draws of its children's entries), the pieces of what it writes, its values and
+    their times of change (through the doors of the run, `Run.savepoint` and `Run.take_back`), the
+    definitions that it gives, and the transfers of its edits. The children that it
     started stay in the plan, and the record holds only the occurrences that its trace starts
     (`Recorder.record`).
 
@@ -304,16 +305,11 @@ class _Savepoint:
         names = set(tx.writes)
         for name in tx.writes:
             names.update(plan.described_of.get(name, ()))
-        self.stock_edits = [
-            (mapping, {name: mapping[name] for name in tx.writes if name in mapping})
-            for mapping in (run.env, run.written)
-        ]
-        self.names = tuple(tx.writes)
+        self.values = run.savepoint(tx.writes)  # the values that it writes, and their times of change
         self.rankings = {
             (store, side): plan.rankings.get((store, side)) for store, side, *_ in tx.allocations
         }
         self.pieces = {name: _length(recorder.pieces, name) for name in names}
-        self.changes = {name: _length(run.changes, name) for name in tx.writes}
         self.defined = {
             name: (_length(plan.defined, name), plan.values[name])
             for name in tx.writes
@@ -329,15 +325,11 @@ class _Savepoint:
         """Take back what the commit changed of the record."""
         run, recorder, plan = self.run, self.run.recorder, self.run.plan
         recorder._wanted = self.wanted
-        for mapping, previous in self.stock_edits:
-            for name in self.names:
-                mapping.pop(name, None)
-            mapping.update(previous)
+        run.take_back(self.values)
         recorder.take_back(self.entries)
         for (store, side), before in self.rankings.items():
             plan.allocate(store, side, before)
         recorder.cut(self.pieces)
-        _cut(run.changes, self.changes)
         for store, count in self.transfers.items():
             if count is None:
                 recorder.transfers.pop(store, None)
@@ -351,15 +343,6 @@ def _length(lists, name):
     """The length of a list of a mapping of lists, or None when the mapping has none."""
     found = lists.get(name)
     return None if found is None else len(found)
-
-
-def _cut(lists, lengths):
-    """Each list of a mapping back to its length (`_length`); a list that was not there goes."""
-    for name, count in lengths.items():
-        if count is None:
-            lists.pop(name, None)
-        elif name in lists:
-            del lists[name][count:]
 
 
 class _Moving:

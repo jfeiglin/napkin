@@ -191,8 +191,9 @@ def _uncaptured(data):
 def at_stop(run):
     """Project the incoming record and physical end states into checkpoint data. The checkpoint
     records from a projection of the recorder, so a pause leaves the run's own histories as they
-    were, and the live ways keep their pending segments. A restored run installs the end states
-    after its held stages."""
+    were, and the live ways keep their pending segments. A projection of the run holds tables of
+    values of its own (`Run.projected`), so it writes none of the run. A restored run installs the
+    end states after its held stages."""
     if run.saved_arrival is not None:
         return run.recorder.projection(), run.saved_arrival
     # A later round can stop after the transfers were booked but before the
@@ -205,7 +206,7 @@ def at_stop(run):
         recorder = run.recorder.projection()
         run.ways.project(recorder, run.now)
         return recorder, None
-    projected = copy(run)
+    projected = run.projected()  # the tables of its values are its own (`Run.projected`)
     projected.stock_state = copy(run.stock_state)
     projected.stock_state.run = projected
     projected.stock_state.openings = dict(run.stock_state.openings)
@@ -486,15 +487,15 @@ def _run(run, found):
         dict(found['env']),
         dict(found['frozen']),
         {name: list(times) for name, times in found['changes']},
+        dict(found['written']),
+        _unpublished(found['published']),
     )
     run.bounds = {name: tuple(bounds) for name, bounds in found['bounds']}
     run.scales, run.sizes = dict(found['scales']), dict(found['sizes'])
-    run.written = dict(found['written'])
     run.stock_state.openings = dict(found['openings'])
     run.stock_state.ranges = dict(found['stock_ranges'])
     run.stock_state.ends = dict(found['incoming_ends'])
     _restore_books(run.books, dict(found['books']))
-    run.published = _unpublished(found['published'])
     run.saved_arrival = found['arrival']
     if run.saved_arrival is not None:
         run.arriving = True

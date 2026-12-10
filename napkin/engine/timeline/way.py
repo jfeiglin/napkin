@@ -344,10 +344,10 @@ class Way(ABC):
         return ()
 
     def publish(self, t, incoming=False, flows=None, held=False):
-        """Publish the segment's numeric answers and the totals of the endpoints it serves. Where the
-        answers are `held` (`Ways.sample`: those that a read of the moment gives), a failure of their
-        evaluation is published as the value of each of them (`reads.Held`), and a read of one raises
-        it: an answer that no read takes fails nothing."""
+        """Publish the segment's numeric answers and the totals of the endpoints it serves, through
+        the door of the run (`Run.share`). Where the answers are `held` (`Ways.sample`: those that a
+        read of the moment gives), a failure of their evaluation is published as the value of each of
+        them (`reads.Held`), and a read of one raises it: an answer that no read takes fails nothing."""
         whole = flows is None
         if whole:
             flows = self.flows
@@ -358,7 +358,7 @@ class Way(ABC):
                 raise
             answers = dict.fromkeys(self.answer_names(), Held(problem))
         run = self.run
-        run.published.update(answers)
+        run.share(answers)
         ends = {}
         for flow in flows:
             for connection in run.plan.flows[flow].connections:
@@ -375,7 +375,7 @@ class Way(ABC):
                 total = 0
                 for c in run.plan.incident(store, side):
                     total = _added(total, run.published.get(f'{c}.actual_rate', 0.0))
-            run.published[f'{store}.{side}.actual_rate'] = total
+            run.share({f'{store}.{side}.actual_rate': total})
 
     def answer_names(self):
         """The names of the answers that a publication of the set gives (`answers_at`), for a way whose

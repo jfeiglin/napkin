@@ -66,6 +66,7 @@ import math
 from collections.abc import Mapping
 from contextlib import contextmanager
 from copy import copy
+from types import MappingProxyType
 
 from ...core import expr as nodes
 from ...core.comparisons import Comparisons, band_width, collapsed_interval
@@ -141,7 +142,13 @@ class Run:
         self.now = 0.0  # the time of the run; a trial of a way reads at its own time (`trial`)
         self.accepted = 0.0  # the physical cutoff chosen by the timeline
         self.unchecked_time_rates = {}  # mixed time-dependent setting -> first settled installation
-        self.env = {'t': 0.0}  # the values of the start, and later each value held between moments
+        # The tables of the values of the run, its own, which its doors change: the values of the start,
+        # and later each value held between moments (`env`); a formula of a finished occurrence -> its
+        # value or `Unavailable` (`frozen`, D7); a stored value -> the times of the commits that
+        # changed it (`changes`, which `elapsed` reads); a store of a set that a commit of this moment
+        # wrote -> its value (`written`); the plain answers of the last sharing, at the current moment
+        # (`published`). A reader gets a view of each, which no write passes (`_tables`).
+        self._tables({'t': 0.0}, {}, {}, {}, {})
         # How many values the run gave a name (`_stamp`), and for each name that count at its last
         # value: what was found from the value of a name is found again once the name has a later
         # stamp. A checkpoint does not hold them: a run that is made again starts them again
@@ -155,10 +162,8 @@ class Run:
         # (by name, and by the tuples that the reads of one collection share); the keys known.
         self._kept, self._stepped, self._indexes, self._known = {}, {}, {}, {}
         self.started = False  # once true, `value_of` reads the present
-        self.written = {}  # a store of a set that a commit of this moment wrote, and its value
         self.stock_state = Stocks(self)
         self.books = Books(self)  # the residues of the stocks (`books.py`)
-        self.frozen = {}  # a formula of a finished occurrence -> its value or `Unavailable` (D7)
         self.limit = plan.horizon  # the next moment that the run knows (`next_moment`)
         # Whether the last moment is the horizon and nothing else, which a longer run does not have
         # (`ways.finish`); a run stopped at a stage there is not.
@@ -167,7 +172,6 @@ class Run:
         self._keyed = None  # {key time: the keyed reads by the time that change there}
         self._sources = (0, {})  # (how many reads of collections the plan names, dynamic ones by source)
         # Written names and changed collections, and the stores and flows due for rebuilding.
-        self.published = {}  # plain answers of the last sharing, at the current moment
         self.arriving = False
         self.saved_arrival = None
         self.cut_at_resume = []
@@ -182,7 +186,6 @@ class Run:
         # The sets that wait for the settling of the setup's commit: every set of a run (`prepare`); of
         # a reader's run, those that wait for the solve of the setup (`napkin/engine/field.py`).
         self.waiting = []
-        self.changes = {}  # a stored value -> the times of the commits that changed it (`elapsed`)
         self.checkpoint = None  # the checkpoint of a run stopped at a breakpoint, until `resume`
         self.breaks = Breaks(self, breakpoints)
         self.chance = Chance(self)
@@ -623,7 +626,7 @@ class Run:
                 raise SimulationError(
                     f'{name} is read before {first}: the setup reads it', kind='read_too_early'
                 )
-            if name in self.published:
+            if name in self._published:
                 return self.ways.shared_value(name)
             if kind != RESULT:
                 return 0.0  # a flow that this round added has not shared yet
@@ -631,8 +634,8 @@ class Run:
             return t
         if kind == STATE and name in plan.stocks:
             return self.level(name, t)
-        if name in self.written:
-            return self.written[name]
+        if name in self._written:
+            return self._written[name]
         if kind is None and name in plan.draws:
             if reading is not None:
                 reading.add(DRAWN)
@@ -650,7 +653,7 @@ class Run:
                 reading.add(plan.described[name][0])  # the value whose distribution it describes
             return self.chance.described(name, tx)
         if kind == FORMULA:
-            frozen = self.frozen.get(name)
+            frozen = self._frozen.get(name)
             if frozen is not None:
                 if isinstance(frozen, Unavailable):
                     raise ExpressionError(frozen.reason)
@@ -660,7 +663,7 @@ class Run:
         if name in self.ways.set_of:
             return self.ways.value(name, t)
         try:
-            return self.env[name]
+            return self._env[name]
         except KeyError:
             raise ExpressionError(f'{name} has no value yet') from None
 
@@ -675,8 +678,8 @@ class Run:
         the moment settles; else the trajectory of that method (`Way.level_at`); else the value that
         it holds between moments (`env`)."""
         t = self.now if t is None else float(t)
-        if name in self.written:
-            return self.written[name]
+        if name in self._written:
+            return self._written[name]
         way = self.ways.instance_of(name) if name in self.ways.set_of else None
         accepted = (
             way is not None
@@ -694,7 +697,7 @@ class Run:
             return way.level_at(name, t)
         else:
             try:
-                return self.env[name]
+                return self._env[name]
             except KeyError:
                 raise ExpressionError(f'{name} has no value yet') from None
         return level
@@ -720,7 +723,7 @@ class Run:
         if name in self.plan.collections:
             return True
         found = self.plan.values.get(name)
-        return found is not None and found.kind == FORMULA and name not in self.frozen
+        return found is not None and found.kind == FORMULA and name not in self._frozen
 
     def in_region(self, name, t, region):
         """Read a calculation on the branches selected for its segment."""
@@ -728,7 +731,7 @@ class Run:
         if (
             name in region.defined
             or name in self.plan.collections
-            or (found is not None and found.kind == FORMULA and name not in self.frozen)
+            or (found is not None and found.kind == FORMULA and name not in self._frozen)
         ):
             return walked(self._derived(name, t, None, {}, set(), region))
         return self.value(name, t)
@@ -838,7 +841,7 @@ class Run:
             return float(self.now)
         if self.reading is not None:
             self.reading.add(stored)  # its changes are stamped with its name (`_changed_now`)
-        found = self.changes.get(stored)
+        found = self._changes.get(stored)
         return found[-1] if found else self.changed_start(stored)
 
     def changed_start(self, stored):
@@ -848,7 +851,7 @@ class Run:
             return 0.0
         if self.reading is not None:
             self.reading.add(f'{owner}.started')
-        return float(self.env[f'{owner}.started'])
+        return float(self._env[f'{owner}.started'])
 
     # ---- what a moment changes ---------------------------------------------------------------------
 
@@ -856,11 +859,11 @@ class Run:
         """The published value of a stage or checkpoint: of a stock, its level now (`level`)."""
         if name in self.plan.stocks:
             return self.level(name)
-        if name in self.written:
-            return self.written[name]
-        if name in self.published:
+        if name in self._written:
+            return self._written[name]
+        if name in self._published:
             return self.ways.shared_value(name)
-        return self.env.get(name)
+        return self._env.get(name)
 
     def write(self, name, value):
         """A commit writes a value: a store of a set waits for the settling, any other value holds
@@ -878,9 +881,9 @@ class Run:
             if changed and name in self.ways.set_of:
                 self.books.jump(name, value - before)  # a write, which no leg moved
         else:
-            changed = self.env.get(name, _MISSING) != value
+            changed = self._env.get(name, _MISSING) != value
         if name in self.ways.set_of:
-            self.written[name] = value
+            self._written[name] = value
             self._stamp(name)
         else:
             self.put(name, value)
@@ -905,10 +908,52 @@ class Run:
 
     # ---- the doors of the values of the run ----------------------------------------------------
     #
-    # The values that the run holds between moments (`env`), the values of its finished occurrences
-    # (`frozen`) and the times of the commits that changed a value (`changes`) change in the four
-    # methods below and in no other function (`tests/architecture/test_state.py`). Each stamps the
-    # name that takes a value.
+    # The tables of the values of the run are its own (`_env`, `_frozen`, `_changes`, `_written`,
+    # `_published`), and they change in the doors below, in `write` and in `settled`, and in no other
+    # function (`tests/architecture/test_state.py`). Each door stamps the name that takes a value, or
+    # grows the version of the ways where the published answers change (`share`). A reader gets a view
+    # of each table (`env`, `frozen`, `changes`, `written`, `published`), which no write passes: a
+    # write outside a door raises, whatever name the table has there.
+
+    def _tables(self, env, frozen, changes, written, published):
+        """The tables of the values of the run, whole, and the view of each that a reader gets: where
+        the run is made, where a restore loads a checkpoint (`load_values`) and where a projection
+        copies them (`projected`)."""
+        self._env, self._frozen, self._changes = env, frozen, changes
+        self._written, self._published = written, published
+        self._views = (
+            MappingProxyType(env),
+            MappingProxyType(frozen),
+            _Times(changes),
+            MappingProxyType(written),
+            MappingProxyType(published),
+        )
+
+    @property
+    def env(self):
+        """The values that the run holds between moments, to read (`put`)."""
+        return self._views[0]
+
+    @property
+    def frozen(self):
+        """The values of the formulas of the finished occurrences, to read (`freeze`)."""
+        return self._views[1]
+
+    @property
+    def changes(self):
+        """The times of the commits that changed each stored value, to read (`_changed_now`): the
+        times of a value are a tuple."""
+        return self._views[2]
+
+    @property
+    def written(self):
+        """The writes of the commits of this round to the stores of the sets, to read (`write`)."""
+        return self._views[3]
+
+    @property
+    def published(self):
+        """The plain answers of the last sharing, to read (`share`)."""
+        return self._views[4]
 
     def _stamp(self, name):
         """A name takes a value: what was found from its value before is found again (`stamps`)."""
@@ -918,28 +963,76 @@ class Run:
     def put(self, name, value):
         """The run holds `value` for `name` from now on (`env`): a value of the start, a value of an
         occurrence at its entry, a capture of a firing, the opening of a stock, a write of a commit."""
-        self.env[name] = value
+        self._env[name] = value
         self._stamp(name)
 
     def freeze(self, name, value):
         """A formula of an occurrence that finished holds `value` from now on (`frozen`), which can
         be `Unavailable` (D7)."""
-        self.frozen[name] = value
+        self._frozen[name] = value
         self._stamp(name)
 
     def _changed_now(self, name):
         """A commit changed the stored value `name` at the time of the run (`changes`): `elapsed`
         starts again there."""
-        self.changes.setdefault(name, []).append(self.now)
+        self._changes.setdefault(name, []).append(self.now)
         self._stamp(name)
 
-    def load_values(self, env, frozen, changes):
+    def share(self, answers):
+        """The ways give the reads of the run `answers` (`published`): an instance that publishes
+        (`Way.publish`), a flow that leaves (`flow_left`). What a read of a rate or a result gives
+        changes, so the version of the ways grows (`Ways.changed`): no kept read of a round gives an
+        answer of before."""
+        self._published.update(answers)
+        self.ways.changed()
+
+    def savepoint(self, names):
+        """What a commit of the values `names` can change of the tables of the run, for `take_back`
+        (`moment._Savepoint`): the value of each that `env` and `written` hold, and how many times of
+        change `changes` holds for each."""
+        return (
+            tuple(names),
+            {name: self._env[name] for name in names if name in self._env},
+            {name: self._written[name] for name in names if name in self._written},
+            {name: len(self._changes[name]) if name in self._changes else None for name in names},
+        )
+
+    def take_back(self, kept):
+        """A commit failed (`moment._Savepoint.discard`): each value that it wrote has again in
+        `env`, `written` and `changes` what `savepoint` kept (`kept`), and its name is stamped."""
+        names, env, written, counts = kept
+        for table, before in ((self._env, env), (self._written, written)):
+            for name in names:
+                table.pop(name, None)
+            table.update(before)
+        for name, count in counts.items():
+            if count is None:
+                self._changes.pop(name, None)
+            elif name in self._changes:
+                del self._changes[name][count:]
+        for name in names:
+            self._stamp(name)
+
+    def load_values(self, env, frozen, changes, written, published):
         """The tables of the values of a checkpoint (`saved.py`), whole. The stamps start again:
         the run holds nothing that it found from a value before."""
-        self.env = {'t': self.now, **env}
-        self.frozen = frozen
-        self.changes = changes
+        self._tables({'t': self.now, **env}, frozen, changes, written, published)
         self.stamped, self.stamps = 0, {}
+
+    def projected(self):
+        """A copy of the run for the projection of a checkpoint (`saved.at_stop`): it shares the rest
+        of the run, and holds a copy of each table of the values and of the stamps, so that what the
+        projection writes reaches no table of the run."""
+        projected = copy(self)
+        projected._tables(
+            dict(self._env),
+            dict(self._frozen),
+            {name: list(times) for name, times in self._changes.items()},
+            dict(self._written),
+            dict(self._published),
+        )
+        projected.stamps = dict(self.stamps)
+        return projected
 
     def define(self, name, node):
         """A commit gives a value a new definition: a formula's node, or None for a captured number
@@ -1007,15 +1100,17 @@ class Run:
             self.changed.add(('flows', store, side))
 
     def flow_left(self, flow):
-        """Record zero for the departing flow's rate or fraction from this time on."""
+        """Record zero for the departing flow's rate or fraction from this time on, and publish it
+        (`share`)."""
         found = self.plan.flows[flow]
         name = f'{flow}.served_fraction' if found.kind == LEGS else f'{flow}.actual_rate'
-        self.published[name] = 0.0
+        answers = {name: 0.0}
         for connection in found.connections:
-            self.published[f'{connection.name}.actual_rate'] = 0.0
+            answers[f'{connection.name}.actual_rate'] = 0.0
             for side, store in zip(('outflow', 'inflow'), (connection.source, connection.sink)):
                 if store is not None and not self.plan.incident(store, side):
-                    self.published[f'{store}.{side}.actual_rate'] = 0.0
+                    answers[f'{store}.{side}.actual_rate'] = 0.0
+        self.share(answers)
         self.recorder.add(name, self.now, 0.0, 0.0)
 
     def changed_names(self):
@@ -1039,8 +1134,11 @@ class Run:
         return names
 
     def settled(self):
-        """The changes of a round are settled."""
-        self.written.clear()
+        """The changes of a round are settled. Each store that a commit wrote (`written`) has the
+        level of its set from now on, and its name is stamped."""
+        for name in self._written:
+            self._stamp(name)
+        self._written.clear()
         self.joined.clear()
         self.left.clear()
         self.changed.clear()
@@ -1500,3 +1598,27 @@ class _Known(Mapping):
 
     def __len__(self):
         return len(self.env)
+
+
+class _Times(Mapping):
+    """The times of the commits that changed each stored value of a run (`Run.changes`), to read: the
+    times of a value are a tuple, and no write passes. It names the table as the run does
+    (`_changes`), so the rule of the doors finds a reader that reaches the table through it
+    (`tests/architecture/test_state.py`)."""
+
+    __slots__ = ('_changes',)
+
+    def __init__(self, changes):
+        self._changes = changes
+
+    def __getitem__(self, name):
+        return tuple(self._changes[name])
+
+    def __contains__(self, name):
+        return name in self._changes
+
+    def __iter__(self):
+        return iter(self._changes)
+
+    def __len__(self):
+        return len(self._changes)

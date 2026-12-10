@@ -189,6 +189,10 @@ class Ways:
             raise found.problem
         return found
 
+    def changed(self):
+        """The published answers changed (`Run.share`): the version grows."""
+        self.version += 1
+
     def opening(self, t):
         """The run arrives at a moment at time t: each way whose answers move between moments
         publishes those of t, before a stage reads or writes. A moving solver also prepares the fit
