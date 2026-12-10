@@ -100,7 +100,7 @@ def _tuple(run, name):
 
 
 def _walrus(run, name):
-    (env := run.env)[name] = 1.0
+    (env := run.env)[name] = 1.0  # noqa: F841 (the form of the write that the test makes)
 
 
 def _vars(run, name):
@@ -108,7 +108,7 @@ def _vars(run, name):
 
 
 def _getattr(run, name):
-    getattr(run, 'changes')[name] = [0.0]
+    getattr(run, 'changes')[name] = [0.0]  # noqa: B009 (the form of the write that the test makes)
 
 
 def _assigned(run, name):
@@ -160,7 +160,7 @@ def test_a_write_through_a_local_of_the_entry_of_an_occurrence_raises(monkeypatc
         run = occurrences.run
 
         def put(name, value):
-            env, frozen = run.env, run.frozen
+            env, frozen = run.env, run.frozen  # noqa: F841 (the form of the agent's write)
             env[name] = value
 
         run.put = put

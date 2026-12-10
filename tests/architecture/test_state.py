@@ -398,7 +398,9 @@ VALUE_DOORS = frozenset(
 # `operator.setitem(table, ...)`), or the one that it is called on (`table.__setitem__`).
 CHANGED_BY = CHANGES | CHANGING | {'setitem', 'delitem', '__setitem__', '__delitem__', '__ior__', '__iadd__'}
 # The functions that read what they are given, and keep nothing of it that can change it.
-READERS = frozenset({'len', 'dict', 'list', 'tuple', 'set', 'frozenset', 'sorted', 'isinstance', 'iter', 'float'})
+READERS = frozenset(
+    {'len', 'dict', 'list', 'tuple', 'set', 'frozenset', 'sorted', 'isinstance', 'iter', 'float'}
+)
 
 
 def _called(node):
@@ -479,7 +481,11 @@ def _value_changes(function, inside_run):
                 return node
             if isinstance(node, (ast.Subscript, ast.NamedExpr)):
                 node = node.value
-            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ENTRY:
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in ENTRY
+            ):
                 node = node.func.value
             else:
                 return None
@@ -513,9 +519,15 @@ def _value_changes(function, inside_run):
                 if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
                     for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
                         names.update(_bound_to(target, node.value, test))
-                elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)) and entries(node.iter, test):
+                elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)) and entries(
+                    node.iter, test
+                ):
                     names.update(_names(node.target))
-                elif isinstance(node, ast.withitem) and node.optional_vars is not None and test(node.context_expr):
+                elif (
+                    isinstance(node, ast.withitem)
+                    and node.optional_vars is not None
+                    and test(node.context_expr)
+                ):
                     names.update(_names(node.optional_vars))
         if (len(held), len(own)) == size:
             break
@@ -523,7 +535,9 @@ def _value_changes(function, inside_run):
     # The names that the function binds: a method of one of them changes what it is called on, and a
     # function of a module or of a type (`dict.update`, `operator.setitem`) what it is given first.
     local = {
-        node.id for node in ast.walk(function) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+        node.id
+        for node in ast.walk(function)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
     }
     local.update(argument.arg for argument in ast.walk(function.args) if isinstance(argument, ast.arg))
     found = []
@@ -549,17 +563,20 @@ def _value_changes(function, inside_run):
         )
         if isinstance(node.func, ast.Attribute) and called in CHANGED_BY and within(node.func.value):
             found.append((node, ast.unparse(node.func)))
-        elif function_of and node.args and called in CHANGED_BY and within(node.args[0]):
-            found.append((node, ast.unparse(node)))
         elif (
-            called in ('setattr', 'delattr')
-            and len(node.args) > 1
-            and _string(node.args[1]) is not None
-            and _table_of_a_run(ast.Attribute(node.args[0], _string(node.args[1]), ast.Load()), inside_run)
-        ):
-            found.append((node, ast.unparse(node)))
-        elif called not in READERS and any(
-            owned(each) for each in (*node.args, *(keyword.value for keyword in node.keywords))
+            (function_of and node.args and called in CHANGED_BY and within(node.args[0]))
+            or (
+                called in ('setattr', 'delattr')
+                and len(node.args) > 1
+                and _string(node.args[1]) is not None
+                and _table_of_a_run(
+                    ast.Attribute(node.args[0], _string(node.args[1]), ast.Load()), inside_run
+                )
+            )
+            or (
+                called not in READERS
+                and any(owned(each) for each in (*node.args, *(keyword.value for keyword in node.keywords)))
+            )
         ):
             found.append((node, ast.unparse(node)))
     found.sort(key=lambda each: (each[0].lineno, each[0].col_offset, each[0].end_col_offset))
