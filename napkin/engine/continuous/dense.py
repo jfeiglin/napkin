@@ -28,9 +28,11 @@ Each bound is derived from the form itself, not from samples of it:
 - **A step of no length** holds its stores.
 
 Each bound holds for the form in exact arithmetic. `size`, the sum of the absolute values of the
-weighted terms at `s`, sets the scale of the roundoff that a reader adds, and `margin` is the most
-that a value that the run reads can differ from the form (the caller's: a component reads a store
-within its slack of a bound on the bound).
+weighted terms at `s`, sets the scale of the roundoff that a reader adds, and `grows` is the most by
+which that sum can grow over the piece: each term moves by at most what its own form moves (the
+cubic of its row, its line, or `|y'(s)| φ(τ)` in the largest norm for a store of a block of
+compartments). `margin` is the most that a value that the run reads can differ from the form (the
+caller's: a component reads a store within its slack of a bound on the bound).
 """
 
 from __future__ import annotations
@@ -48,7 +50,8 @@ class Motion:
     """How a weighted sum moves over a piece (see the module): its value and its rate at the start of
     the piece, the most that its rate differs from that rate over the piece (`spread`), the most
     that it moves over the piece (`change`), the sum of the absolute values of its weighted terms at
-    the start (`size`), and the most that a value read differs from the form (`margin`)."""
+    the start (`size`), the most that a value read differs from the form (`margin`), and the most by
+    which `size` can grow over the piece (`grows`)."""
 
     value: float = 0.0
     rate: float = 0.0
@@ -56,6 +59,7 @@ class Motion:
     change: float = 0.0
     size: float = 0.0
     margin: float = 0.0
+    grows: float = 0.0
 
     def __add__(self, other):
         return Motion(
@@ -65,12 +69,13 @@ class Motion:
             self.change + other.change,
             self.size + other.size,
             self.margin + other.margin,
+            self.grows + other.grows,
         )
 
 
 def line(value, rate, length):
     """The motion of a weighted store on a line, `value` at the start of a piece of `length`."""
-    return Motion(value, rate, 0.0, abs(rate) * length, abs(value))
+    return Motion(value, rate, 0.0, abs(rate) * length, abs(value), grows=abs(rate) * length)
 
 
 def held(values, weights):
@@ -103,6 +108,9 @@ def of_step(output, rows, weights):
     q, y_old = output.Q[rows], output.y_old[rows]
     p1, p2, p3 = (weights @ q).tolist()
     sizes = np.abs(weights)
+    # Each row moves by at most sum_k |q_k| |x^k - x_s^k|, and |x^k - x_s^k| <= k m^(k-1) |x - x_s|
+    # where m is the larger of |x| at the ends of the piece.
+    terms = sizes @ np.abs(q)
 
     def piece(start, end):
         x = (start - t_old) / h
@@ -112,12 +120,14 @@ def of_step(output, rows, weights):
         c2 = span * span * (p2 + 3 * p3 * x)
         c3 = span**3 * p3
         length = end - start
+        m = max(abs(x), abs(x + span))
         return Motion(
             float(weights @ values),
             c1 / length,
             (2 * abs(c2) + 3 * abs(c3)) / length,
             abs(c1) + abs(c2) + abs(c3),
             float(sizes @ np.abs(values)),
+            grows=float(terms @ np.array([span, 2 * m * span, 3 * m * m * span])),
         )
 
     return piece
@@ -128,11 +138,18 @@ def of_lines(solution, rows, weights):
     over a piece: their sum is on a line."""
     rate = float(weights @ solution.slope[rows])
     sizes = np.abs(weights)
+    terms = float(sizes @ np.abs(solution.slope[rows]))  # how fast the size can grow
 
     def piece(start, end):
         values = solution(start)[rows]
+        length = end - start
         return Motion(
-            float(weights @ values), rate, 0.0, abs(rate) * (end - start), float(sizes @ np.abs(values))
+            float(weights @ values),
+            rate,
+            0.0,
+            abs(rate) * length,
+            float(sizes @ np.abs(values)),
+            grows=terms * length,
         )
 
     return piece
@@ -157,12 +174,15 @@ def of_exponential(solution, rows, weights):
         log_norm = float((np.diag(matrix) + absolute.sum(axis=1) - np.abs(np.diag(matrix))).max())
     lines = float(weights[outside] @ slope[outside])
     sizes = np.abs(weights)
+    # How fast the size can grow on the lines, and the weights of the rows of the block, each of which
+    # moves by at most |y'(s)| φ(τ) in the largest norm.
+    straight, inside = float(sizes[outside] @ np.abs(slope[outside])), float(sizes[~outside].sum())
 
     def piece(start, end):
         length = end - start
         state = solution(start)
         values = state[rows]
-        rate = spread = change = 0.0
+        rate = spread = change = grows = 0.0
         if block:
             derivative = matrix @ state[columns] + constant
             rate = float(w @ derivative)
@@ -170,12 +190,14 @@ def of_exponential(solution, rows, weights):
             phi, psi = _integrals(log_norm, length)
             spread = min(_times(total * top, _expm1(norm * length)), _times(flowing * top, phi))
             change = min(_times(total * top, phi), abs(rate) * length + _times(flowing * top, psi))
+            grows = _times(inside * top, phi)
         return Motion(
             float(weights @ values),
             rate + lines,
             spread,
             change + abs(lines) * length,
             float(sizes @ np.abs(values)),
+            grows=grows + straight * length,
         )
 
     return piece

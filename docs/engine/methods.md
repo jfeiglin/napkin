@@ -607,7 +607,8 @@ contact is that entry (`Triggers._entry`). The engine places it to the crossing 
 stock keeps its level ([change 46](../design/decisions.md#change-46)). The entry of a line whose
 root is exact (of the time, or of one store on its line against what holds) comes from the line in
 exact arithmetic: it is the first float time that the run reads within the band
-(`Triggers._line_entry`), and a search from each time before it finds it, bit for bit. Else the contact is the root,
+(`Triggers._line_entry`), and a search from each time before it, in a window that ends at the same
+time, finds it, bit for bit. Else the contact is the root,
 and the engine puts the stock on the threshold.
 A line and a curve have this one rule and one search. A trigger with no reset rearms where a moment
 reads its condition false, which is the moment where its answer changes back.
@@ -772,17 +773,22 @@ it does not read, keep its prediction. What a setting that an occurrence opens, 
 late, an allocation and a store that starts to move change of the ways, the course of each set and
 the registry of the sets say. The last problem of a declared solver and a read of a round ask
 the same rule (`kept.holds`). Where a search places a crossing depends on the time from which it
-searched and on its window. So where a prediction gives a time up to the end of the window of the
-next moment that the run knows, it is made again from the moment in the window to that moment, and
-the run takes its contacts from that one (`Triggers._of_the_moment`): each contact that the run acts
-on is placed as a run that makes each prediction at each moment places it. A prediction whose
-comparisons are lines with exact roots, in the window of that search (`Triggers._exactly`), gives
-what that search gives, bit for bit, so it is made again from the moment only where its contact
-can be the next moment: in the band of the earliest contact of the run (`Triggers._later`). A curve
-is made again as before: two searches of one crossing can place it more than the time tolerance
-apart. A checkpoint holds each kept prediction whole, and a restore makes none, so a run that
-resumes keeps what the run that did not stop keeps. With `NAPKIN_VERIFY_FAST_PATHS=1` each kept prediction is made again and must find
-the same, to within `numerics.KEPT_CONTACT`.
+searched and on its window: two searches of one change place it apart by up to the crossing
+tolerance and the rounding of the read over the slope of the difference (`locate.spread`), which no
+tolerance bounds. So each prediction keeps where a search from a later time can place each of its
+changes (`_Atom.early`, `_Atom.width`), and where a search from the moment can place one up to the end
+of the window of the next moment that the run knows, it is made again from the moment in the window
+to that moment, and the run takes its contacts from that one (`Triggers._of_the_moment`, `_due`):
+each contact that the run acts on is placed as a run that makes each prediction at each moment
+places it. A prediction whose comparisons are lines and curves, in the window of that search
+(`Triggers._bounded`), is made again from the moment only where a search from the moment can place a
+change in the band of the earliest contact of the run (`Triggers._later`); a prediction of exact roots
+(`Triggers._exactly`) gives what that search gives, bit for bit. A checkpoint holds each kept
+prediction whole, and a restore makes none, so a run that resumes keeps what the run that did not
+stop keeps. With `NAPKIN_VERIFY_FAST_PATHS=1` each kept prediction is made again and must find the
+same, to within `numerics.KEPT_CONTACT`, with each change at or after the bound of the kept one or in
+the stretch at its origin (`_Atom.stretch`), and the search from the moment of each prediction that the run does not make again must give the same
+up to the band of the next moment, bit for bit.
 
 A moment that touches a set ends its instance and makes a new one. What the constructor of Sparse
 and Component finds of the structure of the instance is kept the same way (`Sparse._structure`,

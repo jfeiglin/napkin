@@ -132,10 +132,11 @@ DIFFERENCE_ROUNDOFF = 64 * sys.float_info.epsilon
 """The roundoff of a difference, relative to its terms (the prediction of a comparison)."""
 PREDICTION_HALVINGS = 4096
 """The most halvings of one step that the prediction of a comparison reads."""
-# Two searches of one crossing from two origins place it to within the crossing tolerance, or where the
-# difference is within its comparison band: the factor of the band (1e-9) times the hours that the
-# difference takes to cross it, below 1e-6 h up to a thousand hours. A change that a kept prediction
-# misses moves its contact by far more.
+# Two searches of one crossing from two origins place it apart by up to the crossing tolerance and the
+# rounding of the read over the slope of the difference (`locate.spread`), which no tolerance bounds: the
+# run takes that bound where it is due (`Triggers._due`), and the checked run finds each change of a
+# prediction made again at or after the bound of the kept one. This tolerance is no bound of that
+# distance: a change that a kept prediction misses moves its contact by far more than 1e-6 h.
 KEPT_CONTACT = 1e-6
 """The hours, per hour of the time and one, by which a kept contact may differ from one searched again (the checked run)."""
 # The rates of a step are known in an interval at each of its three stages. The quadratic through
@@ -178,6 +179,11 @@ ARRIVAL_ROOT_ITERATIONS = 1100
 """The most iterations of the root search of a first arrival of a cubic (`locate._first_arrival`)."""
 ENCLOSURE_WIDENING = 1 + 4 * EPSILON
 """The factor that rounds the reach of a row over a step outward (`locate.bound_crossings`)."""
+# The root of a line through two points is its start plus the quotient of a value and a difference of
+# values times the length between them (`Line.root`): four roundings of half a unit in the last place
+# of each result on that term, and one on the sum.
+LINE_ROOT_ROUNDOFF = 4 * EPSILON
+"""The roundoff of the root of a line through two points, as a part of its distance from the first and its size."""
 
 # The switches of a step (`surfaces`).
 

@@ -125,8 +125,9 @@ MATHEMATICS = {
         'the integral of x squared from 0 to x is x cubed over 3: the amount of a quadratic rate',
     ),
     ('napkin.engine.continuous.dense', 'of_step.piece', '3'): (
-        3,
-        'the derivatives of a cubic: 3 p3 x^2 and 3 p3 x of the first and the second, and 3 |c3| of their bound',
+        4,
+        'the derivatives of a cubic: 3 p3 x^2 and 3 p3 x of the first and the second, 3 |c3| of their bound, '
+        'and 3 m^2 of the bound of the change of x^3',
     ),
     ('napkin.engine.continuous.dense', '_integrals', '6'): (
         2,

@@ -190,59 +190,105 @@ What a prediction gives up to the next moment (`_gated`: the root that the compl
 and a crossing that goes on past the end of a window, `_continued_root`) is found at each end of a
 moment from the prediction, kept or made, and not again before the next one. After an event that
 settles in its instance, the conditions that read what it changed are predicted again (`predict`).
-Where a search places a crossing depends on its origin and its window. So where a prediction, kept
-or made, gives a time up to the band of the next moment that the run knows (`_due`), the prediction
-is made again from now in the window to that moment, and that one gives the run its contacts and
-what it reads to the next moment (`_of_the_moment`): each contact that the run acts on is placed as
-a run that makes each prediction at each moment places it, bit for bit. The run keeps the other.
+Where a search places a crossing depends on its origin and its window. So where a search from now can
+place a change of a prediction, kept or made, up to the band of the next moment that the run knows
+(`_due`, below), the prediction is made again from now in the window to that moment, and that one
+gives the run its contacts and what it reads to the next moment (`_of_the_moment`): each contact that
+the run acts on is placed as a run that makes each prediction at each moment places it, bit for bit.
+The run keeps the other.
 
-**A prediction of exact roots** (`_exactly`, `_later`). The next moment that the run knows can be
-far: with no clock, it is the horizon. Then each prediction whose contact is still to come is
-searched again from now at each moment, and n conditions whose contacts come one after the other
-make a number of searches that grows as n squared. But a prediction whose comparisons are lines
-with exact roots (`_exact_root`, `_Atom.exact`), none that the rounds of a moment read within its
-band (`within`), each with the window of the search from now (`_exactly`), gives the run what its
-search from now gives, bit for bit, at each time before its contact:
+**Two searches of one change** (`_Atom.early`, `_Atom.width`, `locate.spread`). A search places a
+change where its read of the difference passes an edge. Where the difference is read within the
+rounding of its values, the read does not tell its sign: a search from another origin, or with
+another window, samples other times there, and can place the change before the time that this one
+found, by up to the rounding of the read over the slope of the difference. That width does not depend
+on the crossing tolerance: two sides of about 3.3 L that round to 4.4e-16 L, whose difference moves at
+2e-9 L/h, hide its sign over 22 crossing tolerances. So each prediction keeps a bound on where a search
+of the same reads from a later origin, in a window that ends no later, can place a change:
+
+- of a curve, an assertion, and the entry of a comparison into its band and its exit from it that a
+  search places, the walk tells it with the change that it places (`locate.first_change`, `early`,
+  "Two searches of one change"): a piece that it skips or that its ends decide out of the reach of
+  the rounding bounds nothing, and a change that it places on a piece on which the difference moves
+  toward its edge at least at a slope comes after the placement less its tolerance and twice the
+  rounding of the read over that slope. A physical root can also be where the read is within the
+  band of the operands (`locate._root`), which the bound takes, on the piece and on each piece before
+  it (`_search`, `widen`); and a store that empties at the end of a piece of a search, where its read
+  is within its roundoff (`settles`), has the bound of that roundoff over the slope. Where the slope
+  is not above zero, the start of the piece bounds it;
+- the search of an entry ends where the window of the root begins (`_entry`). A search from a later
+  origin can find the root later, and search on past there: so the bound of an entry is no later
+  than that start;
+- of a line whose root is exact, the root. Its entry into its band, where its difference is outside
+  its band (`_line_entry`), is at or after the first time at which the run reads its difference
+  within its band. A read misses the line in exact arithmetic by a rounding (`_line_read`), so the
+  run can read it within its band only from where the line meets its band less that rounding over
+  the rate at which it comes to its band (`_entry_bound`). Where the line is outside its band at the
+  end of the search too, no search runs, and that bound holds as well;
+- of a line whose root is the secant of two reads (`Line.through`), the root of the line in exact
+  arithmetic is within the rounding of the reads over the slope of the line (`_line_read`) of that
+  secant, more where the root is outside the window of the reads, and a search from now finds its
+  secant within that of the same root (`_root_range`). Where it is outside its band at each end of
+  the search of its entry, by more than twice the rounding of the read of the difference and of the
+  band, the line is outside at each time between, and no search from a later origin places an entry
+  there (`_apart_from_band`); else nothing bounds the entry.
+
+`_due` takes those bounds, and not what the prediction placed: a prediction whose contact comes after
+the band of the next moment, but a search from now can place before it, is due.
+
+**A prediction that need not be searched from now** (`_bounded`, `_exactly`, `_later`). The next
+moment that the run knows can be far: with no clock, it is the horizon. Then each prediction whose
+contact is still to come is due at each moment, and n conditions whose contacts come one after the
+other make a number of searches that grows as n squared. But only a contact that can be the next
+moment needs the search from now. Take a prediction whose comparisons are lines and curves, none that
+the rounds of a moment read within its band (`within`), each with the window of the search from now
+(`_bounded`):
 
 - the search from now reads the same comparisons: what the prediction read holds (`_unchanged`,
-  `_unreached`), or the prediction is made now. It finds each comparison a line, out of its band;
-- the root of each line is the same. Of the time, it is -b/a of the difference a t + b in exact
-  arithmetic, which does not read now. Of a store on its line, it is a function of the line, which
-  the course of its set holds, and of what holds;
-- the entry of each line into its band before its root, where its answer changes there (change 46),
-  is the same: the first float time that the run reads within the band from the entry in exact
-  arithmetic, where the distance of the difference to zero meets the band of its two sides, which
-  are lines (`_line_entry`, `_exact_sides`). It is a function of the lines and of what holds, as
-  the root is, and of reads at times from it on. A search (`_contact`) places an entry only to the
-  crossing tolerance, at a time that depends on its origin, so it is not used for such a line;
+  `_unreached`), or the prediction is made now. It finds each comparison a line or a curve, out of its
+  band, of the same reads;
 - the window of each comparison up to the next moment that the run knows has the same end: the run
   compares the end of the window of the prediction (`_kept_window`), up to that moment, with the end
   of the window of the search from now (`_window`). A kept window ends at the next event of the set
   (`Way.peek_of`), and the search from now at the next event of its instance (`Way.peek`). Where an
-  event of another set of the instance comes first, the two ends differ, and the prediction is made
-  again from now as any other;
-- so `_gated` reads each line the same: where its root is in that window, the time at which the
-  complete condition reads the root (`_observed`, a read on the same course at the same root); where
-  its root is in the band past the end of that window, the crossing at that end (`_continued_root`,
-  read now in both).
+  event of another set of the instance comes first, the two ends differ, and the prediction is due as
+  any other;
+- so where the bound of each change is after the band of a time, neither the prediction nor the search
+  from now gives a time up to that band (`_gated` reads a root up to the band past the end of a
+  window), and both give the same window.
 
-So the search from now of such a prediction is needed only where its contact can be the next moment:
-in the band of the earliest contact that the run holds after the searches from now. Only those are
-searched from now, in the window to the next moment that the run knows (`_later`), as before; each
-other gives the run what it found. Each contact that a moment acts on is so the contact that the
-search from the moment before it places, in that window: where the run made the search, it is its
-contact; where it did not, the prediction gave that contact, bit for bit. The checked run makes the
-search of each of the others too and compares them bit for bit: a difference is a fault of the
-engine. Two searches of a curve, or of a line whose root is not exact, can place one crossing more
-than the time tolerance apart: where the difference is nearly flat at the crossing, a rounding of
-its value moves the crossing by the rounding over the slope. No tolerance of the engine bounds that
-distance, so such a prediction is made again from now where it gives a time up to the band of the
-next moment that the run knows.
+So the search from now of such a prediction is needed only where a search from now can place one of
+its changes up to the band of the earliest contact that the run holds after the searches from now.
+Only those are searched from now, in the window to the next moment that the run knows (`_later`); a
+search from now can give a later contact than the prediction, so the run finds that earliest contact
+again after them, until no other one is due. Each other gives the run what it found: a time after that
+band, or none, as the search from now does. Each contact that a moment acts on is so the contact that
+the search from the moment before it places, in that window. The earliest contact holds to the next
+moment: an event before it after which the run predicts again (`predict`) is of a set that no
+prediction with that contact reads, as its window ends at the next event of each set that it reads.
+Where each comparison is a line with an exact root (`_exactly`, `_exact_root`), the prediction gives
+the run what its search from now gives, bit for bit, at each time before its contact: the root of the
+time is -b/a of the difference a t + b in exact arithmetic, which does not read now, and the root of a
+store on its line is a function of the line, which the course of its set holds, and of what holds.
+The entry of each line into its band before its root, where its answer changes there (change 46), is
+the first float time that the run reads within the band from the entry in exact arithmetic, where the
+distance of the difference to zero meets the band of its two sides, which are lines (`_line_entry`,
+`_exact_sides`): a function of the lines, of what holds, and of reads at times from there up to the
+end of the window, which is the same. A search (`_contact`) places an entry only to the crossing
+tolerance, at a time that depends on its origin, so it is not used for such a line. So `_gated` reads
+each line the same (`_observed`, a read on the same course at the same root; `_continued_root`, read
+now in both).
+
+The checked run (`failures.FAST_PATHS_CHECKED`) makes the search from now of each prediction that the
+run does not make (`_of_the_moment`, `_later`) and compares what it gives up to the band of the next
+moment or of the earliest contact (`_until`), and all that a prediction of exact roots gives, bit for
+bit: a difference is a fault of the engine.
 
 A prediction of a condition that is not watched at the end of a moment goes. A checkpoint holds each
 kept prediction whole (`saved`, `load`), and a restore makes no prediction: so a run that resumes,
 in its process or in another, keeps what the run that did not stop keeps. The checked run makes
-each kept prediction again and compares, to within `KEPT_CONTACT` (`_same_forecast`): a difference
+each kept prediction again and compares, to within `KEPT_CONTACT`, and finds each change that the
+prediction made again places at or after the bound of the kept one (`_same_forecast`): a difference
 is a fault of the engine.
 
 **Near-ties** (change 10). A tiny difference can flip a discrete outcome; the engine does not
@@ -295,8 +341,19 @@ from ..continuous import dense
 from ..continuous.dense import Motion
 from ..continuous.integrate import contact_band, switch_time
 from ..failures import InternalFault, SimulationError
-from ..locate import ARRIVAL, CROSSING, EXIT, Edge, Line, first_change, inverse_level, next_to_root
-from ..numerics import KEPT_CONTACT
+from ..locate import (
+    ARRIVAL,
+    CROSSING,
+    EXIT,
+    STRETCH,
+    Edge,
+    Line,
+    first_change,
+    inverse_level,
+    next_to_root,
+    spread,
+)
+from ..numerics import DIFFERENCE_ROUNDOFF, KEPT_CONTACT, LINE_ROOT_ROUNDOFF, ROOT_TOLERANCE
 from .held import on_line
 from .kept import Kept, Since, consulted, holds, owners
 from .moment import Tx, in_unit, near_ties
@@ -308,6 +365,7 @@ from .reads import DRAWN, THE_WAYS, decided, lazily
 _CLOSED = {'le', 'ge', 'eq'}
 # The edges of the band at which the answer of each comparison can change: `low` where the difference
 # crosses -band (the answer of `d >= -band`), `high` where it crosses band (of `d <= band`).
+_EDGE_NAMES = ('low', 'high')
 _EDGES = {
     'ge': ('low',),
     'lt': ('low',),
@@ -442,8 +500,19 @@ class _Atom(NamedTuple):
     - `exit`: where `within`, the time at which its difference leaves its band, or None where it does
       not in the window; the prediction holds until then (`_unreached`);
     - `exact`: of a line, whether its root is exact (`_exact_root`): a search from each origin finds
-      it, and its entry into its band (`_line_entry`), whatever the end of its window is
-      (`_exactly`)."""
+      it, whatever the end of its window is, and its entry into its band (`_line_entry`) where its
+      window ends at the same time (`_exactly`);
+    - `early`: the earliest time at which a search of the comparison from a later origin, in a window
+      that ends no later, can place a change: its root (of a curve), its entry into its band (of a line
+      or a curve, `_entry`), its exit from its band (`_leaves`), a change of an assertion
+      (`locate.first_change`, `early`); minus infinity where nothing bounds it, infinity where no such
+      search places one;
+    - `stretch`: where a search moved away from an edge from its origin on, the end of the stretch
+      at the origin on which a search from a later origin before that end can place a change there,
+      and one from an origin past it cannot (`locate.STRETCH`); minus infinity for none;
+    - `width`: of a line whose root is not exact, the width over which the rounding of its reads hides
+      the sign of its difference (`_line_read`): a search from a later origin finds its root within it of
+      the root of its line in exact arithmetic (`_root_range`)."""
 
     left: object
     op: str
@@ -459,6 +528,9 @@ class _Atom(NamedTuple):
     choice: tuple | None = None
     exit: float | None = None
     exact: bool = False
+    early: float = math.inf
+    width: float = 0.0
+    stretch: float = -math.inf
 
 
 class _Forecast(NamedTuple):
@@ -989,10 +1061,11 @@ class Triggers:
         its prediction (`_gated`): the one that the run keeps (`_kept_forecast`, where `kept`), or one
         made now, which the run keeps (`forecasts`). Where a prediction gives a time up to the next
         moment that the run knows, the prediction of the moment gives it (`_of_the_moment`); of a
-        prediction whose comparisons are lines with exact roots (`_exactly`), only where that time can
-        be the next moment (`_later`). The run gets the contacts and the windows in the order of the
+        prediction whose comparisons are lines and curves with the window of the search from now
+        (`_bounded`), only where a search from now can place one of its changes up to the band of the
+        next moment (`_later`). The run gets the contacts and the windows in the order of the
         conditions."""
-        found, exact = [], []
+        found, later = [], []
         for key, node in watched:
             forecast = self._kept_forecast(key, node) if kept else None
             version = self.version[key] = self.version.get(key, 0) + 1
@@ -1008,16 +1081,16 @@ class Triggers:
                     forecast = self._predicted(node, strict=strict)
                     self.forecasts.pop(key, None)
                     self.forecasts[key] = forecast
-                if self._exactly(forecast):
-                    exact.append(len(found))
+                if self._bounded(forecast):
+                    later.append(len(found))
                     given = forecast
                 else:
                     given = self._of_the_moment(node, strict, forecast, made)
                 found.append([key, version, node, strict, forecast, made, bands, self._gated(given)])
             finally:
                 self.bands_read = {}
-        if exact:
-            self._later(found, exact)
+        if later:
+            self._later(found, later)
         for key, version, node, *_, (at, until, witnesses, band_reads) in found:
             if witnesses or band_reads:
                 self.witnesses[key] = at, node, witnesses, band_reads
@@ -1037,49 +1110,101 @@ class Triggers:
         prediction is made again from now in the window to that moment (`_window`), as the run made each
         prediction at each moment: each contact that the run acts on is placed by the search from the
         moment before it. The prediction that the run keeps stays (`forecasts`). A prediction made now
-        (`made`) whose window of each comparison is the window to that moment is that search."""
-        if forecast.clipped or not self._due(forecast):
+        (`made`) whose window of each comparison is the window to that moment is that search.
+
+        A prediction that is not due gives no time up to the band of that moment, and a search from now
+        places none there (`_due`): the checked run (`failures.FAST_PATHS_CHECKED`) makes that search
+        and compares what the two give up to there, bit for bit (`_until`). The window of a kept
+        prediction can end after the window of that search (`_kept_window`, `_window`): what the run
+        acts on there is the next moment, after which the prediction is made again or kept by its
+        own rule (`_kept_forecast`)."""
+        if forecast.clipped:
             return forecast
-        if made and all(atom.window == self._window(atom.moving) for atom in forecast.atoms):
+        search = made and all(atom.window == self._window(atom.moving) for atom in forecast.atoms)
+        if not self._due(forecast):
+            if failures.FAST_PATHS_CHECKED and not search:
+                cut = self.run.clock.reach(self.run.limit)
+                again = self._gated(self._next(node, strict, clipped=True))
+                mine, theirs = _until(self._gated(forecast), cut), _until(again, cut)
+                if (mine[0], *mine[2:]) != (theirs[0], *theirs[2:]):
+                    raise InternalFault(
+                        f'{nodes.notation(node)}: a search from now places a change that the prediction '
+                        'that the run keeps places after the next moment'
+                    )
+            return forecast
+        if search:
             return forecast
         return self._next(node, strict, clipped=True)
 
-    def _later(self, found, exact):
-        """The search of the moment (`_of_the_moment`) of the predictions `exact` of `found` (`_watch`),
-        whose comparisons are lines with exact roots (`_exactly`). Only a contact that can be the next
-        moment needs it: one that can be in the band of the earliest contact of the run, after the
-        searches from now. The search from now finds what each of these predictions found (see the
-        module), so that contact is the earliest of those that the run holds and that `found` gives,
-        and a prediction needs the search where it gives a time up to the band of the end of the window
-        to that contact (`_due`), as it does up to the next moment that the run knows. Each other gives
-        the run what it found, which is what that search gives, bit for bit: a time after the band of
-        the next moment, which a later moment searches from now where it can then be the next moment.
+    def _later(self, found, later):
+        """The search of the moment (`_of_the_moment`) of the predictions `later` of `found` (`_watch`),
+        whose comparisons are lines and curves with the window of the search from now (`_bounded`).
+        Only a contact that can be the next moment needs it: one that can be in the band of the
+        earliest contact of the run, after the searches from now. A search from now places each change
+        of such a prediction at or after its bound (`_due`: `_Atom.early`, `_root_range`), so a
+        prediction needs the search where that bound is up to the band of the end of the window to
+        that contact, as it does up to the next moment that the run knows. Each search from now can
+        give a later contact than the prediction did, and so make that earliest contact later: the
+        run finds the earliest contact again after the searches, until no other prediction is due.
+        Each other gives the run what it found: no time up to the band of that contact, as the
+        search from now gives none there. That contact holds to the next moment: an event before it
+        that the run predicts after (`predict`) changes no set that its prediction reads, which ends
+        its window (`_window`), so no contact that the run holds then comes later.
+
         The checked run (`failures.FAST_PATHS_CHECKED`) makes the search of the moment of each other
-        and compares."""
+        and compares: of exact roots (`_exactly`) all that it gives, bit for bit (see the module), and
+        else what it gives up to the band of that contact, bit for bit (`_until`)."""
         run = self.run
-        earliest = min(self.next_contact(), *(item[-1][0] for item in found))
-        bound = min(run.limit, run.clock.reach(earliest))
-        for index in exact:
+        pending = list(later)
+        while True:
+            earliest = min(self.next_contact(), *(item[-1][0] for item in found))
+            bound = min(run.limit, run.clock.reach(earliest))
+            due = [index for index in pending if self._due(found[index][4], bound)]
+            if not due:
+                break
+            for index in due:
+                _, _, node, strict, forecast, made, bands, _ = found[index]
+                self.bands_read = bands
+                try:
+                    found[index][-1] = self._gated(self._of_the_moment(node, strict, forecast, made))
+                finally:
+                    self.bands_read = {}
+            pending = [index for index in pending if index not in due]
+        if not failures.FAST_PATHS_CHECKED:
+            return
+        cut = run.clock.reach(bound)
+        for index in pending:
             _, _, node, strict, forecast, made, bands, given = found[index]
             self.bands_read = bands
             try:
-                if self._due(forecast, bound):
-                    found[index][-1] = self._gated(self._of_the_moment(node, strict, forecast, made))
-                elif failures.FAST_PATHS_CHECKED:
-                    again = self._gated(self._next(node, strict, clipped=True))
-                    if again != given:
-                        raise InternalFault(
-                            f'{nodes.notation(node)}: a prediction of exact roots differs from the search of '
-                            'the moment'
-                        )
+                again = self._gated(self._next(node, strict, clipped=True))
             finally:
                 self.bands_read = {}
+            if self._exactly(forecast) and again != given:
+                raise InternalFault(
+                    f'{nodes.notation(node)}: a prediction of exact roots differs from the search of the moment'
+                )
+            if _until(again, cut) != _until(given, cut):
+                raise InternalFault(
+                    f'{nodes.notation(node)}: the search of the moment places a change up to the band of '
+                    'the next contact that the prediction does not place'
+                )
 
     def _due(self, forecast, limit=None):
-        """Whether a prediction gives a time up to the band of the end of the window to `limit`, by
-        default the next moment that the run knows (`Clock.reach`, `Run.limit`): a root of a line, a
-        crossing of a curve, an entry into the band of either, or a change of an assertion, after now,
-        which `_gated` gives the run or reads past the end of that window."""
+        """Whether a search from now can give a time up to the band of the end of the window to `limit`,
+        by default the next moment that the run knows (`Clock.reach`, `Run.limit`): where it places a
+        change of a comparison, its root or its entry into its band, its exit from its band or a change
+        of an assertion, at or after the earliest time at which a search from a later origin can place
+        it (`_Atom.early`), and the root of a line where its root can be (`_root_range`), after now,
+        which `_gated` gives the run or reads past the end of that window. Before the end of a stretch at
+        the origin of the prediction (`_Atom.stretch`), a search from now can place a change from now
+        on. Two searches of one change
+        place it apart by up to the rounding of the read over the slope of the difference
+        (`locate.spread`), so a prediction whose time is after that band can still be due. An entry
+        that a search places before a window of its root that begins in the window of now is read at
+        the first time that the run tells apart from now (`_entry`): the search placed it at or after
+        its bound and up to the band of now, so that bound is up to the band of the end of the window,
+        and the prediction is due."""
         run = self.run
         now, horizon = run.now, self.plan.horizon
         limit = run.limit if limit is None else limit
@@ -1091,24 +1216,61 @@ class Triggers:
             if kind == _ASSERTED:
                 until = min(until, horizon)
             reach = run.clock.reach(until)
-            if any(found is not None and now < found <= reach for found in (atom.root, atom.band)):
+            if atom.early <= reach or now < atom.stretch:
                 return True
+            if kind == _LINE and atom.root is not None:
+                low, high = self._root_range(forecast.origin, atom)
+                if now < high and low <= reach:
+                    return True
         return False
 
-    def _exactly(self, forecast):
-        """Whether each comparison of a prediction is a line with an exact root (`_Atom.exact`) that
-        the rounds of a moment did not read within its band (`within`), and its window up to the next
-        moment that the run knows is the window of the search from now (`_window`): then a search
-        from each later time finds what the prediction found, and `_gated` gives the same (see the
-        module, `_later`). A prediction that changed something while it was made is none."""
+    def _root_range(self, origin, atom):
+        """Where a search from now can find the root of the line of a comparison (`_found`), which a
+        prediction from `origin` found: (earliest, latest). An exact root is the same from each origin
+        (`_exact_root`). Else the root is the secant of the reads of the difference at the ends of the
+        window of its search, each within the roundoff of the read of the line in exact arithmetic, so
+        the secant is within it in its window and within it times 1 + 2 d / (the length of the window)
+        at the distance d outside; its root is within that over the slope (`_Atom.width`) of the root
+        of the line, and its arithmetic rounds it (`LINE_ROOT_ROUNDOFF`). A search from now reads the
+        same line in a window that ends no later, the end of the window of the search of the moment
+        (`_window`), and `_gated` reads a root up to the band of the end of a window (`Clock.reach`)."""
+        root = atom.root
+        if atom.exact:
+            return root, root
+        width, window = atom.width, atom.window
+        outside = max(origin - root, root - window, 0.0)
+        line = width * (1 + 2 * outside / (window - origin)) + LINE_ROOT_ROUNDOFF * (
+            abs(root - origin) + abs(root)
+        )
+        now, crossing = self.run.now, self.run.clock.crossing
+        end = self._window(atom.moving)
+        far = (
+            width * (1 + 2 * crossing / (end - now))
+            + LINE_ROOT_ROUNDOFF * (end + crossing - now + abs(root) + line)
+            if end > now
+            else math.inf
+        )
+        return root - line - far, root + line + far
+
+    def _bounded(self, forecast):
+        """Whether each comparison of a prediction is a line or a curve that the rounds of a moment did
+        not read within its band (`within`), and its window up to the next moment that the run knows is
+        the window of the search from now (`_window`): then `_gated` gives the window that a search
+        from now gives, and where neither gives a time up to the band of a time (`_due`), the same
+        (see the module, `_later`). A prediction that changed something while it was made is none."""
         limit = self.run.limit
         return not forecast.volatile and all(
-            atom.kind == _LINE
-            and atom.exact
+            atom.kind in (_LINE, _CURVE)
             and not atom.within
             and min(atom.window, limit) == self._window(atom.moving)
             for atom in forecast.atoms
         )
+
+    def _exactly(self, forecast):
+        """Whether a prediction is bounded (`_bounded`) and each of its comparisons is a line with an
+        exact root (`_Atom.exact`): then a search from each later time finds what the prediction found,
+        and `_gated` gives the same (see the module, `_later`)."""
+        return self._bounded(forecast) and all(atom.kind == _LINE and atom.exact for atom in forecast.atoms)
 
     # ---- what a prediction keeps ----------------------------------------------------------------------
 
@@ -1194,7 +1356,10 @@ class Triggers:
     def _same_forecast(self, kept, again):
         """The checked run: a kept prediction finds what the prediction made again finds, within
         `KEPT_CONTACT`; a time that one of them finds and the other does not is at the end of the
-        window of its search."""
+        window of its search. The prediction made again is a search from a later origin: each change
+        that it places is at or after the bound of the kept one (`_Atom.early`), or in the stretch at
+        its origin where it is from an origin before its end (`_Atom.stretch`), and the root of each
+        line in its window is where its root can be (`_root_range`)."""
         if again.volatile:
             return  # what the prediction made again changed is no answer to compare
         tolerance = KEPT_CONTACT * (1 + abs(self.run.now))
@@ -1215,6 +1380,22 @@ class Triggers:
             if not same:
                 raise InternalFault(
                     f'{nodes.notation(kept.node)}: a kept prediction differs from the prediction made again now'
+                )
+            if one.kind in (_ENDED, _UNREAD, _FLAT):
+                continue
+            # Of a line, an exit at an edge at which the answer does not change is no contact (`_found`).
+            placed = (other.band,) if one.kind == _LINE else (other.root, other.band, other.exit)
+            stretch = one.stretch if again.origin < one.stretch else -math.inf
+            beyond = any(found is not None and stretch < found < one.early for found in placed)
+            if one.kind == _LINE and one.root is not None and other.root is not None:
+                low, high = self._root_range(kept.origin, one)
+                beyond = beyond or (
+                    again.origin <= other.root <= other.window and not low <= other.root <= high
+                )
+            if beyond:
+                raise InternalFault(
+                    f'{nodes.notation(kept.node)}: a search from a later origin places a change before the '
+                    'bound of the kept prediction'
                 )
 
     def saved(self):
@@ -1431,10 +1612,22 @@ class Triggers:
                 # It supplies no physical crossing or stock placement.
                 reach = min(until, self.plan.horizon)
                 root = choice = None
+                early = {}
                 if reach > now:
                     choice = self._assertion_choice(left, op, right, float(start))
-                    root = self._assertion_contact(left, op, right, moving, now, reach, float(start), choice)
-                found.append(atom(_ASSERTED, until, root=root, choice=choice))
+                    root = self._assertion_contact(
+                        left, op, right, moving, now, reach, float(start), choice, early
+                    )
+                found.append(
+                    atom(
+                        _ASSERTED,
+                        until,
+                        root=root,
+                        choice=choice,
+                        early=_earliest(early),
+                        stretch=_stretch(early),
+                    )
+                )
                 continue
             if linear and start == end:
                 found.append(atom(_FLAT, until))
@@ -1451,27 +1644,61 @@ class Triggers:
             # and where its answer changes there, that exit is its contact.
             within = self._banded(left, right, now, start)
             origin, begin, exit, band = now, start, None, None
+            # Where a search from a later origin can place a change of the comparison (`_Atom.early`):
+            # its exit from its band at each edge (`leaving`), and its root and its entry into its band.
+            early, leaving = {}, {}
             if within:
-                exit, begin, changes = self._leaves(left, op, right, moving, now, until, start)
+                exit, begin, changes = self._leaves(left, op, right, moving, now, until, start, leaving)
                 origin = None if exit is None or changes else exit
                 band = exit if changes else None
-            root, exact = None, False
+            # An exit at an edge at which the answer changes is a contact; an exit at another edge is
+            # where the search of the root and of the entry starts, and only a root past it is one. A
+            # line that leaves its band at one edge moves away from the other, so the bound of the edges
+            # at which the answer changes holds alone past an exit at another edge (locate, "Two
+            # searches of one change"); of a curve, only the bound of each edge.
+            changing = _earliest(leaving, _EDGES[op])
+            either = _earliest(leaving)
+            # Of a curve, the searches of the root and of the entry start where the exit is.
+            root, exact, width, read, bound = None, False, 0.0, math.inf, either
             if linear:
                 # The root of its line, however near: a line within its band crosses it there, and
                 # leaves its band past it.
                 root, exact = self._exact_root(left, right, moving, now)
+                read, slope = self._line_read(left, right, moving, now, until, float(start), float(end))
                 if root is None:
                     root = Line.through(now, start, until, end).root()
+                    width = spread(0.0, read, slope)
+                bound = changing
                 if within and (origin is None or root <= origin):
+                    # A search from a later origin finds the root past its own exit, where it can be,
+                    # unless an exact root comes before each exit that it can find.
+                    bound = changing if exact and root < either else either
                     root = None
             elif origin is not None:
-                root = self._contact(left, op, right, moving, origin, until, float(begin), physical=True)
+                root = self._contact(
+                    left, op, right, moving, origin, until, float(begin), physical=True, early=early
+                )
             if origin is not None:
-                band = self._entry(left, op, right, moving, origin, until, begin, root, linear, exact)
+                band = self._entry(
+                    left, op, right, moving, origin, until, begin, root, linear, exact, early, read
+                )
+            bound = min(bound, _earliest(early))
             fixed = self._observed(node, root) if root is not None and now < root <= until else root
             kind = _LINE if linear else _CURVE
             found.append(
-                atom(kind, until, root=root, fixed=fixed, band=band, within=within, exit=exit, exact=exact)
+                atom(
+                    kind,
+                    until,
+                    root=root,
+                    fixed=fixed,
+                    band=band,
+                    within=within,
+                    exit=exit,
+                    exact=exact,
+                    early=bound,
+                    width=width,
+                    stretch=_stretch(leaving, early),
+                )
             )
         return node, tuple(found)
 
@@ -1491,13 +1718,13 @@ class Triggers:
         exit = self.bands_read.get((left, right), _UNKNOWN)
         return exit is not _UNKNOWN and (exit is None or now < exit)
 
-    def _leaves(self, left, op, right, moving, now, until, start):
+    def _leaves(self, left, op, right, moving, now, until, start, early=None):
         """Where the difference of a comparison within its band now (`start`) first leaves its band in
         (now, until]: (that time, the difference there, whether the answer of the comparison changes
         there: it leaves at an edge of the comparison, `_EDGES`); (None, None, False) where it does not.
         The exit is read at the first time that the run tells apart from now at the earliest
-        (`_search`)."""
-        exit = self._contact(left, 'eq', right, moving, now, until, float(start))
+        (`_search`). `early`: as for `_contact`."""
+        exit = self._contact(left, 'eq', right, moving, now, until, float(start), early=early)
         if exit is None:
             return None, None, False
         gap = self.side(left, exit) - self.side(right, exit)
@@ -1505,7 +1732,21 @@ class Triggers:
             return None, None, False
         return exit, gap, ('low' if gap < 0 else 'high') in _EDGES[op]
 
-    def _entry(self, left, op, right, moving, origin, until, start, root, linear, exact=False):
+    def _entry(
+        self,
+        left,
+        op,
+        right,
+        moving,
+        origin,
+        until,
+        start,
+        root,
+        linear,
+        exact=False,
+        early=None,
+        read=math.inf,
+    ):
         """The contact of a comparison where its difference (`start` at `origin`) enters its band at an
         edge at which its answer changes (`_EDGES`), in (origin, until] and before the window of its
         root (`root`: the root of its line or the crossing of its curve; None for none): its answer
@@ -1521,24 +1762,46 @@ class Triggers:
         its band at `origin` and at the end of the search, on one side, is outside between, so the
         search does not run: on one side of its root, the distance of its difference to zero less
         its band is concave. A line whose root is exact (`exact`, `_exact_root`) has its entry in
-        closed form (`_line_entry`), the same from each origin."""
+        closed form (`_line_entry`), the same from each origin.
+
+        `early`: as for `_contact`, lowered to the earliest time at which a search of the entry from a
+        later origin, in a window that ends no later, can place it (see the module, "Two searches of
+        one change"): of a search, what its walk tells, and no later than the start of the window of
+        the root, past which a search that finds the root later searches on; of a line outside its
+        band, where the run can read it within its band (`_entry_bound`), with `read`, the most by
+        which a read of its difference misses its line (`_line_read`)."""
         run = self.run
         clock = run.clock
         soon = False
         if root is not None and origin < root:
-            until = min(until, clock.begins(root))
+            begins = clock.begins(root)
+            if early is not None and begins < until:
+                for name in _EDGES[op]:
+                    early[name] = min(early.get(name, math.inf), begins)
+            until = min(until, begins)
             soon = until <= clock.reach(run.now)
         if until <= origin:
             return None
         outside = linear and not self.within(left, right, origin, start)
+        edge = 'high' if start > 0 else 'low'
+        bounded = early is not None and edge in _EDGES[op]
+        if outside and exact and bounded:
+            bound = self._entry_bound(left, right, moving, origin, start, read)
+            early[edge] = min(early.get(edge, math.inf), bound)
         if outside:
             gap = self.side(left, until) - self.side(right, until)
             if not self.within(left, right, until, gap) and (gap > 0) == (start > 0):
+                if (
+                    bounded
+                    and not exact
+                    and not self._apart_from_band(left, right, origin, until, start, gap, read)
+                ):
+                    early[edge] = -math.inf
                 return None
         if outside and exact:
             found = self._line_entry(left, op, right, moving, origin, until, start)
         else:
-            found = self._contact(left, op, right, moving, origin, until, float(start))
+            found = self._contact(left, op, right, moving, origin, until, float(start), early=early)
         # `_search` reads a change no later than the end of its search, here in the window of now.
         return clock.apart(run.now) if soon and found is not None else found
 
@@ -1550,21 +1813,16 @@ class Triggers:
         factor times the largest of the floor and the sizes of its sides
         (docs/language/numerics.md, "The comparison band"): the entry is the first time at which the
         distance of the difference to zero meets one of these five lines. The reads from there are of
-        the same lines. So the entry is a function of the line and of what holds, and not of the
-        origin: a search from each time before it finds it, bit for bit, as it finds an exact root
-        (`_exactly`, see the module). None where its answer does not change at the edge that it
+        the same lines. So the entry is a function of the line, of what holds and of the end of the
+        search, and not of the origin: a search from each time before it, in a window that ends at
+        the same time, finds it, bit for bit, as it finds an exact root (`_exactly`, see the module).
+        A window that ends where the run reads the line within its band before that entry gives
+        that end (`_entry_bound`). None where its answer does not change at the edge that it
         meets (`_EDGES`: it changes past the root), or where the run reads it within its band only
         past the end of the search: the window of its root, where its root is its contact."""
         if ('high' if start > 0 else 'low') not in _EDGES[op]:
             return None
-        (a0, a1), (b0, b1) = self._exact_sides(left, right, moving)
-        sign = 1 if start > 0 else -1
-        d0, d1 = sign * (a0 - b0), sign * (a1 - b1)
-        comparisons = self.plan.units.comparisons
-        factor = Fraction(str(comparisons.factor))
-        floor = factor * Fraction(str(comparisons.floor(left, right)))
-        bounds = ((floor, 0), (factor * a0, factor * a1), (-factor * a0, -factor * a1))
-        bounds += ((factor * b0, factor * b1), (-factor * b0, -factor * b1))
+        (d0, d1), bounds = self._entry_lines(left, right, moving, start)
         times = [(p0 - d0) / (d1 - p1) for p0, p1 in bounds if d1 < p1]
         if not times:
             return None
@@ -1587,6 +1845,63 @@ class Triggers:
                 low, high = (low, middle) if inside(middle) else (middle, high)
             at = high
         return min(max(at, self.run.clock.apart(origin)), until)
+
+    def _entry_lines(self, left, right, moving, start):
+        """Of a line whose root is exact (`_exact_root`), outside its band (`start`, its difference): the
+        distance of its difference to zero, and the five lines of its band (`_line_entry`), each as (its
+        value at 0 h, its rate), in exact arithmetic."""
+        (a0, a1), (b0, b1) = self._exact_sides(left, right, moving)
+        sign = 1 if start > 0 else -1
+        comparisons = self.plan.units.comparisons
+        factor = Fraction(str(comparisons.factor))
+        floor = factor * Fraction(str(comparisons.floor(left, right)))
+        bounds = ((floor, 0), (factor * a0, factor * a1), (-factor * a0, -factor * a1))
+        bounds += ((factor * b0, factor * b1), (-factor * b0, -factor * b1))
+        return (sign * (a0 - b0), sign * (a1 - b1)), bounds
+
+    def _entry_bound(self, left, right, moving, origin, start, read):
+        """Of a line whose root is exact, outside its band at `origin` (`start`): the earliest time from
+        `origin` at which the run can read its difference within its band (`within`), so at which a
+        search of its entry from a later origin can place it (`_line_entry`, `_entry`; see the module,
+        "Two searches of one change"). A read of the difference misses its line by at most `read`
+        (`_line_read`), and a read of the band misses the largest of its five lines (`_entry_lines`) by
+        at most the comparison factor times that and its own rounding: before the entry the band is
+        below the difference, whose roundoff `read` counts 64 times. So where the run reads the
+        difference within its band, its distance to one of those lines is at most `rounding`, (2 +
+        the factor) times `read`. A line that the distance comes to at a rate does so no earlier than
+        where it meets it less `rounding` over that rate; one that the distance does not come to stays
+        at least as far as at `origin`. Minus infinity where that is within `rounding`, or where the
+        read is not bounded; infinity where the distance comes to none."""
+        if not math.isfinite(read):
+            return -math.inf
+        (d0, d1), bounds = self._entry_lines(left, right, moving, start)
+        rounding = Fraction(read) * (2 + Fraction(str(self.plan.units.comparisons.factor)))
+        at, found = Fraction(origin), None
+        for p0, p1 in bounds:
+            if d1 < p1:
+                time = (p0 - d0) / (d1 - p1) - rounding / (p1 - d1)
+                found = time if found is None else min(found, time)
+            elif d0 - p0 + (d1 - p1) * at <= rounding:
+                return -math.inf
+        return math.inf if found is None else math.nextafter(float(found), -math.inf)
+
+    def _apart_from_band(self, left, right, origin, until, start, end, read):
+        """Of a line whose root is not exact, outside its band at `origin` (`start`) and at `until`
+        (`end`), on one side: whether the run reads it outside its band at each time between, from each origin
+        (`_entry`). The line in exact arithmetic is within `read` of each read of its difference
+        (`_line_read`), and its band within (1 + the comparison factor) times `read` of each read of the
+        band (`_entry_bound`): where the run reads the line outside its band at each end by more than
+        twice the sum, the line is outside by more than the sum at each end, so at each time between,
+        as the distance of its difference to zero less its band is concave, and each read there is
+        outside."""
+        if not math.isfinite(read):
+            return False
+        rounding = read * (2 + self.plan.units.comparisons.factor)
+        for t, read_gap in ((origin, start), (until, end)):
+            gap, band = self.gap_band(left, right, t, read_gap)
+            if not abs(float(gap)) - float(band) > 2 * rounding:
+                return False
+        return True
 
     def _exact_sides(self, left, right, moving):
         """The two sides of a comparison whose root is exact (`_exact_root`), each as (its value at
@@ -1611,6 +1926,26 @@ class Triggers:
                 moves = (value - slope * since, slope)
                 return (moves, held) if side is left else (held, moves)
         raise InternalFault(f'{nodes.notation(left)} {nodes.notation(right)}: no exact sides')
+
+    def _line_read(self, left, right, moving, now, until, start, end):
+        """Of a comparison on a line, read at now (`start`) and at the end of its window (`end`, `_found`):
+        (the most by which a read of its difference in the window misses its line in exact arithmetic,
+        the least rate of that line). Its line is the form of its sides (`_forms`): each read misses it by
+        at most the roundoff of the terms of the form, of the parts that hold and of the read, at their
+        largest in the window (`DIFFERENCE_ROUNDOFF`, as the walk reads a piece), and its rate is the rate
+        of the form less the roundoff of that rate. Of a root that is the secant of the two reads, the
+        width over which that rounding hides the sign of the difference is `locate.spread` of the two
+        (`_Atom.width`). (Infinity, 0) where the form cannot be read."""
+        try:
+            motion, _ = self._forms(left, right, moving, now, until, '', _Asked(self.side))
+        except SimulationError:
+            return math.inf, 0.0
+        if motion is None:
+            return math.inf, 0.0
+        piece = motion(now, until)
+        offset = start - piece.value
+        read = DIFFERENCE_ROUNDOFF * (piece.size + piece.change + max(abs(start), abs(end)) + abs(offset))
+        return read, abs(piece.rate) - DIFFERENCE_ROUNDOFF * piece.change / (until - now)
 
     def _observed(self, node, root):
         """The time of a physical crossing that the complete condition reads. At a steep crossing,
@@ -1700,15 +2035,15 @@ class Triggers:
             (start if edge == 'high' else -start) <= sides[largest][0] for edge in _EDGES[op]
         )
 
-    def _assertion_contact(self, left, op, right, moving, now, until, start, choice):
+    def _assertion_contact(self, left, op, right, moving, now, until, start, choice, early=None):
         """Watch the logical edge. With two moving operands the band can turn while their
         difference stays constant. Its width is the maximum of five affine sides: the floor
         width and the two signs of each operand times the factor. For a gap within an edge,
         one side that covers it is enough until that side ceases to do so. For a gap outside
         the edge, any side can admit it (`choice`, `_assertion_choice`). A change schedules a fresh
-        read of the whole assertion."""
+        read of the whole assertion. `early`: as for `_contact`, of each of its searches."""
         if choice is None:
-            return self._contact(left, op, right, moving, now, until, start)
+            return self._contact(left, op, right, moving, now, until, start, early=early)
         _, _, _, gap, opposite = self._edges(left, right)
         sides = self._assertion_sides(left, right)
         largest, inside = choice
@@ -1717,7 +2052,9 @@ class Triggers:
             distance, residual = (start, gap) if edge == 'high' else (-start, opposite)
             for width, side in [sides[largest]] if covered else sides:
                 limit = min(until, first) if first is not None else until
-                at = self._contact(residual, 'le', side, moving, now, limit, distance - width, zero_band=True)
+                at = self._contact(
+                    residual, 'le', side, moving, now, limit, distance - width, zero_band=True, early=early
+                )
                 if at is not None:
                     first = at
         return first
@@ -1959,12 +2296,30 @@ class Triggers:
         return self._contact(left, op, right, moving, now, until, start, outgoing=outgoing)
 
     def _contact(
-        self, left, op, right, moving, now, until, start, outgoing=None, physical=False, *, zero_band=False
+        self,
+        left,
+        op,
+        right,
+        moving,
+        now,
+        until,
+        start,
+        outgoing=None,
+        physical=False,
+        *,
+        zero_band=False,
+        early=None,
     ):
         """The first time in (now, until] at which a comparison of values on curves can change its
         answer, read within its band, or None: step by step, each piece of a step skipped, decided by
         its ends, or halved (see the module). `start` is its difference now. The search reads a side
-        one time at a time, and asks a way one time (`_Asked`)."""
+        one time at a time, and asks a way one time (`_Asked`). `early`: a dict, which the search lowers
+        to the earliest time at which a search of the comparison from a later origin, in a window that
+        ends no later, can place a change at each edge of its band (`_EDGES`, `locate.first_change`,
+        `_Atom.early`), and, by (STRETCH, edge), where a search that starts now moves away from the
+        edge from now on, the end of the stretch at now on which only a search from a later origin
+        before that end can place one (`_Atom.stretch`). A search that starts later (from an exit, past
+        the horizon) bounds the edge to its start there."""
         asked = _Asked(self.side)
         value = asked.value
         # Search the modeled interval first. Only a contact still missing there
@@ -1972,15 +2327,19 @@ class Triggers:
         horizon = self.plan.horizon
         if now < horizon < until:
             at = self._search(
-                left, op, right, moving, now, horizon, start, outgoing, physical, zero_band, asked
+                left, op, right, moving, now, horizon, start, outgoing, physical, zero_band, asked, early
             )
             if at is not None:
                 return at
             start = value(left, horizon) - value(right, horizon)
             now = horizon
-        return self._search(left, op, right, moving, now, until, start, outgoing, physical, zero_band, asked)
+        return self._search(
+            left, op, right, moving, now, until, start, outgoing, physical, zero_band, asked, early
+        )
 
-    def _search(self, left, op, right, moving, now, until, start, outgoing, physical, zero_band, asked):
+    def _search(
+        self, left, op, right, moving, now, until, start, outgoing, physical, zero_band, asked, early
+    ):
         """The search of `_contact` in one span of the window, with what the search has asked."""
         comparisons, value = self.plan.units.comparisons, asked.value
         spelled = f'{nodes.notation(left)} {_SPELLING[op]} {nodes.notation(right)}'
@@ -2020,6 +2379,22 @@ class Triggers:
                 return switch_time((left, right), reader, s, e, self.plan.units, 0)
             return first_change(difference, s, e, held=None, side=outgoing, speed=speed, within=within)
 
+        bands = {}
+
+        def operands(t):
+            # The band of the operands at t, within which a root ends its search (`within`).
+            if t not in bands:
+                bands[t] = float(comparisons.gap_band(left, right, value(left, t), value(right, t))[1])
+            return bands[t]
+
+        def widen(s, e):
+            # A physical root is within ROOT_TOLERANCE of a change of the sign of the read, for each of two
+            # searches, or where the read is within the band of the operands, which moves over the piece
+            # by at most what it moves between its ends (`locate._root`; the walk bounds an edge so).
+            low, high = operands(s), operands(e)
+            return 2 * ROOT_TOLERANCE * (1 + max(abs(s), abs(e))), max(low, high) + abs(high - low)
+
+        placed = None if early is None else {}
         found = first_change(
             difference,
             now,
@@ -2032,7 +2407,20 @@ class Triggers:
             crossing=self.plan.numerics.crossing,
             name=spelled,
             settles=physical,
+            early=placed,
+            widen=widen if physical else None,
         )
+        if early is not None:
+            for name, edge in zip(before, edges, strict=True):
+                early[name] = min(
+                    early.get(name, math.inf), placed.get(edge, math.inf), placed.get(None, math.inf)
+                )
+                stretch = placed.get((STRETCH, edge))
+                if stretch is not None and now == self.run.now:
+                    # A later origin is a later moment: past the stretch, a search from it places none there.
+                    early[STRETCH, name] = max(early.get((STRETCH, name), -math.inf), stretch)
+                elif stretch is not None:
+                    early[name] = min(early[name], now)
         # A change just after now is read at the first time that the run tells apart from now, past the
         # window of now: what is due in that window is due at now (`moment.Clock`).
         if outgoing is not None or physical:
@@ -2409,15 +2797,41 @@ def _untested(node):
 
 
 _EXIT = _Atom._fields.index('exit')
+_LAST_DEFAULTS = tuple(_Atom._field_defaults[name] for name in _Atom._fields[_EXIT:])
 
 
 def _last_fields(atom):
-    """The fields `exit` and `exact` of a comparison that a checkpoint saves (`Triggers.saved`): up
-    to the last one that is not its default, so that a comparison with neither is the data that it
-    was before it had them."""
-    if atom.exact:
-        return atom.exit, atom.exact
-    return () if atom.exit is None else (atom.exit,)
+    """The fields `exit`, `exact`, `early`, `width` and `stretch` of a comparison that a checkpoint saves
+    (`Triggers.saved`): up to the last one that is not its default, so that a comparison with none
+    of them is the data that it was before it had them."""
+    fields = list(atom[_EXIT:])
+    while fields and fields[-1] == _LAST_DEFAULTS[len(fields) - 1]:
+        fields.pop()
+    return tuple(fields)
+
+
+def _earliest(early, names=None):
+    """The earliest time of a bound of the changes of a comparison (`Triggers._contact`, `early`): of
+    its edges `names`, or of each."""
+    return min((time for name, time in early.items() if name in (names or _EDGE_NAMES)), default=math.inf)
+
+
+def _stretch(*found):
+    """The end of the latest stretch at the origin in the bounds `found` of the changes of a comparison
+    (`Triggers._contact`, `early`, `locate.STRETCH`), or minus infinity."""
+    return max(
+        (time for early in found for name, time in early.items() if isinstance(name, tuple)),
+        default=-math.inf,
+    )
+
+
+def _until(gated, cut):
+    """What a prediction gives the run (`Triggers._gated`) up to the time `cut`: its contact with its
+    witnesses and the moving reads of a band entry where its contact is up to `cut`, else none; and
+    the end of its window."""
+    if gated[0] <= cut:
+        return gated
+    return math.inf, gated[1], (), set()
 
 
 def _agree(one, other, end, tolerance):

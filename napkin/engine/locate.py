@@ -45,6 +45,88 @@ its band, |g| <= band (`held=0`). In the sign of the side that it holds:
   (`_crossing`): a trigger's comparison, a keyed read, a recorded yes/no or text;
 - a function `(edge, s, e, speed)`: the caller's own placement, which locates again with this module.
 
+**Two searches of one change.** A search reads g at the times at which it samples and halves, and those
+times depend on where it starts and where its window ends. Where g is read within the rounding of its
+values, the read does not tell its sign: two searches of the same reads can place one change apart by
+the width of that stretch, the rounding of the read over the slope of g, which no tolerance of a
+placement bounds (`spread`). So the certified walk tells, for each edge, the earliest time at which a
+search of the same reads from a later start, in a window that ends no later, can place a change there
+(`first_change`, `early`). It tells it over the pieces that it walks, up to the end of the piece of the
+change that it gives: an edge has no bound of its own past there, so a caller takes the bound of one
+edge alone only where g cannot come back to that edge past that change. The walk's own model of a
+read is the bound of its pieces: on a piece, each read of g is within `read` of the form of g, whose
+value at the start is the value of the walk there (`read` is twice the margin of what the run reads
+and the roundoff of the terms, `DIFFERENCE_ROUNDOFF`); the rate of the form is within `spread` of its
+rate at the start; and an edge moves by at most what it moves between the ends of the piece. In the
+sign of an edge, where a read is past it at a distance of zero or more:
+
+- a skipped piece lowers no bound: each read there is within `reach` of the form at the start, which
+  is farther than that from each edge, so each read is short of each edge;
+- on a piece that its ends decide with no change at an edge, g is monotone, so each read inside is
+  short of the edge where the form at the start and the read at the end (that is within `read` of the
+  form) are both short of it by more than `read` and what the edge moves. Else, where the form comes
+  toward the edge at least at `slope` over the piece, a read past the edge is near the end: at most
+  `spread(0, d + 2 read + moved, slope)` before it, where d is how far the read at the end is past the
+  edge (below zero: short of it), and not before the start of the piece. Where the form moves away
+  from the edge at least at `slope`, on the first piece of a crossing, a read past the edge is at most
+  `spread(0, d + read + moved, slope)` after the start, where d is how far the form at the start is
+  past the edge: a search from a later start past there places no change on the piece, and one from
+  a start before there can (`STRETCH`). Else the piece bounds the edge to its start;
+- where the walk places a change at an edge on a monotone piece, by halving to the crossing tolerance
+  (`_crossing`), the time one tolerance before the placement is short of the edge. The form rises
+  toward the edge at least at `slope` (the rate at the start less `spread`), so each read past the
+  edge is at most `spread(tolerance, 2 read + moved, slope)` before the placement, and not before the
+  start of the piece. On a piece on which g can turn (one that the crossing tolerance cuts), the piece
+  bounds the edge to its start.
+
+Another search reads the same g and places a crossing only where its read is past an edge
+(`_crossing`). Each read before the first piece that bounds the edge is short of it, so the search
+places none before the bound of the edge.
+
+**A root** is a placement of the caller's own that gives its tolerance and the band of the operands
+over a piece (`widen`). A search places a root within ROOT_TOLERANCE of a change of the sign of the
+read, or where the read is within the band of the operands (`_root`, `within`). The second can be
+before the first read past the edge, on a piece of that search that starts before the piece of this
+walk. So the bound of a root takes the band too:
+
+- a piece on which a read can be past the edge or within its band bounds the edge to the start of the
+  piece less the tolerance: a change of the sign of a read is on the piece or after it, and so is a
+  read within the band, where the pieces before are clear of the band (below). Where the form is
+  monotone and comes toward the edge at least at `slope`, the piece bounds the edge to the later of
+  that and where the form can come within the band, `read` and what the edge moves of the edge, less
+  the tolerance: `spread(tolerance, d + 2 read + moved + band, slope)` before the end of the piece,
+  where d is how far past the edge the read at the end is, or before the root that the walk places
+  there, where d is how far from the edge the read at the root is;
+- the first time that a piece bounds a root of an edge so, each piece that the walk passed before it
+  must keep each read short of the edge by more than the band of the operands over that piece. Where
+  one does not, the first such piece bounds the edge to its start;
+- a placement that gives no bound (`ROOT`, `OUTSIDE`, a function with no `widen`) bounds nothing.
+
+So a root of another search comes no earlier than the bound of its edge: each read past the edge or
+within its band is on a piece that bounds the edge, or after the first such piece. A search that is no
+walk (the ends decide) bounds nothing.
+
+**A settle** (`settles`). The walk places a change at the end of a piece where its read is within the
+roundoff of zero and nearer to zero than the form at the start: a store that empties at a step's
+end. Another search settles only at the end of a piece of its own where its read is within its own
+roundoff: `DIFFERENCE_ROUNDOFF` of the terms at the start of its piece. These are the sum of the terms
+of g there, which is at most the size of the piece of this walk there and what it can grow over that
+piece (`dense.Motion`); the value of g there, at most the value of the walk at the start of that piece,
+its `reach`, and `read`; its offset, at most the offset of the walk and `read`; and the levels of its
+edges, at most those of the walk there and what they move. The walk keeps the largest of each over the
+pieces up to each piece, and `DIFFERENCE_ROUNDOFF` more for the rounding of their sum (`grow`): so it
+bounds that roundoff. Then, by None for each edge:
+
+- a piece on which each read is farther from zero than that roundoff bounds nothing;
+- the first piece on which a read can be within it bounds a settle to its start: no read before it is
+  within that roundoff. Where the form comes toward zero at least at `slope` over the piece, it bounds a
+  settle to where the form can come within that roundoff and `read` of zero:
+  `spread(0, d + read + roundoff, slope)` before the end of the piece, or before the change that the
+  walk gives on it, where d is how far past zero the form can be there. Where that is at or after
+  that end, the piece bounds nothing, and the next piece is the first.
+
+The piece of the walk's own settle is such a piece, and it bounds its edges as a piece with no change.
+
 `first_change` with `held=None` and no edges is the root of g between two times that bracket it
 (`crossing_time`). Also here: `bound_crossings`, the first changes of the rows of a Radau step at their
 faces; `inverse_level`, the representable level nearest the root of a residual of one store, and
@@ -78,6 +160,10 @@ from .numerics import (
 
 # How a change is placed (see the module).
 ROOT, OUTSIDE, CROSSING = 'root', 'outside', 'crossing'
+# The key (STRETCH, edge) of `early` (`first_change`): the end of the stretch at the start of the walk in
+# which a search from a later start before that end can place a crossing at the edge, and one from a
+# start past it cannot (see the module, "Two searches of one change").
+STRETCH = 'stretch'
 # What a change is: an arrival at a level (`>=`), or an exit strictly past it (`>`).
 ARRIVAL, EXIT = 'arrival', 'exit'
 
@@ -103,6 +189,18 @@ class Edge:
         """Whether a value of the surface at time t is past the edge."""
         distance = self.sign * (value - self.at(t))
         return distance > 0 if self.kind == EXIT else distance >= 0
+
+
+def spread(tolerance, roundoff, slope):
+    """How far before the change that one search placed another search of the same reads can place it
+    (see the module, "Two searches of one change"): the tolerance of its placement, and the width over
+    which the rounding of the read hides the sign of a difference that moves at least at `slope`:
+    `roundoff`, the most by which the read can miss the difference against its edge, over that slope.
+    Unbounded where the slope is not above zero. The one home of that bound: the certified walk
+    (`_Search.walk`) and the root of a line through two reads (`timeline.triggers`) take it."""
+    if not slope > 0:
+        return math.inf
+    return tolerance + roundoff / slope
 
 
 def _negated(band):
@@ -197,6 +295,8 @@ def first_change(
     crossing=0.0,
     name='a surface',
     settles=False,
+    early=None,
+    widen=None,
 ):
     """The first change of the surface g on the step (start, end], or None (see the module).
 
@@ -215,6 +315,14 @@ def first_change(
     - `name`: what the walk names when it cannot certify a piece (`contact_uncertified`); `settles`: a
       value that reaches zero at the end of a piece within its roundoff changes there (a store that
       empties at a step's end, whose sign there depends on the platform's arithmetic).
+    - `early`: a dict, which the search lowers to the earliest time at which a search of the same g from
+      a later start, in a window that ends no later, can place a change at each edge (see the module, "Two
+      searches of one change"): by the edge, and by None for each edge (a settle, or a change at a
+      crossing tolerance); the walk's own bound, and minus infinity for a search that is no walk. By
+      (STRETCH, edge), the end of a stretch at the start of the walk on which only a search from a start
+      before that end can place a crossing (`STRETCH`); `widen`: for a placement of the caller's own, a
+      function (s, e) -> (its tolerance, the band of the operands over the piece (s, e): how far from its
+      edge a read can be where a search places a root, beyond the roundoff of the read).
 
     A `Cubic` is located in the fraction of its step (`start` and `end` of the call are its own)."""
     if isinstance(exact, Cubic):
@@ -260,7 +368,9 @@ def first_change(
         return _on_line(exact, edges, sign, start, end)
     search = _Search(surface, value, sampled, place, side, within, crossing, name, settles)
     if motion is not None:
-        return search.walk(start, end, edges, motion, breaks)
+        return search.walk(start, end, edges, motion, breaks, early, widen)
+    if early is not None:
+        _lower(early, None, -math.inf)  # the ends decide: nothing bounds where another search places one
     return search.ends(start, end, edges)
 
 
@@ -276,6 +386,10 @@ class _Search:
     def __init__(self, surface, value, sampled, place, side, within, crossing, name, settles):
         self.surface, self.value, self.sampled, self.place, self.side = surface, value, sampled, place, side
         self.within, self.crossing, self.name, self.settles = within, crossing, name, settles
+        # What the walk keeps for `early`: the pieces that it passed with no change (`clear`), the edges
+        # that it bounded (`lower_root`), the scale of the roundoff of another search (`grow`), and
+        # whether a piece bounded a settle of another search (`apart`).
+        self.passed, self.bounded, self.scale, self.apart_done = [], set(), [0.0, 0.0], False
 
     def ends(self, start, end, edges):
         """The first change where the ends decide: an edge past at the end, placed inside the step. An
@@ -298,10 +412,12 @@ class _Search:
             return _root(lambda t: self.surface(t) - edge.at(t), s, e, side=-edge.sign, within=self.within)
         return _root(self.value, s, e, side=self.side, speed=speed, within=self.within, ends=self.sampled)
 
-    def walk(self, start, end, edges, motion, breaks):
+    def walk(self, start, end, edges, motion, breaks, early=None, widen=None):
         """The certified walk over the pieces between the breaks: each piece skipped, decided by its ends,
         or halved. An edge with `then` is an exit on the step's own side: the walk goes on from it with
-        the edges that follow."""
+        the edges that follow. Where `early` is a dict, it lowers the earliest time at which a search of
+        the same reads from a later start can place a change at each edge (see the module, "Two searches
+        of one change", `bound`)."""
         points = [start, *(at for at in breaks if start < at < end), end]
         offset = self.surface(start) - motion(start, points[1]).value
         crossing = self.crossing
@@ -315,25 +431,53 @@ class _Search:
             band = max(abs(edge.at(s)) for edge in edges)
             roundoff = DIFFERENCE_ROUNDOFF * (piece.size + abs(at) + abs(offset) + band)
             reach = piece.change * (1 + DIFFERENCE_ROUNDOFF) + 2 * piece.margin + roundoff
+            read = 2 * piece.margin + roundoff
             near = [edge for edge in edges if abs(at - edge.at(s)) <= reach + abs(edge.at(e) - edge.at(s))]
+            monotone = piece.spread == 0 or abs(piece.rate) > piece.spread
+            settles = early is not None and self.settles
+            if settles and (monotone or not near or e - s <= crossing):
+                self.grow(s, e, piece, at, reach, read, band, edges, offset)
             if not near:
+                if early is not None:
+                    self.passed.append((s, e, at, None, reach, read))
+                    if settles:
+                        self.apart(early, s, e, piece, at, None, reach, read, e, None, monotone)
                 return None  # every edge is farther than the surface can move here
-            if piece.spread == 0 or abs(piece.rate) > piece.spread or e - s <= crossing:
+            if monotone or e - s <= crossing:
                 # Its rate keeps its sign (or the piece is within the crossing tolerance): its ends decide.
                 last = self.surface(e)
+                ended = last if monotone else None  # g is monotone between the form at s and this read
                 if self.settles and abs(last) <= roundoff and abs(last) < abs(at):
                     # It reaches zero at the end of the piece within its roundoff, whose sign depends on
                     # the platform's arithmetic: a store that empties at a step's end. It crosses there.
+                    if early is not None:
+                        self.bound(early, s, e, piece, at, last, near, (), read, widen, s == start)
+                        self.apart(early, s, e, piece, at, ended, reach, read, e, last, monotone)
                     return e, None
                 changed = [edge for edge in near if edge.past(last, e)]
                 if not changed:
+                    if early is not None:
+                        self.bound(early, s, e, piece, at, last, near, (), read, widen, s == start)
+                        self.passed.append((s, e, at, ended, reach, read))
+                        if settles:
+                            self.apart(early, s, e, piece, at, ended, reach, read, e, last, monotone)
                     return None
                 if self.place == CROSSING and e - s <= crossing:
+                    if early is not None:
+                        _lower(early, None, s)
                     return e, changed[0]
                 speed = abs(piece.rate) + piece.spread if abs(piece.rate) > piece.spread else None
                 found = [(self.placed(edge, s, e, speed), edge) for edge in changed]
+                if early is not None:
+                    self.bound(early, s, e, piece, at, last, near, found, read, widen, s == start)
                 found = [item for item in found if item[0] is not None]
-                return min(found, key=lambda item: item[0], default=None)
+                change = min(found, key=lambda item: item[0], default=None)
+                if settles:
+                    # A settle of another search before the change that this walk gives.
+                    time = e if change is None else change[0]
+                    there = last if time == e else self.surface(time)
+                    self.apart(early, s, e, piece, at, None, reach, read, time, there, monotone)
+                return change
             halvings[0] += 1
             if halvings[0] > PREDICTION_HALVINGS:
                 raise SimulationError(
@@ -364,6 +508,140 @@ class _Search:
             if at >= end:
                 return None
         return None
+
+    def bound(self, early, s, e, piece, at, last, near, found, read, widen, first):
+        """Lower `early` by what a piece that its ends decide bounds (see the module, "Two searches of
+        one change"): `at`, the form at s, and `last`, the read at e, of the surface; the edges `near` it;
+        the changes that the walk placed on it (`found`: (time or None, edge)); `read`, the most by which a
+        read misses the form here; `first`, whether the piece starts the walk. Each edge in the sign in
+        which it is past."""
+        monotone = piece.spread == 0 or abs(piece.rate) > piece.spread
+        placed = {id(edge): time for time, edge in found}
+        for edge in near:
+            moved = abs(edge.at(e) - edge.at(s))
+            # The least rate of the surface toward the edge over the piece.
+            toward = edge.sign * piece.rate - piece.spread
+            kind = edge.place or self.place
+            root = callable(kind) and widen is not None  # a placement of the caller's own, with its bound
+            if id(edge) not in placed:
+                # g is monotone between its form at s and its read at e, within `read` of each: each read
+                # inside is short of the edge where both are short of it by twice `read` and what it moves.
+                ending = edge.sign * (last - edge.at(e))
+                furthest = max(edge.sign * (at - edge.at(s)), ending + read)
+                if monotone and furthest + moved < -read:
+                    continue
+                away = -edge.sign * piece.rate - piece.spread
+                if monotone and away > 0 and first and kind == CROSSING:
+                    # g moves away from the edge over the piece: a read past it is near the start.
+                    stretch = s + spread(0.0, edge.sign * (at - edge.at(s)) + read + moved, away)
+                    early[STRETCH, edge] = max(early.get((STRETCH, edge), -math.inf), min(e, stretch))
+                    continue
+                # Where g comes toward the edge over the piece, a read past it is near the end, where the
+                # read at the end is within `read` of the form (a root, as for a placement, below).
+                if kind == CROSSING:
+                    lower = e - spread(0.0, ending + 2 * read + moved, toward) if monotone else -math.inf
+                    _lower(early, edge, max(s, min(e, lower)))
+                elif root:
+                    tolerance, width = widen(s, e)
+                    lower = -math.inf
+                    if monotone:
+                        lower = min(e, e - spread(tolerance, ending + 2 * read + moved + width, toward))
+                    self.lower_root(early, edge, s, tolerance, lower, widen)
+                else:
+                    _lower(early, edge, -math.inf)  # `ROOT`, `OUTSIDE`, a function with no `widen`
+                continue
+            time = placed[id(edge)]
+            if kind == CROSSING:
+                # Before s, the pieces that the walk passed bound where a read is past the edge.
+                lower = -math.inf
+                if time is not None and monotone:
+                    lower = time - spread(self.crossing, 2 * read + moved, toward)
+                _lower(early, edge, max(s, lower))
+            elif root:
+                # The read at the root is within the band of the operands, or next to a change of its
+                # sign: the form there is that far from the edge, and `read` more.
+                tolerance, width = widen(s, e)
+                lower = -math.inf
+                if time is not None and monotone:
+                    width += abs(self.surface(time) - edge.at(time))
+                    lower = time - spread(tolerance, 2 * read + moved + width, toward)
+                self.lower_root(early, edge, s, tolerance, lower, widen)
+            else:
+                _lower(early, edge, -math.inf)  # `ROOT`, `OUTSIDE`, a function with no `widen`
+
+    def lower_root(self, early, edge, s, tolerance, lower, widen):
+        """Lower the bound of an edge whose root states its bound (`widen`) by a piece that starts at s
+        and on which a read can be past the edge or within the band of its operands: a root of another
+        search on the piece comes after `lower`, and one next to a change of the sign of a read on the
+        piece after s less its tolerance. The first time, also to the start of the first piece that the
+        walk passed on which a read can be within the band of the edge (`clear`)."""
+        if id(edge) not in self.bounded:
+            self.bounded.add(id(edge))
+            for passed in self.passed:
+                if not self.clear(edge, passed, widen):
+                    _lower(early, edge, passed[0])
+                    break
+        _lower(early, edge, max(s - tolerance, lower))
+
+    @staticmethod
+    def clear(edge, passed, widen):
+        """Whether each read on a piece that the walk passed is short of an edge by more than the band
+        of the operands over the piece (`widen`). `passed`: the piece (s, e), the form at s, the read at
+        e where g is monotone on the piece (or None), and how far a read can be from the form at s, and
+        from the form."""
+        s, e, at, last, reach, read = passed
+        moved = abs(edge.at(e) - edge.at(s))
+        start = edge.sign * (at - edge.at(s))
+        short = -start - reach - moved
+        if last is not None:
+            short = max(short, -(max(start, edge.sign * (last - edge.at(e)) + read) + moved + read))
+        return short > 0 and short > widen(s, e)[1]
+
+    def grow(self, s, e, piece, at, reach, read, band, edges, offset):
+        """Take a piece into the scale of the roundoff with which another search finds a settle on it or
+        after it (`apart`): of the sum of the terms of g, the form at the start of a piece of its own
+        and the levels of its edges there (each at most what it can be on this piece), and twice what
+        its read at its own start can miss the form."""
+        moved = max(abs(edge.at(e) - edge.at(s)) for edge in edges)
+        scale = self.scale
+        scale[0] = max(scale[0], piece.size + piece.grows + abs(at) + reach + band + moved)
+        scale[1] = max(scale[1], 2 * read + abs(offset))
+
+    def apart(self, early, s, e, piece, at, last, reach, read, time, there, monotone):
+        """Lower the bound of a settle of another search (`early`, by None) by a piece (s, e) up to the
+        time of the change that the walk gives on it, or its end (`time`, and the read there, `there`, if
+        the walk made it). Another search settles where its read is within its own roundoff of zero,
+        which is at most `roundoff` (`grow`). Nothing where each read on the piece is farther from zero
+        than that; else, as the pieces before are, no earlier than s, and where g comes toward zero over
+        the piece, no earlier than where its form can come within that roundoff and `read` of zero
+        before `time`. `last`: the read at e, where g is monotone on the piece."""
+        if self.apart_done:
+            return  # a piece before this one bounds a settle to its start or later
+        roundoff = DIFFERENCE_ROUNDOFF * sum(self.scale) * (1 + DIFFERENCE_ROUNDOFF)  # and its rounding
+        distance = abs(at) - reach
+        if last is not None and at * last > 0:
+            distance = max(distance, min(abs(at), abs(last) - read) - read)
+        if distance > roundoff:
+            return
+        side = math.copysign(1.0, at)
+        toward = -side * piece.rate - piece.spread
+        lower = -math.inf
+        if monotone and at:
+            # How far past zero the form can be at `time`, toward zero from the side of s: at most what it
+            # moves from s, and `read` more than the read there.
+            ahead = piece.change * (1 + DIFFERENCE_ROUNDOFF) - abs(at)
+            if there is not None:
+                ahead = min(ahead, read - side * there)
+            lower = time - spread(0.0, ahead + read + roundoff, toward)
+            if lower >= time:
+                return  # its form is farther from zero than that up to `time`
+        self.apart_done = True
+        _lower(early, None, max(s, lower))
+
+
+def _lower(early, edge, time):
+    """Lower the bound of an edge in `early` to `time` (`first_change`): None for each edge."""
+    early[edge] = min(early.get(edge, math.inf), time)
 
 
 def _root(gap, start, end, *, side=None, exact=None, speed=None, within=None, ends=None):

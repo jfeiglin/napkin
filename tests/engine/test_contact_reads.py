@@ -228,6 +228,6 @@ def test_the_search_of_an_assertion_keeps_the_nodes_of_its_edges(monkeypatch):
 def test_a_motion_has_no_dictionary_and_adds_as_before():
     one = dense.Motion(1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
     assert not hasattr(one, '__dict__')
-    assert one + dense.line(2.0, -1.0, 3.0) == dense.Motion(3.0, 1.0, 3.0, 7.0, 7.0, 6.0)
+    assert one + dense.line(2.0, -1.0, 3.0) == dense.Motion(3.0, 1.0, 3.0, 7.0, 7.0, 6.0, 3.0)
     with pytest.raises(AttributeError):
         one.value = 0.0

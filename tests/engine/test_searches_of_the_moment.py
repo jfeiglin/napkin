@@ -8,13 +8,17 @@ it. With no clock, the next moment that the run knows is the horizon. Then each 
 contact is still to come was searched again at each moment, and n conditions whose contacts come one
 after the other made a number of searches that grows as n squared.
 
-A prediction whose comparisons are lines with exact roots (`Triggers._exactly`: of the time, or of a
-store on its line) gives what its search from now gives, bit for bit, at each time before its
-contact (triggers.py, "A prediction of exact roots"). So it is searched from now only where its
-contact can be the next moment: in the band of the earliest contact that the run holds after the
-searches from now (`Triggers._later`). Two searches of a curve can place one crossing more than the
-time tolerance apart, and no tolerance of the engine bounds that distance: a prediction on a curve
-is searched from now as before.
+A search from now places each change of a prediction at or after a bound that the prediction keeps
+(`Triggers._due`): for a curve and for the exit of a comparison from its band, the walk gives it with
+the change that it places, the crossing tolerance and the rounding of the read over the slope of the
+difference before it (`locate.first_change`, `locate.spread`); for a line, the range of its root
+(`Triggers._root_range`), which is the root where the root is exact (of the time, or of a store on
+its line). So a prediction whose comparisons are lines and curves with the window of the search from
+now (`Triggers._bounded`) is searched from now only where that bound can be in the band of the
+earliest contact that the run holds after the searches from now (`Triggers._later`): only there can
+its contact be the next moment. Where each root is exact (`Triggers._exactly`), the prediction gives
+what its search from now gives, bit for bit, at each time before its contact; else, up to the band of
+the earliest contact (triggers.py, "A prediction that need not be searched from now").
 
 The programs: n tanks, each of which fills at 1 L/h from 0 L on the method of the run, and watches
 one condition, which comes true at k h for the k-th tank: `t >= k h` (on the time) or
@@ -22,14 +26,16 @@ one condition, which comes true at k h for the k-th tank: `t >= k h` (on the tim
 band of the k-th condition is 1e-9 times k, in h or in L. From k = 11 it lasts more than the crossing
 tolerance (1e-8 h), and the condition comes true where its difference enters its band, at k less
 1e-9 times k h (docs/language/numerics.md, "The band rule"). The entry of a line whose root is
-exact is exact too (`Triggers._line_entry`): a search from each time before it finds it, bit for bit.
+exact is exact too (`Triggers._line_entry`): a search from each time before it, in a window that ends
+at the same time, finds it, bit for bit.
 
 - On the time, each condition is searched a number of times that does not depend on n, on each
   method.
 - On a moving store, each condition is searched from now (the search of the moment) a number of
   times that does not depend on n, on each method. On the sparse integrator and on the moving
-  declared solver the store moves on a curve, and the search of the moment stays, so the number grows
-  with n: the test expects these two failures.
+  declared solver the store moves on a curve, whose prediction is searched from now only where the
+  bound of its change can be in the band of the earliest contact: so the number does not grow with n
+  there either.
 - On a moving store, each prediction is made again a number of times that does not depend on n: a
   prediction is made again only where the course of a set that it reads grows (`Way.course_of`). On
   the lines each tank left its bound 0 L, and its part is solved again at the next event of the
@@ -39,16 +45,17 @@ exact is exact too (`Triggers._line_entry`): a search from each time before it f
   On the sparse integrator each step is a new curve of each set of its group: the test expects that
   failure.
 - On a moving store, each condition is made again and searched, in all, a number of times that does
-  not depend on n. On the sparse integrator and on the moving declared solver the store moves on a
-  curve, and its prediction is searched from now at each moment: the test expects these two failures.
+  not depend on n. On the sparse integrator each step is a new curve of each set of its group, and
+  its prediction is made again there: the test expects that failure.
 - Where what a condition reads changes, its prediction is made again: on the lines, where the part
   of a store that left its bound is solved again at the event of another store of its set, and on a
   moving solver, where it decides again with a store on its bound.
 - Each program is the run that makes each prediction at each moment, bit for bit, and the checked
   run (`failures.FAST_PATHS_CHECKED`), which makes the search from now of each prediction that the
   run does not search again and compares it, bit for bit, gives the same record.
-- A prediction on a curve that the run would not search again from now gives what that search does
-  not give, and the checked run stops there.
+- A prediction on a curve that the run does not search again from now gives what that search gives
+  up to the band of the earliest contact, and not past it: a checked run that compares all that it
+  gives, as of exact roots, stops there.
 """
 
 from __future__ import annotations
@@ -175,18 +182,7 @@ def test_a_condition_on_the_time_is_searched_a_number_of_times_that_does_not_gro
     assert counts[0] == counts[-1]
 
 
-CURVE = 'a curve: two searches can place one crossing more than the time tolerance apart'
-
-
-@pytest.mark.parametrize(
-    'method',
-    [
-        pytest.param(method, marks=pytest.mark.xfail(strict=True, reason=CURVE))
-        if method in (SPARSE, MOVING_DECLARED)
-        else method
-        for method in METHODS
-    ],
-)
+@pytest.mark.parametrize('method', METHODS)
 def test_a_condition_on_a_store_is_searched_from_now_a_number_of_times_that_does_not_grow_with_n(method):
     counts = []
     for n in SIZES:
@@ -273,10 +269,8 @@ def test_a_prediction_on_a_store_is_made_again_a_number_of_times_that_does_not_g
 @pytest.mark.parametrize(
     'method',
     [
-        pytest.param(
-            method, marks=pytest.mark.xfail(strict=True, reason=NEW_CURVES if method == SPARSE else CURVE)
-        )
-        if method in (SPARSE, MOVING_DECLARED)
+        pytest.param(method, marks=pytest.mark.xfail(strict=True, reason=NEW_CURVES))
+        if method == SPARSE
         else method
         for method in METHODS
     ],
@@ -380,8 +374,9 @@ def test_where_what_a_condition_reads_changes_its_prediction_is_made_again(
 
 
 def test_the_checked_run_refuses_a_prediction_on_a_curve_that_is_not_searched_again(monkeypatch):
-    """A prediction on a curve that the run does not search from now (as if its roots were exact)
-    gives what the search from now does not give, bit for bit: the checked run stops there."""
+    """A prediction on a curve that the run does not search from now gives what the search from now
+    does not give past the band of the earliest contact: a checked run that compares all that it gives,
+    as if its roots were exact, stops there."""
     program, configuration = conditions(8, 'store', SPARSE)
     monkeypatch.setattr(Triggers, '_exactly', lambda self, forecast: not forecast.volatile)
     monkeypatch.setattr(failures, 'FAST_PATHS_CHECKED', True, raising=False)

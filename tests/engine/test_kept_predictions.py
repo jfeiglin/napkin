@@ -11,8 +11,9 @@ does not run again. Where a search places a crossing depends on its window: at a
 no other moment that the run knows comes before a time that the prediction found, the prediction is
 made again in the window to that moment (`Triggers._of_the_moment`), so that each contact that the
 run acts on is placed as the run that makes each prediction at each moment places it; a prediction
-whose comparisons are lines with exact roots in the window of that search, only where its contact can
-also be the next moment (`Triggers._later`, tests/engine/test_searches_of_the_moment.py). A
+whose comparisons are lines and curves with the window of that search, only where a search from now
+can place one of its changes in the band of the earliest contact (`Triggers._later`, `Triggers._due`,
+tests/engine/test_searches_of_the_moment.py, tests/engine/test_two_searches_of_one_change.py). A
 checkpoint holds each kept prediction whole (its condition, what it read and what it found), so that
 a run that resumes, in its process or in another, keeps what the run that did not stop keeps, and
 finds what it found, bit for bit.
@@ -382,8 +383,11 @@ def test_a_line_that_enters_its_band_between_two_moments_is_predicted_again_ther
     larger side), at a = 2 L / (1 - factor)."""
     found, moments, _, kept = searched(band(), Configuration(Request(10)), 10)
     assert kept.failure is None and fires(kept) == []
-    # At 0 h, at the tick of 3.5 h and at the entry.
-    assert found["a.water <= q(2, 'L') and b.water <= q(-1, 'L')"] == 3
+    # At 0 h, at the tick of 3.5 h and at the entry, two: the prediction made there and the search of
+    # that moment. The line is within a rounding of the edge of its band there, and moves away from it,
+    # so a search from a time near the entry can read it past that edge (`Triggers._due`,
+    # `_Atom.stretch`). The ticks after it are past that stretch.
+    assert found["a.water <= q(2, 'L') and b.water <= q(-1, 'L')"] == 4
     factor = Fraction(CONFIGURATION.numerics.comparison_factor)
     rate = Fraction(1, 10**9)
     entry = (Fraction(2 + 6e-9) - 2 / (1 - factor)) / rate

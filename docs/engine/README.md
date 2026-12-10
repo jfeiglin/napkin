@@ -258,13 +258,17 @@ from the moment (`Triggers.predict_all`, `Triggers.forecasts`): a prediction hol
 of the names that it read and the course of each set of the ways that it read (`Way.course_of`)
 hold, and no change of the plan reaches what it read of the plan (`kept.reached`): the members of
 the collections that it read, the definitions of the names that it read, and the occurrences that
-own them, which finish. A prediction that gives a time before the next moment that the run knows is
-made again from the moment in the window to that moment, which places each contact as before
-(`Triggers._of_the_moment`). A prediction whose comparisons are lines with exact roots (of the time,
-or of a store on its line), in the window of that search, gives what that search gives, bit for bit
-(the entry of such a line into its band is exact too, `Triggers._line_entry`), so it is made again from the moment only where its contact can be the next moment: in the band of
-the earliest contact of the run (`Triggers._later`). With no clock, the next moment that the run
-knows is the horizon, and the others would be made again at each moment. So two parts of a model
+own them, which finish. A prediction is made again from the moment in the window to the next moment
+that the run knows, which places each contact as before (`Triggers._of_the_moment`), where a search
+from the moment can place one of its changes before that moment. Two searches of one change place it
+apart by up to the crossing tolerance and the rounding of the read over the slope of the difference
+(`locate.spread`), so each prediction keeps where a search from a later time can place each change
+(`Triggers._due`). A prediction whose comparisons are lines and curves, in the window of that search,
+is made again from the moment only where a search from the moment can place a change in the band of
+the earliest contact of the run (`Triggers._later`); a prediction of exact roots (of the time, or of a
+store on its line) gives what that search gives, bit for bit (the entry of such a line into its band
+is exact too, `Triggers._line_entry`). With no clock, the next moment that the
+run knows is the horizon, and the others would be made again at each moment. So two parts of a model
 that read nothing of each other still share their moments, but a moment of one moves the numbers of the other only where it is the first inside
 one of its steps, and does not predict the conditions of the other again. A model of many
 independent members still pays, at each moment of one member, for a look at each member's kept

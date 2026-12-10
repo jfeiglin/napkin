@@ -1747,6 +1747,14 @@ of the engine after the repair. Each item below names its package of work.
   tests/engine are the same, bit for bit (16,740 records); 491 checkpoints differ only in the mark
   `exact` of the kept predictions that they hold. The quick set and the timing set are the same, bit
   for bit (A4).
+  This held only in part: the run searched from now only a prediction whose found time was in the
+  band of the earliest contact, but a search from now can place the entry into a band before the
+  time that the prediction found, by up to the rounding of the read over the slope of the
+  difference. Where that slope is small, a contact found after the band of the next moment was not
+  searched from now in the window to that moment, which places the entry in its band: the run did
+  not act on the entry at that moment, and the run that makes each prediction at each moment did.
+  Two searches of a curve have a bound too: the walk gives it with each change that it places. The
+  proof is now in triggers.py, "A prediction that need not be searched from now" (A7).
 
 - **A store of the lines that left a bound keeps the predictions on its set.** On the lines, a store
   that a moment leaves flagged on a bound while its net rate moves it off has left the bound: the
@@ -1848,6 +1856,69 @@ of the engine after the repair. Each item below names its package of work.
   the 225 checkpoints of the solver holds the new field; 4 differ also in the course of the set, the
   evaluations and the kept predictions. No case of the quick set or the timing set uses the solver,
   and both are the same, bit for bit (A8).
+  Two searches of a curve now have one bound: a kept prediction on these stores is searched from
+  now only where that bound can be in the band of the earliest contact. The run makes 7 and 23
+  searches of the moment for 8 and 24 tanks (28 and 276 before), at most 1 of one condition, and the
+  two tests of these searches pass on the solver (A7).
+
+- **Two searches of one change have one bound, and a prediction on a curve is searched from now only
+  where its contact can be the next moment.** A search places a change where its read of the
+  difference of a comparison passes an edge. Where the difference is read within the rounding of its
+  values, the read does not tell its sign, and a search from another origin, or with another window,
+  places the change elsewhere: before the time that this one found by up to the rounding of the read
+  over the slope of the difference, which the crossing tolerance does not bound. The run searched a
+  kept prediction from now only where the time that it found was in the band of the next moment that
+  the run knows (A1) or of the earliest contact (A4). So where the slope is small, a contact found a
+  few tolerances past that band was kept, where a search in the window to that moment places the
+  entry into the band in it: the run did not act on the entry at that moment, and the run that makes
+  each prediction at each moment did. In the probe, a store that fills at 3.3 L/h against a line of
+  the time that rises at 3.299999998 L/h (one rounding of a side is the change of the difference
+  over 22 tolerances), with a clock stage at 1.000000355 h, fired at 1.0000003881 h for 1.0000004712
+  h, on the sparse integrator; the checked run saw nothing. For the same reason A4 searched each
+  curve from now at each moment. Now one bound has one home (`locate.spread`): the tolerance of a
+  placement and the roundoff of the read over the slope of the difference, unbounded where the slope
+  is not above zero. The certified walk gives it for each edge with each change that it places, and
+  for each piece that comes toward an edge or moves away from it, from its own bound of each read on
+  each piece (`locate.first_change`, `early`; the proof is in locate.py, "Two searches of one
+  change"). A physical root can also be where the read is within the band of its operands: its bound
+  takes that band on its piece, and each piece that the walk passed before it must keep each read
+  farther from the edge than that band, or bounds the root to its start. A store that a step empties
+  within its roundoff (`settles`) has the bound of the roundoff of another search over the rate of
+  the difference toward zero, which the walk bounds by the size of the terms of each piece and what
+  it can grow (`dense.Motion.grows`). A search that is no walk and a root search that states no
+  tolerance bound nothing. The search of the entry of a comparison into its band ends where the
+  window of its root begins, so its bound is no later than there (`Triggers._entry`). A line gives
+  the range in which a search from now finds the secant of its reads (`Triggers._line_read`,
+  `_root_range`, `numerics.LINE_ROOT_ROUNDOFF`), and where its root is exact, the earliest time at
+  which the run can read it within its band (`Triggers._entry_bound`). Each prediction keeps these
+  bounds (`_Atom.early`, `_Atom.width`, `_Atom.stretch`), and `Triggers._due` takes them, not the
+  time that the prediction found: for the kept predictions, and in `Triggers._later`, which now
+  holds each prediction of lines and curves with the window of the search from now, so that a curve
+  too is searched from now only where its contact can be the next moment. The checked run makes the
+  search from now of each prediction that the run keeps or does not search again and compares what
+  the two give up to the band of the next moment or of the earliest contact, bit for bit, and each
+  kept prediction made again must place each change at or after the bound of the kept one. In the
+  test (`tests/engine/test_two_searches_of_one_change.py`), the store against the line of the time
+  and against a second store, with the clock stage at 45 places about the contact, is the run that
+  makes each prediction at each moment on each method, bit for bit, and so is the checked run (on
+  the base, 11 of the 12 differed at 3 to 5 of the 45 places, and the checked run stopped at none);
+  with a bound of no width, the checked run stops. Two surfaces of the walk alone pin the band of
+  the operands and the settle: each search from a later start, in a window that ends no later,
+  places its root (also within the band, before the piece of the root of the walk) or its settle at
+  or after the bound of the walk. On the sparse integrator and on the moving declared solver, whose
+  stores move on curves, each condition of `tests/engine/test_searches_of_the_moment.py` on a store
+  is searched from now as many times for 8 as for 24 conditions (at most 6 and 12 before on the
+  sparse integrator, 7 and 23 on the moving declared solver; 1 now), and on the moving declared
+  solver it is made again and searched, in all, as many times (9 and 25 before, 4 now): the tests
+  expected these failures. On the store programs of A4 the moving declared solver makes 7 and 23
+  searches of the moment for 8 and 24 tanks, not 28 and 276, and the sparse integrator 6 and 21, not
+  21 and 123. On washington_dc the run makes 37 searches of the moment, not 36, juneau 18, not 16,
+  and heat_wave 20, not 19, and the CPU time is the CPU time of the base within the spread of the
+  runs (the best of 12: washington_dc 13.09 s against 12.19 s, heat_wave 5.60 s against 5.58 s,
+  juneau 2.20 s against 2.37 s). The records of tests/engine are the same, bit for bit (20,341
+  records); 818 checkpoints of 26 files differ only in the fields `early`, `width` and `stretch` of
+  the kept predictions that they hold. The quick set and the timing set are the same, bit for bit
+  (A7).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

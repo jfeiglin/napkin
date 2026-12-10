@@ -37,7 +37,8 @@ SEARCH = (
 ENTRY = (
     'the time at which a line whose root is exact enters its band, from its sides in exact fractions '
     'of the clock or of the floats of the line and of what holds: the same from each origin, as a '
-    'prediction of exact roots needs (`Triggers._line_entry`, docs/design/decisions.md, change 46)'
+    'prediction of exact roots needs (`Triggers._line_entry`, docs/design/decisions.md, change 46), '
+    'and the earliest time at which the run can read it within its band (`Triggers._entry_bound`)'
 )
 # Each function of the engine that reads exact arithmetic, and why: `path::qualified name`, with
 # `<module>` for the top of a module.
@@ -88,8 +89,9 @@ EXACT = {
     'napkin/engine/timeline/stocks.py::Stocks.amount.parts': OPENING,
     'napkin/engine/timeline/stocks.py::Stocks.bounds': OPENING,
     'napkin/engine/timeline/stocks.py::Stocks.open': OPENING,
+    'napkin/engine/timeline/triggers.py::Triggers._entry_bound': ENTRY,
+    'napkin/engine/timeline/triggers.py::Triggers._entry_lines': ENTRY,
     'napkin/engine/timeline/triggers.py::Triggers._exact_sides': ENTRY,
-    'napkin/engine/timeline/triggers.py::Triggers._line_entry': ENTRY,
     'napkin/engine/timeline/triggers.py::Triggers.fire': LITERAL,
     'napkin/engine/timeline/way.py::MovingTransfers.capacity_turns.affine': (
         'an exact affine form of a captured value, for the exact time of a kink of the sharing, where a '
