@@ -25,6 +25,7 @@ from __future__ import annotations
 import math
 import textwrap
 from dataclasses import replace
+from itertools import pairwise
 
 import pytest
 
@@ -240,3 +241,84 @@ def test_a_number_that_is_not_smooth_where_it_stops_having_a_value_keeps_its_val
     for t in (1.0, 6.5, 6.9, 6.93):
         assert history.at(t) == pytest.approx(exact(math.exp(-0.1 * t) - 0.5), rel=1e-6), t
     assert isinstance(history.at(7.0), Unavailable)
+
+
+# The edge again, at other sizes and rates: `a` drains from `size` L at `rate`/h toward `level` L.
+# What decides whether the fit of the stretch before the end holds is how close `level` is to the
+# start (k t* = ln(size / level)): the rounding of `a` is a part of `a - level` that grows as the
+# end comes nearer, and the logarithm and the inverse of it amplify it without a bound. The fit
+# allows that rounding (`record.fitted`, `rounding`), so the stretch keeps its values up to the end.
+SIZES = {
+    'half': (1, 0.1, 0.5),
+    'nine tenths': (1, 0.1, 0.9),
+    'nine tenths, slow': (1, 0.01, 0.9),
+    'ninety-nine hundredths': (1, 0.1, 0.99),
+    'four nines': (1, 0.1, 0.9999),
+    'large': (100000, 0.001, 99000),
+}
+
+
+def sized(size, rate, level, offset=None):
+    """`EDGE` with the start, the rate and the level of the end; with `offset`, the formulas read
+    `a / (1 L) + offset - (level + offset)`, whose sum rounds inside the formula."""
+    x = f'this.a / 1 L - {level!r}' if offset is None else f'this.a / 1 L + {offset!r} - {level + offset!r}'
+    return f"""
+    scenario "An end that is not smooth"
+        horizon 12 h
+
+    tank:
+        a: L = {size!r} L in [0,]
+        b: L = 0 L in [0,]
+        flow drain: this.a -> this.b
+            request = formula({rate!r} / 1 h * this.a)
+        root = formula(sqrt({x}))
+        log = formula(ln({x}))
+        inverse = formula(1 / max({x}, 0))
+    """
+
+
+@pytest.mark.parametrize('name', sorted(EDGES))
+@pytest.mark.parametrize('case', SIZES)
+def test_a_number_that_is_not_smooth_at_its_end_keeps_its_values_at_each_size(case, name):
+    """The stretch before the end has its values to the end, and is unavailable from there only, for
+    each start, rate and level (`SIZES`). Before, the fit of the logarithm and of the inverse ran out
+    of cuts near the end where the level was near the start, and the whole stretch was unavailable,
+    from the start of the run."""
+    size, rate, level = SIZES[case]
+    model = compiled(sized(size, rate, level))
+    record = run(model.program, model.configuration)
+    assert record.failure is None, record.failure.detail('message')
+    exact, _ = EDGES[name]
+    stop = math.log(size / level) / rate
+    history = Reader(record, model.program).history(Key('tank', (name,)))
+    unavailable = [piece for piece in history.pieces if isinstance(piece.value, Unavailable)]
+    assert [float(piece.t) for piece in unavailable] == [pytest.approx(stop, abs=1e-8)]
+    for part in (0.5, 0.9, 0.99):
+        t = part * stop
+        assert history.at(t) == pytest.approx(exact(size * math.exp(-rate * t) - level), rel=1e-6), t
+
+
+@pytest.mark.parametrize('name', ['log', 'inverse'])
+def test_a_number_whose_fit_runs_out_of_cuts_keeps_its_values_before_there(name):
+    """A formula that adds 1000 to the level and takes 1000.9 away rounds its sum to the spacing of
+    1000, an error that no read shows, and that its logarithm and its inverse amplify without a
+    bound near the end: from where it passes the tolerance of the fit, which is that of the start of
+    the stretch, no fit holds them, and their fit runs out of cuts. The pieces that the fit found
+    before the piece that missed are kept, and the number is unavailable from there to the end of
+    the stretch, and then for the reason of the end. Before, the whole stretch was unavailable, from
+    the start of the run."""
+    model = compiled(sized(1, 0.1, 0.9, offset=1000))
+    record = run(model.program, model.configuration)
+    assert record.failure is None, record.failure.detail('message')
+    exact, _ = EDGES[name]
+    stop = math.log(1 / 0.9) / 0.1
+    history = Reader(record, model.program).history(Key('tank', (name,)))
+    pieces = history.pieces
+    unavailable = [k for k, piece in enumerate(pieces) if isinstance(piece.value, Unavailable)]
+    first = pieces[unavailable[0]].t
+    assert len(unavailable) == 2 and 0.5 * stop < first < stop == pytest.approx(pieces[unavailable[1]].t)
+    for t in (
+        0.5 * stop,
+        *(0.5 * (left.t + right.t) for left, right in pairwise(pieces) if right.t <= first),
+    ):
+        assert history.at(t) == pytest.approx(exact(math.exp(-0.1 * t) - 0.9), rel=1e-6), t

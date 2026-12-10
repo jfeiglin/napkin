@@ -435,9 +435,9 @@ def test_a_record_keeps_the_numerical_settings_of_its_run_and_its_reader_fits_by
     assert reader.plan.numerics == numerics
     fitted, numbers = [], recording._numbers
 
-    def watched(at, tried, a, b, first, tolerance, crossing):
+    def watched(at, tried, a, b, first, tolerance, crossing, rounding=None):
         fitted.append((float(tolerance[0]), crossing))
-        return numbers(at, tried, a, b, first, tolerance, crossing)
+        return numbers(at, tried, a, b, first, tolerance, crossing, rounding)
 
     monkeypatch.setattr(recording, '_numbers', watched)
     reader.history(recording.key_of(model.program, 'tank.double'))

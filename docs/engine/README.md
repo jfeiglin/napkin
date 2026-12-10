@@ -392,7 +392,10 @@ record keeps, it gives that history. For a value that the reader calculates, it 
 the reader's own values, with the tolerances of the run (`atol_factor` and `crossing` of the
 manifest's `numerics`), as the recorder fits a formula. It cuts the curve at the check times of the
 manifest, at the piece starts of the kept values that it reads, at the corners of a `min` or a `max`,
-and at each change of a yes/no value. A report reads these pieces for its lag windows and for the
+and at each change of a yes/no value. A check of the fit allows the error that the rounding of what
+the value reads gives there. Where the fit still misses after the cuts that the record allows, the
+value keeps the pieces before the piece that missed, and is `Unavailable` from there to the end of
+its stretch. A report reads these pieces for its lag windows and for the
 times that a value holds. `Reader.keys()` gives every value that the manifest names, in the order of
 the record.
 

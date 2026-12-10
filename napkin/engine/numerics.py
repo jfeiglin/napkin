@@ -241,7 +241,10 @@ FIT_RELATIVE = 1e-12
 FIT_MOST_CUTS = 4096
 """The most cuts of one value in one fit: a value that needs more is a failure (`record.fitted`)."""
 # A float holds a time only to its spacing there, so a value that moves at a rate r is sampled only to
-# within about r times that spacing.
+# within about r times that spacing. In the same way, a value holds what it reads only to the spacing
+# of each read, and near a time where it stops having a value (a logarithm of a level less a
+# threshold) that rounding grows without a bound: a check allows this many times that error too
+# (`record.fitted`).
 FIT_SAMPLED = 4
 """The spacings of a float time, times the rate of the value, that a check of a fit allows."""
 FIT_LEAST_TOLERANCE = 1e-300

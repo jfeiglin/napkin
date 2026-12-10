@@ -226,7 +226,7 @@ def _product(matrix, columns):
     return np.add.accumulate(matrix[:, :, None] * columns, axis=1)[:, -1]
 
 
-def fitted(values, start, end, tolerance, names=None):
+def fitted(values, start, end, tolerance, names=None, rounding=None):
     """The pieces of k values from `start` to `end`: one list for each value, each piece a (time,
     value, rate). `values(times)` gives an array of one row for each time; `tolerance` holds one
     number for each value, which a fit may widen to `FIT_RELATIVE` of the value's largest size in the
@@ -241,10 +241,16 @@ def fitted(values, start, end, tolerance, names=None):
 
     A check allows a value at least the error that the times of its samples give (`_sampled`): a
     value that moves fast at a late time changes within the spacing of a float time, and no fit can
-    hold it closer than that. A piece shorter than `FIT_SHORTEST` is not checked: it holds what its fit
-    gives. A value whose fit still misses after `FIT_MOST_CUTS` cuts of it is a failure, by its name in
-    `names`: no value of a real run comes near that many (a formula's failure makes it unavailable
-    there, `_numbers`)."""
+    hold it closer than that. With `rounding(times)`, which gives an array of one row for each time,
+    a check also allows `FIT_SAMPLED` times the error that the rounding of what each value reads gives
+    there (`_rounded`): near a time where a value stops having one, as a logarithm of a level less a
+    threshold, that rounding grows without a bound, and no fit can hold the value closer than it
+    either. A piece shorter than `FIT_SHORTEST` is not checked: it holds what its fit gives. A value
+    whose fit still misses after `FIT_MOST_CUTS` cuts of it is a failure, by its name in `names`, of
+    the kind `fit_limit`. The fit takes the pieces from left to right, so the pieces of that value
+    found before it cover the span from `start` to the piece that missed: the failure keeps them, and
+    that time, in its details (`fitted`), and a formula keeps them, and is unavailable from there
+    (`_numbers`)."""
     found = [[] for _ in tolerance]
     tolerance = np.asarray(tolerance, dtype=float)
     pending, cuts = [(start, end, np.arange(len(found)))], np.zeros(len(found), dtype=int)
@@ -263,14 +269,20 @@ def fitted(values, start, end, tolerance, names=None):
             made = _product(_CHECK_MATRIX, coefficients) + first
             sampled = np.maximum(allowed, _sampled(times, nodes, a, b))
             missed = checked & np.any(np.abs(made - checks) > sampled, axis=0)
+            if missed.any() and rounding is not None:
+                missed = _rounded(
+                    rounding, _times(a, b, _CHECKS), np.abs(made - checks) - sampled, missed, columns
+                )
             if missed.any():
                 over = columns[missed & (cuts[columns] >= FIT_MOST_CUTS)]
                 if len(over):
-                    name = names[int(over[0])] if names is not None else 'a value'
+                    k = int(over[0])
+                    name = names[k] if names is not None else 'a value'
                     raise SimulationError(
                         f'the fit of {name} from {digits(a)} to {digits(b)} h needed more than '
                         f'{FIT_MOST_CUTS} cuts',
                         kind='fit_limit',
+                        details={'fitted': (sorted(found[k], key=lambda piece: piece[0]), a)},
                     )
                 middle = 0.5 * (a + b)
                 pending += [(middle, b, columns[missed]), (a, middle, columns[missed])]
@@ -285,6 +297,30 @@ def fitted(values, start, end, tolerance, names=None):
         for j, k in enumerate(columns.tolist()):
             found[k].append(_piece(a, b - a, float(first[j]), coefficients[:, j], allowed[j], constant[j]))
     return [sorted(pieces, key=lambda piece: piece[0]) for pieces in found]
+
+
+def _rounded(rounding, times, excess, missed, columns):
+    """Which of the values that `missed` marks miss their checks at `times` by more than `FIT_SAMPLED`
+    times the error that the rounding of what they read gives there (`rounding`, `fitted`); `excess`
+    holds by how much each check misses its allowance, one row for each time. The rounding is asked
+    first at the check that misses most, where a value that misses by more than it misses, then at
+    each check that misses."""
+    worst = int(np.argmax(np.max(np.where(missed, excess, -np.inf), axis=1)))
+    found = _rounding(rounding, times[worst : worst + 1], columns)
+    still = missed & (excess[worst] > found[0])
+    left = missed & ~still
+    if left.any():
+        rows = np.flatnonzero(np.any(excess[:, left] > 0, axis=1))
+        found = _rounding(rounding, times[rows], columns)
+        still |= left & np.any(excess[rows] > found, axis=0)
+    return still
+
+
+def _rounding(rounding, times, columns):
+    """`FIT_SAMPLED` times what `rounding` gives at `times` for the values `columns`; an error that is
+    not finite allows nothing."""
+    found = FIT_SAMPLED * np.asarray(rounding(times), dtype=float)[:, columns]
+    return np.where(np.isfinite(found), found, 0.0)
 
 
 def _piece(a, length, first, series, allowed, constant):
@@ -349,11 +385,16 @@ def collocated(start, length, rows, jumps=None):
     ]
 
 
-def _fitted_value(value, start, end, tolerance):
+def _fitted_value(value, start, end, tolerance, rounding=None):
     """`fitted` of one value (a formula, or the gap of two operands of a min or a max) from `value(t)`,
-    its value at a time: the pieces of one column, to the one number of `tolerance`."""
+    its value at a time: the pieces of one column, to the one number of `tolerance`. `rounding(t)`
+    gives the error that the rounding of what it reads gives at a time (`fitted`)."""
     (pieces,) = fitted(
-        lambda times: np.array([[value(t)] for t in times], dtype=float), start, end, tolerance
+        lambda times: np.array([[value(t)] for t in times], dtype=float),
+        start,
+        end,
+        tolerance,
+        rounding=None if rounding is None else lambda times: np.array([[rounding(t)] for t in times]),
     )
     return pieces
 
@@ -1426,6 +1467,22 @@ class Recorder:
             except FAILURES as problem:
                 return Unavailable(str(problem))
 
+        def rounding(t):
+            """The error that the rounding of what the formula reads gives at t (`_moved`); none where
+            an anchor or a point gives its value."""
+            place = bisect_right(starts, t) - 1
+            if (place >= 0 and (anchors[starts[place]][1] is not None or starts[place] == t)) or point:
+                return 0.0
+            inputs = environment(t)
+            found = compute(inputs)
+
+            def moved(name, value):
+                nudged = environment(t)
+                nudged.found = {**inputs.found, name: value}
+                return compute(nudged)
+
+            return _moved(found, {name: value for name, value in inputs.found.items() if name != 't'}, moved)
+
         firsts = [tried(time) for time in times]
         # A yes/no and a text (an enum member) change by steps; a number is fitted.
         discrete = boolean or any(isinstance(found, str) for found in firsts)
@@ -1471,7 +1528,9 @@ class Recorder:
                             _switches(lambda time: cast(tried(time)), lo, hi, cast(begin), crossing)
                         )
                     else:
-                        pieces.extend(_numbers(at, tried, lo, hi, begin, tolerance_at(origin), crossing))
+                        pieces.extend(
+                            _numbers(at, tried, lo, hi, begin, tolerance_at(origin), crossing, rounding)
+                        )
         return pieces
 
     def _defined(self, name, histories, end, *, start=0.0):
@@ -1625,21 +1684,24 @@ def _same(found, value):
     return found == value
 
 
-def _numbers(at, tried, a, b, first, tolerance, crossing):
+def _numbers(at, tried, a, b, first, tolerance, crossing, rounding=None):
     """The pieces of a number from a to b: fitted (`fitted`) where it can be evaluated, and
     `Unavailable` with the reason where it cannot (`at(t)` raises one of `FAILURES` there, `tried(t)`
     gives it). Each change between the two is at the first time that a float holds at which the
     other holds (`_switches`, placed `OUTSIDE`), not at a time past it by the crossing tolerance: the
     fit of a stretch samples it up to its end, with shorter pieces toward an end where the number is
     not smooth (a square root that comes to zero), and one sample with no value there would make the
-    whole stretch unavailable. A failure between the points of that search makes the rest of its
-    stretch unavailable."""
+    whole stretch unavailable. The fit allows the rounding of what the number reads (`rounding(t)`,
+    `fitted`). A failure between the points of that search makes the rest of its stretch
+    unavailable; a fit that runs out of cuts keeps the pieces that it found before the piece that
+    missed, which reach it, and is unavailable from there."""
 
     def fit(c, d):
         try:
-            return _fitted_value(lambda t: float(at(t)), c, d, tolerance)
+            return _fitted_value(lambda t: float(at(t)), c, d, tolerance, rounding)
         except FAILURES as problem:
-            return [(c, Unavailable(str(problem)), 0.0)]
+            kept, start = getattr(problem, 'details', {}).get('fitted', ((), c))
+            return [*kept, (start, Unavailable(str(problem)), 0.0)]
 
     if not isinstance(first, Unavailable):
         found = fit(a, b)
@@ -1657,6 +1719,25 @@ def _numbers(at, tried, a, b, first, tolerance, crossing):
     for (c, available, _), d in zip(stretches, [*(stretch[0] for stretch in stretches[1:]), b]):
         pieces += fit(c, d) if available else [(c, tried(c), 0.0)]
     return pieces
+
+
+def _moved(found, reads, value):
+    """The error that the rounding of what a number reads gives of it: for each read that is a finite
+    float, the larger change of the number (`found`) where that read alone moves to the float on
+    either side (`value(name, moved)`); their sum. A side where the number has no value, as past the
+    end of its domain, gives nothing."""
+    total = 0.0
+    for name, read in reads.items():
+        if not isinstance(read, float) or not math.isfinite(read):
+            continue
+        largest = 0.0
+        for side in (-math.inf, math.inf):
+            try:
+                largest = max(largest, abs(float(value(name, math.nextafter(read, side))) - float(found)))
+            except FAILURES:
+                continue
+        total += largest
+    return total
 
 
 def _prepared(node, units):
@@ -2325,6 +2406,36 @@ class Reader:
             size = max(scale, abs(float(found))) if _line_number(found) else scale
             return np.array([self.plan.numerics.atol_factor * size])
 
+        def rounding(t):
+            """The error that the rounding of what the value reads gives at t (`_moved`): of each
+            stored value that its evaluation reads there, which `read` follows down from it."""
+            found = tried(t)
+            if not _line_number(found):
+                return 0.0
+            leaves, stack, seen = {}, [name], set()
+            while stack:
+                other = stack.pop()
+                if other in seen:
+                    continue
+                seen.add(other)
+                reads = self.read.get((other, t))
+                if reads is None:
+                    leaves[other] = self.found.get((other, t))
+                else:
+                    stack.extend(reads)
+
+            def moved(leaf, value):
+                memory, evidence = self.found, self.read
+                self.found = {(other, t): read for other, read in leaves.items() if _line_number(read)}
+                self.found[leaf, t] = value
+                self.read = {}
+                try:
+                    return self.at(name, t)
+                finally:
+                    self.found, self.read = memory, evidence
+
+            return _moved(found, leaves, moved)
+
         def operand(expression, t):
             return lazily(expression, lambda other: self.at(other, t), self.units, t)
 
@@ -2340,7 +2451,7 @@ class Reader:
                 if discrete:
                     pieces += _switches(tried, lo, hi, tried(lo), crossing)
                 else:
-                    pieces += _numbers(at, tried, lo, hi, tried(lo), tolerance(lo), crossing)
+                    pieces += _numbers(at, tried, lo, hi, tried(lo), tolerance(lo), crossing, rounding)
         last = tried(end) if end > start else first
         if end > start and not isinstance(last, Unavailable):
             # A piece at the record's end holds its value there, as a record's history does (`_finished`).

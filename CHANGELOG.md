@@ -868,7 +868,8 @@ of the engine after the repair. Each item below names its package of work.
   pieces, one sample had no value, and the whole stretch held `Unavailable`: from the start of the
   piece of what the formula reads, which can be hours before. The stretch now ends at the first time
   that a float holds at which the number has no value (`record._numbers`). No case of the quick set
-  changes (W5).
+  changes (W5). This held only at the sizes of its test: at others, the fit still ran out of cuts
+  near the end, and the whole stretch was still unavailable (W10).
 - **Fixed: a run did not stop at the time from which a rate had no value, where no solver made the
   step.** A set with no stocks and a closed form of Component read their rates only for the record.
   Where the record fitted them from samples, each sample with no value started the fit again from
@@ -1173,6 +1174,23 @@ of the engine after the repair. Each item below names its package of work.
   the tolerances of the loop. The exit check also pins that a chain of compartments takes one
   closed form after its release, which no test did. No case of the quick set changes, bit for bit,
   and each of 1,584 records and checkpoints of 20 test files is the same (W9).
+- **Fixed: a number that is not smooth where it stops having a value still lost its values before
+  that time, at most sizes.** A logarithm or an inverse of a level less a threshold holds the level
+  only to its spacing, and near the end that rounding grows without a bound: past the tolerance of
+  the fit, which no fit can then hold. The fit cut its pieces until it ran out of cuts, and the
+  failure dropped the pieces that it had found, so the whole stretch read `Unavailable` from the
+  start of the run. A tank of 1 L that falls at 0.1/h toward 0.9 L, and one of 100,000 L that falls
+  at 0.001/h toward 99,000 L, gave the logarithm and the inverse of that gap no value from 0 h,
+  where they have one to 1.0536 h and 10.0503 h; 8 of the 20 cases of size and edge of the test did
+  so. A check of the fit now allows `FIT_SAMPLED` times the error that the rounding of what the
+  number reads gives there (`record._moved`: the larger change of the number where one read moves
+  to the next float on either side), and asks it only where a check misses (`record._rounded`).
+  These numbers keep their values to the end now. A fit that still runs out of cuts keeps the
+  pieces that it found before the piece that missed, in the details of its failure, and the number
+  is unavailable from there only (`record._numbers`): a formula that adds 1000 to the level and
+  takes 1000.9 away rounds its sum to the spacing of 1000, which no read shows. Its logarithm and its
+  inverse had no value from 0 h, and have one now to 1.0501 h and 0.9497 h, of 1.0536 h. No case of
+  the quick set changes, bit for bit (W10).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
