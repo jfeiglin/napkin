@@ -17,13 +17,18 @@ The cases are those of the checkpoint tests (one for each method of the timeline
 stocks change in one moment, and two cases in which a line of an instance changes at a moment and no
 condition reads it (`slowing_family`, `slowing_lines`). Each runs with no stop, moment after moment as `Run.loop`
 runs it, and the test compares the saved state of the run (`saved.save`) before and after the reads.
+A case of the checkpoint bytes that fails (`FAILURES`) runs to its failure, which has the kind of its
+case: the reads of the moments before the failure only read.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import pytest
 
 from napkin.engine import run as run_of
+from napkin.engine.failures import SimulationError, kind_of
 from napkin.engine.timeline import Plan, Run, saved
 from napkin.engine.timeline.plan import FAMILY, LINES
 from napkin.program.build import (
@@ -47,6 +52,7 @@ from napkin.program.build import (
 )
 from napkin.program.config import Configuration, Request
 from tests.engine.test_checkpoint_bytes import CASES as STOPPED
+from tests.engine.test_checkpoint_bytes import FAILURES
 from tests.engine.test_checkpoints import UNITS, Case
 
 
@@ -104,6 +110,18 @@ def arrived(run):
     return arrival
 
 
+@contextmanager
+def as_its_case(name):
+    """A case of `FAILURES` fails where its run fails, with the kind of its case; another case does
+    not fail."""
+    if name not in FAILURES:
+        yield
+        return
+    with pytest.raises(SimulationError) as raised:
+        yield
+    assert kind_of(raised.value) == FAILURES[name]
+
+
 def between_moments(case):
     """The run of a case after its start, and after each of its moments to the horizon."""
     run = started(case)
@@ -116,33 +134,37 @@ def between_moments(case):
 @pytest.mark.parametrize('name', sorted(CASES))
 def test_the_next_event_of_a_way_and_a_prediction_only_read(name):
     moments = 0
-    for run in between_moments(CASES[name]()):
-        moments += 1
-        before = state(run)
-        for instance in run.ways.instances:
-            instance.peek()
-        run.ways.peek()
-        assert state(run) == before, f'a next event wrote at {run.now} h'
-        run.triggers.predict_all()
-        assert state(run) == before, f'a prediction wrote at {run.now} h'
+    with as_its_case(name):
+        for run in between_moments(CASES[name]()):
+            moments += 1
+            before = state(run)
+            for instance in run.ways.instances:
+                instance.peek()
+            run.ways.peek()
+            assert state(run) == before, f'a next event wrote at {run.now} h'
+            run.triggers.predict_all()
+            assert state(run) == before, f'a prediction wrote at {run.now} h'
+    if name in FAILURES:
+        return
     assert moments > 1
     assert {connected.way for connected, _ in run.ways.sets.values()} == CASES[name]().ways
 
 
 @pytest.mark.parametrize('name', sorted(CASES))
 def test_a_read_of_a_published_rate_only_reads(name):
-    run = started(CASES[name]())
     moments = 0
-    while run.now < run.plan.horizon:
-        arrival = arrived(run)
-        moments += 1
-        before = state(run)
-        answers = {answer: run.ways.shared_value(answer) for answer in sorted(run.published)}
-        assert state(run) == before, f'a read of a rate wrote at {run.now} h'
-        # A second read gives what the first gave: no read took a sample.
-        assert answers == {answer: run.ways.shared_value(answer) for answer in answers}
-        run.moment.at(arrival)
-    assert moments
+    with as_its_case(name):
+        run = started(CASES[name]())
+        while run.now < run.plan.horizon:
+            arrival = arrived(run)
+            moments += 1
+            before = state(run)
+            answers = {answer: run.ways.shared_value(answer) for answer in sorted(run.published)}
+            assert state(run) == before, f'a read of a rate wrote at {run.now} h'
+            # A second read gives what the first gave: no read took a sample.
+            assert answers == {answer: run.ways.shared_value(answer) for answer in answers}
+            run.moment.at(arrival)
+    assert moments or name in FAILURES
 
 
 def watched_rest(horizon):
