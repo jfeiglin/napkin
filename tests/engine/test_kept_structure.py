@@ -142,7 +142,8 @@ def _of(answers, kind, name):
 def test_moments_with_no_change_of_structure_find_each_answer_one_time(found):
     record = machine(QUIET).run()
     assert record.failure is None
-    assert found['predictions'] == [0, 1, 2, 3, 4, 5, 12]
+    # The run predicts at each moment that a moment follows, and not at the horizon (F2).
+    assert found['predictions'] == [0, 1, 2, 3, 4, 5]
     assert found['retired'] == [2]  # the set of `a` and `b` left, and was made again with its names
     assert {kind for kind, *_ in found['answers']} == {'moving', 'lookups', 'affine'}
     assert set(found['answers'].values()) == {1}
@@ -151,7 +152,7 @@ def test_moments_with_no_change_of_structure_find_each_answer_one_time(found):
 def test_a_start_of_an_occurrence_finds_again_what_consulted_its_event(found):
     record = machine(START).run()
     assert record.failure is None
-    assert found['predictions'] == [0, 1, 2, 3, 4, 5, 12]
+    assert found['predictions'] == [0, 1, 2, 3, 4, 5]
     answers = found['answers']
     batches = 'yard|count(this.batch.occurrences)'
     assert _of(answers, 'moving', batches) == [2, 2]  # through the rates and not, before and after
@@ -164,7 +165,7 @@ def test_a_start_of_an_occurrence_finds_again_what_consulted_its_event(found):
 def test_a_name_that_joins_a_set_finds_again_what_asked_for_it(found):
     record = machine(JOINS).run()
     assert record.failure is None
-    assert found['predictions'] == [0, 1, 2, 3, 4, 5, 12]
+    assert found['predictions'] == [0, 1, 2, 3, 4, 5]
     answers = found['answers']
     assert _of(answers, 'moving', 'yard.c') == [2, 2]  # `c` moves from 4 h on: a set holds it
     again = {key for key, count in answers.items() if count > 1}
