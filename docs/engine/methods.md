@@ -650,19 +650,23 @@ members it consulted (`RunPlan.consulting`) and the names that it asked the regi
 The plan of a run names each change that the run makes of it (`RunPlan.structure`), and the registry
 gives one object for the names that its sets hold until these names change (`Ways.registered`). A
 kept answer is dropped when a fact that it read changes, and every answer when a value gets a
-definition. A start of an occurrence drops the answers that consulted the occurrences of its event.
-A set that is made again with the same names drops nothing. With `NAPKIN_VERIFY_FAST_PATHS=1`
-each kept answer is found again at each use and must be the same.
+definition, when an occurrence opens a setting on a flow or an endpoint that was there before, or
+when a read declares an endpoint of a store that was there before. A start of an occurrence drops
+the answers that consulted the occurrences of its event. A finish of an occurrence drops the answers
+about it, and the entries about it of the tables of the parts that hold: what is kept does not grow
+with the occurrences that finished. A set that is made again with the same names drops nothing.
+With `NAPKIN_VERIFY_FAST_PATHS=1` each kept answer is found again at each use and must be the same.
 
 A moment that touches a set ends its instance and makes a new one. What the constructor of Sparse
 and Component finds of the structure of the instance is kept the same way (`Sparse._structure`,
 `Ways.structures`): the stores that the settings of each flow read, the switching surfaces of the
 settings and of their keyed reads, the switches at which a rate steps, the flows that each switch
 decides and the layers of the switches. It is found one time for the sets of the instance, the
-names of its settings and the names that it takes from other instances. The symbolic rate of
-change of a switch (`surfaces.Slope`) is kept with the structure, so a new instance of the same
-structure makes none again. The classification of the switches at the new state runs at each
-build, with the values of that state.
+names of its settings and the names that it takes from other instances, and a finish of an
+occurrence drops each structure that names one of its stores, its flows or their settings. The
+symbolic rate of change of a switch (`surfaces.Slope`) is kept with the structure, so a new instance
+of the same structure makes none again. The classification of the switches at the new state runs at
+each build, with the values of that state.
 
 - **The legs' amounts are for the record.** Each method gives the cumulative amount that each leg
   carried from the start of its instance (`Way.transferred`): rate times time (`HeldAmounts`, for

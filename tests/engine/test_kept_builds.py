@@ -10,8 +10,9 @@ These are now found one time for a structure: the sets of the instance, the name
 and the names that it takes from other instances. They are kept with the dynamic collections whose
 members the finding consulted (`kept.Kept`), so a start of an occurrence finds again the structure
 of the sets whose settings consulted the occurrences of its event, and of no other set. A definition
-that a commit gives finds every structure again. The classification of the switches at the new state
-runs at each build, as before.
+that a commit gives finds every structure again. A finish of an occurrence drops each structure that
+names one of its stores, its flows or their settings: no set holds them again. The classification of
+the switches at the new state runs at each build, as before.
 
 The run that keeps the structures and the run that finds each again and compares
 (`failures.FAST_PATHS_CHECKED`) give the same record.
@@ -26,6 +27,7 @@ from napkin.engine.continuous import integrate
 from napkin.engine.failures import InternalFault
 from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline import sparse as sparse_module
+from napkin.engine.timeline.plan import Connected
 from napkin.engine.timeline.ways import Ways
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
@@ -49,6 +51,10 @@ yard:
         request = OUT
     batch = event(amount: L):
         after 100 h
+    more = event():
+        flow extra: this.b -> SINK
+            request = 0.5 L/h
+        after 1 h
     work = event():
         after 1 h:
             this.speed = 3 L/h
@@ -68,6 +74,8 @@ CONSULTS = PROGRAM.replace('OUT', 'formula(1 L/h + sum(this.batch.occurrences.am
     'STAGE', 'this.batch.start(1 L)'
 )
 DEFINES = STEADY.replace('STAGE', 'this.shown = formula(2 * this.b)')  # a commit defines a formula
+# A flow of an occurrence meets `b` from 3 h to 4 h, where the occurrence finishes.
+MORE = STEADY.replace('STAGE', 'this.more.start()')
 
 
 def machine(text, *breakpoints):
@@ -145,7 +153,7 @@ def test_a_definition_that_a_commit_gives_finds_every_structure_again(found):
 
 
 @pytest.mark.parametrize(
-    'text', [QUIET, OTHER, CONSULTS, DEFINES], ids=['quiet', 'other', 'consults', 'defines']
+    'text', [QUIET, OTHER, CONSULTS, DEFINES, MORE], ids=['quiet', 'other', 'consults', 'defines', 'more']
 )
 def test_the_kept_structures_and_the_structures_found_again_give_one_run(text, found, monkeypatch):
     kept = machine(text).run()
@@ -167,3 +175,30 @@ def test_the_checked_run_refuses_a_kept_structure_that_differs(monkeypatch):
     table[key] = (type(structure)(**{**vars(structure), 'jumps': frozenset()}), facts)
     failure = live.resume().failure
     assert failure is not None and failure.detail('kind') == InternalFault.kind
+
+
+def _names(found):
+    """Each text inside what a table keeps: a key, a fact, or a part of one."""
+    if isinstance(found, str):
+        yield found
+    elif isinstance(found, (tuple, frozenset, set)):
+        for each in found:
+            yield from _names(each)
+    elif isinstance(found, Connected):  # a set of a key
+        yield from _names((found.stores, found.flows))
+
+
+def test_a_structure_that_names_a_flow_of_a_finished_occurrence_is_dropped(found):
+    live = machine(MORE)
+    record = live.run()
+    assert record.failure is None
+    # The flow of `more` joins the set at 3 h, and leaves it at 4 h: each build finds its structure.
+    assert found['builds'] == [0, 1, 2, 3, 4]
+    finished = [entry.t for entry in record.trace if entry.kind == 'finish' and entry.owner == 'yard.more#0']
+    assert finished == [4]
+    table = live.ways.structures
+    table.follow()
+    kept = [name for key, (_, facts) in table.found.items() for name in _names((key, facts))]
+    assert any(name.startswith('yard.') for name in kept)  # the reader sees the names of a key
+    assert [name for name in kept if 'more#' in name] == []
+    assert [name for fact in table.read_by for name in _names(fact) if 'more#' in name] == []

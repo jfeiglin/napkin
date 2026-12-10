@@ -42,9 +42,10 @@ the moments, and every condition is read in every round. In a round after the fi
 reads did not change since it was made at this moment gives what it gave (`_read_once`): each value
 that it read has the stamp that it had (`Run.stamps`), the ways give what they gave where it read
 them (`Ways.version`), no formula was frozen, and the plan of the run changed no member of a
-collection that it consulted and nothing else (`RunPlan.structure`). A read that draws is made
-again. What a read finds of the near-ties of a firing (`run.consumed`) changes where the run arrives
-at a moment only, before its rounds. The state machine of the triggers runs in every round, on these
+collection that it consulted and nothing else (`RunPlan.structure`: a finish of an occurrence changes
+no table, and the values that it writes have stamps). A read that draws is made again. What a read
+finds of the near-ties of a firing (`run.consumed`) changes where the run arrives at a moment only,
+before its rounds. The state machine of the triggers runs in every round, on these
 answers. Between moments, each watched condition
 (the condition of every trigger, the reset of a disarmed trigger, the gate of a waiting occurrence,
 each assertion over state) gives the first time after now at which one of its comparisons on moving
@@ -105,10 +106,11 @@ diagnostic when such a condition is watched, never polling.
 is affine in what moves and which parts hold are answers about the structure of the run: they read
 the plan of the run and the names that the sets hold, and no value. Each is found one time and kept
 with the facts that it read (`kept`, `kept.Kept`): the source of each dynamic collection whose
-members it consulted, and each name that it asked the registry of the sets for. A kept answer is
-dropped when a fact that it read changes, and every answer when a value gets a definition. So a
-start of an occurrence finds again the answers that consulted the occurrences of its event, and no
-other. What reads values (the weights of an affine side) is found once from the predictions at the
+members it consulted, each name that it asked the registry of the sets for, and each occurrence
+that owns a name of its parts (`kept.owners`). A kept answer is dropped when a fact that it read
+changes or its occurrence finishes, and every answer when a value gets a definition. So a start of
+an occurrence finds again the answers that consulted the occurrences of its event, and no other;
+a finish drops the answers about the occurrence. What reads values (the weights of an affine side) is found once from the predictions at the
 end of a moment to the next moment (`analysis`). The checked run (`failures.FAST_PATHS_CHECKED`)
 finds each kept answer again and compares.
 
@@ -145,7 +147,7 @@ import math
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import partial
-from itertools import pairwise
+from itertools import chain, pairwise
 from typing import NamedTuple
 
 from ...core import expr as nodes
@@ -161,9 +163,9 @@ from ..continuous.integrate import contact_band, switch_time
 from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, EXIT, Edge, Line, first_change, inverse_level, next_to_root
 from ..numerics import JUST_AFTER
-from .kept import Kept
+from .kept import Kept, owners
 from .moment import Tx, in_unit, near_ties
-from .plan import FORMULA, MEMBERS, RATE
+from .plan import FINISHED, FORMULA, MEMBERS, RATE
 from .reads import DRAWN, THE_WAYS, decided, lazily
 
 # The comparisons of `napkin/core/expr`, as functions of the difference of their sides and of the
@@ -193,6 +195,16 @@ class _Still(dict):
     def __init__(self):
         super().__init__()
         self.sources = set()
+
+    def forget(self, occurrences):
+        """Drop each entry about one of the occurrences that finished (`kept.Kept.follow`): a part
+        that names one of their names, or one of their names."""
+        for part in [
+            part
+            for part in self
+            if not occurrences.isdisjoint(owners((part,) if isinstance(part, str) else nodes.names(part)))
+        ]:
+            del self[part]
 
 
 class _Held:
@@ -382,7 +394,7 @@ class Triggers:
         if (kept.ways is not None and kept.ways != run.ways.version) or kept.frozen != len(run.frozen):
             return False
         for what, about in run.plan.structure[kept.position :]:
-            if what != MEMBERS or about in kept.sources:
+            if what not in (MEMBERS, FINISHED) or about in kept.sources:
                 return False
         stamps = run.stamps
         return all(stamps.get(name, 0) == stamp for name, stamp in kept.stamps)
@@ -500,7 +512,9 @@ class Triggers:
         time, the stores of the sets, and the rates of flows. Found one time, until what it read
         changes (`kept`): a caller does not change the set."""
         return self.kept.get(
-            ('moving', parts, through_rates), lambda facts: self._moving_reads(parts, through_rates, facts)
+            ('moving', parts, through_rates),
+            lambda facts: self._moving_reads(parts, through_rates, facts),
+            _names_of(parts),
         )
 
     def _moving_reads(self, parts, through_rates, facts):
@@ -1340,7 +1354,7 @@ class Triggers:
             facts |= still.sources
             return found
 
-        return self.kept.get(('affine', node, frozenset(moving)), find)
+        return self.kept.get(('affine', node, frozenset(moving)), find, chain(moving, _names_of((node,))))
 
     def _still(self, moving):
         """Which parts and names hold for the moving names `moving` (`_form`): one table, until the
@@ -1348,7 +1362,7 @@ class Triggers:
         definition (`kept`). The checked run finds each kept entry again, once from a moment to the
         next, and compares."""
         key = frozenset(moving)
-        found, kept = self.kept.table(key, _Still)
+        found, kept = self.kept.table(key, _Still, key)
         if kept and failures.FAST_PATHS_CHECKED:
             self._kept(('still', key), lambda: self._same_still(found, key))
         return found
@@ -1396,7 +1410,9 @@ class Triggers:
     def _moving_lookups(self, *parts):
         """The keyed reads that the nodes read, through formulas, that move between moments. Found
         one time, until what it read changes (`kept`): a caller does not change the list."""
-        return self.kept.get(('lookups', parts), lambda facts: self._lookups_of(parts, facts))
+        return self.kept.get(
+            ('lookups', parts), lambda facts: self._lookups_of(parts, facts), _names_of(parts)
+        )
 
     def _lookups_of(self, parts, facts):
         plan = self.plan
@@ -1464,6 +1480,12 @@ def _edge(edge, before, width):
         level = lambda t: -width(t)  # noqa: E731
         return Edge(level, -1, EXIT) if before else Edge(level, 1, ARRIVAL)
     return Edge(width, 1, EXIT) if before else Edge(width, -1, ARRIVAL)
+
+
+def _names_of(parts):
+    """The names that the nodes `parts` name, read where a kept finding about them is made
+    (`kept.Kept.get`): the finish of an occurrence that owns one drops the finding."""
+    return (name for part in parts for name in nodes.names(part))
 
 
 def _affine(node, moving, plan, still=None):

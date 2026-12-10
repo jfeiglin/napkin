@@ -425,11 +425,12 @@ class _Formed:
     """The last problem that a former formed, with what it was formed from besides the structure of
     its set, which a former has for its life: the time, the flags of the stores, whether the state is
     one that the way accepts, the region with its branches and its keyed rows, the number of the
-    changes of the structure of the plan so far (`RunPlan.structure`), and each read of the run in
-    its order, (door, what, time, the value read) (`Former._of_run`). With it: the requests of the
-    problem, whether a request was below zero at a trial state (`Former.below`), and what the way made
-    of the problem (`made`: `DeclaredWay._formed`). A copy of a former (a projection of a run at a
-    stop, `saved.py`) keeps no problem: it forms its own."""
+    changes of the structure of the plan so far (`RunPlan.structure`, where a later finish of an
+    occurrence changes no table: `RunPlan.changed_since`), and each read of the run in its order,
+    (door, what, time, the value read) (`Former._of_run`). With it: the requests of the problem,
+    whether a request was below zero at a trial state (`Former.below`), and what the way made of the
+    problem (`made`: `DeclaredWay._formed`). A copy of a former (a projection of a run at a stop,
+    `saved.py`) keeps no problem: it forms its own."""
 
     __slots__ = (
         'accepted',
@@ -465,7 +466,7 @@ class _Formed:
             self.t == t
             and self.accepted is former.accepted
             and self.region is region
-            and self.structure == len(former.plan.structure)
+            and not former.plan.changed_since(self.structure)
             and self.lower == _flags(lower)
             and self.upper == _flags(upper)
             and (region is None or (self.signs == region.signs and self.rows == region.rows))

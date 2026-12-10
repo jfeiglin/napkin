@@ -211,10 +211,15 @@ DYNAMIC = 'dynamic'  # a read of a collection whose members change in a run
 
 # What a run changed of its plan, as `RunPlan.structure` names each change with what it is about.
 MEMBERS = 'members'  # the members of a dynamic collection, now or ever: its source
-DEFINED = 'defined'  # the definition of a value (None: of the values that a restore defined)
+DEFINED = 'defined'  # the definition of a value (None: a restore, which gives each table of `run_state`)
 RANKED = 'ranked'  # the allocation of an endpoint: (store, side)
 MOVES = 'moves'  # a store that moves between moments from now on
 SCALED = 'scaled'  # declared scales that the run evaluated
+# A setting that a run opened, on a flow or an endpoint that was there before: a capacity of a flow
+# or a leg (its name), or a capacity or a setting of an endpoint ((store, side)).
+OPENED = 'opened'
+LATE = 'late'  # an endpoint that a run declared, of a store that was there before: (store, side)
+FINISHED = 'finished'  # an occurrence that finished: its id. It changes no table of the plan
 CHANGED = 'changed'  # the time at which a stored value last changed at a commit (`elapsed`)
 DESCRIBED = 'described'  # `.mean` or `.std` of a distribution-valued value (`Plan.described`)
 RESULT = 'result'  # a value that a declared solver determines (`Plan.results`): its answer
@@ -1381,7 +1386,7 @@ class Plan:
                         if each[0] == 'value' and each[1] in self._stores:
                             self.end_of(each[1], side, origin)
                             if sets:
-                                self._set_ends.add((each[1], side))
+                                self._mark_set(each[1], side)
                             if sets == 'capacity':
                                 self._open_end_capacity(each[1], side)
                 except Outside:
@@ -1424,6 +1429,7 @@ class Plan:
             self.flows[parent.name] = replace(parent, legs=legs)
         else:
             self.flows[name] = made
+        self._names_change(OPENED, name)
 
     def _open_end_capacity(self, store, side):
         """The capacity of no limit of an endpoint that a statement sets, where it has none."""
@@ -1434,6 +1440,18 @@ class Plan:
         key = Key(own.owner, (*own.steps[:-1], 'capacity'))
         self._add(Value(name_of(key), key, CAPTURE, nodes.const(math.inf), self.values[end.request].unit))
         self.ends[(store, side)] = replace(end, capacity=name_of(key))
+        self._names_change(OPENED, (store, side))
+
+    def _mark_set(self, store, side):
+        """An endpoint that a statement sets (`settled`), where it was not one."""
+        if (store, side) not in self._set_ends:
+            self._set_ends.add((store, side))
+            self._names_change(OPENED, (store, side))
+
+    def _names_change(self, what, about):
+        """A change of a table of the plan once it is made, of what was there before: (what it is, what
+        it is about), as `RunPlan.structure` names it. The plan of a program keeps no list of its
+        changes: what a run keeps is found of the plan of the run."""
 
     def _reached(self, end, scope, event, origin):
         """The points that an end of a flow of an event can name, from the member `scope`: of a path
@@ -1544,6 +1562,7 @@ class Plan:
         self.ends[(store, side)] = End(
             store, side, names['request'], names.get('capacity'), name_of(rate), flows, origin
         )
+        self._names_change(LATE, (store, side))
         if isinstance(setting.allocation, p.Priority):
             self._declared.append(lambda: self._ranking(store, side, setting.allocation, scope, origin))
 
@@ -1552,6 +1571,7 @@ class Plan:
         ((key, connection), ...)), where a key is the engine name of a value or a creation number."""
         points = ((path, self.resolve(path, scope, origin)) for path in allocation.items)
         self.rankings[store, side] = self.priority(store, side, points, origin)
+        self._names_change(RANKED, (store, side))
 
     def priority(self, store, side, points, origin):
         """Rank concrete directed connections, including a stage's keyed occurrence selections."""
@@ -3302,13 +3322,21 @@ class RunPlan(Plan):
     (`Run`), and so does a restore of a run (`saved.restore`, through the run) and a reader of a
     record (`record.Reader`). The plan of the program changes nothing.
 
-    Each method that changes a table of the plan names the change in `structure`, in order: (what it
-    is, what it is about), as `MEMBERS` and the names beside it say. What reads the plan and keeps
+    Each method that changes a table of the plan in a run names the change in `structure`, in order:
+    (what it is, what it is about), as `MEMBERS` and the names beside it say. A method of `Plan` names
+    it through `_names_change`, which this class fills. A finish of an occurrence is named too
+    (`finished`), though it changes no table. What reads the plan and keeps
     what it found follows the list from where it last stood, and drops what a change can make
-    different (`Triggers._structural`). A finding that reads the members of a dynamic collection says
-    so (`consulting`), so that a change of the members of one collection drops what consulted that
-    one. A value, a flow or a collection that an occurrence declares is new: nothing that was found
-    before it read it, and what reads it later is found then."""
+    different (`kept.Kept.follow`). A finding that reads the members of a dynamic collection says so
+    (`consulting`), so that a change of the members of one collection drops what consulted that one.
+
+    A value, a flow, a store, an endpoint or a collection that an occurrence declares (`occurrence`)
+    is new: nothing that was found before read it, and what reads it later is found then. So a change
+    of one of them while the occurrence is declared names nothing. But an occurrence can also change
+    what was there before: it can open a capacity of a flow or a leg, or a capacity or a setting of an
+    endpoint, of a member or of the root that a statement of its event sets (`_open_capacity`,
+    `_open_end_capacity`, `_mark_set`: `OPENED`), and it or a read can declare an endpoint of a
+    store that was there before (`end_of`, `_declare_end`: `LATE`). These are named."""
 
     def __init__(self, plan):
         # What a run only reads, as the plan holds it: the program and its configuration, the events,
@@ -3352,6 +3380,14 @@ class RunPlan(Plan):
         # Each change of a table above that a method below made, in order (see the class), and the
         # sets of the findings that say what they consult (`consulting`).
         self.structure, self._consulted = [], []
+        self._declaring = []  # the occurrence that `occurrence` declares now, last
+
+    def _names_change(self, what, about):
+        """Name a change in `structure` (see the class), except a change of a flow, a leg, a store or
+        an endpoint of the occurrence that the run declares now (`occurrence`), which is new."""
+        name = about if isinstance(about, str) else about[0]
+        if not self._declaring or self.occurrence_of(name) != self._declaring[-1]:
+            self.structure.append((what, about))
 
     @contextmanager
     def consulting(self, sources):
@@ -3425,6 +3461,19 @@ class RunPlan(Plan):
         a restore and a reader find them."""
         self.comparison_scales.update(scales)
         self.structure.append((SCALED, None))
+
+    def finished(self, occ):
+        """An occurrence finished (`occurrences.Occurrences.complete`): its flows left their endpoints
+        before (`present`). The finish changes no table of the plan. But the conditions of the
+        occurrence are read no more, and its flows and its stores are in no set, so what keeps a
+        finding about one of its names drops it (`kept.Kept.follow`). A later read of the name finds
+        it again."""
+        self.structure.append((FINISHED, occ))
+
+    def changed_since(self, position):
+        """Whether a change of a table of the plan was named since `position` of `structure`: a finish
+        of an occurrence changes none."""
+        return any(what != FINISHED for what, _ in self.structure[position:])
 
     # ---- definitions that commits give ----------------------------------------------------------
 
@@ -3520,7 +3569,15 @@ class RunPlan(Plan):
     def occurrence(self, member, event_name, index, args, started, references=(), read_entry=None):
         """The values and flows of a new occurrence of an event on a member (`Occurrence`), the
         `index`-th start of that event on it: its parameters take the arguments (an entity's id for
-        an entity parameter), `started` the time of its start, `done` false and `active` true."""
+        an entity parameter), `started` the time of its start, `done` false and `active` true. What it
+        declares is new; what it changes of what was there before is named (see the class)."""
+        self._declaring.append(f'{member}.{event_name}#{index}')
+        try:
+            return self._occurrence(member, event_name, index, args, started, references, read_entry)
+        finally:
+            self._declaring.pop()
+
+    def _occurrence(self, member, event_name, index, args, started, references, read_entry):
         template, row, receiver, event = self.events[(member, event_name)]
         occ = f'{member}.{event_name}#{index}'
         frame = Frame(occ, {}, Scope(template, event))
@@ -3610,7 +3667,7 @@ class RunPlan(Plan):
             if field[-1] in SIDES:
                 store, side = name_of(Key(occ, field[:-1])), field[-1]
                 self.end_of(store, side, event.origin)
-                self._set_ends.add((store, side))
+                self._mark_set(store, side)
                 if property_name == 'capacity':
                     self._open_end_capacity(store, side)
         self._copied()

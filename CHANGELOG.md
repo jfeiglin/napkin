@@ -946,16 +946,20 @@ of the engine after the repair. Each item below names its package of work.
   parts hold. These answers read the plan of the run and the names that the sets hold, and no
   value. Each is kept with the facts that it read (`Triggers.kept`, `kept.Kept`): the dynamic collections
   whose members it consulted, and the names that it asked the registry of the sets for. The plan
-  of a run now names each change that the run makes of it (`RunPlan.structure`), and the registry
-  says when the names of its sets change (`Ways.registered`). A kept answer is dropped when a fact
+  of a run now names each change that a method of `RunPlan` makes of it (`RunPlan.structure`), and
+  the registry says when the names of its sets change (`Ways.registered`). A change that a method of
+  `Plan` makes in a run (a capacity or a setting that an occurrence opens on a flow or an endpoint
+  of a member, an endpoint that a read declares) was not named, and an answer about an occurrence
+  stayed kept after the occurrence finished: S10 names both. A kept answer is dropped when a fact
   that it read changes, and every answer when a value gets a definition. The plan of the review
   gave one signal for every change of the plan. A measurement showed that this signal keeps 4% of
   the answers in a run in which an occurrence starts at almost every moment, because each start
   drops every answer. The record of the facts keeps 99.7% in the same run, and each of 285,000 kept
   answers was the answer that the engine found. With `NAPKIN_VERIFY_FAST_PATHS=1` each kept answer
-  is found again at each use and must be the same. Three guards keep the signal complete
-  (`tests/architecture/test_structure.py`). The answers are the same, bit for bit, with the switch
-  and without it (S5).
+  is found again at each use and must be the same. Three guards keep the signal complete for the
+  methods of `RunPlan` (`tests/architecture/test_structure.py`); they did not read the methods of
+  `Plan` that a run calls, or the flows of an endpoint (`End.flows`), until S10. The answers are the
+  same, bit for bit, with the switch and without it (S5).
 - A set that a moment makes again finds what depends on its structure one time, not at each build.
   The constructor of Sparse and Component found again, for each new instance, the stores that the
   settings of each flow read, the switching surfaces of the settings and of their keyed reads, the
@@ -1252,6 +1256,30 @@ of the engine after the repair. Each item below names its package of work.
   in the reader of its record, a registry converted `-0.1 cup` up to 333 times: now one time. One
   evaluation of a formula with `-0.1 cup` took 2.8 µs, now 0.35 µs, and one evaluation over arrays
   11.7 µs, now 6.1 µs. The answers are the same, bit for bit (S8).
+- **Fixed: what a run keeps of its structure grew with the occurrences that finished, and some
+  changes of the plan of a run were not named.** A kept structure of a set (`Ways.structures`) whose
+  key named a flow of an occurrence stayed kept after the occurrence finished, and so did each answer
+  about the conditions of an occurrence (`Triggers.kept`). In a run in which 20 occurrences start and
+  finish, each with a flow that meets a set, 23 structures stayed kept; in a run in which 40
+  occurrences wait for a condition of their own, 182 answers stayed kept. A finish of an occurrence
+  is now named in the plan of the run (`RunPlan.finished`). Each kept finding and each kept table has
+  the occurrences that own a name that it is about (`kept.owners`), and `Kept.follow` drops them at
+  the finish: now 1 structure, and 6 answers at 10 starts and at 40. The plan of a run did not name a
+  change that a method of `Plan` made in a run: a capacity or a setting that an occurrence opens on a
+  flow or an endpoint of a member (`_open_capacity`, `_open_end_capacity`, `_mark_set`), and an
+  endpoint that a read declares once the plan is made, with its ranking (`_declare_end`,
+  `_ranking`). Each now names its change through `Plan._names_change`, which `RunPlan` fills
+  (`OPENED`, `LATE`, `RANKED`), and a kept table drops every finding at `OPENED` and at `LATE`. What
+  the occurrence that is declared now declares of its own is new, and names nothing. A finish
+  changes no table: a read of a round and the problem of a declared solver do not count it
+  (`RunPlan.changed_since`). The guard of the named changes now reads each method of `Plan` and of
+  `RunPlan` that can run once the plan is made, and pairs each table that it changes with the kinds
+  that name a change of that table; the guard of the doors reads the flows of an endpoint
+  (`End.flows`) too; the guard of the tables that the instances share with their structure reads
+  `deciding`, `region.lookups`, `parts` and a write through a local. The flows of `deciding` and of
+  `lookup_flows` are tuples, an instance copies `lookups`, and the structure keeps its own slopes
+  (`_Structure.slope`). No case of the quick set opens a setting of a member or declares an endpoint
+  late. The answers and the checkpoints are the same, bit for bit (S10).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

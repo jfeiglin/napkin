@@ -10,7 +10,9 @@ time. They were found again after each moment. They are now kept until what they
 - a kept answer names each name that it asked the registry of the sets for, so a name that joins or
   leaves a set finds again the answers that asked for that name; a set that is made again with the
   same names finds nothing again;
-- a definition that a commit gives finds every answer again.
+- a definition that a commit gives finds every answer again;
+- a finish of an occurrence drops the answers about it, and the entries about it of the tables of
+  the parts that hold, so that what is kept does not grow with the occurrences that finished.
 
 The run that keeps the answers and the run that finds each again and compares
 (`failures.FAST_PATHS_CHECKED`) give the same record.
@@ -65,6 +67,8 @@ yard:
             this.crowd.start()
         after 0 h:
             this.many += 1 L
+    hold = event(mark: L):
+        until this.b >= mark
     low = event():
         when this.c <= 1 L:
             this.low.start()
@@ -87,6 +91,8 @@ QUIET = PROGRAM.replace('STAGE', 'this.seen = this.b')  # no change of structure
 START = PROGRAM.replace('STAGE', 'this.batch.start(1 L)')  # an occurrence of `batch` starts at 4 h
 JOINS = PROGRAM.replace('STAGE', 'this.drain.start()')  # a flow of an occurrence meets `c` at 4 h
 DEFINES = PROGRAM.replace('STAGE', 'this.shown = formula(2 * this.b)')  # a commit defines a formula
+# Two occurrences wait for `b` from 4 h on, each until a mark of its own, and finish there.
+HOLDS = PROGRAM.replace('STAGE', 'this.hold.start(this.b + 1 L)\n            this.hold.start(this.b + 2 L)')
 
 
 def machine(text, *breakpoints):
@@ -183,7 +189,9 @@ def test_a_definition_that_a_commit_gives_finds_every_answer_again(found):
     assert set(answers.values()) == {2}
 
 
-@pytest.mark.parametrize('text', [QUIET, START, JOINS, DEFINES], ids=['quiet', 'start', 'joins', 'defines'])
+@pytest.mark.parametrize(
+    'text', [QUIET, START, JOINS, DEFINES, HOLDS], ids=['quiet', 'start', 'joins', 'defines', 'holds']
+)
 def test_the_kept_answers_and_the_answers_found_again_give_one_run(text, found, monkeypatch):
     kept = machine(text).run()
     asked = sum(found['answers'].values())
@@ -203,3 +211,33 @@ def test_the_checked_run_refuses_a_kept_answer_that_differs(monkeypatch):
     table[key] = (set(), *table[key][1:])  # the kept answer says that nothing moves
     failure = live.resume().failure
     assert failure is not None and failure.detail('kind') == InternalFault.kind
+
+
+def _names(found):
+    """Each text inside what a table keeps: a key, a fact, or a part of one."""
+    if isinstance(found, str):
+        yield found
+    elif isinstance(found, nodes.Node):
+        yield from nodes.names(found)
+    elif isinstance(found, (tuple, frozenset, set)):
+        for each in found:
+            yield from _names(each)
+
+
+def test_the_findings_about_an_occurrence_are_dropped_when_it_finishes():
+    live = machine(HOLDS)
+    record = live.run()
+    assert record.failure is None
+    finished = sorted(
+        entry.owner for entry in record.trace if entry.kind == 'finish' and 'hold#' in entry.owner
+    )
+    assert finished == ['yard.hold#0', 'yard.hold#1']
+    table = live.triggers.kept
+    table.follow()
+    kept = [
+        *(name for key, (_, facts) in table.found.items() for name in _names((key, facts))),
+        *(name for fact, keys in table.read_by.items() for name in _names((fact, *keys))),
+        *(name for key, found in table.tables.items() for name in _names((key, *found, *found.sources))),
+    ]
+    assert 'yard.b' in kept  # the reader sees the names of what the table keeps
+    assert [name for name in kept if 'hold#' in name] == []

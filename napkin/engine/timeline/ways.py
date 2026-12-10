@@ -118,7 +118,8 @@ class Ways:
         # What `registered` found, and whether a set joined or left since (`_register`, `retire`).
         self._registered, self._stale = None, True
         # What the constructors of the instances found of the structure of their sets, each kept
-        # until what it read changes (`kept.Kept`, `Sparse._structure`).
+        # until what it read changes, or an occurrence that owns a name of its key finishes
+        # (`kept.Kept`, `Sparse._structure`).
         self.structures = Kept(run.plan)
         # The queue of next events (`make_next`, `peek`): the rank of each instance in cut order
         # (None: to find again), a heap of (time, rank, entry, instance) for the instances whose next
@@ -134,7 +135,7 @@ class Ways:
         """Which names the sets hold: (each store and each flow of a set, each result of a declared
         solver whose problem moves between moments). It is one object from a change of these names to
         the next: a set that leaves and is made again with the same names changes none of them, so
-        what was found of the names stays (`Triggers._structural`)."""
+        what was found of the names stays (`kept.Kept.follow`)."""
         if self._stale:
             self._stale = False
             found = (

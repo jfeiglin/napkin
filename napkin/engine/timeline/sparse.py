@@ -146,9 +146,11 @@ class _Structure:
     (`lookups`), the switches at which a rate steps (`jumps`), the flows that each switch decides
     (`deciding`) and that read each keyed read (`lookup_flows`, None with no keyed read), the layers
     of the switches (`switch_layers`) and the names that their sides read (`sided`). An instance
-    reads these and changes none. `slopes` keeps the rate of change of each switch that an instance
-    asked for (`surfaces.Slope`), and `parts` the large parts of their derivatives by their names
-    (`surfaces.Parts`): they are no part of what two structures compare."""
+    reads these and changes none: the flows of `deciding` and of `lookup_flows` are tuples, and an
+    instance takes a copy of `deciding` and of `lookups`, which it can add to. `slopes` keeps the
+    rate of change of each switch that an instance asked for (`slope`), and `parts` the large parts
+    of their derivatives by their names (`surfaces.Parts`): the structure adds to them, and they are
+    no part of what two structures compare."""
 
     reads: list
     timeless: bool
@@ -162,6 +164,19 @@ class _Structure:
     sided: list
     slopes: dict = field(compare=False)
     parts: Parts = field(compare=False)
+
+    def slope(self, pair, place, meaning):
+        """The rate of change of a switch along a field (`surfaces.Slope`), made at its first use and
+        kept for the instances of the structure. The checked run compares a kept one with the one
+        that the instance asks for (`failures.FAST_PATHS_CHECKED`)."""
+        found = self.slopes.get(pair)
+        if found is None:
+            found = self.slopes[pair] = Slope(pair, place, meaning, self.parts)
+        elif failures.FAST_PATHS_CHECKED and not found.same(place, meaning):
+            raise InternalFault(
+                f'{switch_text(pair)}: a kept derivative of a switch differs from the derivative now'
+            )
+        return found
 
 
 class _Reader:
@@ -1012,7 +1027,8 @@ class Sparse(MovingTransfers, Way):
         self.node_moves = moves
         # What depends on the structure of the instance and on no value (`_Structure`): found one time
         # for its sets, the names of its settings and the names that it takes from other instances,
-        # and kept until what it read changes (`Ways.structures`, `kept.Kept`).
+        # and kept until what it read changes, or an occurrence that owns one of its stores, its
+        # flows or these names finishes (`Ways.structures`, `kept.Kept`).
         structure = self.structure = run.ways.structures.get(
             (
                 'sets',
@@ -1025,6 +1041,7 @@ class Sparse(MovingTransfers, Way):
                 tuple(self.flows),
             ),
             lambda facts: self._structure(names, defined, formulas, moves),
+            (*stores, *self.flows, *names, *defined, *earlier, *self.following),
         )
         self.reads = structure.reads
         self.timeless = self.outputs is None and not self.following and structure.timeless
@@ -1044,7 +1061,7 @@ class Sparse(MovingTransfers, Way):
         # each, or rests on one, from the state at its start (`_classify`), ends where one changes side
         # (`_turns`) or where its rest ends (`_rest_ends`), and a moment at the end of a step finds the
         # ones that it reached there (`switched_at`). A surface's sides are read through their names.
-        self.region = Region(structure.surfaces, structure.lookups)
+        self.region = Region(structure.surfaces, dict(structure.lookups))
         self.jumps = structure.jumps
         self.surfaces = self.region.surfaces
         self.deciding = dict(structure.deciding)
@@ -1064,7 +1081,7 @@ class Sparse(MovingTransfers, Way):
                 if found.time:
                     moving = moving | {'t'}
                 self.labels[pair] = (moving, affine, f'switch ({nodes.text(a)}, {nodes.text(b)})')
-                self.deciding[pair] = list(self.flows)
+                self.deciding[pair] = tuple(self.flows)
         self.switch_layers = structure.switch_layers
         self.sided = structure.sided
         self._sides_of = vector.compiled(self.sided) if self.sided else None
@@ -1134,6 +1151,8 @@ class Sparse(MovingTransfers, Way):
                     lookup_flows.setdefault(name, []).append(flow)
                     for pair in region.lookup_surfaces(name):
                         deciding.setdefault(pair, []).append(flow)
+            lookup_flows = {name: tuple(flows) for name, flows in lookup_flows.items()}
+        deciding = {pair: tuple(flows) for pair, flows in deciding.items()}
         sided = {name for a, b in region.surfaces for name in (*nodes.names(a), *nodes.names(b))}
         return _Structure(
             reads,
@@ -1565,15 +1584,7 @@ class Sparse(MovingTransfers, Way):
         sides of `read` (`_Reader.side`)."""
         slope = self.slopes.get(pair)
         if slope is None:
-            kept = self.structure.slopes
-            slope = kept.get(pair)
-            if slope is None:
-                slope = kept[pair] = Slope(pair, self.place, self._meaning, self.parts)
-            elif failures.FAST_PATHS_CHECKED and not slope.same(self.place, self._meaning):
-                raise InternalFault(
-                    f'{switch_text(pair)}: a kept derivative of a switch differs from the derivative now'
-                )
-            self.slopes[pair] = slope
+            slope = self.slopes[pair] = self.structure.slope(pair, self.place, self._meaning)
         factor = self.plan.units.comparisons.factor
         if slope.nodes is None:
             return difference(pair, read.side, t, trial, rates, factor)

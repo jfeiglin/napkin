@@ -578,6 +578,7 @@ class Occurrences:
             run.recorder.add(name, t, frozen, 0.0)
         for flow in made.flows:
             run.flow_leaves(flow)
+        plan.finished(made.id)
         live.active = False
         # A flow of another occurrence that still meets one of its stores writes it where it carries
         # a rate, from the settling of this round on (`carried`).
