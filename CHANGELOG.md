@@ -1399,6 +1399,36 @@ of the engine after the repair. Each item below names its package of work.
   compares with `main` by default. `docs/engine/owners.md` names the shared definitions of
   `MovingTransfers`, and the items of D1 to D7 say what their rules read. The answers are the
   same, bit for bit (D8).
+- **Fixed: a setting that an occurrence wrote through a parameter that names a member had no
+  effect.** In a stage of `cap = event(target: Site)`, started with `this.cap.start(a)`,
+  `target.use.capacity = 5 L/h` wrote the value, and the flow went on at its request of 10 L/h, with
+  no failure. `a.use.capacity = 5 L/h` took effect. The plan opens a capacity that the model leaves
+  out where it resolves the path of a statement, before the run, and the set of the flow reads it
+  from the start. A path from a parameter resolves only when the occurrence starts: the start opened
+  the capacity in the flow, but not in the connection that the moment and the index of the settings
+  read, gave it no value, and made no set read it, so its write changed no set. Now the start gives
+  the capacity its value of no limit and its range, puts it in the connections, and makes the set of
+  the flow or of the store again (`Run.opened`, `Plan._open_capacity`). For each setting that a
+  statement writes (the capacity and the request of a flow, of a route, of a leg and of an endpoint,
+  a formula of each, and the allocation of an endpoint), the run through the parameter records the
+  levels and the rates of the run through the member, at each time. Each capacity was wrong before;
+  the requests and the allocation were right. A run stopped after the stage resumes to the same
+  record, also from its file in another process. Two forms are refused, as before, with their reasons
+  now in [docs/language/events.md](docs/language/events.md#parameters): a formula that the statement
+  installs must not read the parameter, and a formula that reads such a capacity has no value before
+  the run. The quick set is the same (W14).
+- **Fixed: a record lost the request of a flow of an occurrence that read a reduction of the
+  occurrence.** `occurrence_owner` took the occurrence of a name up to the first dot after `#`. The
+  name of a reduction, a where or an item of a where that an occurrence derives has its spelling
+  after `|`, with dots in it: `yard.cap#0|sum(target.water.outflow.flows.request)` gave
+  `yard.cap#0|sum(target`. The recorder holds a value of an occurrence from the start of its owner,
+  and that owner never started: the request of a flow from SOURCE to SINK of the occurrence that read
+  such a value was `Unavailable` ("Missing value") in the record while the occurrence ran, though the
+  rate and the reader of the record were right. The occurrence is now that of the text before `|` and
+  `@`, and `kept.owners` no longer cuts the name itself (one home). The other callers did not change
+  an answer: the comparison scales of a record prefix hold only declared values, whose names have no
+  `|`, and the floors set a name with `|` apart before they ask its occurrence. The quick set is the
+  same (W14).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

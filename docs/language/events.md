@@ -59,7 +59,13 @@ Each parameter declares its type: `event(amount: L, setup: h)`. An event with no
 - A number, a Boolean, an enum or a text parameter is a copy. A statement that assigns it changes
   only the copy of this occurrence.
 - A parameter whose type is a template names a member: `event(source: Tank)`. The event reaches the
-  values of the member through it: `source.water`.
+  values of the member through it: `source.water`. A statement that writes a setting through it,
+  `source.drain.capacity = 4 L/h`, writes the setting of the member, as the path of the member does
+  ([Assign a value](#assign-a-value)).
+- The engine finds the member of a parameter when the occurrence starts. A formula that reads a
+  capacity that the model leaves out fails before the run, unless a statement sets the capacity
+  through the path of the member. A statement through a parameter does not count. To read the
+  capacity, give the flow a capacity in the model.
 - Pass a quantity for an amount, and a member for access to its values. With `amount: L`, a caller
   that passes the 8 L of a tank passes a number. Nothing that the event does to `amount` changes
   the tank. A parameter is never a stock.
@@ -132,8 +138,9 @@ deliver = event(amount: L, setup: h):
 - A local can hold a reference to an occurrence of another event:
   `job = this.repair.occurrences.at(t)`. The engine sets it when its own occurrence starts, and no
   statement assigns it. `job.crew_size` reads that occurrence, also after later starts.
-- A formula installed in an entity must not read a local that dies before the entity. Store the
-  calculated number instead.
+- A formula installed in an entity must not read a parameter or a local that dies before the
+  entity: `source.drain.capacity = formula(source.water / (2 h))` is an error. Store the calculated
+  number instead.
 
 ## Stages and gates
 

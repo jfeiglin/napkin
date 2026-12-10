@@ -1414,7 +1414,9 @@ class Plan:
 
     def _open_capacity(self, name):
         """The capacity of no limit of the flow or the leg `name`, where it has none (`_open_capacities`),
-        in the place of that flow or leg."""
+        in the place of that flow or leg, and of its connections where the plan holds them: those of a
+        flow that was there before the occurrence that opens it (`RunPlan.occurrence`), whose
+        endpoints a write of the capacity changes (`setting_ends`)."""
         what, found = self._parts[name]
         if what not in (DIRECTED, ROUTE, LEG) or found.capacity is not None:
             return
@@ -1426,9 +1428,14 @@ class Plan:
         if what == LEG:
             parent = self.flows[name.rsplit('.', 1)[0]]
             legs = tuple(made if leg.name == name else leg for leg in parent.legs)
-            self.flows[parent.name] = replace(parent, legs=legs)
+            flow = self.flows[parent.name] = replace(parent, legs=legs)
         else:
-            self.flows[name] = made
+            flow = self.flows[name] = made
+        held = [connection for connection in flow.connections if connection.name in self.connections]
+        for connection in held:
+            self.connections[connection.name] = connection
+        if held:
+            self._settings_index[0].clear()  # the index holds the connections that it read
         self._names_change(OPENED, name)
 
     def _open_end_capacity(self, store, side):
@@ -3250,7 +3257,9 @@ class Plan:
         return collection is not None and collection.indexed
 
     def setting_ends(self, name):
-        """The endpoints (store, side) of the connections whose request or capacity is `name`."""
+        """The endpoints (store, side) of the connections whose request or capacity is `name`. The index
+        is found again where the plan holds another number of connections, and after a capacity that
+        a run opened changed a connection (`_open_capacity` drops it)."""
         if len(self._settings_index[0]) != len(self.connections):
             index = {}
             for connection in self.connections.values():
@@ -3349,7 +3358,9 @@ class RunPlan(Plan):
     what was there before: it can open a capacity of a flow or a leg, or a capacity or a setting of an
     endpoint, of a member or of the root that a statement of its event sets (`_open_capacity`,
     `_open_end_capacity`, `_mark_set`: `OPENED`), and it or a read can declare an endpoint of a
-    store that was there before (`end_of`, `_declare_end`: `LATE`). These are named."""
+    store that was there before (`end_of`, `_declare_end`: `LATE`). These are named. A capacity that
+    an occurrence opens takes its value of no limit in the run, and the set of its flow or of its
+    store is made again, so that a write of the capacity changes the set (`Run.opened`)."""
 
     def __init__(self, plan):
         # What a run only reads, as the plan holds it: the program and its configuration, the events,

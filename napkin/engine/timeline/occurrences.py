@@ -148,7 +148,9 @@ class Occurrences:
                 early[name] = number
             return number
 
+        named = len(plan.structure)
         made = plan.occurrence(member, event, len(found), args, t, read_entry=read_entry)
+        run.opened(plan.structure[named:])  # what it opened of what was there before
         self.made += 1
         live = Live(made, self.made, t)
         self.live[made.id] = live

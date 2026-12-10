@@ -47,10 +47,10 @@ UNREAD = frozenset({RANKED, SCALED, MOVES})
 def owners(names):
     """The occurrences that own one of `names`: of a value, a flow, a setting or a store of an
     occurrence (`yard.job#2.tank`), and of a read that it derives (`yard.job#2|sum(...)`, and an item
-    of a where, `yard.job#2@a|...`: `Plan._derived_name`)."""
+    of a where, `yard.job#2@a|...`: `occurrence_owner`)."""
     found = set()
     for name in names:
-        owner = occurrence_owner(name.partition('|')[0].partition('@')[0])
+        owner = occurrence_owner(name)
         if owner is not None:
             found.add(owner)
     return found

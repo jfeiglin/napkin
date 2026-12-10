@@ -22,6 +22,7 @@ from napkin.program.record import (
     Piece,
     Record,
     Unavailable,
+    occurrence_owner,
 )
 
 WATER = Key('tank', ('water',))
@@ -74,6 +75,36 @@ def test_a_record_finds_its_values_and_its_entries():
     assert record.failure is None
     with pytest.raises(KeyError):
         record.history(Key('tank', ('other',)))
+
+
+# Engine names, each with the occurrence that owns it (`Plan._derived_name`, `Plan._draw`, `Plan._changed`,
+# `floors.Floors`). The spelling of a read after `|` holds dots, and an item of a where follows `@`.
+NAMES = {
+    'peak': None,  # a value of the root
+    'tank.water': None,
+    'plant.pumps[2].water': None,
+    'tank.water|changed': None,
+    '|sum(Site.instances.water)': None,  # a reduction of the root
+    'yard|count(this.parts.done)': None,  # a reduction of a member
+    '@a|count(water.outflow.flows)': None,  # an item of a where of the root
+    'yard.cap#0': 'yard.cap#0',
+    'yard.cap#0.out.request': 'yard.cap#0',
+    'plant.pumps[2].refill#13.batch.outflow.capacity': 'plant.pumps[2].refill#13',
+    'yard.cap#0.held|changed': 'yard.cap#0',
+    'yard.cap#0|sum(target.water.outflow.flows.request)': 'yard.cap#0',
+    "yard.cap#0|sum(target.water.outflow.flows.request)'": 'yard.cap#0',  # a second name of a spelling
+    'yard.cap#0|max(target.water.outflow.flows.request)|retained': 'yard.cap#0',
+    'yard.cap#0@a|count(water.outflow.flows.where(sink == target.got))': 'yard.cap#0',
+    'yard.cap#0@plant.pumps[2]|count(water.outflow.flows)': 'yard.cap#0',
+    'plant.pumps[2].refill#13|count(target.water.outflow.flows)': 'plant.pumps[2].refill#13',
+    'yard.cap#0|yard.cap.step[0].do[0].draw[0]': 'yard.cap#0',  # a draw
+    'yard.cap#0|target.water|its unit': 'yard.cap#0',  # a leaf of a floor
+}
+
+
+@pytest.mark.parametrize('name', sorted(NAMES))
+def test_the_occurrence_of_an_engine_name_is_its_owner(name):
+    assert occurrence_owner(name) == NAMES[name]
 
 
 def test_a_manifest_serves_what_it_holds():

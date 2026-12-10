@@ -89,6 +89,7 @@ from .plan import (
     DESCRIBED,
     FORMULA,
     LEGS,
+    OPENED,
     RATE,
     RESULT,
     STARTS,
@@ -961,6 +962,33 @@ class Run:
         self.put(store, value)
         self.books.held(store)
         self.recorder.add(store, self.now, value, 0.0)
+
+    def opened(self, changes):
+        """What a start of an occurrence opened of what the plan held before, among the `changes` that
+        its declaration named (`OPENED` in `RunPlan.structure`): a capacity of a flow, a route or a leg,
+        or a capacity or a setting of an endpoint, that a statement of its event sets through a
+        parameter that names a member. A capacity takes its value of no limit and its range, which has
+        no ends, as the start of a run gives them where the plan opens it before the run
+        (`Plan._open_capacities`, `start`). The settling makes again the set of the flow or of the
+        store, which then reads the setting as the set of such a run does: a write of it changes the
+        set."""
+        plan = self.plan
+        for what, about in changes:
+            if what != OPENED:
+                continue
+            if isinstance(about, str):  # a flow, a route, or a leg, which is in the set of its flow
+                found = plan.flows.get(about) or plan.connections[about]
+                capacity, holder = found.capacity, about if about in plan.flows else about.rsplit('.', 1)[0]
+            else:  # an endpoint (store, side)
+                capacity, holder = plan.ends[about].capacity, about[0]
+            if capacity is not None and capacity not in self.env:
+                low, high, value = self.initial_range(
+                    capacity, None, None, self.initial(plan.values[capacity].node)
+                )
+                self.bounds[capacity] = low, high
+                self.put(capacity, value)
+                self.recorder.add(capacity, self.now, value, 0.0)
+            self.changed.add(holder)
 
     def flow_joins(self, flow):
         """A flow of an occurrence joins its endpoints' collections; the settling builds its set."""

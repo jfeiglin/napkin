@@ -125,8 +125,14 @@ class Key:
 
 
 def occurrence_owner(name):
-    """The occurrence ID in an engine name, or None for a member or root value."""
-    head, mark, rest = name.partition('#')
+    """The occurrence ID in an engine name, or None for a name of a member or of the root. A name of
+    an occurrence starts with its ID (`yard.job#2`), and a step follows the ID (`yard.job#2.tank`). A
+    name that the plan derives starts with the name of its owner, and `|` ends that name
+    (`yard.job#2|sum(...)`, a draw `yard.job#2|<site>`, `yard.job#2.tank|changed`). An item of a
+    where follows the owner after `@` (`yard.job#2@a|...`: `Plan._derived_name`). The text after `|`
+    is the spelling of a read, which holds dots, and the item is a member of the where: the
+    occurrence is that of the owner."""
+    head, mark, rest = name.partition('|')[0].partition('@')[0].partition('#')
     if not mark:
         return None
     return f'{head}#{rest.split(".", 1)[0]}'

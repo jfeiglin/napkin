@@ -12,8 +12,9 @@ The cases: a continuously changing value near a trigger threshold, on the contin
 sparse integrator (a tank that drains at 2 sqrt(water / 1 L) L/h from 100 L holds (10 - t)^2 L, so it
 crosses 50 L at 10 - sqrt(50) h, between breakpoints at 2.9289 h and 2.929 h); a stop inside a stage
 that has drawn, queued a child and written, twice in one stage; a declared solver between two solves,
-on lines and on a moving problem; and the family and the lines. The expected values are worked by
-hand from these rules; none comes from a run of the engine.
+on lines and on a moving problem; the family and the lines; and a capacity that the program leaves
+out, which an occurrence opens at its start and sets through a parameter that names the member. The
+expected values are worked by hand from these rules; none comes from a run of the engine.
 """
 
 from __future__ import annotations
@@ -52,7 +53,9 @@ from napkin.program.build import (
     local,
     minimize,
     named,
+    param,
     q,
+    ref_to,
     reset_when,
     solve_for,
     solver,
@@ -308,6 +311,31 @@ def emptying():
     return Case(b.finish(), Configuration(Request(2)), breakpoints, frozenset({COMPONENT}))
 
 
+def opening():
+    """A crew starts an event at 1 h whose parameter names the tank `a`. The drain of `a` asks 10 L/h
+    and has no capacity in the program: the start opens it, with no limit (`Run.opened`). A stage at
+    1.5 h sets it to 4 L/h through the parameter, and a stage at 2.5 h to 6 L/h: the tank holds
+    100 - 10 t L to 1.5 h, 85 - 4 (t - 1.5) L to 2.5 h, and 81 - 6 (t - 2.5) L after. The run stops
+    before each stage: after the start opened the capacity, and after the first stage set it."""
+    b = Builder(UNITS)
+    tank = b.template(
+        'Tank', value('water', 'L', 100, lower=0), flow('drain', this.water, SINK, request=q(10, 'L/h'))
+    )
+    a = b.member(tank, 'a')
+    crew = b.entity(
+        'crew',
+        event(
+            'cap',
+            param('target', ref_to('Tank')),
+            after(q(0.5, 'h'), assign(local.target.drain.capacity, q(4, 'L/h'))),
+            after(q(1, 'h'), assign(local.target.drain.capacity, q(6, 'L/h'))),
+        ),
+        event('work', after(q(1, 'h'), start(this.cap, a))),
+    )
+    b.setup(start(crew.work))
+    return Case(b.finish(), Configuration(Request(4)), stages('crew.cap', 2), frozenset({FAMILY}))
+
+
 SCENARIOS = {
     case.__name__: case
     for case in (
@@ -322,6 +350,7 @@ SCENARIOS = {
         tapering,
         dispatch,
         dispatch_no_spare,
+        opening,
     )
 }
 
@@ -606,6 +635,19 @@ def test_a_moving_solver_between_two_trial_states():
     first, second = read(final, case.program, ['tank0.water', 'tank1.water'], [1, 1.5])
     assert first.values == pytest.approx([4, 5], rel=1e-6)
     assert second.values == pytest.approx([4, 10 - 5 * math.exp(-0.25)], rel=1e-6)
+
+
+def test_a_capacity_that_an_occurrence_opened_through_a_parameter_holds_after_a_stop():
+    """`opening`: the run stops before each stage of the occurrence, at 1.5 h and at 2.5 h. Resumed,
+    the drain runs at 10 L/h, at the 4 L/h that the first stage set through the parameter, and at the
+    6 L/h of the second; the stop holds the capacity that the start opened and the stage set."""
+    case = opening()
+    stops, final, _ = in_one_process(case)
+    assert [stop.stop.t for stop in stops] == [1.5, 2.5]
+    assert stops[1].state.value('a.drain.capacity') == 4
+    water, rate = read(final, case.program, ['a.water', 'a.drain.actual_rate'], [0, 1, 1.5, 2, 2.5, 3, 4])
+    assert water.values == pytest.approx([100, 90, 85, 83, 81, 78, 72], rel=1e-12)
+    assert rate.values == pytest.approx([10, 10, 4, 4, 6, 6, 6], rel=1e-12)
 
 
 def boundary(at):
