@@ -511,7 +511,7 @@ class Ways:
         run.triggers.invalidate(changed_names)
         if made:
             self.build(made, values, t)
-        run.bound_at = {}
+        run.arrival_settled()
         return stay
 
     def retire(self, ids, t):

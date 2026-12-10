@@ -701,9 +701,19 @@ class Run:
         t, or None: the level of its method where two targets of the stock met (`Books.place`), and
         each accepted level of a restored arrival (`saved.restore`). The table has the time of its
         arrival (`_arrive`), and no read at another time takes it: at a later moment the stock has
-        the level of its method there, and so it has in a trial of a way ahead of the run (`trial`)."""
+        the level of its method there, and so it has in a trial of a way ahead of the run (`trial`).
+        It ends with the placed levels, where the first settling of its moment ends
+        (`arrival_settled`)."""
         at, levels = self.opening
         return levels.get(name) if t == at == self.now else None
+
+    def arrival_settled(self):
+        """The levels that the arrival of this moment placed (`bound_at`) and kept (`opening`) end
+        where its first settling ends (`Ways.restart_at_moment`), on a straight and on a restored run
+        alike: the sets that the settling built start from them, and from then on a read of a stock
+        takes the write of a stage or the level of the method of its set."""
+        self.bound_at = {}
+        self.opening = (None, {})
 
     def _is_derived(self, name, tx):
         """Whether a value is computed from others where it is read: a formula (not frozen), a
@@ -1393,7 +1403,6 @@ class Run:
             self.moved.update(self.saved_arrival[1])
             self.saved_arrival = None
             self.cut_at_resume.clear()
-            self.opening = (None, {})
             return
         t = self.now
         through = self.arrival_through if self.contacts else t

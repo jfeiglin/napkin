@@ -1112,6 +1112,16 @@ of the engine after the repair. Each item below names its package of work.
   size 40, the run evaluates its conditions 3,525 times instead of 5,986; on the run of a model of
   the catalogue with many conditions, 5,064 times instead of 7,486, and the run takes about 3% less
   time. The answers and the checkpoints are the same, bit for bit (A2).
+- **Fixed: in the moment of a tie, a read of the stock after a write of a stage gave the level of the
+  tie.** Where two targets of a stock meet at one moment, the arrival keeps the level of its method
+  (`Run.opening_level`). W3 ended that table at the next moment, but in its own moment a read after
+  a stage wrote the stock still took the kept level: a stage that wrote 10 L and the next stage that
+  read the stock got the level of the tie, and a second write of that moment stopped the run
+  (`internal`), on each of the six methods. A run stopped in that moment and resumed from its
+  checkpoint read the written level, so it was not the straight run. The kept levels now end with
+  the placed ones, where the first settling of their moment ends (`Run.arrival_settled`), on a
+  straight and on a restored run alike. No case of the quick set changes, bit for bit, and each of
+  1,584 records and checkpoints of 20 test files is the same (W7).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

@@ -7,8 +7,9 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.model.compile import compile_text
+from napkin.program.canonical import value_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Key
 from tests.reference.from_program import run_of, value_at
@@ -372,6 +373,64 @@ yard.clock.start()
         assert value_at(oracle, model.program, key, at) == amount
         assert record.history(key).at(at) == pytest.approx(float(amount), rel=0, abs=1e-9)
     assert run.level('yard.a', 3) == pytest.approx(1, rel=0, abs=1e-9)
+
+
+TIE_STAGES = ('yard.watcha.step[0]', 'yard.watcha.step[1]', 'yard.watcha.step[2]', 'yard.watcha.step[3]')
+
+
+@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+def test_a_stock_that_kept_its_level_at_a_tie_reads_each_write_of_that_moment(method):
+    """Two targets of `a` meet at 1 h, so the arrival keeps the level of its method there
+    (`Run.opening_level`). In that moment a stage writes 10 L to `a` and the next one reads it, then a
+    stage writes 20 L and the next one reads it: each read is the write before it, as the reference
+    gives, and the second write moves `a` from 10 L. A run stopped at each stage of that moment and
+    resumed from its file gives the record of the straight run, bit for bit."""
+    text = """scenario "A tie, then a write and a read in its moment"
+    horizon 3 h
+yard:
+    a: L = 4 L
+    b: L = 0 L
+    seen: L = 0 L
+    again: L = 0 L
+    flow ab: this.a -> this.b
+        request = 1 L/h
+    watcha = event():
+        when this.a <= 3 L:
+            this.watcha.start()
+        after 0 h:
+            this.a = 10 L
+        after 0 h:
+            this.seen = this.a
+        after 0 h:
+            this.a = 20 L
+        after 0 h:
+            this.again = this.a
+    watchb = event():
+        when this.a <= 3.0000000001 L:
+            this.watchb.start()
+        after 0 h
+"""
+    model = use_method(text, method, 'ab')
+    oracle, problem = run_of(model.program, model.configuration)
+
+    def plan():
+        return Plan.of(model.program, model.configuration)
+
+    record = Run(plan()).run()
+    assert problem is None and record.failure is None
+    (tie,) = [e for e in record.entries('settle') if e.part == 'stock placement']
+    assert tie.t == pytest.approx(1, rel=0, abs=1e-9)
+    for name, amount in (('seen', 10), ('again', 20)):
+        key = Key('yard', (name,))
+        assert value_at(oracle, model.program, key, 2) == amount
+        assert record.history(key).at(2) == amount
+    # a leaves 20 L at 1 L/h from the tie on.
+    assert record.history(Key('yard', ('a',))).at(3) == pytest.approx(18, rel=0, abs=1e-9)
+    straight = value_bytes(record)
+    for stage in TIE_STAGES:
+        stop = Run(plan(), (Breakpoint(stage),)).run()
+        assert isinstance(stop, Checkpoint) and stop.stop.t == tie.t
+        assert value_bytes(Run.restored(plan(), loads(dumps(stop))).resume()) == straight
 
 
 @pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])

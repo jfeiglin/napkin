@@ -597,7 +597,9 @@ and Declared, or the closed form of Component. Every read of a level passes thro
 write of the round, the level that a contact placed, the trajectory of the method
 (`Way.level_at`), or, outside a set, the value that the stock holds. A level that a contact placed,
 and the level that a stock kept where two of its targets met at one moment
-(`Run.opening_level`), are of the time of that arrival: no read at another time takes them.
+(`Run.opening_level`), are of the time of that arrival: no read at another time takes them. They
+end where the first settling of their moment ends (`Run.arrival_settled`), on a straight and on a
+restored run alike: from then on a read takes the write of a stage or the level of the method.
 A method that moves reads its pending step through the dense output of the step. It keeps the last
 state that the output gave, by the output and the time (`MovingTransfers._dense`), and the last
 amounts of its legs (`Sparse._amounts`), so the reads of one moment evaluate the step one time. No
