@@ -98,9 +98,9 @@ a greatest value of what moves is not. A keyed read whose key or members move ch
 the engine does not locate: a watched condition that reads one stops the run with a diagnostic.
 
 That time is a moment, and so is an event of a way that changes what a watched condition reads (a
-rate that jumps). The prediction holds within the window of the ways that it reads and is made again
-after it. A strict comparison whose difference moves has no first instant: the run stops with a
-diagnostic when such a condition is watched, never polling.
+rate that jumps). The prediction holds within the window of the ways that it reads (the ends of their
+steps) and is made again after it. A strict comparison whose difference moves has no first instant:
+the run stops with a diagnostic when such a condition is watched, never polling.
 
 **What a prediction keeps.** Which reads of a condition move, which keyed reads move, whether a side
 is affine in what moves and which parts hold are answers about the structure of the run: they read
@@ -113,6 +113,44 @@ an occurrence finds again the answers that consulted the occurrences of its even
 a finish drops the answers about the occurrence. What reads values (the weights of an affine side) is found once from the predictions at the
 end of a moment to the next moment (`analysis`). The checked run (`failures.FAST_PATHS_CHECKED`)
 finds each kept answer again and compares.
+
+**The predictions that the run keeps.** A prediction is a function of its condition, of what it read
+and of the time from which it searched (its origin). The run keeps each one (`forecasts`) with what
+it read: the stamp of each name (`Run.stamps`); the course of each instance of the ways that it read
+(`Way.course`, `Ways.noted`), which grows where what the instance gives for a time at or after its
+own can change (a step made, committed or cut, a decision, a line started again, a set that leaves);
+the count of the frozen formulas; the names that the sets hold (`Ways.registered`); and how far the
+plan of the run had changed (`RunPlan.structure`). The window of its search ends where what it reads
+can change whatever the moments before do: at the next event of each way that it reads, at the band
+of the next key time of a keyed read by the time, or at the band of the horizon (`_kept_window`),
+not at the next moment. At the end of each moment (`predict_all`) the prediction of each watched
+condition is kept where all of these hold, and else it is made again:
+
+- it is of the same condition, and it changed nothing while it was made (not `volatile`: it drew,
+  or a stamp, an entry of the trace or a course changed, or its search failed and was made again in
+  the window to the next moment that the run knows, `_predicted`);
+- no stamp, course, count of the frozen formulas or name of a set that it read changed; the plan
+  changed no table (`RunPlan.changed_since`); and no occurrence that owns a name that it read
+  finished (`kept.owners`);
+- nothing that it found came (`_unreached`), in the band of now: no window of its comparisons ended,
+  and no root, change or entry into a band came; the difference of each line is on the side of its
+  band where it was; and each comparison of an assertion reads the sides of its band that it read
+  (`_assertion_choice`, one choice for each comparison).
+
+What a prediction gives up to the next moment (`_gated`: the root that the complete condition reads,
+and a crossing that goes on past the end of a window, `_continued_root`) is found at each end of a
+moment from the prediction, kept or made, and not again before the next one. After an event that
+settles in its instance, the conditions that read what it changed are predicted again (`predict`).
+Where a search places a crossing depends on its origin and its window. So where a prediction, kept
+or made, gives a time up to the band of the next moment that the run knows (`_due`), the prediction
+is made again from now in the window to that moment, and that one gives the run its contacts and
+what it reads to the next moment (`_of_the_moment`): each contact that the run acts on is placed as
+a run that makes each prediction at each moment places it, bit for bit. The run keeps the other. A
+prediction of a condition that is not watched at the end of a moment goes. A checkpoint holds each
+kept prediction whole (`saved`, `load`), and a restore makes no prediction: so a run that resumes,
+in its process or in another, keeps what the run that did not stop keeps. The checked run makes
+each kept prediction again and compares, to within `KEPT_CONTACT` (`_same_forecast`): a difference
+is a fault of the engine.
 
 **Near-ties** (change 10). A tiny difference can flip a discrete outcome; the engine does not
 compute it more precisely, it marks it. A condition whose answer was decided by a numeric comparison
@@ -144,6 +182,7 @@ from __future__ import annotations
 
 import heapq
 import math
+from bisect import bisect_right
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import partial
@@ -162,7 +201,7 @@ from ..continuous.dense import Motion
 from ..continuous.integrate import contact_band, switch_time
 from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, EXIT, Edge, Line, first_change, inverse_level, next_to_root
-from ..numerics import JUST_AFTER
+from ..numerics import JUST_AFTER, KEPT_CONTACT
 from .held import on_line
 from .kept import Kept, owners
 from .moment import Tx, in_unit, near_ties
@@ -280,6 +319,63 @@ class _Read(NamedTuple):
     frozen: int
 
 
+# The kinds of a comparison that a prediction keeps (`_Atom`): its window ended at its origin, its sides
+# are no numbers, its difference is a line that does not move, a line, a curve, a comparison of an
+# assertion.
+_ENDED, _UNREAD, _FLAT, _LINE, _CURVE, _ASSERTED = 'ended', 'unread', 'flat', 'line', 'curve', 'assertion'
+
+
+class _Atom(NamedTuple):
+    """What a prediction found of one comparison of its condition that reads what moves (`_found`): the
+    comparison (`left op right`, `positive` where no `not` turns it over), its moving reads, its kind
+    (`_ENDED` ... `_ASSERTED`) and the end of the window of its search (`_kept_window`); then, in that
+    window from the origin of the prediction:
+
+    - `root`: of a line, the root of its line (also one in the past); of a curve, its first physical
+      crossing; of an assertion, the first change of its answer; None for none;
+    - `fixed`: the root that the complete condition reads (`_observed`), where it is one;
+    - `band`: of a curve, its first entry into its band before `root`;
+    - `within`: of a line, whether its difference was within its band at the origin;
+    - `choice`: of an assertion, the edge of its band that the search follows (`_assertion_choice`)."""
+
+    left: object
+    op: str
+    right: object
+    positive: bool
+    moving: frozenset
+    kind: str
+    window: float
+    root: float | None = None
+    fixed: float | None = None
+    band: float | None = None
+    within: bool = False
+    choice: tuple | None = None
+
+
+class _Forecast(NamedTuple):
+    """A prediction of a watched condition (`_predicted`): the condition, the part of it that the
+    prediction reads (`_reachable`), the time from which it searched (its origin), what it found of
+    each comparison (`_Atom`), and what it read: the names (`Run.reading`) and the course of the
+    instance of each set (`Way.course`); whether it changed something while it was made (`volatile`:
+    it is never kept). Then what tells this process that what it read holds: the stamp of each name
+    (`Run.stamps`), the length of the structure of the plan of the run, the count of the frozen
+    formulas and the names that the sets hold (`Ways.registered`); and whether its windows end at the
+    next moment that the run knows (`clipped`, `_window`)."""
+
+    node: object
+    reduced: object
+    origin: float
+    atoms: tuple
+    names: tuple
+    courses: tuple
+    volatile: bool
+    stamps: tuple
+    position: int
+    frozen: int
+    registry: object
+    clipped: bool = False
+
+
 class Triggers:
     """The triggers and the watched conditions of one run (see the module)."""
 
@@ -307,6 +403,10 @@ class Triggers:
         # (left, right) of an assertion whose two sides move -> the nodes of the edges of its band
         # (`_edges`), made one time in a run.
         self.edges = {}
+        # The prediction of each watched condition, kept until what it read changes or what it found is
+        # reached (`_kept_forecast`): watched key -> `_Forecast`, in the order in which they were made.
+        # A checkpoint saves them (`saved`, `load`).
+        self.forecasts = {}
 
     def begin(self):
         """A moment begins: what the predictions found and what the rounds read hold no more (see the
@@ -314,14 +414,30 @@ class Triggers:
         self.analysis, self.read = None, {}
 
     def _kept(self, key, find):
-        """What `find()` gives, found once between two moments (`analysis`), at each call inside one."""
+        """What `find()` gives, found once between two moments (`analysis`), at each call inside one.
+        What it read, the names (`Run.reading`) and the sets (`Ways.noted`), is read again at each
+        call: a prediction that takes what an earlier one found reads what that one read."""
         analysis = self.analysis
         if analysis is None:
             return find()
+        run = self.run
         found = analysis.get(key, _UNKNOWN)
         if found is _UNKNOWN:
-            found = analysis[key] = find()
-        return found
+            names, noted = set(), {}
+            reading, run.reading = run.reading, names
+            try:
+                with run.ways.noted(noted):
+                    value = find()
+            finally:
+                run.reading = reading
+            found = analysis[key] = value, names, tuple(noted)
+        value, names, noted = found
+        if run.reading is not None:
+            run.reading.update(names)
+        if run.ways.noting is not None:
+            for key in noted:
+                run.ways.note(key)
+        return value
 
     # ---- reading --------------------------------------------------------------------------------
 
@@ -694,7 +810,11 @@ class Triggers:
 
     def predict_all(self):
         """Predict from the settled state once all rounds, gate changes and rearms are complete; what
-        the predictions find of the conditions holds from here to the next moment (`analysis`)."""
+        the predictions find of the conditions holds from here to the next moment (`analysis`). A
+        prediction of the moment before that holds (`_kept_forecast`) is not made again; the others
+        are made in the order of the watched conditions, and a prediction of a condition that is not
+        watched goes. Where one gives a time up to the next moment, the prediction of the moment
+        gives it (`_of_the_moment`)."""
         self.analysis = {}
         self.contacts, self.windows, self.version, self.readers = [], [], {}, {}
         self.witnesses.clear()
@@ -702,7 +822,10 @@ class Triggers:
         for key, node in watched:
             self._index(key, node)
         for key, node in watched:
-            self._watch(key, node)
+            self._watch(key, node, self._kept_forecast(key, node))
+        keys = {key for key, _ in watched}
+        for key in [key for key in self.forecasts if key not in keys]:
+            del self.forecasts[key]
 
     def invalidate(self, names):
         """Expire predictions that read a changed name, including contacts on surviving trajectories."""
@@ -714,7 +837,7 @@ class Triggers:
 
     def predict(self, names):
         """The next contact again of the watched conditions that read `names`, and of those whose
-        window has ended."""
+        window has ended: each is made again."""
         keys = self.invalidate(names)
         windows, now = self.windows, self.run.now
         while windows and windows[0][0] <= now:
@@ -739,9 +862,17 @@ class Triggers:
         for name in set(reads.leaves) | set(reads.formulas):
             self.readers.setdefault(name, set()).add(key)
 
-    def _watch(self, key, node):
+    def _watch(self, key, node, forecast=None):
+        """The next contact of a watched condition from its prediction (`_gated`): the one given, or
+        one made now, which the run keeps (`forecasts`); where it gives a time up to the next moment,
+        the prediction of the moment (`_of_the_moment`)."""
         version = self.version[key] = self.version.get(key, 0) + 1
-        at, until, witnesses, band_reads = self._next(node, strict=key[0] != 'assert')
+        strict, made = key[0] != 'assert', forecast is None
+        if made:
+            forecast = self._predicted(node, strict=strict)
+            self.forecasts.pop(key, None)
+            self.forecasts[key] = forecast
+        at, until, witnesses, band_reads = self._gated(self._of_the_moment(node, strict, forecast, made))
         if witnesses or band_reads:
             self.witnesses[key] = at, node, witnesses, band_reads
         else:
@@ -750,6 +881,190 @@ class Triggers:
             heapq.heappush(self.contacts, (at, key, version))
         elif math.isfinite(until):
             heapq.heappush(self.windows, (until, key, version))
+
+    def _of_the_moment(self, node, strict, forecast, made):
+        """The prediction that gives the run its contacts up to the next moment that it knows. A search
+        places a crossing to within its tolerance, and where it places it depends on its window: the
+        crossing that a search over a longer window places at r can lie a few roundings before the one
+        that a search from r finds, so a prediction from r would make a second moment within the band
+        of r. So where a prediction gives a time up to the band of the next moment (`_due`), the
+        prediction is made again from now in the window to that moment (`_window`), as the run made each
+        prediction at each moment: each contact that the run acts on is placed by the search from the
+        moment before it. The prediction that the run keeps stays (`forecasts`). A prediction made now
+        (`made`) whose window of each comparison is the window to that moment is that search."""
+        if forecast.clipped or not self._due(forecast):
+            return forecast
+        if made and all(atom.window == self._window(atom.moving) for atom in forecast.atoms):
+            return forecast
+        return self._next(node, strict, clipped=True)
+
+    def _due(self, forecast):
+        """Whether a prediction gives a time up to the band of the end of the window to the next moment
+        that the run knows (`Clock.apart`): a root of a line, a crossing or an entry into the band of a
+        curve, or a change of an assertion, after now, which `_gated` gives the run or reads past the
+        end of that window."""
+        run = self.run
+        now, limit, horizon = run.now, run.limit, self.plan.horizon
+        for atom in forecast.atoms:
+            kind = atom.kind
+            if kind in (_ENDED, _UNREAD, _FLAT) or (kind == _LINE and atom.within):
+                continue
+            until = min(atom.window, limit)
+            if kind == _ASSERTED:
+                until = min(until, horizon)
+            reach = run.clock.apart(until)
+            if any(found is not None and now < found <= reach for found in (atom.root, atom.band)):
+                return True
+        return False
+
+    # ---- what a prediction keeps ----------------------------------------------------------------------
+
+    def _kept_forecast(self, key, node):
+        """The prediction that the run keeps for a watched condition, where it holds: of the same
+        condition, made with no change, and nothing that it read changed since (`_unchanged`), and
+        what it found is not reached (`_unreached`); else None. The checked run makes it again and
+        compares (`failures.FAST_PATHS_CHECKED`)."""
+        forecast = self.forecasts.get(key)
+        if (
+            forecast is None
+            or forecast.node is not node
+            or forecast.volatile
+            or not self._unchanged(forecast)
+            or not self._unreached(forecast)
+        ):
+            return None
+        if failures.FAST_PATHS_CHECKED:
+            self._same_forecast(forecast, self._predicted(node, strict=key[0] != 'assert'))
+        return forecast
+
+    def _unchanged(self, forecast):
+        """Whether nothing that a prediction read changed since it was made (or loaded, `load`): the
+        stamp of each name that it read, the course of each instance that it read, the frozen
+        formulas, the names that the sets hold, no change of a table of the plan of the run
+        (`RunPlan.changed_since`), and no finish of an occurrence that owns a name that it read
+        (`kept.owners`). A prediction reads what the run found of the structure of the conditions
+        (`kept`), and a finding that it found kept names no collection whose members it consulted, so
+        a change of the members of any collection makes it again."""
+        run = self.run
+        if forecast.frozen != len(run.frozen) or forecast.registry is not run.ways.registered():
+            return False
+        plan, position = run.plan, forecast.position
+        if position != len(plan.structure):
+            if plan.changed_since(position):
+                return False
+            finished = {about for _, about in plan.structure[position:]}
+            if not finished.isdisjoint(owners(forecast.names)):
+                return False
+        stamps = run.stamps
+        if any(stamps.get(name, 0) != stamp for name, stamp in forecast.stamps):
+            return False
+        sets = run.ways.sets
+        for key, course in forecast.courses:
+            found = sets.get(key)
+            if found is None or found[1] is None or found[1].course != course:
+                return False
+        return True
+
+    def _unreached(self, forecast):
+        """Whether what a prediction found holds at the present time: no window of its comparisons
+        ended, and no root, band entry or change that it found came, in the band of now
+        (`Clock.apart`); the difference of each line is on the side of its band where it was, and
+        each assertion reads the edge of its band that it read (`_assertion_choice`)."""
+        run = self.run
+        now = run.now
+        apart = run.clock.apart(now)
+        for atom in forecast.atoms:
+            if atom.window <= apart:
+                return False
+            kind = atom.kind
+            came = [found for found in (atom.root, atom.band) if found is not None and found <= apart]
+            if kind in (_CURVE, _ASSERTED) and came:
+                return False
+            if kind not in (_LINE, _ASSERTED):
+                continue
+            if kind == _LINE and forecast.origin < atom.root <= apart:
+                return False
+            try:
+                start = self.path_side(atom.left, now) - self.path_side(atom.right, now)
+            except (TypeError, ValueError):
+                return False
+            if kind == _LINE and self.within(atom.left, atom.right, now, start) != atom.within:
+                return False
+            if kind == _ASSERTED and self._assertion_choice(atom.left, atom.op, atom.right, float(start)) != (
+                atom.choice
+            ):
+                return False
+        return True
+
+    def _same_forecast(self, kept, again):
+        """The checked run: a kept prediction finds what the prediction made again finds, within
+        `KEPT_CONTACT`; a time that one of them finds and the other does not is at the end of the
+        window of its search."""
+        if again.volatile:
+            return  # what the prediction made again changed is no answer to compare
+        tolerance = KEPT_CONTACT * (1 + abs(self.run.now))
+        if kept.reduced is not again.reduced or len(kept.atoms) != len(again.atoms):
+            raise InternalFault(
+                f'{nodes.notation(kept.node)}: a kept prediction reads other comparisons than one made now'
+            )
+        for one, other in zip(kept.atoms, again.atoms, strict=True):
+            same = (
+                one[:7] == other[:7]
+                and one.within == other.within
+                and one.choice == other.choice
+                and _agree(one.root, other.root, one.window, tolerance)
+                and _agree(one.band, other.band, one.window, tolerance)
+            )
+            if not same:
+                raise InternalFault(
+                    f'{nodes.notation(kept.node)}: a kept prediction differs from the prediction made again now'
+                )
+
+    def saved(self):
+        """The predictions that the run keeps, as data, for a checkpoint (`saved.py`), in their order:
+        each that changed nothing while it was made and whose reads hold (`_unchanged`), with its
+        condition, what it read and what it found. The stamps are of this process, and stay."""
+        found = []
+        for key, forecast in self.forecasts.items():
+            if forecast.volatile or not self._unchanged(forecast):
+                continue
+            atoms = tuple((*atom[:4], tuple(sorted(atom.moving)), *atom[5:]) for atom in forecast.atoms)
+            found.append(
+                (
+                    key,
+                    (
+                        forecast.node,
+                        forecast.reduced,
+                        forecast.origin,
+                        atoms,
+                        forecast.names,
+                        forecast.courses,
+                    ),
+                )
+            )
+        return tuple(found)
+
+    def load(self, found):
+        """The predictions of a checkpoint (`saved`), at the end of its restore (`saved.restore`): what
+        each read holds from here, as the stamps, the plan and the ways of this process give it."""
+        run = self.run
+        stamps, position, frozen = run.stamps, len(run.plan.structure), len(run.frozen)
+        registry = run.ways.registered()
+        self.forecasts = {}
+        for key, (node, reduced, origin, atoms, names, courses) in found:
+            self.forecasts[tuple(key)] = _Forecast(
+                node,
+                reduced,
+                origin,
+                tuple(_Atom(*atom[:4], frozenset(atom[4]), *atom[5:]) for atom in atoms),
+                tuple(names),
+                tuple(map(tuple, courses)),
+                False,
+                tuple((name, stamps.get(name, 0)) for name in names),
+                position,
+                frozen,
+                registry,
+            )
 
     def _atoms(self, node):
         """The comparisons of a condition, through its boolean formulas, each with its polarity
@@ -786,15 +1101,65 @@ class Triggers:
             atoms += yield self._atoms_of(child, positive)
         return atoms
 
-    def _next(self, node, strict=True):
-        """The first time after now at which a comparison of the condition on moving values can change
-        its answer (inf for none), and the end of the window in which that holds. A strict threshold
-        on a moving value has no first instant at which it holds (`strict`); an assertion fails at the
-        first instant at which it does not, which either form has."""
+    def _predicted(self, node, strict=True):
+        """The prediction of a condition from now (`_Forecast`): the first time after now at which a
+        comparison of the condition on moving values can change its answer, each in the window of its
+        search (`_kept_window`), with what the prediction read (see the module). A strict threshold on
+        a moving value has no first instant at which it holds (`strict`); an assertion fails at the
+        first instant at which it does not, which either form has. Where its search fails, it is made
+        again in the window up to the next moment that the run knows (`_window`): what that gives,
+        or how it fails, is what a search from now to that moment gives, and the prediction is not kept
+        (`volatile`)."""
+        try:
+            return self._next(node, strict, clipped=False)
+        except (SimulationError, ExpressionError, ArithmeticError):
+            return self._next(node, strict, clipped=True)
+
+    def _next(self, node, strict=True, clipped=False):
+        """One search of a prediction (`_predicted`, `_of_the_moment`), with what it read: the names
+        (`Run.reading`) and the sets (`Ways.noted`)."""
         run = self.run
-        now, earliest, window = run.now, math.inf, math.inf
-        witnesses = []
-        band_reads = set()
+        names, noted = set(), {}
+        stamped, entries = run.stamped, len(run.recorder.trace)
+        reading, run.reading = run.reading, names
+        try:
+            with run.ways.noted(noted):
+                reduced, atoms = self._found(node, strict, clipped)
+        finally:
+            run.reading = reading
+        if reading is not None:
+            reading.update(names)
+        sets, stamps = run.ways.sets, run.stamps
+        courses = tuple(sorted((key, _course(sets.get(key))) for key in noted))
+        read = tuple(sorted(name for name in names if isinstance(name, str)))
+        volatile = (
+            clipped
+            or DRAWN in names
+            or run.stamped != stamped
+            or len(run.recorder.trace) != entries
+            or any(course != noted[key] for key, course in courses)
+        )
+        return _Forecast(
+            node,
+            reduced,
+            run.now,
+            atoms,
+            read,
+            courses,
+            volatile,
+            tuple((name, stamps.get(name, 0)) for name in read),
+            len(run.plan.structure),
+            len(run.frozen),
+            run.ways.registered(),
+            clipped,
+        )
+
+    def _found(self, node, strict, clipped):
+        """What a prediction finds of each comparison of the condition (`_Atom`), and the part of the
+        condition that it reads (`_reachable`). `clipped`: each window ends at the next moment that
+        the run knows (`_window`), else at the end of its kept window (`_kept_window`)."""
+        run = self.run
+        now = run.now
         node = walked(self._reachable(node, assertion=not strict))
         atoms = self._atoms(node)
         moving_atoms = []
@@ -816,13 +1181,15 @@ class Triggers:
                 'schedule',
                 kind='contact_uncertified',
             )
+        found = []
         for left, op, right, positive in moving_atoms:
             moving = self.moving_reads(left, right)
             if not moving:
                 continue
-            until = self._window(moving)
-            window = min(window, until)
+            until = self._window(moving) if clipped else self._kept_window(moving)
+            atom = partial(_Atom, left, op, right, positive, frozenset(moving))
             if until <= now:
+                found.append(atom(_ENDED, until))
                 continue
             try:
                 start = self.path_side(left, now) - self.path_side(right, now)
@@ -831,18 +1198,21 @@ class Triggers:
                 )
                 end = self.side(left, until) - self.side(right, until) if linear else None
             except (TypeError, ValueError):
+                found.append(atom(_UNREAD, until))
                 continue  # sides that are no numbers
             if not strict:
                 # Assertions observe the logical comparison, including at equality on entry.
                 # A change in an atom schedules a settled read of the complete assertion.
                 # It supplies no physical crossing or stock placement.
-                until = min(until, self.plan.horizon)
-                if until > now:
-                    root = self._assertion_contact(left, op, right, moving, now, until, float(start))
-                    if root is not None:
-                        earliest = min(earliest, root)
+                reach = min(until, self.plan.horizon)
+                root = choice = None
+                if reach > now:
+                    choice = self._assertion_choice(left, op, right, float(start))
+                    root = self._assertion_contact(left, op, right, moving, now, reach, float(start), choice)
+                found.append(atom(_ASSERTED, until, root=root, choice=choice))
                 continue
             if linear and start == end:
+                found.append(atom(_FLAT, until))
                 continue
             if strict and (op in _CLOSED) != positive:
                 raise SimulationError(
@@ -857,62 +1227,128 @@ class Triggers:
                 root = self._exact_root(left, right, moving, now)
                 if root is None:
                     root = Line.through(now, start, until, end).root()
-                if self.within(left, right, now, start) or root <= now:
+                within = self.within(left, right, now, start)
+                fixed = self._observed(node, root) if not within and now < root <= until else root
+                found.append(atom(_LINE, until, root=root, fixed=fixed, within=within))
+                continue
+            root = self._contact(left, op, right, moving, now, until, float(start), physical=True)
+            # A turning or asymptotic value can enter the comparison band without ever reaching the
+            # threshold, before its crossing or with none. It may fire there, but it has no level to
+            # snap.
+            band = self._contact(left, op, right, moving, now, until if root is None else root, float(start))
+            fixed = None if root is None else self._observed(node, root)
+            found.append(atom(_CURVE, until, root=root, fixed=fixed, band=band))
+        return node, tuple(found)
+
+    def _observed(self, node, root):
+        """The time of a physical crossing that the complete condition reads. At a steep crossing,
+        adjacent clock floats can straddle the entire amount band: the earliest representable time at
+        which the complete inclusive guard observes its outgoing state."""
+        if not self.holds(node, root):
+            after = math.nextafter(root, math.inf)
+            if self.holds(node, after):
+                return after
+        return root
+
+    def _gated(self, forecast):
+        """The first time after now at which a comparison of a prediction can change its answer, up to
+        the next moment that the run knows (`Run.limit`): (that time or inf, the end of the window in
+        which it holds, the pairs of the sides that cross physically there, the moving reads of a
+        band entry there). What each comparison found is read in its window up to that moment, as a
+        search from now in that window finds it (see the module). A root that lies past the end of a
+        window, within its clock band, is the crossing on the incoming step there (`_continued_root`),
+        read now."""
+        run = self.run
+        now, limit, horizon = run.now, run.limit, self.plan.horizon
+        earliest, window = math.inf, math.inf
+        witnesses, band_reads = [], set()
+        for atom in forecast.atoms:
+            until = min(atom.window, limit)
+            window = min(window, until)
+            kind = atom.kind
+            if until <= now or kind in (_ENDED, _UNREAD, _FLAT):
+                continue
+            if kind == _ASSERTED:
+                reach = min(until, horizon)
+                if reach > now and atom.root is not None and atom.root <= reach:
+                    earliest = min(earliest, atom.root)
+                continue
+            root, physical, continued = None, False, False
+            if kind == _LINE:
+                if atom.within or atom.root <= now:
                     continue
-                if root > until:
-                    if not run.clock.within(root, until):
-                        continue
-                    root = self._continued_root(left, right, moving, until)
+                if atom.root <= until:
+                    root = atom.fixed
+                elif run.clock.within(atom.root, until):
+                    root, continued = self._continued_root(atom.left, atom.right, atom.moving, until), True
+                else:
+                    continue
                 physical = True
-            else:
-                root = self._contact(left, op, right, moving, now, until, float(start), physical=True)
-                physical = root is not None
-                if root is None:
-                    # A turning or asymptotic value can enter the comparison band without ever
-                    # reaching the threshold. It may fire there, but it has no level to snap.
-                    root = self._contact(left, op, right, moving, now, until, float(start))
-                    if root is not None and run.clock.within(root, until):
-                        crossing = self._continued_root(left, right, moving, until)
-                        if crossing is not None:
-                            root, physical = crossing, True
-            if root is not None and physical and not self.holds(node, root):
-                # At a steep physical crossing adjacent clock floats can straddle
-                # the entire amount band. Use the earliest representable time at
-                # which the complete inclusive guard observes its outgoing state.
-                after = math.nextafter(root, math.inf)
-                if self.holds(node, after):
-                    root = after
+            elif atom.root is not None and atom.root <= until:
+                root, physical = atom.fixed, True
+            elif atom.band is not None and atom.band <= until:
+                root = atom.band
+                if run.clock.within(root, until):
+                    crossing = self._continued_root(atom.left, atom.right, atom.moving, until)
+                    if crossing is not None:
+                        root, physical, continued = crossing, True, True
+            if continued and root is not None:
+                root = self._observed(forecast.reduced, root)
             if root is not None and root <= earliest:
                 if root < earliest:
                     witnesses.clear()
                     band_reads.clear()
                 earliest = root
                 if physical:
-                    witnesses.append((left, right))
+                    witnesses.append((atom.left, atom.right))
                 else:
-                    band_reads.update(moving)
+                    band_reads.update(atom.moving)
         return earliest, window, tuple(witnesses), band_reads
 
-    def _assertion_contact(self, left, op, right, moving, now, until, start):
+    def _assertion_sides(self, left, right):
+        """The sides of the band of an assertion whose two sides move (`_assertion_contact`), each
+        (its width now, its node): the floor width, and each operand times the factor and times its
+        negative; None where one side holds and the factor is below one."""
+        comparisons = self.plan.units.comparisons
+        # If just one operand moves, each signed edge is monotone in that operand for a factor < 1.
+        if comparisons.factor < 1 and (not self.moving_reads(left) or not self.moving_reads(right)):
+            return None
+        fixed, floor, scaled, _, _ = self._edges(left, right)
+        sides = [(fixed, floor)]
+        for operand, signed in zip((left, right), scaled, strict=True):
+            value = float(self.path_side(operand, self.run.now))
+            sides += [(factor * value, side) for factor, side in signed]
+        return sides
+
+    def _assertion_choice(self, left, op, right, start):
+        """Which sides of the band of an assertion its search follows from now (`_assertion_contact`),
+        where `start` is its difference now: the widest side now, and for each edge of the band whether
+        the difference is within it, so that that side alone follows the edge; None where the band has
+        no such sides (`_assertion_sides`)."""
+        sides = self._assertion_sides(left, right)
+        if sides is None:
+            return None
+        largest = max(range(len(sides)), key=lambda k: sides[k][0])
+        return largest, tuple(
+            (start if edge == 'high' else -start) <= sides[largest][0] for edge in _EDGES[op]
+        )
+
+    def _assertion_contact(self, left, op, right, moving, now, until, start, choice):
         """Watch the logical edge. With two moving operands the band can turn while their
         difference stays constant. Its width is the maximum of five affine sides: the floor
         width and the two signs of each operand times the factor. For a gap within an edge,
         one side that covers it is enough until that side ceases to do so. For a gap outside
-        the edge, any side can admit it. A change schedules a fresh read of the whole assertion."""
-        comparisons = self.plan.units.comparisons
-        # If just one operand moves, each signed edge is monotone in that operand for a factor < 1.
-        if comparisons.factor < 1 and (not self.moving_reads(left) or not self.moving_reads(right)):
+        the edge, any side can admit it (`choice`, `_assertion_choice`). A change schedules a fresh
+        read of the whole assertion."""
+        if choice is None:
             return self._contact(left, op, right, moving, now, until, start)
-        fixed, floor, scaled, gap, opposite = self._edges(left, right)
-        sides = [(fixed, floor)]
-        for operand, signed in zip((left, right), scaled, strict=True):
-            value = float(self.path_side(operand, now))
-            sides += [(factor * value, side) for factor, side in signed]
-        largest = max(sides, key=lambda item: item[0])
+        _, _, _, gap, opposite = self._edges(left, right)
+        sides = self._assertion_sides(left, right)
+        largest, inside = choice
         first = None
-        for edge in _EDGES[op]:
+        for edge, covered in zip(_EDGES[op], inside, strict=True):
             distance, residual = (start, gap) if edge == 'high' else (-start, opposite)
-            for width, side in [largest] if distance <= largest[0] else sides:
+            for width, side in [sides[largest]] if covered else sides:
                 limit = min(until, first) if first is not None else until
                 at = self._contact(residual, 'le', side, moving, now, limit, distance - width, zero_band=True)
                 if at is not None:
@@ -1420,13 +1856,35 @@ class Triggers:
         if name in ways.set_of:
             return ways.instance_of(name)
         if name in ways.result_of:
-            return ways.sets[ways.result_of[name]][1]
+            key = ways.result_of[name]
+            if ways.noting is not None:
+                ways.note(key)
+            return ways.sets[key][1]
         return ways.instance_of(name.rsplit('.', 1)[0])
 
     def _window(self, moving):
         """The time until which the trajectories of the moving reads hold: the next moment that the
         run knows, or the next event of an instance that moves one of them."""
         until = self.run.limit
+        for name in moving:
+            instance = None if name == 't' else self._giver(name)
+            if instance is not None:
+                until = min(until, instance.peek())
+        return until
+
+    def _kept_window(self, moving):
+        """The window of the search of a prediction that the run keeps (`_predicted`): the time until
+        which the trajectories of the moving reads hold whatever the moments before it do, which do not
+        end a step that they leave as it is (`Way.stands`): the next event of an instance that moves
+        one of them, the band of the next time at which a keyed read by the time changes (no write
+        marks that change), or the band of the horizon. A moment that changes what the prediction read
+        makes it again (`_kept_forecast`)."""
+        run = self.run
+        until = run.clock.apart(self.plan.horizon)
+        keys = run.key_times()
+        after = bisect_right(keys, run.now)
+        if after < len(keys):
+            until = min(until, run.clock.apart(keys[after]))
         for name in moving:
             instance = None if name == 't' else self._giver(name)
             if instance is not None:
@@ -1560,6 +2018,22 @@ def _summed(names):
 
 def _untested(node):
     return None
+
+
+def _course(found):
+    """The course of the instance of a set of the ways (`Ways.sets`), or None for none."""
+    return None if found is None or found[1] is None else found[1].course
+
+
+def _agree(one, other, end, tolerance):
+    """Whether two times that two searches of one window found agree (`Triggers._same_forecast`):
+    both none, within `tolerance` of each other, or one of them none and the other at the end of the
+    window, within `tolerance`."""
+    if one is None and other is None:
+        return True
+    if one is None or other is None:
+        return end - (other if one is None else one) <= tolerance
+    return abs(one - other) <= tolerance
 
 
 def _known(value):

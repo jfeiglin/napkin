@@ -332,6 +332,7 @@ class Lines(HeldLines):
 
     def begin(self):
         """Every set from its start."""
+        self.next_course()
         t = self.t0
         self.asked = self._asked(t)
         count = len(self.stores)
@@ -400,6 +401,7 @@ class Lines(HeldLines):
     def finish(self, t):
         """At the horizon, as at any moment: the parts of the stores that left a bound are solved
         again, so the values read at the horizon follow the state there."""
+        self.next_course()
         self.stale -= {s for s in self.stale if self.dead[s]}
         self._moment(t, ())
 
@@ -411,6 +413,7 @@ class Lines(HeldLines):
 
     def retire(self, key):
         """The set `key` leaves the lines: its stores have no event from now on."""
+        self.next_course()
         for s in self.members.pop(key):
             self.dead[s] = True
             self.lines.drop(s)
@@ -435,6 +438,7 @@ class Lines(HeldLines):
         """The next line that reaches its bound, where the run stands (`Run._settle_event`): the store
         is put on its bound, and the parts of its flows are solved again. Gives the stores whose lines
         and the rates whose values change."""
+        self.next_course()
         reach = self.peek()
         (store,) = put_lines(self, invalidate=False)
         s = self.place[store]
@@ -447,6 +451,7 @@ class Lines(HeldLines):
 
     def snap(self, t=None, through=None):
         """Put each due store on its bound at the time of the moment."""
+        self.next_course()
         met = put_lines(self, t, through)
         return met, met
 

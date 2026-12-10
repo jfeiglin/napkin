@@ -28,7 +28,10 @@ run before them with the state after them and after a read of the next event of 
 makes the next steps of its ways before its predictions (`Run.ahead`), so the state before them is the
 state after `Ways.make_next`. The test of F2 took its state after the predictions of the run and
 predicted again: a prediction that made a step found it made, and the test passed on the code before
-F2, where the first prediction made steps.
+F2, where the first prediction made steps. The run keeps each prediction until what it read changes or
+what it found comes (`Triggers.forecasts`), and a checkpoint holds them (the part `predictions`): a
+prediction changes that part only, and after a moment all the predictions made again at once keep
+each one, so the state is the same.
 """
 
 from __future__ import annotations
@@ -61,6 +64,7 @@ from napkin.program.build import (
     value,
     when,
 )
+from napkin.program.canonical import value_bytes
 from napkin.program.config import Configuration, Request
 from tests.engine.test_checkpoint_bytes import CASES as STOPPED
 from tests.engine.test_checkpoint_bytes import FAILURES
@@ -102,6 +106,15 @@ CASES = {**STOPPED, slowing_family.__name__: slowing_family, slowing_lines.__nam
 def state(run):
     """What a checkpoint of the run would hold now, in canonical bytes."""
     return saved.save(run, run.recorder.projection(), None)
+
+
+def _held(state):
+    """The parts of a state but the predictions that the run keeps, which a prediction makes."""
+    return [
+        (part, value_bytes(value, saved.OBJECTS))
+        for part, value in saved.decoded(state)
+        if part != 'predictions'
+    ]
 
 
 def started(case):
@@ -147,11 +160,16 @@ def predicted(name, monkeypatch):
             run = triggers.run
             before = state(run)
             found = prediction(triggers, *names)
-            assert state(run) == before, f'a prediction ({kind}) wrote at {run.now} h'
+            after = state(run)
+            assert _held(after) == _held(before), f'a prediction ({kind}) wrote at {run.now} h'
             for instance in run.ways.instances:
                 instance.peek()
             run.ways.peek()
-            assert state(run) == before, f'a next event wrote at {run.now} h'
+            assert state(run) == after, f'a next event wrote at {run.now} h'
+            if kind == 'predict_all':
+                # All the predictions again, at once: each keeps the prediction that the run keeps.
+                prediction(triggers)
+                assert state(run) == after, f'a prediction again changed what the run keeps at {run.now} h'
             made.append(kind)
             return found
 

@@ -821,8 +821,9 @@ MAKERS = frozenset({'Ways.make_next', 'Sparse._prepare_step', 'MovingDeclared.ma
 # The functions that publish the answers of a way (`Ways.publish`): where it starts, where the run
 # arrives at a moment, and where an event of a way whose values hold settles in its instance.
 PUBLISHERS = frozenset({'Ways._hold', 'Ways.opening', 'Ways.sample', 'Run._settle_event'})
-# The reads of the next event of a way and of a published answer, and the window of a prediction.
-READS = frozenset({'peek', 'shared_value', '_window'})
+# The reads of the next event of a way and of a published answer, and the windows of a prediction: up
+# to the next moment that the run knows, and the window of a prediction that the run keeps.
+READS = frozenset({'peek', 'shared_value', '_window', '_kept_window'})
 # What a read may not call: a maker of a step, a publisher, the pruning of a queue.
 WRITERS = frozenset({'make_next', '_prepare_step', '_next', 'publish', 'prune', 'sample', 'opening'})
 
@@ -873,8 +874,8 @@ def test_a_way_publishes_its_answers_at_the_places_of_a_moment_only():
 
 
 def test_the_next_event_of_a_way_a_published_answer_and_the_window_of_a_prediction_only_read():
-    """Each `peek` of the engine, `Ways.shared_value` and `Triggers._window` writes nothing and calls
-    no writer of the ways."""
+    """Each `peek` of the engine, `Ways.shared_value`, `Triggers._window` and `Triggers._kept_window`
+    writes nothing and calls no writer of the ways."""
     found, reads = {}, 0
     for path, tree in _modules():
         for name, function in _functions(tree):

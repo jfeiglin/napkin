@@ -134,6 +134,12 @@ PREDICTION_HALVINGS = 4096
 """The most halvings of one step that the prediction of a comparison reads."""
 JUST_AFTER = 1e-6
 """The hours after now at which a condition is read "just after"."""
+# Two searches of one crossing from two origins place it to within the crossing tolerance, or where the
+# difference is within its comparison band: the factor of the band (1e-9) times the hours that the
+# difference takes to cross it, below 1e-6 h up to a thousand hours. A change that a kept prediction
+# misses moves its contact by far more.
+KEPT_CONTACT = 1e-6
+"""The hours, per hour of the time and one, by which a kept contact may differ from one searched again (the checked run)."""
 # The rates of a step are known in an interval at each of its three stages. The quadratic through
 # them is within the half-widths of the intervals times the sum of the absolute values of the
 # Lagrange basis, which is below 5 on the step.

@@ -177,8 +177,14 @@ class Way(ABC):
     # `saved` (a dotted path reaches into a member); at load the constructor makes the instance from
     # them, each path takes its value again, and `restored` makes what derives from those values.
     # Every other attribute that an instance holds is in `derived`: its constructor, the run or
-    # `restored` makes it again.
+    # `restored` makes it again. Every way saves its course (`course`).
+    saved = 'course'
     derived = 'run clock_rates arrival_amounts'
+    # The course of the instance: a count that grows where what a read of the instance gives for a
+    # time at or after its own time can change (`next_course`). A prediction keeps the course of each
+    # instance that it read, and holds while each course holds (`triggers.py`). A checkpoint saves
+    # it, so a restored instance has the course of the instance that did not stop.
+    course = 0
 
     @classmethod
     def state(cls):
@@ -197,6 +203,13 @@ class Way(ABC):
 
     def restored(self):  # noqa: B027 (most methods derive nothing from their saved state)
         """At load, after each saved path has its value again (`saved`): make what derives from them."""
+
+    def next_course(self):
+        """What a read of the instance gives can change from here (`course`): a step or a segment made,
+        committed or ended, a decision taken, a line started again, a set that leaves. A read, a
+        restore, the rest of a step that a moment keeps and a trial that a way undoes change no
+        course."""
+        self.course += 1
 
     # State that only some methods hold, at its value for the others.
     pending = None  # the next step or segment, made and not yet committed, of a way that moves

@@ -1131,8 +1131,9 @@ of the engine after the repair. Each item below names its package of work.
   two moments (`Run.ahead`, `Ways.make_next`), before the predictions; each set whose answers move
   between moments publishes them once, where the run arrives at a moment (`Ways.opening`,
   `Ways.sample`); and the writers of the lines drop the void entries of the queue before they take
-  its head. So the next event of a way, a read of a rate and a prediction change nothing that a
-  checkpoint holds (`tests/engine/test_reads_only_read.py`), and the rules of
+  its head. So the next event of a way and a read of a rate change nothing that a checkpoint
+  holds, and neither do the predictions again between two moments, which keep each prediction that
+  the run keeps (A1; `tests/engine/test_reads_only_read.py`), and the rules of
   `tests/architecture/test_state.py` name the functions that make a step and those that publish.
   The answers are the same, bit for bit, with one correction: at the horizon no moment follows, and
   no way makes a step there. A condition that watched a set made a step of it at the horizon before,
@@ -1558,6 +1559,41 @@ of the engine after the repair. Each item below names its package of work.
   the first settling of the moment, and its time is a float. In the tests of the engine, 296 of
   20,247 records (of 203 tests) change, each only in the type of the time of entries of its trace.
   The quick set is the same bit for bit (F3).
+- **A prediction is kept until what it read changes or what it found comes.** Each watched
+  condition was predicted again at the end of every moment, also where nothing that it reads
+  changed: a run of many ticks searched the contact of an unchanged condition once for each tick.
+  The run now keeps each prediction (`Triggers.forecasts`) with what it read: the stamp of each name
+  (`Run.stamps`) and the course of each instance of the ways (`Way.course`). An instance grows its
+  course where what it gives for a time at or after its own can change: a step or a segment made,
+  committed or cut, a decision of the start of a segment (at its door, `Sparse.decide`, once for
+  each course, so a way that decides again in a restore keeps its course), a line that starts
+  again, a set that leaves; a read, a restore, the rest of a step that a moment keeps and a trial
+  that a way puts back change none, and `tests/architecture/test_courses.py` finds each function of
+  a method that writes what a read of an instance reads and grows no course. The window of a search
+  ends where what it reads can change whatever the moments before do (the next event of each way
+  that it reads, the band of the next key time, the band of the horizon), not at the next moment.
+  At the end of a moment a prediction is kept where nothing that it read changed, the plan changed
+  no table (`RunPlan.changed_since`), no occurrence that owns a name that it read finished
+  (`kept.owners`), and nothing that it found came: no root, change or band entry, the difference of
+  each line is on the side of its band where it was, and each comparison of an assertion reads the
+  sides of its band that it read. Where a search places a crossing depends on its origin and its
+  window, so where a prediction, kept or made, gives a time up to the band of the next moment that
+  the run knows, the search is made again from the moment in the window to that moment, and that
+  one gives the run its contacts (`Triggers._of_the_moment`): each contact that the run acts on is
+  placed as before, bit for bit. A checkpoint holds each kept prediction whole (a new part of the
+  state, `predictions`, and the course of each instance), and a restore makes no prediction, so a
+  resumed run keeps what the run that did not stop keeps; this keeps the whole prediction, not only
+  the time from which it searched, as the plan said. With `NAPKIN_VERIFY_FAST_PATHS=1` each kept
+  prediction is made again and must find the same, to within `numerics.KEPT_CONTACT`. In the test,
+  2 searches of an unchanged condition for 5 and for 20 ticks (6 and 21 before), one for each step
+  of the integrator on a curve (18 searches for 31 moments, 48 before), and a run stopped and
+  resumed at each tick, in its process and in a fresh one, is the run straight through, bit for bit
+  (`tests/engine/test_kept_predictions.py`). The records of tests/engine are the same, bit for bit
+  (15851 records); a checkpoint holds the new fields. The reader of the registries of the ways
+  (`tests/architecture/test_single_homes.py`, `_Holders._learn`) gave a parameter each kind that a
+  call gave it, so two calls that gave one parameter two kinds made its passes go on without end
+  (`Ways.note`, given an item of `set_of` and one of `result_of`): a parameter keeps its first kind
+  now, as a name does (A1).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

@@ -377,6 +377,7 @@ class Family(HeldLines):
     def begin(self):
         """Every row from its start."""
         t = self.t0
+        self.next_course()
         self.asked = self._asked(t)
         for k in range(len(self.flows)):
             self._start(k, t)
@@ -394,6 +395,7 @@ class Family(HeldLines):
         self.dead[k] = True
         self.version[k] += 1
         self.alive = not self.dead.all()
+        self.next_course()
 
     def answers_at(self, t, incoming, flows):
         return {f'{flow}.actual_rate': float(self.rate[self.row[flow]]) for flow in flows}
@@ -401,6 +403,7 @@ class Family(HeldLines):
     def step(self, levels=()):
         """The next row that reaches its bound: the store is put on its bound, and the flow stops
         there. Gives the stores and the rates that change."""
+        self.next_course()
         self.lines.prune()
         reach, k, _, bounded = heapq.heappop(self.due)
         for end in (self.source[k], self.sink[k]):
@@ -422,6 +425,7 @@ class Family(HeldLines):
 
     def snap(self, t=None, through=None):
         """Put the rows whose contact is due on their bounds at the moment's time."""
+        self.next_course()
         changed, met = [], []
         self.lines.prune()
         while self.due:

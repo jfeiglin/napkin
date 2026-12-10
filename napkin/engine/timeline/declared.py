@@ -264,6 +264,7 @@ class DeclaredWay(HeldLines):
 
     def _solve(self, t, forced):
         """Solve from the incoming levels and start the lines on the faces the solution retained."""
+        self.next_course()
         values = self.lines.values(t)
         answer, low, high, arrays = self._settled(t, *self.faces.flags(values))
         changed = self._publish(t, *answer)
@@ -500,6 +501,7 @@ class DeclaredWay(HeldLines):
         """The set leaves its instance: nothing of it moves from now on. Its last problem is the run's
         until the build that follows, for a set of the solver that it makes (`Ways.leave_problem`)."""
         self.alive = False
+        self.next_course()
         if self.lines is not None:
             self.lines.end()
         self.run.ways.leave_problem(self.declared.id, self.former.problems)
@@ -548,6 +550,7 @@ class DeclaredWay(HeldLines):
         as what met its bound."""
         at = self.peek() if t is None else t
         stores = put_lines(self, at, at if through is None else through)
+        self.next_course()
         return stores, stores
 
 
@@ -1023,6 +1026,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         flags hold; then the answer there is the present (a traced solve). Where the answer with a
         released store free moves it back past its bound, no answer holds just after t: the run
         stops by name (`DeclaredWay._settled`)."""
+        self.next_course()
         self.low, self.high = self.faces.flags(self.y)
         for name in departing:
             self.low[self.place[name]] = self.high[self.place[name]] = False
@@ -1235,6 +1239,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         self.y = self._state(end)
         self.t = end
         self.pending = self.prefix = None
+        self.next_course()
 
     # ---- the interface of a way (`ways.py`) --------------------------------------------------------
 
@@ -1256,6 +1261,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             return  # a way that it follows commits its step that ends here first
         self.pending = self._next(until)
         self.pending.followed = until < window
+        self.next_course()
 
     def peek(self):
         """The end of the next segment (`make_next`), or inf for a way with none: a read."""
@@ -1333,7 +1339,9 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         segment = self.pending
         self.snapped = False
         if segment is None or t <= segment.start:
-            self.pending = None
+            if segment is not None:
+                self.pending = None
+                self.next_course()
             return
         answer = (
             self.prefix[2] if self.prefix is not None and self.prefix[0] == t else self._at(t, self._state(t))

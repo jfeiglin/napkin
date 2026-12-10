@@ -62,6 +62,7 @@ from __future__ import annotations
 import heapq
 import math
 from bisect import insort
+from contextlib import contextmanager
 from copy import copy, deepcopy
 from dataclasses import replace
 
@@ -129,6 +130,9 @@ class Ways:
         self.version = 0
         # What `registered` found, and whether a set joined or left since (`_register`, `retire`).
         self._registered, self._stale = None, True
+        # The sets whose instances a prediction reads while it is made, each with the course of its
+        # instance at the first read (`noted`), or None while no prediction is made.
+        self.noting = None
         # What the constructors of the instances found of the structure of their sets, each kept
         # until what it read changes, or an occurrence that owns a name of its key finishes
         # (`kept.Kept`, `Sparse._structure`).
@@ -161,7 +165,36 @@ class Ways:
     def instance_of(self, name):
         """The instance that holds a store or a flow, or None."""
         found = self.set_of.get(name)
-        return None if found is None else self.sets[found][1]
+        if found is None:
+            return None
+        if self.noting is not None:
+            self.note(found)
+        return self.sets[found][1]
+
+    def note(self, key):
+        """While a prediction is made (`noting`): the set `key` is read, with the course of its
+        instance (`Way.course`), and so is each set whose stores that instance follows
+        (`Way.following`): what the instance gives reads their steps."""
+        noting = self.noting
+        if key in noting:
+            return
+        found = self.sets.get(key)
+        instance = None if found is None else found[1]
+        noting[key] = None if instance is None else instance.course
+        if instance is not None:
+            for name in instance.following:
+                found = self.set_of.get(name)
+                if found is not None:
+                    self.note(found)
+
+    @contextmanager
+    def noted(self, found):
+        """While this holds, each set that a read of the ways asks for joins `found` (`note`)."""
+        noting, self.noting = self.noting, found
+        try:
+            yield
+        finally:
+            self.noting = noting
 
     def value(self, store, t):
         """The value of a store of a set at a time inside its present window."""
@@ -227,7 +260,10 @@ class Ways:
     def result(self, name, t):
         """A result of a declared solver that is no rate: a stored number that it determines or an
         unknown of its own."""
-        return self.sets[self.result_of[name]][1].level_at(name, t)
+        key = self.result_of[name]
+        if self.noting is not None:
+            self.note(key)
+        return self.sets[key][1].level_at(name, t)
 
     def linear(self, store):
         """(value, rate, since) of a store whose line holds until its instance's next event, or

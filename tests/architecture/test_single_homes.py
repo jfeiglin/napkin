@@ -412,7 +412,9 @@ class _Holders:
 
     def _learn(self, module, scope, kinds):
         """Give the parameters of the functions that the calls of a scope resolve the kinds of their
-        arguments: whether any changed."""
+        arguments: whether any changed. A parameter keeps the kind that a call gave it first, as a name
+        keeps its first kind (`_bind`): two calls that give it two kinds do not change it in turn, so
+        the passes of the constructor end."""
         changed = False
         for node in self._of(scope, ast.Call):
             given = [(k, self.kind(each, kinds, module)) for k, each in enumerate(node.args)]
@@ -431,7 +433,7 @@ class _Holders:
                     name = (
                         (parameters[at].arg if at < len(parameters) else None) if isinstance(at, int) else at
                     )
-                    if name in by_name and learned.get(name) != kind:
+                    if name in by_name and learned.get(name) is None:
                         learned[name] = kind
                         changed = True
         return changed
@@ -568,6 +570,8 @@ REGISTRY_SPELLINGS = {
     'an item in a loop': 'def f(ways, key):\n    for ids in ways.readers.values():\n        ids.discard(key)\n',
     'an alias of an item': 'def f(ways, name, key):\n    ids = ways.readers[name]\n    ids.add(key)\n',
     'a dunder': 'def f(run):\n    run.ways.last.__setitem__(1, 2)\n',
+    'a parameter that two calls give two kinds': 'def put(table):\n    table[1] = 2\n'
+    'def f(ways):\n    put(ways.readers[1])\n    put(ways.followers[2])\n',
 }
 
 

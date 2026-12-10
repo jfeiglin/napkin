@@ -854,8 +854,9 @@ class Sparse(MovingTransfers, Way):
     # Its state (`Way.state`) beyond the state of its step (`MovingTransfers`): the levels of its stores,
     # the constants that it read (`vector.constants`, which the constructor reads again), the branches
     # and keyed entries that it selected, which `restored` installs again, and the rest of a step that a
-    # moment kept, with the decision of its segment (`kept`).
-    saved = 'y vector.constants selected signs selection held_rates amounts kept'
+    # moment kept, with the decision of its segment (`kept`), and the course at which it last decided
+    # (`_at_course`).
+    saved = 'y vector.constants selected signs selection held_rates amounts kept decision_course'
     derived = (
         'sets keys set_levels key alive solver step_cap _history_end _history_rows _drift '
         'plan run recorder stores place net recorded flows leg_rows capture stepped capped end_settings '
@@ -952,6 +953,7 @@ class Sparse(MovingTransfers, Way):
         # first (`decide`, in a settling), and the step that starts from that decision pays for its
         # evaluations.
         self.decided, self.decision_cost, self.unpaid = False, 0, None
+        self.decision_course = None
 
         # Where the sharing of a step changes which limit binds, the step ends (`_kinks`): the limits of
         # rule E of the network, with the endpoints of two connections or more that have a setting,
@@ -2344,13 +2346,24 @@ class Sparse(MovingTransfers, Way):
         for way in dict.fromkeys(self.following.values()):
             found = way.decide() or found
         if paid:
-            self._start()
+            self._at_course(self._start())
             return True
         if self.decided or (self.outputs is not None and self.selected):
             return found
         with self._reading_rates():
-            self._start()
+            self._at_course(self._start())
         return True
+
+    def _at_course(self, decided):
+        """A decision that the door made (`decide`, `decided`) is a function of the state at the start of
+        its segment: the first decision at a course changes what the reads give, and the course grows
+        (`Way.course`). A decision again at the same course changes nothing: a way that a checkpoint
+        made again decides again from its saved state (`decided` is derived, `decision_course` is
+        saved), and a way without stores decides at each call, where what changes is the steps of its
+        producers, which have courses of their own."""
+        if decided and self.decision_course != self.course:
+            self.next_course()
+            self.decision_course = self.course
 
     def _decided(self):
         """A read of a way that has no step reads the decision of its next segment, which the door made
@@ -2372,15 +2385,15 @@ class Sparse(MovingTransfers, Way):
         stateful way decides once for each start state: the door can decide before the step does (in a
         settling, `Ways.decide`), and the step reads that decision and pays for its evaluations then
         (`_pay_decision`). A way without stores reads its producers just after t, and their steps can
-        change between two steps, so it decides at each call."""
+        change between two steps, so it decides at each call. Gives whether it decided (`_decide`)."""
         if self.outputs is not None and self.selected:
-            return
+            return False
         if not self.stores:
             self._decide()
             self.decided = True
-            return
+            return True
         if self.decided:
-            return
+            return False
         unpaid = self.evaluations is None
         if unpaid:
             self.unpaid = 0
@@ -2391,6 +2404,7 @@ class Sparse(MovingTransfers, Way):
             if unpaid:
                 self.unpaid = None
         self.decided, self.decision_cost = True, cost if unpaid else 0
+        return True
 
     def _pay_decision(self):
         """The step that starts from a decision that the door made with no payment (`decide`: where the
@@ -2841,6 +2855,7 @@ class Sparse(MovingTransfers, Way):
     def retire(self, key):
         """The set leaves the run's ways."""
         self.alive = False
+        self.next_course()
 
     def make_next(self, limit=None):
         """Make the next step of the solver, where the way has none: a store that reaches a bound,
@@ -2878,6 +2893,8 @@ class Sparse(MovingTransfers, Way):
                 self.evaluations,
                 self.decided,
                 self.decision_cost,
+                self.course,
+                self.decision_course,
             ),
         )
 
@@ -2898,6 +2915,8 @@ class Sparse(MovingTransfers, Way):
             self.evaluations,
             self.decided,
             self.decision_cost,
+            self.course,
+            self.decision_course,
         ) = fields
         self.solver, self.capture = None, capture
 
@@ -2986,6 +3005,7 @@ class Sparse(MovingTransfers, Way):
             self.pending = loop.Step(self.t, end, lambda at: self.y, self.y, bool(self.contacts))
             self._history_span()
             self._valid_end()
+            self.next_course()
             return
         if self.solver is None:
             self.decide(paid=True)
@@ -2999,6 +3019,7 @@ class Sparse(MovingTransfers, Way):
                 self.band_contacts = []
                 self._history_span()
                 self._valid_end()
+                self.next_course()
                 return
             self._new_solver(self.t, self.y, until, limit=limit)
         solver = self.solver
@@ -3025,6 +3046,7 @@ class Sparse(MovingTransfers, Way):
             )
         self.band_contacts = []
         self._history_span()
+        self.next_course()
 
     # The watches of a step (`loop.accept_step`): each gives (time, owner, kind) on the dense solution of
     # the step.
@@ -3193,6 +3215,7 @@ class Sparse(MovingTransfers, Way):
         kept = self.solver is None and start < self.t
         self.advance(end)
         self.pending, self._history_rows, self._drift = None, None, None
+        self.next_course()
         for name in levels:
             if name in self.place:
                 y[self.place[name]] = levels[name]
@@ -3361,6 +3384,7 @@ class Sparse(MovingTransfers, Way):
                 self.y = self.held_levels + self.held_slopes * (self.t - self.held_since)
             self._history_rows = None
             self.pending = None
+            self.next_course()
         self.solver, self._drift, self.band_contacts = None, None, []
         self.kept_limit = None
         self._undecide()
