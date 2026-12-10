@@ -1118,10 +1118,13 @@ of the engine after the repair. Each item below names its package of work.
   a stage wrote the stock still took the kept level: a stage that wrote 10 L and the next stage that
   read the stock got the level of the tie, and a second write of that moment stopped the run
   (`internal`), on each of the six methods. A run stopped in that moment and resumed from its
-  checkpoint read the written level, so it was not the straight run. The kept levels now end with
-  the placed ones, where the first settling of their moment ends (`Run.arrival_settled`), on a
-  straight and on a restored run alike. No case of the quick set changes, bit for bit, and each of
-  1,584 records and checkpoints of 20 test files is the same (W7).
+  checkpoint read the written level, so it was not the straight run, and an edit of the stock at
+  such a stop gave one level in place and another in a fresh process. The kept levels serve the
+  opening stages of their moment, and now end where the arrival is committed (`Run.finish_arrival`),
+  on a straight and on a restored run alike, which is where a restored run already ended them. So a
+  checkpoint needs no table of them after the opening stages, and inside the settling both runs read
+  the level of the way. No case of the quick set changes, bit for bit, and each of 1,584 records and
+  checkpoints of 20 test files is the same (W7).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

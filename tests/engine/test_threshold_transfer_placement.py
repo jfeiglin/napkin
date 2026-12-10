@@ -426,11 +426,81 @@ yard:
         assert record.history(key).at(2) == amount
     # a leaves 20 L at 1 L/h from the tie on.
     assert record.history(Key('yard', ('a',))).at(3) == pytest.approx(18, rel=0, abs=1e-9)
-    straight = value_bytes(record)
-    for stage in TIE_STAGES:
-        stop = Run(plan(), (Breakpoint(stage),)).run()
-        assert isinstance(stop, Checkpoint) and stop.stop.t == tie.t
-        assert value_bytes(Run.restored(plan(), loads(dumps(stop))).resume()) == straight
+    assert_each_stop_resumes(plan, TIE_STAGES, value_bytes(record))
+
+
+def assert_each_stop_resumes(plan, stops, straight):
+    """A run stopped at each of `stops`, resumed in place and from its file, gives the record
+    `straight`; with an edit of the stock `a` at the stop, the two resumed runs give one record."""
+
+    def finish(found, go):
+        while isinstance(found, Checkpoint):
+            found = go(found)
+        return value_bytes(found)
+
+    for stop in stops:
+        for edit in (None, 7.0):
+            run = Run(plan(), (Breakpoint(stop),))
+            found = run.run()
+            assert isinstance(found, Checkpoint) and found.stop.at == stop
+            if edit is not None:
+                found = run.edit('yard.a', edit)
+            fresh = finish(found, lambda stopped: Run.restored(plan(), loads(dumps(stopped))).resume())
+            in_place = finish(run.resume(), lambda _: run.resume())
+            assert fresh == in_place
+            if edit is None:
+                assert fresh == straight
+
+
+@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+def test_a_stop_in_the_opening_stages_of_a_tie_resumes_as_the_run_goes_on(method):
+    """Two targets of `a` meet where a stage of `clock` comes due, at 1 h, so a stop there is in the
+    opening stages of the moment and keeps the level of the tie. The stage reads `a`, the next one
+    writes 10 L and the last one reads it. A run stopped at each stage of that moment, resumed in
+    place and from its file, gives the record of the straight run; with an edit of `a` at the stop,
+    the two resumed runs give one record."""
+    text = """scenario "A tie at a stage"
+    horizon 3 h
+yard:
+    a: L = 4 L
+    b: L = 0 L
+    seen: L = 0 L
+    again: L = 0 L
+    flow ab: this.a -> this.b
+        request = 1 L/h
+    watcha = event():
+        when this.a <= 3 L:
+            this.watcha.start()
+        after 0 h
+    watchb = event():
+        when this.a <= 3.0000000001 L:
+            this.watchb.start()
+        after 0 h
+    clock = event():
+        after 1 h:
+            this.seen = this.a
+        after 0 h:
+            this.a = 10 L
+        after 0 h:
+            this.again = this.a
+yard.clock.start()
+"""
+    model = use_method(text, method, 'ab')
+
+    def plan():
+        return Plan.of(model.program, model.configuration)
+
+    run = Run(plan())
+    record = run.run()
+    assert record.failure is None
+    (tie,) = [e for e in record.entries('settle') if e.part == 'stock placement']
+    assert tie.t == 1
+    stopped = Run(plan(), (Breakpoint('yard.clock.step[0]'),))
+    stopped.run()
+    assert stopped.arriving and stopped.opening_level('yard.a', 1) is not None
+    assert record.history(Key('yard', ('again',))).at(2) == 10
+    stops = ('yard.clock.step[0]', 'yard.clock.step[1]', 'yard.clock.step[2]', 'yard.watcha.step[0]')
+    assert_each_stop_resumes(plan, stops, value_bytes(record))
 
 
 @pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
