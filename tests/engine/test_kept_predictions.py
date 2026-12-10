@@ -10,9 +10,12 @@ of these and at which nothing that the prediction found came, the prediction hol
 does not run again. Where a search places a crossing depends on its window: at a moment before which
 no other moment that the run knows comes before a time that the prediction found, the prediction is
 made again in the window to that moment (`Triggers._of_the_moment`), so that each contact that the
-run acts on is placed as the run that makes each prediction at each moment places it. A checkpoint holds each kept prediction whole (its condition, what it read and
-what it found), so that a run that resumes, in its process or in another, keeps what the run that did
-not stop keeps, and finds what it found, bit for bit.
+run acts on is placed as the run that makes each prediction at each moment places it; a prediction
+whose comparisons are lines with exact roots in the window of that search, only where its contact can
+also be the next moment (`Triggers._later`, tests/engine/test_searches_of_the_moment.py). A
+checkpoint holds each kept prediction whole (its condition, what it read and what it found), so that
+a run that resumes, in its process or in another, keeps what the run that did not stop keeps, and
+finds what it found, bit for bit.
 
 The programs:
 

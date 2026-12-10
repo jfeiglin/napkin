@@ -253,8 +253,12 @@ hold, and no change of the plan reaches what it read of the plan (`kept.reached`
 the collections that it read, the definitions of the names that it read, and the occurrences that
 own them, which finish. A prediction that gives a time before the next moment that the run knows is
 made again from the moment in the window to that moment, which places each contact as before
-(`Triggers._of_the_moment`). So two parts of a model that read nothing of each other still share
-their moments, but a moment of one moves the numbers of the other only where it is the first inside
+(`Triggers._of_the_moment`). A prediction whose comparisons are lines with exact roots (of the time,
+or of a store on its line), in the window of that search, gives what that search gives, bit for bit,
+so it is made again from the moment only where its contact can be the next moment: in the band of
+the earliest contact of the run (`Triggers._later`). With no clock, the next moment that the run
+knows is the horizon, and the others would be made again at each moment. So two parts of a model
+that read nothing of each other still share their moments, but a moment of one moves the numbers of the other only where it is the first inside
 one of its steps, and does not predict the conditions of the other again. A model of many
 independent members still pays, at each moment of one member, for a look at each member's kept
 prediction (`Triggers.predict_all`), for the books' read of each stock (`Books.step`) and for a look

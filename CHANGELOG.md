@@ -1708,6 +1708,41 @@ of the engine after the repair. Each item below names its package of work.
   the kept predictions that they hold. The quick set and the timing set are the same, bit for bit,
   but for the course in the checkpoints of two cases of the quick set (A5).
 
+- **A prediction whose contact cannot be the next moment is not searched again from now.** At the
+  end of each moment, a prediction that gives a time up to the band of the next moment that the run
+  knows is searched again from now, in the window to that moment, so that each contact that the run
+  acts on is placed by the search from the moment before it (`Triggers._of_the_moment`, A1). But the
+  next moment that the run knows is the next clock, key time, stage or horizon, not the next moment.
+  With no clock it is the horizon, and each prediction whose contact was still to come was searched
+  again at each moment: n conditions whose contacts come one after the other made a number of
+  searches that grew as n squared. On the guard family of `tools/bench` at size 40, 780 of the 900
+  searches were these: each `t >= this.due` was searched again at each moment until its own. Now a
+  prediction whose comparisons are lines with exact roots, none that the rounds of a moment read
+  within its band, each with the window of the search from now (`Triggers._exactly`,
+  `_Atom.exact`), is searched from now only where its contact can be the next moment: where it gives
+  a time up to the band of the earliest contact that the run holds after the searches from now
+  (`Triggers._later`). A root of the time is -b/a of the difference a t + b in exact arithmetic, and
+  a root of a store on its line is a function of the line, which the course of its set holds:
+  neither reads now. The run compares the end of the window of each comparison with the end of the
+  window of the search from now: a kept window ends at the next event of the set (`Way.peek_of`,
+  A5), and the search from now at the next event of the instance. So the search from now gives what
+  the prediction gives, bit for bit (triggers.py, "A prediction of exact roots"), and the contact
+  that each moment acts on is the contact that the search from the moment before it places, in the
+  window that the run used before. The checked run makes the search from now of each prediction
+  that the run does not search again and compares it, bit for bit. Two searches of a curve can place
+  one crossing more than the time tolerance apart: in a probe of a shallow crossing, 2.2 times the
+  tolerance at W17 and 5.4 times before it. No tolerance of the engine bounds that distance, so a
+  prediction with a curve is searched from now as before. In the test
+  (`tests/engine/test_searches_of_the_moment.py`), each of n conditions on the time is searched at
+  most 4 times for 8 and for 24 conditions, on each method (9 and 25 times before); each condition
+  on a store on its line (the family, the component, a declared solver) is searched from now at most
+  once (7 and 23 times before); on the sparse integrator, on a curve, the search of the moment stays,
+  and the test expects that failure. On the guard family at size 40 the run searches 159 times (900
+  before), 39 of them from now (780 before); on heat_wave 2,839 times (2,881 before). The records of
+  tests/engine are the same, bit for bit (16,740 records); 491 checkpoints differ only in the mark
+  `exact` of the kept predictions that they hold. The quick set and the timing set are the same, bit
+  for bit (A4).
+
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
 

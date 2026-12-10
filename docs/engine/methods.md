@@ -750,9 +750,13 @@ the same rule (`kept.holds`). Where a search places a crossing depends on the ti
 searched and on its window. So where a prediction gives a time up to the end of the window of the
 next moment that the run knows, it is made again from the moment in the window to that moment, and
 the run takes its contacts from that one (`Triggers._of_the_moment`): each contact that the run acts
-on is placed as a run that makes each prediction at each moment places it. A checkpoint holds each
-kept prediction whole, and a restore makes none, so a run that resumes keeps what the run that did
-not stop keeps. With `NAPKIN_VERIFY_FAST_PATHS=1` each kept prediction is made again and must find
+on is placed as a run that makes each prediction at each moment places it. A prediction whose
+comparisons are lines with exact roots, in the window of that search (`Triggers._exactly`), gives
+what that search gives, bit for bit, so it is made again from the moment only where its contact
+can be the next moment: in the band of the earliest contact of the run (`Triggers._later`). A curve
+is made again as before: two searches of one crossing can place it more than the time tolerance
+apart. A checkpoint holds each kept prediction whole, and a restore makes none, so a run that
+resumes keeps what the run that did not stop keeps. With `NAPKIN_VERIFY_FAST_PATHS=1` each kept prediction is made again and must find
 the same, to within `numerics.KEPT_CONTACT`.
 
 A moment that touches a set ends its instance and makes a new one. What the constructor of Sparse

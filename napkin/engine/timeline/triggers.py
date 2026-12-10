@@ -173,8 +173,46 @@ Where a search places a crossing depends on its origin and its window. So where 
 or made, gives a time up to the band of the next moment that the run knows (`_due`), the prediction
 is made again from now in the window to that moment, and that one gives the run its contacts and
 what it reads to the next moment (`_of_the_moment`): each contact that the run acts on is placed as
-a run that makes each prediction at each moment places it, bit for bit. The run keeps the other. A
-prediction of a condition that is not watched at the end of a moment goes. A checkpoint holds each
+a run that makes each prediction at each moment places it, bit for bit. The run keeps the other.
+
+**A prediction of exact roots** (`_exactly`, `_later`). The next moment that the run knows can be
+far: with no clock, it is the horizon. Then each prediction whose contact is still to come is
+searched again from now at each moment, and n conditions whose contacts come one after the other
+make a number of searches that grows as n squared. But a prediction whose comparisons are lines
+with exact roots (`_exact_root`, `_Atom.exact`), none that the rounds of a moment read within its
+band (`within`), each with the window of the search from now (`_exactly`), gives the run what its
+search from now gives, bit for bit, at each time before its contact:
+
+- the search from now reads the same comparisons: what the prediction read holds (`_unchanged`,
+  `_unreached`), or the prediction is made now. It finds each comparison a line, out of its band;
+- the root of each line is the same. Of the time, it is -b/a of the difference a t + b in exact
+  arithmetic, which does not read now. Of a store on its line, it is a function of the line, which
+  the course of its set holds, and of what holds;
+- the window of each comparison up to the next moment that the run knows has the same end: the run
+  compares the end of the window of the prediction (`_kept_window`), up to that moment, with the end
+  of the window of the search from now (`_window`). A kept window ends at the next event of the set
+  (`Way.peek_of`), and the search from now at the next event of its instance (`Way.peek`). Where an
+  event of another set of the instance comes first, the two ends differ, and the prediction is made
+  again from now as any other;
+- so `_gated` reads each line the same: where its root is in that window, the time at which the
+  complete condition reads the root (`_observed`, a read on the same course at the same root); where
+  its root is in the band past the end of that window, the crossing at that end (`_continued_root`,
+  read now in both).
+
+So the search from now of such a prediction is needed only where its contact can be the next moment:
+in the band of the earliest contact that the run holds after the searches from now. Only those are
+searched from now, in the window to the next moment that the run knows (`_later`), as before; each
+other gives the run what it found. Each contact that a moment acts on is so the contact that the
+search from the moment before it places, in that window: where the run made the search, it is its
+contact; where it did not, the prediction gave that contact, bit for bit. The checked run makes the
+search of each of the others too and compares them bit for bit: a difference is a fault of the
+engine. Two searches of a curve, or of a line whose root is not exact, can place one crossing more
+than the time tolerance apart: where the difference is nearly flat at the crossing, a rounding of
+its value moves the crossing by the rounding over the slope. No tolerance of the engine bounds that
+distance, so such a prediction is made again from now where it gives a time up to the band of the
+next moment that the run knows.
+
+A prediction of a condition that is not watched at the end of a moment goes. A checkpoint holds each
 kept prediction whole (`saved`, `load`), and a restore makes no prediction: so a run that resumes,
 in its process or in another, keeps what the run that did not stop keeps. The checked run makes
 each kept prediction again and compares, to within `KEPT_CONTACT` (`_same_forecast`): a difference
@@ -374,7 +412,9 @@ class _Atom(NamedTuple):
       it leaves its band (`_leaves`), and `root` is none before it;
     - `choice`: of an assertion, the edge of its band that the search follows (`_assertion_choice`);
     - `exit`: where `within`, the time at which its difference leaves its band, or None where it does
-      not in the window; the prediction holds until then (`_unreached`)."""
+      not in the window; the prediction holds until then (`_unreached`);
+    - `exact`: of a line, whether its root is exact (`_exact_root`): a search from each origin finds
+      it, whatever the end of its window is (`_exactly`)."""
 
     left: object
     op: str
@@ -389,6 +429,7 @@ class _Atom(NamedTuple):
     within: bool = False
     choice: tuple | None = None
     exit: float | None = None
+    exact: bool = False
 
 
 class _Forecast(NamedTuple):
@@ -861,9 +902,9 @@ class Triggers:
         prediction of the moment before that holds (`_kept_forecast`) is not made again; the others
         are made in the order of the watched conditions, and a prediction of a condition that is not
         watched goes. Where one gives a time up to the next moment, the prediction of the moment
-        gives it (`_of_the_moment`). The rounds of the moment read each condition now: a comparison
-        that they read within its band gives no new contact until its difference leaves its band
-        (`_banded`)."""
+        gives it (`_watch`, `_of_the_moment`). The rounds of the moment read each condition now: a
+        comparison that they read within its band gives no new contact until its difference leaves
+        its band (`_banded`)."""
         self.analysis = {}
         self.contacts, self.windows, self.version, self.readers = [], [], {}, {}
         self.witnesses.clear()
@@ -872,8 +913,7 @@ class Triggers:
             self._index(key, node)
         self.ended = self.run.now
         try:
-            for key, node in watched:
-                self._watch(key, node, self._kept_forecast(key, node))
+            self._watch(watched, kept=True)
         finally:
             self.ended = None
         keys = {key for key, _ in watched}
@@ -898,10 +938,10 @@ class Triggers:
             if self.version.get(key) == version:
                 keys.add(key)
         if keys:
-            for key, node in self.watched():
-                if key in keys:
-                    self._index(key, node)
-                    self._watch(key, node)
+            watched = [(key, node) for key, node in self.watched() if key in keys]
+            for key, node in watched:
+                self._index(key, node)
+            self._watch(watched)
 
     def next_contact(self):
         """The time of the earliest predicted contact, or inf."""
@@ -915,32 +955,49 @@ class Triggers:
         for name in set(reads.leaves) | set(reads.formulas):
             self.readers.setdefault(name, set()).add(key)
 
-    def _watch(self, key, node, forecast=None):
-        """The next contact of a watched condition from its prediction (`_gated`): the one given, or
-        one made now, which the run keeps (`forecasts`); where it gives a time up to the next moment,
-        the prediction of the moment (`_of_the_moment`)."""
-        version = self.version[key] = self.version.get(key, 0) + 1
-        strict, made = key[0] != 'assert', forecast is None
-        if self.ended is None:
-            previous = self.forecasts.get(key)
-            atoms = () if previous is None else previous.atoms
-            self.bands_read = {(atom.left, atom.right): atom.exit for atom in atoms if atom.within}
-        try:
-            if made:
-                forecast = self._predicted(node, strict=strict)
-                self.forecasts.pop(key, None)
-                self.forecasts[key] = forecast
-            at, until, witnesses, band_reads = self._gated(self._of_the_moment(node, strict, forecast, made))
-        finally:
-            self.bands_read = {}
-        if witnesses or band_reads:
-            self.witnesses[key] = at, node, witnesses, band_reads
-        else:
-            self.witnesses.pop(key, None)
-        if math.isfinite(at):
-            heapq.heappush(self.contacts, (at, key, version))
-        elif math.isfinite(until):
-            heapq.heappush(self.windows, (until, key, version))
+    def _watch(self, watched, kept=False):
+        """The next contact of each watched condition of `watched` ((key, node), in their order) from
+        its prediction (`_gated`): the one that the run keeps (`_kept_forecast`, where `kept`), or one
+        made now, which the run keeps (`forecasts`). Where a prediction gives a time up to the next
+        moment that the run knows, the prediction of the moment gives it (`_of_the_moment`); of a
+        prediction whose comparisons are lines with exact roots (`_exactly`), only where that time can
+        be the next moment (`_later`). The run gets the contacts and the windows in the order of the
+        conditions."""
+        found, exact = [], []
+        for key, node in watched:
+            forecast = self._kept_forecast(key, node) if kept else None
+            version = self.version[key] = self.version.get(key, 0) + 1
+            strict, made = key[0] != 'assert', forecast is None
+            bands = {}
+            if self.ended is None:
+                previous = self.forecasts.get(key)
+                atoms = () if previous is None else previous.atoms
+                bands = {(atom.left, atom.right): atom.exit for atom in atoms if atom.within}
+            self.bands_read = bands
+            try:
+                if made:
+                    forecast = self._predicted(node, strict=strict)
+                    self.forecasts.pop(key, None)
+                    self.forecasts[key] = forecast
+                if self._exactly(forecast):
+                    exact.append(len(found))
+                    given = forecast
+                else:
+                    given = self._of_the_moment(node, strict, forecast, made)
+                found.append([key, version, node, strict, forecast, made, bands, self._gated(given)])
+            finally:
+                self.bands_read = {}
+        if exact:
+            self._later(found, exact)
+        for key, version, node, *_, (at, until, witnesses, band_reads) in found:
+            if witnesses or band_reads:
+                self.witnesses[key] = at, node, witnesses, band_reads
+            else:
+                self.witnesses.pop(key, None)
+            if math.isfinite(at):
+                heapq.heappush(self.contacts, (at, key, version))
+            elif math.isfinite(until):
+                heapq.heappush(self.windows, (until, key, version))
 
     def _of_the_moment(self, node, strict, forecast, made):
         """The prediction that gives the run its contacts up to the next moment that it knows. A search
@@ -958,13 +1015,45 @@ class Triggers:
             return forecast
         return self._next(node, strict, clipped=True)
 
-    def _due(self, forecast):
-        """Whether a prediction gives a time up to the band of the end of the window to the next moment
-        that the run knows (`Clock.reach`): a root of a line, a crossing or an entry into the band of a
-        curve, or a change of an assertion, after now, which `_gated` gives the run or reads past the
-        end of that window."""
+    def _later(self, found, exact):
+        """The search of the moment (`_of_the_moment`) of the predictions `exact` of `found` (`_watch`),
+        whose comparisons are lines with exact roots (`_exactly`). Only a contact that can be the next
+        moment needs it: one that can be in the band of the earliest contact of the run, after the
+        searches from now. The search from now finds what each of these predictions found (see the
+        module), so that contact is the earliest of those that the run holds and that `found` gives,
+        and a prediction needs the search where it gives a time up to the band of the end of the window
+        to that contact (`_due`), as it does up to the next moment that the run knows. Each other gives
+        the run what it found, which is what that search gives, bit for bit: a time after the band of
+        the next moment, which a later moment searches from now where it can then be the next moment.
+        The checked run (`failures.FAST_PATHS_CHECKED`) makes the search of the moment of each other
+        and compares."""
         run = self.run
-        now, limit, horizon = run.now, run.limit, self.plan.horizon
+        earliest = min(self.next_contact(), *(item[-1][0] for item in found))
+        bound = min(run.limit, run.clock.reach(earliest))
+        for index in exact:
+            _, _, node, strict, forecast, made, bands, given = found[index]
+            self.bands_read = bands
+            try:
+                if self._due(forecast, bound):
+                    found[index][-1] = self._gated(self._of_the_moment(node, strict, forecast, made))
+                elif failures.FAST_PATHS_CHECKED:
+                    again = self._gated(self._next(node, strict, clipped=True))
+                    if again != given:
+                        raise InternalFault(
+                            f'{nodes.notation(node)}: a prediction of exact roots differs from the search of '
+                            'the moment'
+                        )
+            finally:
+                self.bands_read = {}
+
+    def _due(self, forecast, limit=None):
+        """Whether a prediction gives a time up to the band of the end of the window to `limit`, by
+        default the next moment that the run knows (`Clock.reach`, `Run.limit`): a root of a line, a
+        crossing or an entry into the band of a curve, or a change of an assertion, after now, which
+        `_gated` gives the run or reads past the end of that window."""
+        run = self.run
+        now, horizon = run.now, self.plan.horizon
+        limit = run.limit if limit is None else limit
         for atom in forecast.atoms:
             kind = atom.kind
             if kind in (_ENDED, _UNREAD, _FLAT):
@@ -976,6 +1065,21 @@ class Triggers:
             if any(found is not None and now < found <= reach for found in (atom.root, atom.band)):
                 return True
         return False
+
+    def _exactly(self, forecast):
+        """Whether each comparison of a prediction is a line with an exact root (`_Atom.exact`) that
+        the rounds of a moment did not read within its band (`within`), and its window up to the next
+        moment that the run knows is the window of the search from now (`_window`): then a search
+        from each later time finds what the prediction found, and `_gated` gives the same (see the
+        module, `_later`). A prediction that changed something while it was made is none."""
+        limit = self.run.limit
+        return not forecast.volatile and all(
+            atom.kind == _LINE
+            and atom.exact
+            and not atom.within
+            and min(atom.window, limit) == self._window(atom.moving)
+            for atom in forecast.atoms
+        )
 
     # ---- what a prediction keeps ----------------------------------------------------------------------
 
@@ -1074,6 +1178,7 @@ class Triggers:
                 one[:7] == other[:7]
                 and one.within == other.within
                 and one.choice == other.choice
+                and one.exact == other.exact
                 and _agree(one.root, other.root, one.window, tolerance)
                 and _agree(one.band, other.band, one.window, tolerance)
                 and _agree(one.exit, other.exit, one.window, tolerance)
@@ -1086,15 +1191,15 @@ class Triggers:
     def saved(self):
         """The predictions that the run keeps, as data, for a checkpoint (`saved.py`), in their order:
         each that changed nothing while it was made and whose reads hold (`_unchanged`), with its
-        condition, what it read and what it found: `exit` (`_Atom`) where it has one, last, so that a
-        comparison with none is the data that it was before it had the field. The stamps are of this
-        process, and stay."""
+        condition, what it read and what it found: `exit` and `exact` (`_Atom`) where it has them, last,
+        so that a comparison with neither is the data that it was before it had the fields. The stamps
+        are of this process, and stay."""
         found = []
         for key, forecast in self.forecasts.items():
             if forecast.volatile or not self._unchanged(forecast):
                 continue
             atoms = tuple(
-                (*atom[:4], tuple(sorted(atom.moving)), *atom[5 : None if atom.exit is not None else -1])
+                (*atom[:4], tuple(sorted(atom.moving)), *atom[5:_EXIT], *_last_fields(atom))
                 for atom in forecast.atoms
             )
             found.append(
@@ -1324,13 +1429,17 @@ class Triggers:
             if linear:
                 # The root of its line, however near: a line within its band crosses it there, and
                 # leaves its band past it.
-                root = self._exact_root(left, right, moving, now)
+                root, exact = self._exact_root(left, right, moving, now)
                 if root is None:
                     root = Line.through(now, start, until, end).root()
                 if within and (origin is None or root <= origin):
                     root = None
                 fixed = self._observed(node, root) if root is not None and now < root <= until else root
-                found.append(atom(_LINE, until, root=root, fixed=fixed, band=band, within=within, exit=exit))
+                found.append(
+                    atom(
+                        _LINE, until, root=root, fixed=fixed, band=band, within=within, exit=exit, exact=exact
+                    )
+                )
                 continue
             root = None
             if origin is not None:
@@ -1712,7 +1821,7 @@ class Triggers:
             end = self.side(left, until) - self.side(right, until)
             if start == end:
                 return None
-            exact = self._exact_root(left, right, moving, now)
+            exact, _ = self._exact_root(left, right, moving, now)
             if exact is None:
                 exact = Line.through(now, start, until, end).root()
             return switch_time(pair, reader, now, until, units, outgoing, accepted=(start, end), exact=exact)
@@ -1934,7 +2043,14 @@ class Triggers:
         are affine in the time, so their difference at now and an hour later, in exact arithmetic,
         gives the time at which it is zero; so `since(e) >= 0.2 h` after a start at 0.1 h changes at
         0.3 h, as `t >= 0.3 h` does. Or the root of one store on its line against what holds, the
-        line's start plus its distance over its rate. None for any other comparison."""
+        line's start plus its distance over its rate. (The root, whether it is exact), or (None,
+        False) for any other comparison.
+
+        An exact root is the same from each origin, and no window of a search moves it (`_Atom`,
+        `_of_the_moment`): the root of the time where exact arithmetic gives the difference whole,
+        a t + b, as it is then -b/a whatever now is (a square root gives a float, which rounds where
+        now is); and the root of a store, which is a function of the line of the store and of what
+        holds."""
         run, ways = self.run, self.run.ways
         if moving == {'t'}:
             clock = run.clock
@@ -1947,17 +2063,20 @@ class Triggers:
                 begin = clock.exact(now)
                 start = difference(begin)
                 slope = difference(begin + 1) - start
-                return None if slope == 0 else float(Line(begin, start, slope).root())
+                if slope == 0:
+                    return None, False
+                root = Line(begin, start, slope).root()
+                return float(root), not isinstance(root, float)  # a float read rounds where now is
             except failures.UNREAD:
-                return None  # sides that exact arithmetic does not read: the line's root
+                return None, False  # sides that exact arithmetic does not read: the line's root
         for side, other in ((left, right), (right, left)):
             if not isinstance(side, nodes.Ref) or moving != {side.name}:
                 continue
             line = ways.linear(side.name) if side.name in ways.set_of else None
             if line is not None and line[1] != 0:
                 value, slope, since = line
-                return Line(since, value, slope).root(float(self.side(other, now)))
-        return None
+                return Line(since, value, slope).root(float(self.side(other, now))), True
+        return None, False
 
     def _moving_lookups(self, *parts):
         """The keyed reads that the nodes read, through formulas, that move between moments. Found
@@ -2158,6 +2277,18 @@ def _summed(names):
 
 def _untested(node):
     return None
+
+
+_EXIT = _Atom._fields.index('exit')
+
+
+def _last_fields(atom):
+    """The fields `exit` and `exact` of a comparison that a checkpoint saves (`Triggers.saved`): up
+    to the last one that is not its default, so that a comparison with neither is the data that it
+    was before it had them."""
+    if atom.exact:
+        return atom.exit, atom.exact
+    return () if atom.exit is None else (atom.exit,)
 
 
 def _agree(one, other, end, tolerance):
