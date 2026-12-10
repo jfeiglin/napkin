@@ -30,7 +30,8 @@ from ..core.errors import ExpressionError
 # path, and stops with an `InternalFault` where the two differ: `NAPKIN_VERIFY_FAST_PATHS=1` in the
 # environment. The run is then the run of the general paths. A module reads it here at each use
 # (`failures.FAST_PATHS_CHECKED`), so it has one switch: the fast paths of local sharing
-# (`sharing.share`), and the reads of the step cap that a step keeps (`Sparse._read_field`).
+# (`sharing.share`), the reads of the step cap that a step keeps (`Sparse._read_field`,
+# `MovingDeclared._read_field`), and the kept problem of a declared solver (`DeclaredWay._formed`).
 FAST_PATHS_CHECKED = os.environ.get('NAPKIN_VERIFY_FAST_PATHS') == '1'
 
 # {kind: what stops the run}: the rules that can stop a run. A table in docs/engine/README.md gives

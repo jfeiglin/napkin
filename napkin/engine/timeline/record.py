@@ -622,6 +622,11 @@ class _Index:
     collected: dict
 
 
+# The kinds of the entries of the answers of a solver: a solve, and an answer that it keeps with other
+# branch inputs. Each holds the branch inputs of a solver that reads under a condition (`reads`).
+ANSWERS = ('solve', 'solver_reads')
+
+
 class Recorder:
     """The pieces of each value of one run, and its trace (see the module). `constants` holds the
     value of each input, draw, stored value and captured property at the start."""
@@ -634,8 +639,9 @@ class Recorder:
         self.trace = []
         # What the recorder keeps of the trace as it changes (`_count`, `take_back`, `load_trace`), so
         # that no read scans it: a stock -> (the total of the amounts of its moves, that before its
-        # last move), and an occurrence -> the number of its starts.
-        self._moved, self._started = {}, {}
+        # last move), an occurrence -> the number of its starts, and a solver (the part and the owner of
+        # its entries) -> (the branch inputs of its last answer, those of the answer before it).
+        self._moved, self._started, self._answers = {}, {}, {}
         self.formulas = set()  # the formulas whose pieces the run gives (the family's settings)
         self.run = None  # the run, which knows the entries that each collection keeps
         self.round = 0  # the round of the moment where the run is
@@ -682,10 +688,14 @@ class Recorder:
     # own (`load_trace`), and a projection copies it (`projection`).
 
     def _count(self, entry):
-        """An entry joins the trace: its start, or the amount of its move at each of its two ends. The
-        total of a stock is the sum of its amounts in the order of the trace, from zero."""
+        """An entry joins the trace: its start, the amount of its move at each of its two ends, or the
+        branch inputs of an answer of a solver (`ANSWERS`). The total of a stock is the sum of its
+        amounts in the order of the trace, from zero."""
         if entry.kind == 'start':
             self._started[entry.owner] = self._started.get(entry.owner, 0) + 1
+        elif entry.kind in ANSWERS:
+            solver = entry.part, entry.owner
+            self._answers[solver] = (entry.detail('reads'), self._answers.get(solver))
         elif entry.kind == 'move':
             ends = entry.detail('source'), entry.detail('destination')
             if ends[0] != ends[1]:
@@ -702,6 +712,13 @@ class Recorder:
                 self._started[entry.owner] = left
             else:
                 del self._started[entry.owner]
+        elif entry.kind in ANSWERS:
+            solver = entry.part, entry.owner
+            before = self._answers[solver][1]
+            if before is None:
+                del self._answers[solver]
+            else:
+                self._answers[solver] = before
         elif entry.kind == 'move':
             ends = entry.detail('source'), entry.detail('destination')
             if ends[0] != ends[1]:
@@ -722,7 +739,7 @@ class Recorder:
     def load_trace(self, entries):
         """The trace of a checkpoint is the trace of the run (`saved.py`)."""
         self.trace = list(entries)
-        self._moved, self._started = {}, {}
+        self._moved, self._started, self._answers = {}, {}, {}
         for entry in self.trace:
             self._count(entry)
 
@@ -736,6 +753,13 @@ class Recorder:
         """The occurrences that started in the run so far, and None: the owner of what no occurrence
         owns (`_prepare_histories`)."""
         return {*self._started, None}
+
+    def answered(self, part, owner):
+        """The branch inputs of the last answer of a solver that the trace holds (the detail `reads` of
+        its last entry of a kind of `ANSWERS`, by the part and the owner of its entries), or None where
+        it holds none (`DeclaredWay._trace_answer`)."""
+        found = self._answers.get((part, owner))
+        return None if found is None else found[0]
 
     def failure(self, t, message, **details):
         """The entry of the failure that stopped a run at time t."""
@@ -762,6 +786,7 @@ class Recorder:
         view.pieces = dict(self.pieces)
         view.trace = list(self.trace)
         view._moved, view._started = dict(self._moved), dict(self._started)
+        view._answers = dict(self._answers)
         return view
 
     def external(self, store, t, amount, start):

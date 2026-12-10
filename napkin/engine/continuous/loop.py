@@ -225,10 +225,10 @@ class Cap:
     (`retry_shorter`). A method reads its conditions at each multiple of the cap (`reads`).
 
     `field(solution)` gives the field of the reads inside the step of the dense `solution`: a function
-    of the time and the state. It can keep what does not move in that step (`Sparse._read_field`).
-    `rows`, when given, is a function of the field at a read that gives the mask of the stores to
-    compare there. The field must give the same rate as the field of the solver for each of these
-    stores.
+    of the time and the state. It can keep what does not move in that step (`Sparse._read_field`,
+    `MovingDeclared._read_field`). `rows`, when given, is a function of the field at a read that gives
+    the mask of the stores to compare there. The field must give the same rate as the field of the
+    solver for each of these stores.
 
     A field is `timeless` when it changes only with the state. In a step whose solution does not move
     (each coefficient of its polynomial is zero), such a field is the same at each time of the step,

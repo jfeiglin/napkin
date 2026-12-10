@@ -179,9 +179,15 @@ class DeclaredWay(HeldLines):
 
         The last problem that the former formed serves again, not formed and its digest not made
         again, where what it was formed from is as it was (`Former.same`): a solver that is asked two
-        times with the same inputs forms its problem one time. The checked run
-        (`failures.FAST_PATHS_CHECKED`) forms it again and compares."""
-        last = self.former.same(t, lower, upper)
+        times with the same inputs forms its problem one time, also at two times where the problem
+        does not read the time. A set that is made again starts with the last problem of the set of its
+        solver that left, where it is made from the same set (`Ways.left_problem`, `Former.adopt`), so
+        a set that a moment makes again does not form again a problem that did not change. The checked
+        run (`failures.FAST_PATHS_CHECKED`) forms it again and compares."""
+        former = self.former
+        if former.formed is None:
+            former.adopt(self.run.ways.left_problem(self.declared.id))
+        last = former.same(t, lower, upper)
         if last is None or last.made is None:
             return self._form(t, lower, upper)
         if failures.FAST_PATHS_CHECKED:
@@ -273,17 +279,10 @@ class DeclaredWay(HeldLines):
         reads, notes = traced
         if self.former.conditional:
             if not solved and self._last_reads is None:
-                # A rebuilt way may reuse a checkpoint's answer at its first instant.
-                self._last_reads = next(
-                    (
-                        entry.detail('reads')
-                        for entry in reversed(self.recorder.trace)
-                        if entry.kind in ('solve', 'solver_reads')
-                        and entry.part == declared.origin
-                        and entry.owner == declared.member
-                    ),
-                    None,
-                )
+                # A way that is built again, also from a checkpoint, can keep the last answer at its
+                # first instant: the recorder keeps the branch inputs of that answer, as the trace holds
+                # them, so no answer scans the trace (`Recorder.answered`).
+                self._last_reads = self.recorder.answered(declared.origin, declared.member)
             if solved or self._last_reads != reads:
                 kind = 'solve' if solved else 'solver_reads'
                 self.recorder.entry(t, kind, declared.origin, declared.member, reads=reads)
@@ -500,10 +499,12 @@ class DeclaredWay(HeldLines):
         self._solve(self.t0, forced=range(len(self.stores)))
 
     def retire(self, key):
-        """The set leaves its instance: nothing of it moves from now on."""
+        """The set leaves its instance: nothing of it moves from now on. Its last problem is the run's
+        until the build that follows, for a set of the solver that it makes (`Ways.leave_problem`)."""
         self.alive = False
         if self.lines is not None:
             self.lines.end()
+        self.run.ways.leave_problem(self.declared.id, self.former.problems)
 
     def _transferred(self, name, t):
         if t > self.run.now:
@@ -617,8 +618,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     # and the branches and keyed rows of its region, which `restored` installs again.
     saved = 'low high region.signs region.rows'
     derived = (
-        'region switch_layers switch_origins jumps held_problem atol step_atol rtol cap_turns prefix '
-        'snapped trial armed following'
+        'region switch_layers switch_origins jumps held_problem still_rows atol step_atol rtol cap_turns '
+        'prefix snapped trial armed following'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -659,12 +660,20 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                         if flow is not None and flow.kind == 'directed':
                             ceilings.append((flow.request, threshold))
         self.cap_turns = self.capacity_turns(ceilings) if dependencies.time else ()
-        self.held_problem = not (
-            dependencies.time
+        # The rows of the stores of the set that the problem reads, where these are all that it reads of
+        # what moves between moments: no time, no stepped value, no rate or result of another set and
+        # no store of another set; else None (`_still`). A problem that reads nothing that moves between
+        # moments holds (`held_problem`).
+        moved = dependencies.leaves & self.plan.moving
+        self.still_rows = (
+            None
+            if dependencies.time
             or dependencies.stepped
             or self.connected.rates
-            or not dependencies.leaves.isdisjoint(self.plan.moving)
+            or not moved.issubset(self.place)
+            else np.array(sorted(self.place[name] for name in moved), dtype=int)
         )
+        self.held_problem = self.still_rows is not None and not len(self.still_rows)
         # The ways that give the rates and results that move which the problem reads, by name: each
         # segment ends by the end of their next steps (`peek`), and reads their rates on them.
         self.following = run.ways.producers(self.connected.rates)
@@ -895,13 +904,13 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             self.trial, self.former.accepted = None, True
 
     def _trial(self, t, y):
-        """The answer at a trial state of a step (`_at`). Past its switch, a branch that the segment holds
-        can have no answer (a limit `<= fmax(0 L/h, x)` held on x, where x falls below zero): the
-        program's own branches answer there, as the request that the program writes does past its switch
-        (`Former.asked`). So the step goes on past the switch, and the segment ends at the switch, which
-        `_switches` finds on the step."""
+        """The answer at a trial state of a step (`_at`), and whether the branches that the segment holds
+        gave it. Past its switch, a branch that the segment holds can have no answer (a limit `<= fmax(0
+        L/h, x)` held on x, where x falls below zero): the program's own branches answer there, as the
+        request that the program writes does past its switch (`Former.asked`). So the step goes on past
+        the switch, and the segment ends at the switch, which `_switches` finds on the step."""
         try:
-            return self._at(t, y)
+            return self._at(t, y), True
         except loop.FAILED as problem:
             region = self.region
             if failures.is_budget(problem) or not (region.signs or region.rows):
@@ -909,7 +918,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             held = region.signs, region.rows
             region.set({}, {})
             try:
-                return self._at(t, y)
+                return self._at(t, y), False
             except loop.FAILED:
                 raise problem from None
             finally:
@@ -946,10 +955,83 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         (the legs never enter the problem; only the accepted dense prefix is booked). Each evaluation
         counts against the budget of evaluations of the run."""
         self._spend(1)
-        flows, _, net, requests, arrays = self._trial(t, y)
-        return np.concatenate(
-            (self._moving(flows, net, requests, arrays), self.physical_rates(flows, requests))
-        )
+        return self._field(t, y)[0]
+
+    def _field(self, t, y):
+        """The field at a trial state (`_integrated_rates`, which counts it), and whether the branches
+        that the segment holds gave its answer (`_trial`)."""
+        (flows, _, net, requests, arrays), held = self._trial(t, y)
+        moving = self._moving(flows, net, requests, arrays)
+        return np.concatenate((moving, self.physical_rates(flows, requests))), held
+
+    def _read_field(self, solution):
+        """The field of the reads of the step cap inside the step of the dense `solution` (`loop.Cap`):
+        the field of the loop (`_integrated_rates`). Where the problem reads nothing that moves in the
+        step (`_still`), each read forms the same problem, with the flags and the branches that the
+        segment holds, and the solver gives it the same answer, so the first read keeps the field
+        (`_held_read`) and a later read takes it again (`_again`). With `failures.FAST_PATHS_CHECKED`
+        each read is made, and must give what the step keeps."""
+        if not self._still(solution):
+            return self._integrated_rates
+        kept = None
+
+        def read(t, y):
+            nonlocal kept
+            if kept is None:
+                change, kept = self._held_read(t, y)
+            elif failures.FAST_PATHS_CHECKED:
+                change = self._integrated_rates(t, y)
+                self._same_read(kept, change, t)
+            else:
+                change = self._again(kept, t)
+            return change
+
+        return read
+
+    def _still(self, solution):
+        """Whether the problem reads nothing that moves in the step of the dense `solution`: it reads no
+        value that moves between moments other than the stores of its set (`still_rows`), and each of
+        these that it reads keeps its value through the step (its row of the step's polynomial is zero,
+        so the dense output gives it the value at the start of the step at each time)."""
+        rows = self.still_rows
+        return rows is not None and not np.any(solution.Q[rows])
+
+    def _held_read(self, t, y):
+        """A read of the field (`_integrated_rates`), and what a later read of the step takes again of
+        it (`_again`): the field, the requests of its problem, and whether a request of its problem was
+        below zero at the trial state (`Former.below`). None where the program's own branches gave the
+        answer (`_trial`): each read of the step is then made."""
+        former = self.former
+        self._spend(1)
+        before, former.below = former.below, False
+        try:
+            change, held = self._field(t, y)
+        finally:
+            below, former.below = former.below, before or former.below
+        return change, ((change.copy(), former.requests, below) if held else None)
+
+    def _again(self, kept, t):
+        """A read of the field at time t in a step whose reads give one answer (`kept`, `_held_read`):
+        what a read leaves, with no problem formed or read. It counts as an evaluation, and the former is
+        as the read of its problem at time t leaves it (`Former.same`): its time, the requests of the
+        problem, and the mark of a request below zero. It gives the field, an array of its own."""
+        change, requests, below = kept
+        self._spend(1)
+        former = self.former
+        former.t, former.requests = float(t), requests
+        if below:
+            former.below = True
+        return change.copy()
+
+    def _same_read(self, kept, change, t):
+        """Stop where a read of the field that the step made again at time t gives another answer than
+        the one that the step keeps (`failures.FAST_PATHS_CHECKED`)."""
+        held, requests, _ = kept
+        if not (np.array_equal(change, held) and np.array_equal(self.former.requests, requests)):
+            raise InternalFault(
+                f'the solver {self.declared.id} kept a read of the step cap at t = {digits(t)} h that is not '
+                'the read there'
+            )
 
     def _pattern(self):
         """The sparse pattern of the Jacobian of the field: each rate can read each store, and no rate
@@ -1019,7 +1101,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             self._test_requests(start, self.y)  # the start of the segment, which the solver evaluated
             cap = loop.Cap(
                 self.run.cap,
-                lambda solution: self._integrated_rates,
+                self._read_field,
                 self.rtol,
                 self.step_atol,
                 numerics.crossing,

@@ -104,6 +104,11 @@ class Ways:
         self.readers = {}  # engine name -> the ids of the sets whose settings read it
         self.result_of = {}  # a result of a declared solver that is no rate -> the id of its set
         self.kept, self.last = {}, {}  # solver id -> its `solve.Solver`; -> (last problem, answer)
+        # Solver id -> the last problems that a set of the solver formed (`Former.problems`), where
+        # the set left since the last build: a set of the solver that the next build makes takes them
+        # (`left_problem`). A build drops those that it does not take, a checkpoint holds none, and a
+        # projection has its own (`former._Formed`).
+        self.left = {}
         self.references = {}  # a stored number that a solver determines -> its reference
         self.instances = []
         self.sampled = {}  # first set ids of the instances whose answers the run samples (`sample`)
@@ -520,6 +525,8 @@ class Ways:
         run.triggers.invalidate(changed_names)
         if made:
             self.build(made, values, t)
+        else:
+            self.left = {}  # no set that left is made again: their problems go (`left_problem`)
         run.bound_at = {}
         return stay
 
@@ -570,6 +577,7 @@ class Ways:
         is `plan.choose`'s, from what the set alone could not tell it (`integration`)."""
         self.version += 1
         if not sets:
+            self.left = {}
             return []
         made, level, joined, integrates = self.integration(sets)
         forced = self.plan.configuration.method
@@ -610,6 +618,8 @@ class Ways:
                     instance = WAYS[method_of(made[index])](self.run, [made[index]], values, t, [key])
                     self._hold(instance, [key])
                     created.append(instance)
+        # Each new set of a solver took the problem of the set that left at its start (`_hold`).
+        self.left = {}
         return created
 
     def integration(self, sets):
@@ -796,9 +806,10 @@ class Ways:
     def projection(self, run, memo):
         """The ways of a projection `run` of the run (`saved.at_stop`): they name `run`, and hold a
         copy of each instance. `memo` holds what a copy shares with the run, and an instance that
-        needs no copy as itself (`copy.deepcopy`). The other registries are those of the run."""
+        needs no copy as itself (`copy.deepcopy`). It keeps no problem of a set that left (`left`), as
+        a copy of a former keeps none. The other registries are those of the run."""
         view = copy(self)
-        view.run = run
+        view.run, view.left = run, {}
         view.instances = [deepcopy(way, memo) for way in self.instances]
         view.sets = {key: (connected, memo[id(way)]) for key, (connected, way) in self.sets.items()}
         return view
@@ -810,6 +821,18 @@ class Ways:
         if kept is None:
             kept = self.kept[name] = Solver(self.plan.configuration.budgets)
         return kept
+
+    def leave_problem(self, name, problems):
+        """The last problems that a set of the declared solver `name` formed, by the kind of state
+        (`Former.problems`), as the set leaves its instance (`DeclaredWay.retire`)."""
+        kept = tuple(found for found in problems.values() if found is not None)
+        if kept:
+            self.left[name] = kept
+
+    def left_problem(self, name):
+        """The last problems of a set of the declared solver `name` that left since the last build, for
+        the new set of the solver, which takes them (`DeclaredWay._formed`); None where none is."""
+        return self.left.pop(name, None)
 
     def answered(self, name, signature, x):
         """The declared solver `name` answered the problem of `signature` with `x`: its last answer,

@@ -325,11 +325,25 @@ nothing that moves, so its answer holds between moments, its rates are constant 
 line. The problem is solved once in a round, after the stages commit. A problem equal to the last one
 is not solved again. Each solve is a `solve` entry of the trace.
 
-The former keeps the last problem that it formed with what it was formed from: the time, the flags of
-the stores, the branches of its region, the structure of the plan and each value that it read of the
-run. When the way asks for a problem, the former reads those values again (`Former.same`). Where each
-is the same, the problem is the last one, and it is not formed again. This occurs most on
-MovingDeclared, whose integration loop asks for the field two times at one trial state.
+The former keeps the last problem that it formed at a state that the way accepts, and the last
+that it formed at a trial state, each with what it was formed from: the flags of the stores, the
+branches of its region, the structure of the plan and each value that it read of the run. A problem
+holds no time: an expression of the problem that reads the time `t` reads it as one of these
+values. When the way asks for a problem, the former reads those values again, at the time of the
+ask (`Former.same`). Where each is the same, the problem is the last one, and it is not formed
+again. So a problem that does not read the time serves at each time at which its values are the
+same, and a problem that reads the time serves only at its own time. This occurs most on
+MovingDeclared, whose integration loop asks for the field at each trial state.
+
+A set that a moment makes again has a new former. A set that leaves gives its last problems to the
+run (`Ways.leave_problem`), and the new set of the solver that the same build makes takes them
+(`Ways.left_problem`, `Former.adopt`) where it is made from the same set: the same stores, flows and
+names (`plan.Connected`), the same classes of priority at its endpoints, a region on the same
+defined rates, and no change of the plan since the old former was made that can change a problem (a
+definition, an allocation of an endpoint, or new members of a dynamic collection that the old former
+read). The new set then asks `Former.same` as for a problem of its own. A build drops the problems
+that it does not take, and a checkpoint holds none. So a set that each firing of an event makes
+again, and whose problem reads nothing that the firing changes, forms its problem one time.
 
 A stock that reaches a bound is put on it, and the problem is solved again with the row of that
 bound. A stock whose answer moves it away from its bound is released at once, and the problem is
@@ -407,7 +421,12 @@ The control of the error of the solver decides its steps. Inside a step longer t
    values from the first read of the step (`Vector.steady`). Where no setting moves in the step, each
    read asks the same of the network: the first read keeps its answer, and a later read counts as an
    evaluation and leaves what a read leaves, with no evaluation of a setting
-   (`Sparse._read_field`). On MovingDeclared, each read is a solve.
+   (`Sparse._read_field`). On MovingDeclared, the same holds where the problem reads nothing that
+   moves in the step: no time, no stepped value, no rate or result of another set, no store of
+   another set, and no store of its set that the step moves. The first read keeps its field, and a
+   later read counts as an evaluation and leaves what a read leaves, with no problem formed or read
+   (`MovingDeclared._read_field`). Elsewhere, each read asks for the problem at the state of the
+   read, which the kept problem serves where its values are the same (`Former.same`).
 2. At each whole cap, the engine reads the conditions.
 
 After a fall to the cap, the solver waits before it tries a longer step again. The wait doubles with

@@ -1,14 +1,16 @@
 """What a run keeps of its trace and of the last problem of a solver stays right by its doors.
 
-The recorder keeps, of its trace, the total of the amounts of the moves of each stock and the
-occurrences that started (`Recorder.moved`, `Recorder.started`). They are right for as long as each
-change of the trace passes a method of the recorder that keeps them. A former keeps the last problem
-that it formed with each value that it read of the run (`Former.same`). The problem is right for as
-long as the former reads the state of the run at one method, which keeps each read.
+The recorder keeps, of its trace, the total of the amounts of the moves of each stock, the
+occurrences that started and the branch inputs of the last answer of each solver (`Recorder.moved`,
+`Recorder.started`, `Recorder.answered`). They are right for as long as each change of the trace
+passes a method of the recorder that keeps them. A former keeps the last problem that it formed with
+each value that it read of the run (`Former.same`). The problem is right for as long as the former
+reads the state of the run at one method, which keeps each read.
 
 - The trace of a recorder changes in the methods of the recorder that keep its totals, and nowhere
   else in the engine.
-- The books and the index of the histories read the totals, not the trace.
+- The books, the index of the histories and the ways of the declared solvers read the totals, not
+  the trace.
 - A former names its run in the method that reads it (`Former._of_run`), in its constructor, and in
   the method that gives a result its reference, whose read of the reference passes `_of_run`.
 - Outside its module, the attributes of a former that the engine assigns are those that `Former.same`
@@ -105,7 +107,7 @@ def test_the_trace_of_a_recorder_changes_at_the_methods_that_keep_its_totals():
 
 def test_each_door_of_the_trace_keeps_the_totals():
     """`entry` counts the entry, `take_back` takes each entry back, and the other three make or copy
-    the two tables."""
+    the three tables."""
     recorder = next(
         node for node in ast.walk(_tree(RECORD)) if isinstance(node, ast.ClassDef) and node.name == 'Recorder'
     )
@@ -117,12 +119,12 @@ def test_each_door_of_the_trace_keeps_the_totals():
     assert '_count' in names('entry')
     assert '_discount' in names('take_back')
     for method in ('__init__', 'load_trace', 'projection'):
-        assert {'_moved', '_started'} <= names(method), method
+        assert {'_moved', '_started', '_answers'} <= names(method), method
 
 
 def test_the_books_and_the_index_of_the_histories_read_no_trace():
-    books = _tree(TIMELINE / 'books.py')
-    assert not [node for node in ast.walk(books) if _is_trace(node)]
+    for module in ('books.py', 'declared.py'):
+        assert not [node for node in ast.walk(_tree(TIMELINE / module)) if _is_trace(node)], module
     prepare = next(function for name, function in _functions(_tree(RECORD)) if name == '_prepare_histories')
     assert not [node for node in ast.walk(prepare) if _is_trace(node)]
 

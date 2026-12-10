@@ -974,27 +974,31 @@ of the engine after the repair. Each item below names its package of work.
   switches: now 14, and the structure is found one time. With `NAPKIN_VERIFY_FAST_PATHS=1` each
   kept structure and each kept slope is found again and must be the same. The answers are the
   same, bit for bit, with the switch and without it (S6).
-- A run does not scan its trace again, and a solver does not form again a problem that it has.
-  `Books.moved` read the whole trace at each call to total the moves of a stock, and the index of
-  the histories read it to find the occurrences that started. The recorder now keeps the total of
-  the moves of each stock and the starts of each occurrence as its trace changes
-  (`Recorder.moved`, `Recorder.started`). The trace changes at five methods of the recorder and at
-  no other place in the engine: it starts empty, an entry joins it, a failed commit takes its last
-  entries back (`take_back`), a checkpoint gives its own (`load_trace`), and a projection copies
-  it. The total of a stock is the sum of its amounts in the order of the trace, so it is the
-  number that the scan gave. A declared solver formed its whole problem and made its digest at
-  each ask, to learn that the problem was the last one. A former now keeps the last problem with
-  what it was formed from: the time, the flags of the stores, the branches of its region, the
-  structure of the plan, and each value that it read of the run (`Former.same`). At the next ask
-  it reads those values again, which was one sixth of the cost of forming in the solver tests;
-  where each is the same, the problem is that one. What a problem reads next follows from what it
-  read before, so reads that are all the same give the same problem. A former reads the state of
-  the run at one method (`Former._of_run`). Two reads that did not pass one place now pass it: the
-  entries that a reduction keeps, and the reference of a result. In a run of a solver whose
-  requests follow its tanks, 80 of 881 problems are not formed again. With
-  `NAPKIN_VERIFY_FAST_PATHS=1` each kept problem is formed again and must be the same. Guards keep
-  the doors of the trace and of the reads of a former complete (`tests/architecture/test_doors.py`).
-  The answers are the same, bit for bit (S7).
+- The books and the index of the histories do not scan the trace again, and a solver that is asked
+  again at the same time does not form again a problem that it has. `Books.moved` read the whole
+  trace at each call to total the moves of a stock, and the index of the histories read it to find
+  the occurrences that started. The recorder now keeps the total of the moves of each stock and the
+  starts of each occurrence as its trace changes (`Recorder.moved`, `Recorder.started`). The trace
+  changes at five methods of the recorder and at no other place in the engine: it starts empty, an
+  entry joins it, a failed commit takes its last entries back (`take_back`), a checkpoint gives its
+  own (`load_trace`), and a projection copies it. The total of a stock is the sum of its amounts in
+  the order of the trace, so it is the number that the scan gave. A declared solver formed its whole
+  problem and made its digest at each ask, to learn that the problem was the last one. A former now
+  keeps the last problem with what it was formed from: the time, the flags of the stores, the
+  branches of its region, the structure of the plan, and each value that it read of the run
+  (`Former.same`). At the next ask at that time it reads those values again, which was one sixth of
+  the cost of forming in the solver tests; where each is the same, the problem is that one. What a
+  problem reads next follows from what it read before, so reads that are all the same give the same
+  problem. A former reads the state of the run at one method (`Former._of_run`). Two reads that did
+  not pass one place now pass it: the entries that a reduction keeps, and the reference of a result.
+  In a run of a solver whose requests follow its tanks, 80 of 881 problems are not formed again.
+  With `NAPKIN_VERIFY_FAST_PATHS=1` each kept problem is formed again and must be the same. Guards
+  keep the doors of the trace and of the reads of a former complete
+  (`tests/architecture/test_doors.py`). The answers are the same, bit for bit (S7). S9 removes two
+  costs that stayed: the way of a solver that reads under a condition scanned the trace back to the
+  last answer of the solver each time that its set was made again, and a kept problem served only an
+  ask at the time of its forming, on its own set. Now the recorder keeps that answer, and a kept
+  problem serves at each time and in the next set of its solver where what it read is the same (S9).
 - A declared solver whose problem moves held its own copy of eight operations of the sparse
   integrator. Each now has one definition, in the class that the methods that move share
   (`MovingTransfers`): the comparisons that a bound holds, the rows that the step cap compares,
@@ -1312,6 +1316,40 @@ of the engine after the repair. Each item below names its package of work.
   stop, for a case of each walk (`tests/engine/test_checkpoint_bytes.py`); a test in one process gives
   the ways hashes in the reverse of the order of their names, and the pipe asks its producers in the
   order of the names all the same. No case of the quick set changes, bit for bit (W13).
+- A declared solver keeps more of what it found. The way of a solver that reads under a condition
+  scanned the trace back to the last answer of the solver each time that its set was made again, to
+  learn whether the trace already shows the branch inputs of the kept answer: a set that a recurring
+  event makes again read 650 entries of the trace in 20 firings, and 60,500 in 200. The recorder now
+  keeps the branch inputs of the last answer of each solver as its trace changes, at the five methods
+  that change it (`Recorder.answered`), and a way that is made again, also in a run from a
+  checkpoint, reads them there and reads no entry of the trace. The kept problem of a solver served
+  only an ask at the time of its forming, on its own set: a solver asked at the next trial state, or
+  by its set made again, with the same values formed and signed its whole problem again. A problem
+  holds no time: where an expression of the problem reads the time `t`, the former now reads it at a
+  door of its own (`former.CLOCK`), as one of the values that it read of the run. The kept problem
+  then serves at another time where each of these values, read again at that time, is the same, and
+  a problem that reads the time serves only at its own time. A former keeps the last problem of each
+  kind of state, a state that the way accepts and a trial state (`Former.problems`). A set that
+  leaves gives its problems to the run (`Ways.leave_problem`), and the new set of the solver that the
+  same build makes takes them (`Former.adopt`) where it is made from the same set, with the same
+  classes of priority at its endpoints and a region on the same defined rates, and where no change of
+  the plan since the old former was made is a definition, an allocation or new members of a dynamic
+  collection that the old former read. A build drops what it does not take, and a projection and a
+  checkpoint hold none. A set that each of 30 firings makes again formed its problem 31 times: now 1
+  time, and 2 times where the problem moves (one at an accepted state and one at a trial state,
+  before 62). A solver whose capacity reads its tank through a switch formed 133 problems in 2 h: now
+  8. The model of the exit check of S7 formed 122: now 113. A problem that reads the time forms 129,
+  as before. Each read of the step cap of MovingDeclared asked for its problem again. Where the
+  problem of a step reads nothing that moves in it (no time, no stepped value, no rate or result of
+  another set, no store of another set, and no store of its set that the step moves), the first read
+  now keeps its field, and a later read counts as an evaluation and leaves what a read leaves (the
+  time and the requests of the former, and the mark of a request below zero), with no problem formed
+  or read (`MovingDeclared._read_field`), as on Sparse (S4). In 48 h of a solver whose problem reads
+  nothing that moves, the reads of the cap asked for the problem 94 times: now 7. With
+  `NAPKIN_VERIFY_FAST_PATHS=1` each kept problem, also one that a set made again took, is formed
+  again and each kept read of the cap is made again, and each must be the same. The answers, the
+  evaluations and the checkpoints are the same, bit for bit, and a run resumed from a checkpoint is
+  the run that did not stop (S9).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
