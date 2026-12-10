@@ -513,7 +513,9 @@ class MovingTransfers(Way):
         """The switches of a store that a bound holds against that bound, where the store is in the band
         of the switch, from the trial state at time t: the segment ends where it leaves that band
         (`_releases`), as its store leaves the bound. A switch whose other side the state cannot read
-        is none."""
+        is none. Each is (the row of the store, the bound, the floor of the band); a sorted tuple holds
+        them once each. A checkpoint saves the tuple as it is, so a restored segment finds its releases
+        in the order of the segment that did not stop (`integrate.exits_of_held_comparisons`)."""
         watched, side, comparisons = set(), None, self.plan.units.comparisons
         lower, upper = self._held_flags()
         for pair in self.region.surfaces:
@@ -537,7 +539,7 @@ class MovingTransfers(Way):
                 gap, band = comparisons.gap_band(node, other, float(trial[i]), limit)
                 if abs(gap) <= band:
                     watched.add((i, limit, comparisons.band_floor(node, other)))
-        return watched or None
+        return tuple(sorted(watched)) or None
 
     def _releases(self, solution, start, end, y):
         """The held comparisons that the state leaves on the step: each releases its store."""

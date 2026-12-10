@@ -637,7 +637,8 @@ class Ways:
         def level_of(index, path):
             """The level of a new set, as a computation of `fold.walked`, so that a chain of sets that
             read the rates of the next is no limit: each new set whose rates it reads is one that it
-            yields. `path` holds the sets on the way to it, which the driver walks depth first."""
+            yields. `path` holds the sets on the way to it, which the driver walks depth first, in the
+            order of the names of the rates: a cycle fails at the same set in every process."""
             if level[index] is not None:
                 return level[index]
             if index in path:
@@ -650,7 +651,7 @@ class Ways:
                 )
             path.add(index)
             found = 0
-            for name in made[index].rates:
+            for name in sorted(made[index].rates):
                 if name in new_rates:
                     found = max(found, (yield level_of(new_rates[name], path)) + 1)
                 elif name in rate_sets:
@@ -676,7 +677,7 @@ class Ways:
         for index in sorted(range(len(made)), key=lambda index: level[index]):
             connected = made[index]
             moving[index] = moves(connected)
-            for name in connected.rates:
+            for name in sorted(connected.rates):  # a failure names the first rate in this order
                 owner = new_rates.get(name)
                 producer = rate_sets.get(name)
                 if not (

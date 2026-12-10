@@ -342,7 +342,8 @@ def exits_of_held_comparisons(edges, factor, solution, start, end):
     """First representable time on the far side of a held stock's comparison band: the exit of the band
     of a hold (`locate.first_change`, `held=0`; the ends of the step decide). A hold that starts out of
     its band leaves it one band further, or past its band on the other side.
-    This ends the numerical piece without placing the stock on its authored threshold."""
+    This ends the numerical piece without placing the stock on its authored threshold. The exits come
+    in the order of `edges`, a sorted tuple (`MovingTransfers._held_comparisons`)."""
     if not edges:
         return
     initial, final = solution(start), solution(end)

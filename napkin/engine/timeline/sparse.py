@@ -534,8 +534,10 @@ class Vector:
         return found
 
     def _fixed(self, test):
-        """The truth of a test that reads only constants that have values, or None."""
-        names = nodes.names(test) - {'t'}
+        """The truth of a test that reads only constants that have values, or None. It reads the names
+        of the test in their order, and keeps each constant that it reads first (`constant`) in that
+        order, up to the first name that is not a constant with a value."""
+        names = sorted(nodes.names(test) - {'t'})
         if not names or any(self._kind(name) != 'constant' or self.constants[name][1] for name in names):
             return None
         try:
@@ -884,7 +886,8 @@ class Sparse(MovingTransfers, Way):
         self.leg_rows = {connection.name: k for k, connection in enumerate(connections)}
         self.rate_rows = {name: k for k, name in enumerate(self.recorded)}  # the row of each rate
         self.capture = None
-        self.stepped = frozenset(name for connected in sets for name in connected.stepped)
+        # The keyed reads by the time, in the order of their names: `select` holds them in that order.
+        self.stepped = tuple(sorted({name for connected in sets for name in connected.stepped}))
         self.capped = [k for k, connection in enumerate(connections) if connection.capacity is not None]
         self.end_settings = []  # (side, store, which)
         configured_ends = False
@@ -908,10 +911,11 @@ class Sparse(MovingTransfers, Way):
         earlier = [name for k, name in enumerate(self.recorded) if levels[self._set_of_flow(k)] < max(levels)]
         # An empty state reads the installed steps of its producers, including declared answers.
         # No source changes integrator or gains another stock merely because a pipe reads its value.
+        # It holds them in the order of the names of the rates: it asks them in that order.
         self.following = {}
         if not stores:
             ways = run.ways
-            for name in sets[0].rates:
+            for name in sorted(sets[0].rates):
                 key_of = ways.set_of.get(name, ways.result_of.get(name))
                 if key_of is None:
                     key_of = ways.set_of.get(name.rsplit('.', 1)[0])
@@ -2358,7 +2362,9 @@ class Sparse(MovingTransfers, Way):
         }
 
     def _holds(self, name):
-        """Whether the chosen arithmetic reads only values held on this segment."""
+        """Whether the chosen arithmetic reads only values held on this segment. It walks the names of
+        each node in their order, and keeps each constant that it reads first (`constant`) in that
+        order, up to the first name that does not hold."""
         seen, pending = set(), [name]
         while pending:
             key = pending.pop()
@@ -2368,7 +2374,7 @@ class Sparse(MovingTransfers, Way):
             kind = self.vector._kind(key)
             if kind in ('member', 'formula'):
                 node = self.vector.nodes.get(key, self.vector.formulas[key].node)
-                pending.extend(nodes.names(node))
+                pending.extend(sorted(nodes.names(node), reverse=True))  # popped in the order of the names
             elif key in self.selection:
                 if kind == 'stepped':
                     pending.append(self.run.stepped_of(key).name_at(self.selection[key]))
@@ -2859,8 +2865,9 @@ class Sparse(MovingTransfers, Way):
             self._start()
             if choose and self.outputs is not None:
                 self._anchor()
-            # Each producer has its next step before this one reads its end.
-            followed = set(self.following.values())
+            # Each producer has its next step before this one reads its end, in the order of the
+            # names of its rates (`following`), which no place in memory decides.
+            followed = dict.fromkeys(self.following.values())
             for way in followed:
                 way.make_next()
             until = min((until, *(way.peek() for way in followed)))

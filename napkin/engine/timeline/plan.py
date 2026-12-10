@@ -2745,9 +2745,11 @@ class Plan:
         collection = self.collections.get(name)
         try:
             if collection is not None and not collection.selects:
-                # Keep our place while the walker expands a member of a wide reduction.
+                # Keep our place while the walker expands a member of a wide reduction. It expands
+                # them in the order of their names: a cycle through them fails at the same formula in
+                # every process.
                 parts = []
-                for read in self.reads(name):
+                for read in sorted(self.reads(name)):
                     self._busy.add('expanding')
                     try:
                         part = self.expanded(read)
@@ -2921,17 +2923,26 @@ class Plan:
 
     def field_inputs(self, found):
         """The leaves of a stock's field. A rate defined solely by its request and capacity is
-        arithmetic on the trial state, including when that field changes the stock it reads."""
-        formulas = set()
-        parts, pending = [found], list(found.leaves)
+        arithmetic on the trial state, including when that field changes the stock it reads. The walk
+        takes the rates in the order of their names (`_in_turn`): what their reads consult first, and
+        the formula at which a cycle through them fails, are the same in every process."""
+        values, formulas = self.values, set()
+
+        def fields(names):
+            return _in_turn(
+                name
+                for name in names
+                if (value := values.get(name)) is not None and value.kind == RATE and value.node is not None
+            )
+
+        parts, pending = [found], fields(found.leaves)
         while pending:
             name = pending.pop()
-            value = self.values.get(name)
-            if value is None or value.kind != RATE or value.node is None or name in formulas:
+            if name in formulas:
                 continue
             formulas.add(name)
-            inner = self.reads_now(self.expansion(value.node))
-            pending.extend(inner.leaves)
+            inner = self.reads_now(self.expansion(values[name].node))
+            pending.extend(fields(inner.leaves))
             parts.append(inner)
         if not formulas:
             return found
@@ -2942,8 +2953,10 @@ class Plan:
 
     def reads_now(self, found):
         """An expansion with what the members of its dynamic reads project now, and what those read,
-        beside the names of the dynamic reads themselves: the expansion itself, where it has none."""
-        seen, pending = set(), [leaf for leaf in found.leaves if self._changing(leaf)]
+        beside the names of the dynamic reads themselves: the expansion itself, where it has none. The
+        walk takes the dynamic reads in the order of their names (`_in_turn`), and so declares what
+        their members project (`project`) in the same order in every process."""
+        seen, pending = set(), _in_turn(leaf for leaf in found.leaves if self._changing(leaf))
         if not pending:
             return found
         parts = [found]
@@ -2955,7 +2968,7 @@ class Plan:
             for consulted_name in sorted(self.collections[name].consulted(self)):
                 inner = self.expanded(consulted_name)
                 parts.append(inner)
-                pending += [leaf for leaf in inner.leaves if self._changing(leaf)]
+                pending += _in_turn(leaf for leaf in inner.leaves if self._changing(leaf))
         return Expanded.union(parts)
 
     def reads_none_of(self, node, names, found):
@@ -3805,6 +3818,12 @@ def _frozen(value):
 
 
 _VISITING = Expanded(frozenset({'<visiting>'}))
+
+
+def _in_turn(names):
+    """Names in the reverse of their order: a walk that pops them from the end takes them in the order
+    of their names, which no set decides (`field_inputs`, `reads_now`)."""
+    return sorted(names, reverse=True)
 
 
 def _sides(flow):

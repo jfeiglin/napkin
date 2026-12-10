@@ -336,11 +336,13 @@ class Occurrences:
 
     def _captured(self, node, computed):
         """The values now of what a delay reads other than rates and results: each value that it
-        reads, or the error that reading it raises. A dynamic read of the rates of an endpoint's
-        flows is read with them, after the settling (`delays`)."""
+        reads, or the error that reading it raises, in the order of their names. So a checkpoint
+        saves them, and the trace gives the entries of the draws that they make, in that order. A
+        dynamic read of the rates of an endpoint's flows is read with them, after the settling
+        (`delays`)."""
         run, plan = self.run, self.plan
         found = {}
-        for leaf in plan.reads_now(plan.expansion(node)).leaves - computed:
+        for leaf in sorted(plan.reads_now(plan.expansion(node)).leaves - computed):
             collection = plan.collections.get(leaf)
             if collection is not None and collection.reads_rates:
                 continue

@@ -704,9 +704,11 @@ class _Trail:
         """The engine names that the run's evaluations of a flow's request and capacity read, as the
         record shows them, or None when it cannot. Each is evaluated at every time from the flow's
         start at which what it reads has a piece or it takes a new definition: that is exact when all
-        of what it reads holds its value between pieces (no line, no curve, no time, no keyed read by
-        the time), since nothing it reads changes in between; a value that moves between moments can
-        change a branch between two pieces, and the record does not show it."""
+        of what it reads has a history in the record and holds its value between pieces (no line, no
+        curve, no time, no keyed read and no dynamic read, which have no history of their own), since
+        nothing it reads changes in between; a value that moves between moments can change a branch
+        between two pieces, and the record does not show it. The answer does not depend on the order
+        of what it reads (`_held_times`)."""
         if part not in self._ran:
             self._ran[part] = self._settings_read(part)
         return self._ran[part]
@@ -736,8 +738,8 @@ class _Trail:
                     expanded = plan.expansion(value.node)
                     if expanded.time or expanded.stepped:
                         return None
-                    for leaf in expanded.leaves:
-                        held = self._held_times(plan.values[leaf].key, start)
+                    for leaf in sorted(expanded.leaves):
+                        held = self._held_times(leaf, start)
                         if held is None:
                             return None
                         times |= held
@@ -749,11 +751,16 @@ class _Trail:
                     found |= {name} | {other for other, _ in self.read({(name, t)})}
         return found
 
-    def _held_times(self, key, start):
-        """The times of the pieces of a history from `start` to the end of the record, when each holds
-        its value until the next; None when one moves, or the record does not keep the history."""
+    def _held_times(self, name, start):
+        """The times of the pieces of the history of the value `name` from `start` to the end of the
+        record, when each holds its value until the next; None when one moves, or the record does not
+        keep the history. A value with no key of its own (a keyed read, a dynamic read: the plan gives
+        it no key) has no history in the record, so the record cannot show when it changes: None."""
+        value = self.reader.plan.values.get(name)
+        if value is None or value.key is None:
+            return None
         try:
-            pieces = self.reader.history(key).pieces
+            pieces = self.reader.history(value.key).pieces
         except KeyError:
             return None
         if any(piece.curve is not None or piece.rate != 0 for piece in pieces if piece.t >= start):

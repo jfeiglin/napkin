@@ -1205,9 +1205,9 @@ of the engine after the repair. Each item below names its package of work.
   takes 1000.9 away rounds its sum to the spacing of 1000, which no read shows. Its logarithm and its
   inverse had no value from 0 h, and have one now to 1.0501 h and 0.9497 h, of 1.0536 h. No case of
   the quick set changes, bit for bit (W10).
-- **Fixed: the file of a checkpoint, and the trace of a record, still took an order from a set of
-  names.** Python gives a set of names another order in each process. Three walks of such a set
-  reached the saved state or the trace. The switches of a moving set took the order of the formulas
+- **Fixed: three walks of a set of names gave their order to the file of a checkpoint and to the
+  trace of a record.** Python gives a set of names another order in each process. Three walks of
+  such a set reached the saved state or the trace. The switches of a moving set took the order of the formulas
   that an expression reads (`integrate.surfaces_of`), and with them the signs and the kept regions
   that a checkpoint saves, and the order of the `rest` and `repel` entries of switches that rest in
   one decision. The lookups of a moving set took the order of a set of their names
@@ -1216,12 +1216,13 @@ of the engine after the repair. Each item below names its package of work.
   14 of 51 programs of a sweep of the quick set and of the families of `tools/bench`, each stopped
   at the first stages of its events, did. And where two tanks rest on their switches in one decision,
   the trace gave their `rest` entries in either order, so a checkpoint resumed in a process of
-  another seed gave the trace of that process and not that of the run that did not stop. Each walk
-  now takes the order of the names. Fresh processes of four seeds write the same files and the same
-  records, and each resumes the files of the others to the record of the run that did not stop, for
-  the cases of the checkpoint tests and for a switch that two formulas read, two lookups whose key
-  moves, and two flows that join and leave in one moment (`tests/engine/test_checkpoint_bytes.py`).
-  No case of the quick set changes, bit for bit (W11).
+  another seed gave the trace of that process and not that of the run that did not stop. Each of the
+  three walks now takes the order of the names. Fresh processes of four seeds write the same files
+  and the same records, and each resumes the files of the others to the record of the run that did
+  not stop, for the cases of the checkpoint tests and for a switch that two formulas read, two lookups
+  whose key moves, and two flows that join and leave in one moment
+  (`tests/engine/test_checkpoint_bytes.py`). No case of the quick set changes, bit for bit (W11).
+  Other walks of a set still gave their order to the file, the record, a failure or a report (W13).
 - **Fixed: the paired timings took a run that stops as a sample of speed.** `tools.bench.paired`,
   which the end of each track of speed uses, takes each sample through the capture of its build,
   which gives a run that stops its seconds and no error. The tool made a ratio of such samples and
@@ -1280,6 +1281,37 @@ of the engine after the repair. Each item below names its package of work.
   `lookup_flows` are tuples, an instance copies `lookups`, and the structure keeps its own slopes
   (`_Structure.slope`). No case of the quick set opens a setting of a member or declares an endpoint
   late. The answers and the checkpoints are the same, bit for bit (S10).
+- **Fixed: other walks of a set gave their order to the file of a checkpoint, to the record, to a
+  failure and to a report.** Python gives a set of names another order in each process, and a set of
+  objects the order of their places in memory. After W11, twelve walks of such a set still reached
+  what a run writes. The plan consulted the dynamic reads of an expansion, and the rates of a field,
+  in the order of a set (`Plan.reads_now`, `Plan.field_inputs`): it declared the ends of the flows
+  that their members read in that order, and a checkpoint saves the ends in that order. A cycle
+  through a wide reduction, or two cycles that the plan finds through the rates of pipes, failed at
+  the formula that the order met first (`Plan._expansion_of`, `Plan.field_inputs`). The sparse
+  integrator held its keyed reads by the time in the order of a set (`Sparse.select`), and kept the
+  constants that it first read in a test of constants and in the walk of what a held rate reads in
+  that order (`Vector._fixed`, `Sparse._holds`); a checkpoint saves both. A pipe with no stock asked
+  its producers for their next steps in the order of their places in memory, and of a set of the names
+  of their rates, so where two of them failed in one moment the failure named either
+  (`Sparse._prepare_step`). A delay that waits for the settling captured what it reads, and made its
+  draws, in the order of a set (`Occurrences._captured`): a checkpoint saved the captured values,
+  and the trace gave the draws, in that order, so a run that did not stop gave another record in
+  another process. Sets that read one another's rates, and a set of stocks that reads two rates of a
+  moving solver, failed with the set or the rate that the order met first (`Ways.integration`). A
+  restore gave the held comparisons of a segment another order than the run that did not stop had,
+  so a run resumed there wrote another file at a later stop; they are now a sorted tuple where they
+  are made (`MovingTransfers._held_comparisons`), which a checkpoint saves as it is. The trail of a
+  report walked what the settings of a flow read in the order of a set, and a leaf with no history of
+  its own in the record (a keyed read or a dynamic read, which the plan gives no key) raised an
+  `AttributeError` where it came first. Such a leaf now means that the record cannot show what the
+  settings read, whatever the order (`report._held_times`): the trail says of the entries that they
+  read on a branch neither that the run read them nor that it did not, as it said where it did not
+  fail. Each walk now takes the order of the names. Fresh processes of four seeds write the same files,
+  records and reports, and each run resumed from a file writes the later files of the run that did not
+  stop, for a case of each walk (`tests/engine/test_checkpoint_bytes.py`); a test in one process gives
+  the ways hashes in the reverse of the order of their names, and the pipe asks its producers in the
+  order of the names all the same. No case of the quick set changes, bit for bit (W13).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
