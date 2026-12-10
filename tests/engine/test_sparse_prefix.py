@@ -74,6 +74,7 @@ def test_an_observation_keeps_the_rest_of_the_step_and_books_and_records_it_once
     way = run.ways.instance_of('tank.water')
     assert way.method == 'sparse'
     way.last_step = 1
+    way.make_next()  # a read makes no step: the run makes it between two moments (`Run.ahead`)
     end = way.peek()
     start, _, solution, y, _ = way.pending
     t = end / 4
@@ -98,6 +99,7 @@ def test_an_observation_keeps_the_rest_of_the_step_and_books_and_records_it_once
     # The next step starts a new solver at the end of the kept step, from the state of the step there.
     assert way.peek() == end
     way.step()
+    way.make_next()
     assert way.peek() > end and way.pending[0] == end and way.solver is not None
 
 
@@ -278,6 +280,7 @@ def test_a_step_is_recorded_from_what_it_computed_without_reading_a_rate_again(m
     at_start(run)
     way = run.ways.instance_of('tank.water')
     way.last_step = 1
+    way.make_next()  # a read makes no step: the run makes it between two moments (`Run.ahead`)
     end = way.peek()
     solution = way.pending[2]
     opening = way.values(0.0, solution(0.0))[0]

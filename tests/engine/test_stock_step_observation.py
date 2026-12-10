@@ -67,6 +67,7 @@ def test_projected_first_step_has_its_own_raw_and_assembled_history(model):
     at_start(run)
     way = run.ways.instance_of('tank.water')
     way.last_step = 1
+    way.make_next()  # a read makes no step: the run makes it between two moments (`Run.ahead`)
     end = way.peek()
     first, second = end / 4, end / 2
     run.now = first
@@ -108,6 +109,7 @@ def test_the_opening_level_survives_a_later_step_before_the_first_projection():
     at_start(run)
     way = run.ways.instance_of('tank.water')
     way.last_step = 1
+    way.make_next()  # a read makes no step: the run makes it between two moments (`Run.ahead`)
     end = way.peek()
     t = end / 4
     opening = 10.0
