@@ -179,9 +179,16 @@ def test_a_rise_and_fall_inside_one_step_is_found_though_the_ends_of_the_step_ar
     monkeypatch.setattr(loop, 'accept_step', spied)
     delta = 1e-4
     up, down = 2 - math.sqrt(2 * delta), 2 + math.sqrt(2 * delta)
-    record = run(*parabola(q(12 - delta, 'L')))
+    program, configuration = parabola(q(12 - delta, 'L'))
+    record = run(program, configuration)
     assert record.failure is None
-    assert fired(record, 'tank.high.when[0]') == pytest.approx([up], abs=1e-7)
+    # The water rises through the level at sqrt(2 delta) L/h, so the band of the level, `comparison_factor`
+    # times 12 - delta L, lasts longer than the crossing tolerance: the trigger fires where the water
+    # enters it, where (t - 2)^2 / 2 = delta + band (docs/language/numerics.md, "The band rule").
+    band = configuration.numerics.comparison_factor * (12 - delta)
+    entry = 2 - math.sqrt(2 * (delta + band))
+    assert up - entry > configuration.numerics.crossing
+    assert fired(record, 'tank.high.when[0]') == pytest.approx([entry], abs=1e-7)
     # No step of the solver ends between the two crossings: the step that holds them has both its ends
     # below the level.
     assert [(start, end) for start, end in steps if start < up and down < end]

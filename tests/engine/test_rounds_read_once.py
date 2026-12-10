@@ -14,7 +14,8 @@ in a third round, in which nothing acts. The assertion (`c <= 5`) reads `c`, whi
 and the trigger of `idle` (`d >= 1`) reads `d`, which nothing writes either: each is read in the
 first round of the moment only. The trigger of `second` is read in the first round and again in the
 second, after `b` changed; in the third, where it is disarmed, its read now is the read of the
-second, and it is read an instant later.
+second. No trigger reads after now: one that fired is ready again where a round reads its condition
+false (`Triggers._read_round`).
 """
 
 from __future__ import annotations
@@ -92,7 +93,7 @@ def test_a_condition_whose_reads_did_not_change_is_not_read_again_in_a_later_rou
     now = {text: count for (text, t, at_now), count in found.items() if t == 1.0 and at_now}
     later = {text: count for (text, t, at_now), count in found.items() if t == 1.0 and not at_now}
     assert now == {'plant.c <= 5': 1, 'plant.d >= 1': 1, 'plant.b >= 1': 2, 'plant.a >= 1': 1}
-    assert later == {'plant.a >= 1': 1, 'plant.b >= 1': 1}
+    assert later == {}
 
 
 def changes():

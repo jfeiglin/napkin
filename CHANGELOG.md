@@ -1782,6 +1782,36 @@ of the engine after the repair. Each item below names its package of work.
   records); of 3,123 checkpoints one differs, only in the course of one set of the lines (`2` before,
   `1` after). The quick set and the timing set are the same, bit for bit (A6).
 
+- **Fixed: a band entry was a contact of a curve and not of a line, and a trigger rearmed at a fixed
+  time after a fire.** docs/language/numerics.md says that a trigger's condition changes where the
+  difference of its sides enters or leaves its band: `x >= 5 L` holds from 5 L less the band. A line
+  (Family, Lines, Component, Declared) fired at its root, or at a stage that read it within its band;
+  a curve (the sparse integrator, a moving solver) fired at its band entry only where the window of a
+  search ended between the entry and its root, else at its root too. With the stages of two clocks in
+  the band of a stock that passes 1 L at 0.0002 L/h, `>=` fired at the first stage on a line and at
+  1 h − 4.9992e-6 h on the sparse integrator. A trigger with no reset rearmed where its condition was
+  false 1e-6 h after a fire (`JUST_AFTER`), which can be past the far edge of a band: `==` with two
+  stages in the band of a stock at 0.02 L/h fired at both stages on a line, and three times on a
+  curve. Now the contact of a comparison has one rule for a line and a curve (`Triggers._entry`):
+  where its difference enters its band, at an edge at which its answer changes, more than the
+  crossing tolerance before its root, that entry is the contact, and the stock keeps its level there
+  (the owner's ruling, docs/design/decisions.md, change 46, which amends change 37); else the root is
+  the contact, and the stock is put on the threshold. The entry of a line whose root is exact (a
+  comparison of the time, or of one store on its line against what holds) comes from the line in
+  exact arithmetic (`Triggers._line_entry`), so A4's prediction of exact roots still gives what a
+  search from now gives, bit for bit; another line and a curve place the entry to the crossing
+  tolerance. A trigger with no reset rearms where the rounds of a moment read its condition false.
+  `JUST_AFTER` goes: a near-tie reads its sides now and at the first time that the run tells apart
+  from now (`Clock.apart`). The time has its band as every value: `t >= 24 h` fires at
+  23.999999976 h, and a quarterly review with `reset after` fires 2.19e-6 h before the end of each
+  quarter. The reference interpreter (`tests/reference`) follows the same rules.
+  `tests/engine/test_band_entries.py` checks 9 conditions, rising and falling, at four rates, alone
+  and with stages in the band, on six methods (1764 tests; 804 fail on the base). Of the 17,179
+  records of tests/engine, 408 change: 356 fire where a slow comparison enters its band, 8 lose a
+  second fire in one band, 2 gain a near-tie, and 42 are of test programs that changed. 17 of the 28
+  cases of the quick set and 6 of the 7 cases of the timing set change, each where a slow comparison
+  enters its band (W18).
+
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
 

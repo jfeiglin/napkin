@@ -13,6 +13,7 @@ the entry says what replaced it.
 | Changes 36 to 43 | The rulings of the owner on the decisions that [the audit of December 2026](../audit/README.md#8-decisions-that-the-owner-must-take) asked for | 2026-12-03 |
 | Change 44 | Package S1 of [the repair of the engine](../progress.md): merge 3 of the audit | 2026-12-04 |
 | Change 45 | Package S2 of [the repair of the engine](../progress.md): merge 5 of the audit | 2026-12-04 |
+| Change 46 | The ruling of the owner on a question of package W18 of [the repair of the engine](../progress.md) | 2026-12-10 |
 
 Each change from 36 names the package of work that applies it, in
 [the repair of the engine](../progress.md). Until that package merges, the code follows the earlier
@@ -1082,6 +1083,8 @@ The exact ledger gave books that balance as an identity, but it gave no accuracy
 was the exact image of a float. One level with a checked residue keeps the books defensible without
 the reconciliation.
 
+Amended by [change 46](#change-46).
+
 ### Change 38
 
 **A switch with no side that holds: the state rests on the switch, at the average rate.** The owner,
@@ -1412,3 +1415,45 @@ one rounding apart (`cna_access.work` beside `cna_target_development.develop`, 0
 before and 0.9950739822387393 now), and each value of the 636 distinct programs of the half-year run
 is now the float nearest its exact value (`_rational_lp` of `tests/reference/order.py`). The
 integration of the stocks carries that to a curve 8·10⁻¹⁰ apart and to the times of a few checks.
+
+### Change 46
+
+**At a band entry, the stock keeps its level.** The owner, 2026-12-10, on a question of package W18
+of [the repair of the engine](../progress.md). Package W18 applies it.
+
+- The contact of a comparison of a watched condition (a trigger, a reset, a gate or an assertion) is
+  where its answer changes ([numerics.md](../language/numerics.md#the-band-rule)). Where the
+  difference of its sides enters its band at an edge of the comparison more than the crossing
+  tolerance before its root, the contact is that entry. There, each stock keeps the level of its
+  method. The engine puts no stock on the threshold, and the contact has no residue.
+- At a contact at the root of the difference, the engine puts the stock on its threshold, as
+  [change 37](#change-37) says. At a contact at a bound, the engine puts the stock on its bound. The
+  engine records the residue of each of these contacts and checks it.
+- This is one rule for a stock on a line and for a stock on a curve. The reference interpreter
+  (`tests/reference`) follows it.
+
+**What it amends.** [Change 37](#change-37): "At a contact, the engine puts the level exactly on the
+bound or the threshold" now applies to a contact at a root and to a contact at a bound. It does not
+apply to a contact at a band entry.
+
+**Why.** At a band entry, the stock is one band of the comparison away from its threshold. That band
+is the comparison factor times the larger side of the comparison, in the units of the comparison
+([numerics.md](../language/numerics.md#the-comparison-band)). The band of a residue is the
+comparison factor times the sizes of the stock, in the units of the stock. The first band can be
+larger than the second without limit:
+
+- `x + 1000 L >= 1001 L`, with `x` of scale 1 L at 1 L/h: the band of the comparison is about
+  1.001 × 10⁻⁶ L, and the band of a residue of `x` at 1 L is 10⁻⁹ L. The stock enters the band
+  at about 0.999999 h. If the engine put it on its threshold there, it would move it by
+  1.0009 × 10⁻⁶ L: about 1,000 times the band of its residue.
+- `x >= level`, with `level` at 1 L and of scale 1000 L, and `x / c >= 0.001 L`, with `c` a held
+  number of 1000: the stock is about 10⁻⁶ L from its threshold at the entry, against a band of
+  10⁻⁹ L.
+
+Package W18 put the stock on its threshold at each band entry in a test. Each of the six methods
+then stopped these programs with `contact_residue`. A wider band of a residue would let the engine
+move the stock by up to the band of the comparison: that move creates or removes an amount of the
+stock that no flow carried. So a placement at a band entry would either stop runs or create
+amounts. Where the floor of the comparison follows the scale of the stock (`x >= 1 L`,
+`2 * x >= 2 L`, `x / 1000 >= 0.001 L`), the move fits the band of a residue, but one rule applies
+to each comparison.

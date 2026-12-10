@@ -269,9 +269,13 @@ def alarm(condition):
 
 
 def test_threshold_fires_at_first_contact():
-    """A tank at 11 L draining 1 L/h; `when this.water <= 10 L` fires at hour 1."""
+    """A tank at 11 L draining 1 L/h; `when this.water <= 10 L` fires where the water enters the band
+    of 10 L (docs/language/numerics.md, "The band rule"): 11 - t - 10 = 1e-9 (11 - t), at
+    t = (1 - 11e-9) / (1 - 1e-9) h, 1.00000001e-8 h before hour 1, which is more than the crossing
+    tolerance. The water keeps its level there (docs/design/decisions.md, change 46), and it is 10 L
+    at hour 1."""
     r = alarm(lambda w: w <= 10).run()
-    assert r.times('fire') == [1]
+    assert r.times('fire') == [(1 - F(11, 10**9)) / (1 - F(1, 10**9))] == [F(999999989, 999999999)]
     assert r.read(this.water, 1, owner='tank') == 10
 
 
@@ -282,7 +286,9 @@ def test_strict_continuous_threshold_is_refused():
 
 def test_a_joining_flow_moves_the_crossing():
     """A tank at 10 L filling 1 L/h; an occurrence drains 2 L/h more from hour 2 to hour 4; the
-    trigger on `>= 16 L` fires at hour 10 (12 L at 2 h, 10 L at 4 h), not at hour 6."""
+    trigger on `>= 16 L` fires near hour 10 (12 L at 2 h, 10 L at 4 h), not at hour 6: where the water
+    enters the band of 16 L, 1.6e-8 L, 1.6e-8 h before hour 10 (docs/language/numerics.md, "The band
+    rule"). The water keeps its level there, and it is 16 L at hour 10."""
     drain = event('drain', locals=[flow('out', this.water, SINK, request=2)], steps=[after(2, [])])
     alarm = event(
         'alarm', triggers=[trigger(this.water >= 16, [start(this.alarm)], reset=('when', lit(False)))]
@@ -296,7 +302,7 @@ def test_a_joining_flow_moves_the_crossing():
     )
     m.setup = [start(N.tank.plan)]
     r = Run(m, horizon=12).run()
-    assert r.times('fire') == [10]
+    assert r.times('fire') == [10 - 16 * F(1, 10**9)]
     assert (r.read(N.tank.water, 6), r.read(N.tank.water, 10)) == (12, 16)
 
 

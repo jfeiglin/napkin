@@ -33,6 +33,7 @@ from napkin.program.build import (
     when,
 )
 from napkin.program.config import Configuration, Request
+from tests.engine.band_timing import changes_between
 
 UNITS = {'h': {'time': 1}, 'person': {'people': 1}}
 PERSON_H = q(1, 'person/h')
@@ -77,18 +78,25 @@ def values(program, record, times):
 
 
 def test_an_empty_stock_and_two_refills_preserve_the_mass():
-    # 5 people at 1 an hour: empty at 5 h; 2 people moved in at 8 h last until 10 h, 1 at 11 h until
-    # 12 h. A trigger with no reset rearms when the stock holds any, so it notices each emptying.
+    # 5 people at 1 an hour: empty at 5 h; 2 people moved in at 8 h last until 10 h, 1 at the second
+    # refill until 1 h later. A trigger with no reset rearms when the stock holds any, so it notices
+    # each emptying. The band of `t >= 8 h` lasts less than the crossing tolerance, and that of
+    # `t >= 11 h` longer: the second refill is where t enters it (`changes_between`), at r.
     program, record = service(
         notice(this.stock <= q(0, 'person')),
         at_time('refill_1', 8, move(q(2, 'person'), this.warehouse, this.stock)),
         at_time('refill_2', 11, move(q(1, 'person'), this.warehouse, this.stock)),
     )
     assert record.failure is None, record.failure
+    numerics = Configuration(Request(12)).numerics
+    assert [entry.t for entry in record.entries('fire', 'service.refill_1.when[0]')] == [8]
+    (r,) = (entry.t for entry in record.entries('fire', 'service.refill_2.when[0]'))
+    earliest, latest = changes_between(11, 1, numerics)
+    assert earliest <= r <= latest
     assert [entry.t for entry in record.entries('fire', 'service.notice.when[0]')] == pytest.approx(
-        [5, 10, 12]
+        [5, 10, r + 1]
     )
-    cases = ((5, 0, 5), (8.5, 1.5, 5.5), (10, 0, 7), (11.5, 0.5, 7.5), (12, 0, 8))
+    cases = ((5, 0, 5), (8.5, 1.5, 5.5), (10, 0, 7), (11.5, r - 10.5, 7 + 11.5 - r), (12, 0, 8))
     stock, served, warehouse = values(program, record, (at for at, _, _ in cases))
     for k, (_, remaining, done) in enumerate(cases):
         assert stock[k] == pytest.approx(remaining, abs=1e-10)

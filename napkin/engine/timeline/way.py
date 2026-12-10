@@ -170,7 +170,7 @@ class Way(ABC):
     # Whether the answers of the way move between moments, so that the run samples them at each
     # moment (`Ways.sample`), before a stage writes, for each read of the moment (`Ways.shared_value`).
     sample_on_read = False
-    probe_until = inf  # a held value or outgoing line supports the full just-after probe
+    probe_until = inf  # a held value or an outgoing line can be read at each time after a moment
 
     # The state of an instance, which each class of a method declares (`state`), as names apart. A
     # checkpoint saves the arguments of its constructor (`arguments`) and the value of each path of
@@ -470,8 +470,8 @@ class MovingTransfers(Way):
 
     @abstractmethod
     def drift(self):
-        """The rate of each store at the present state, which a read an instant after a moment follows
-        before the next step or segment is made."""
+        """The rate of each store at the present state, which a read after a moment (`Clock.apart`)
+        follows before the next step or segment is made."""
 
     @abstractmethod
     def motion(self, weights):
@@ -887,7 +887,8 @@ class MovingTransfers(Way):
 
     @property
     def probe_until(self):
-        """A just-after read can follow a prepared trajectory only through its endpoint."""
+        """A read after a moment (`Triggers._apart`) can follow a prepared trajectory only through its
+        endpoint."""
         return self._pending_end() if self.pending is not None else inf
 
     def _transferred(self, name, t):

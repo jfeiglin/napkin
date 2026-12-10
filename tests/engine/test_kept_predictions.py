@@ -20,8 +20,10 @@ finds what it found, bit for bit.
 The programs:
 
 - `tank`: a tank fills on one line at 0.7 L/h from 0 L, and a trigger watches `water >= 50 L`,
-  which the line reaches at 50/0.7 h. A tick adds one to `ticks` at each hour: each tick is a
-  moment, at which the line goes on as it is, and the trigger reads nothing that a tick writes.
+  which the line reaches at 50/0.7 h. It enters the band of 50 L (5e-8 L) 7.1e-8 h before, more than
+  the crossing tolerance, and the trigger fires there (`entered`). A tick adds one to `ticks` at each
+  hour: each tick is a moment, at which the line goes on as it is, and the trigger reads nothing that
+  a tick writes.
 - `curve`: a tank of 100 L drains at 2 sqrt(water / 1 L) L/h on the sparse integrator, so it holds
   (10 - t)^2 L, and a trigger watches `water <= 1 L`, which it reaches at 9 h. Ticks come at `n`
   even times before 8.5 h: a step of the integrator spans several of them, and its prediction is
@@ -30,15 +32,18 @@ The programs:
   watches `a.water >= 50 L or b.water <= 10 L` (true first at 50/0.7 h), and an assertion
   `a.water <= b.water + 100 L and b.water <= a.water + 70 L` reads two moving sides in each of its
   comparisons, so its search chooses the sides of the band of each one (`_assertion_choice`). The
-  difference a - b is 1.2 t - 60 L, so the assertion holds to the horizon.
+  difference a - b is 1.2 t - 60 L, so the assertion holds to the horizon. The trigger fires where
+  `a` enters the band of 50 L, as in `tank`.
 - `counted`: the tank of `tank`, whose trigger watches `water + ticks * 1 L >= 50 L`. Each tick
   writes what the condition reads, so its prediction is made again at each tick. After the last of
-  `n` ticks the line reaches the threshold where 0.7 t + n = 50.
+  `n` ticks the line reaches the threshold where 0.7 t + n = 50, and enters its band (5e-8 L), where
+  the trigger fires, 7.1e-8 h before.
 - `draining`: a tank holds 50 L, and at 2 h an occurrence starts that drains it through a flow of
   its own at `rate` for 10 h, then finishes, and its flow leaves. A trigger watches `water <= 20 L`.
   At 4 L/h the tank reaches 20 L at 9.5 h. At 2 L/h it holds 30 L from 12 h: the prediction that the
   start made (20 L at 17 h) is no answer after the finish, which makes it again.
-- `band`: a line that enters the comparison band of its threshold two hours before its root (`band`).
+- `band`: a line that enters the comparison band of its threshold two hours before its root (`band`):
+  its comparison changes there, and the run has a moment there.
 - `near`: a crossing on the dense output of the sparse integrator that a search places a few roundings
   apart in a longer window (`near`).
 
@@ -49,7 +54,9 @@ kept prediction again and stops with an `InternalFault` where the two differ.
 
 from __future__ import annotations
 
+import math
 from collections import Counter
+from fractions import Fraction
 
 import pytest
 
@@ -82,12 +89,29 @@ from napkin.program.build import (
 from napkin.program.canonical import value_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
+from tests.engine.band_timing import changes_between
 from tests.engine.test_checkpoints import UNITS, alarm, in_a_fresh_process, stages, ticks
 from tests.engine.test_decisions_at_one_door import PROGRAMS as DECIDING
 from tests.engine.test_decisions_at_one_door import STAGED
 
 WATCHED = "tank.water >= q(50, 'L')"
-CONTACT = 50 / 0.7
+CONTACT = 50 / 0.7  # the root of the line of `tank`
+
+
+def entered(rate, start=0, level=50):
+    """Where a line that rises at `rate` L/h from `start` L at 0 h enters the band of `level` L below
+    it: (the earliest time, the latest time) at which a trigger on `>= level` fires there
+    (`changes_between`). Below the level the larger side is the level, so the band is
+    `comparison_factor` times the level (docs/language/numerics.md, "The comparison band"), and
+    `x >= 5 L` holds from 5 L less the band ("The band rule")."""
+    return changes_between(level, rate, CONFIGURATION.numerics, start=start)
+
+
+def fired_at(record, rate, start=0):
+    """Whether the record has one fire, of the alarm, where its line enters its band (`entered`)."""
+    earliest, latest = entered(rate, start)
+    ((part, at),) = fires(record)
+    return part == 'tank.alarm.when[0]' and earliest <= at <= latest
 
 
 def _tank(n, test):
@@ -212,7 +236,8 @@ def near(n):
 
 
 CONFIGURATION = Configuration(Request(80))
-# Each program, by name: (the program for a count of ticks, its configuration, its first contact).
+# Each program, by name: (the program for a count of ticks, its configuration, the root of its first
+# contact).
 PROGRAMS = {
     'tank': (tank, CONFIGURATION, CONTACT),
     'curve': (curve, Configuration(Request(10), method=SPARSE), 9.0),
@@ -271,10 +296,11 @@ def fires(record):
 @pytest.mark.parametrize('n', [5, 20])
 def test_the_contact_of_an_unchanged_condition_is_searched_twice_whatever_the_number_of_moments(n):
     """Once at the start, which the run keeps, and once at the last tick, after which the next moment
-    that the run knows is the horizon, after the contact: the search of that moment."""
-    found, moments, _, record = searched(tank(n), CONFIGURATION, CONTACT)
+    that the run knows is the horizon, after the contact: the search of that moment. The contact is
+    where the line enters its band (`entered`)."""
+    found, moments, _, record = searched(tank(n), CONFIGURATION, entered(0.7)[0])
     assert record.failure is None
-    assert fires(record) == [('tank.alarm.when[0]', pytest.approx(CONTACT, rel=1e-12))]
+    assert fired_at(record, 0.7)
     assert len(moments) == n + 1 and found[WATCHED] == 2
 
 
@@ -297,9 +323,9 @@ def test_a_condition_on_a_curve_is_searched_once_for_each_step_of_its_way():
 def test_each_comparison_of_a_condition_and_of_an_assertion_holds_whatever_the_number_of_moments():
     counts = []
     for n in (5, 20):
-        found, moments, _, record = searched(pair(n), CONFIGURATION, CONTACT)
+        found, moments, _, record = searched(pair(n), CONFIGURATION, entered(0.7)[0])
         assert record.failure is None
-        assert fires(record) == [('tank.alarm.when[0]', pytest.approx(CONTACT, rel=1e-12))]
+        assert fired_at(record, 0.7)
         assert len(moments) == n + 1
         counts.append(found)
     assert counts[0] == counts[1] and len(counts[0]) == 2  # the trigger and the assertion
@@ -317,10 +343,9 @@ def test_each_comparison_of_a_condition_and_of_an_assertion_holds_whatever_the_n
 
 @pytest.mark.parametrize('n', [5, 20])
 def test_a_condition_that_reads_what_a_moment_writes_is_searched_again_at_that_moment(n):
-    contact = (50 - n) / 0.7
-    found, moments, _, record = searched(counted(n), CONFIGURATION, contact)
+    found, moments, _, record = searched(counted(n), CONFIGURATION, entered(0.7, n)[0])
     assert record.failure is None
-    assert fires(record) == [('tank.alarm.when[0]', pytest.approx(contact, rel=1e-12))]
+    assert fired_at(record, 0.7, n)
     assert len(moments) == n + 1
     # At the start and at each tick. After the last tick the next moment that the run knows is the
     # horizon, and the prediction made there in the window to it is the search of that moment.
@@ -341,17 +366,30 @@ def test_a_start_and_a_finish_of_an_occurrence_make_the_prediction_again():
 
 
 def test_a_line_that_enters_its_band_between_two_moments_is_predicted_again_there(monkeypatch):
-    """The prediction of `band` from 0 h finds the root of the line of `a` at 6 h, out of the band
-    there. At 4.5 h the difference is inside the band, where the moment reads the comparison within
-    tolerance, so a prediction made then finds no new contact until the difference leaves its band,
-    at 8 h, below it, where the answer of `<=` does not change (`Triggers._banded`): no moment at 6 h.
-    The run makes the prediction again at 4.5 h, and keeps it to the last tick, at 7.5 h, as the
-    difference stays within its band: the run is the run that makes each prediction at each moment,
-    bit for bit."""
+    """The prediction of `band` from 0 h finds the root of the line of `a` at 6 h, and before it, at
+    4 h, where its difference enters its band at the edge at which the answer of `<=` changes: that
+    entry is its contact (`Triggers._entry`). The entry comes before the tick of 4.5 h, so the tick of
+    3.5 h makes the prediction again in its window (the search of that moment,
+    `Triggers._of_the_moment`), and the run has a moment at the entry. That moment reads the
+    comparison within its band, so the prediction made there finds no new contact until the
+    difference leaves its band, at 8 h, below it, where the answer of `<=` does not change
+    (`Triggers._banded`): no moment at 6 h. The run keeps that prediction to the last tick, at 7.5 h,
+    as the difference stays within its band: the run is the run that makes each prediction at each
+    moment, bit for bit.
+
+    The level of `a` is a float near 2 L, which moves 1e-9 L/h: a rounding of it (16 units of the
+    float epsilon of 2 L) is 7e-6 h. The entry is where a - 2 L is `comparison_factor` times a (the
+    larger side), at a = 2 L / (1 - factor)."""
     found, moments, _, kept = searched(band(), Configuration(Request(10)), 10)
     assert kept.failure is None and fires(kept) == []
-    assert found["a.water <= q(2, 'L') and b.water <= q(-1, 'L')"] == 2  # at 0 h and 4.5 h
-    assert moments == [0, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5]
+    # At 0 h, at the tick of 3.5 h and at the entry.
+    assert found["a.water <= q(2, 'L') and b.water <= q(-1, 'L')"] == 3
+    factor = Fraction(CONFIGURATION.numerics.comparison_factor)
+    rate = Fraction(1, 10**9)
+    entry = (Fraction(2 + 6e-9) - 2 / (1 - factor)) / rate
+    rounding = 16 * math.ulp(2.0) / rate
+    assert moments[:5] + moments[6:] == [0, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5]
+    assert entry - rounding <= moments[5] <= entry + rounding
     as_before(monkeypatch)
     assert value_bytes(run(band(), Configuration(Request(10)))) == value_bytes(kept)
 
@@ -384,10 +422,11 @@ def test_the_checked_run_makes_each_kept_prediction_again_and_gives_the_same_rec
 def test_the_checked_run_refuses_a_kept_prediction_that_differs_from_one_made_again(monkeypatch):
     """A prediction kept where what it read changed (as a missed change of a course or of a stamp
     would keep it) differs from the one made again, and the checked run stops there. In `counted`
-    with ticks of 49 L, the tick at 1 h moves the contact to 1 + 0.3/0.7 h, before the tick at 2 h:
-    the stale prediction (50/0.7 h) gives nothing before that tick, and the trigger fires at 2 h."""
+    with ticks of 49 L, the tick at 1 h moves the contact to where 0.7 t + 49 L enters the band of
+    50 L, 7.1e-8 h before 1 + 0.3/0.7 h and before the tick at 2 h: the stale prediction (at 50/0.7 h
+    less the same) gives nothing before that tick, and the trigger fires at 2 h."""
     right = run(counted(5, q(49, 'L')), CONFIGURATION)
-    assert fires(right) == [('tank.alarm.when[0]', pytest.approx(1 + 0.3 / 0.7, rel=1e-12))]
+    assert fired_at(right, 0.7, 49)
     monkeypatch.setattr(Triggers, '_unchanged', lambda self, forecast: True)
     assert fires(run(counted(5, q(49, 'L')), CONFIGURATION)) == [('tank.alarm.when[0]', 2)]  # stale
     monkeypatch.setattr(failures, 'FAST_PATHS_CHECKED', True, raising=False)

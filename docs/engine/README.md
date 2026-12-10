@@ -254,8 +254,8 @@ the collections that it read, the definitions of the names that it read, and the
 own them, which finish. A prediction that gives a time before the next moment that the run knows is
 made again from the moment in the window to that moment, which places each contact as before
 (`Triggers._of_the_moment`). A prediction whose comparisons are lines with exact roots (of the time,
-or of a store on its line), in the window of that search, gives what that search gives, bit for bit,
-so it is made again from the moment only where its contact can be the next moment: in the band of
+or of a store on its line), in the window of that search, gives what that search gives, bit for bit
+(the entry of such a line into its band is exact too, `Triggers._line_entry`), so it is made again from the moment only where its contact can be the next moment: in the band of
 the earliest contact of the run (`Triggers._later`). With no clock, the next moment that the run
 knows is the horizon, and the others would be made again at each moment. So two parts of a model
 that read nothing of each other still share their moments, but a moment of one moves the numbers of the other only where it is the first inside
@@ -296,9 +296,11 @@ locator reads the most exact form of the surface that the method gives: a clock 
 of a Radau step, a bound on its motion over each piece, or else the reads of the step. It places an
 arrival at its root, an exit at the first float time past the band, and a trigger's condition to the
 crossing tolerance ([where a change is placed](../language/numerics.md#where-a-change-is-placed)). A
-contact of a condition puts the stock that it reads at the level of its root (`Triggers.anchor`): where
-the band of the condition is below the roundoff of its values, at the level next to the root, on the
-side that the run reached.
+contact of a condition at its root puts the stock that it reads at the level of its root
+(`Triggers.anchor`): where the band of the condition is below the roundoff of its values, at the
+level next to the root, on the side that the run reached. A contact where the difference enters its
+band more than the crossing tolerance before its root is at that entry, and the stock keeps its level
+(`Triggers._entry`, [change 46](../design/decisions.md#change-46)).
 
 A condition on a value that moves is watched step by step
 ([change 20](../design/decisions.md#change-20); `napkin/engine/timeline/triggers.py`). For a value on a line, the engine calculates the time of the
@@ -328,9 +330,10 @@ A stock has one level, the float of its method ([change 37](../design/decisions.
   arithmetic when its initializer has no draw, and rounds it once (`Stocks.open`).
 - A stage's `move` subtracts one float from its source and adds the same float to its destination,
   or fails whole.
-- At a contact, the engine puts the stock exactly on its bound or threshold. The difference from its
-  method's level is the residue of the contact. A residue outside the band of the stock there stops
-  the run (`contact_residue`).
+- At a contact at a bound or at the root of a comparison, the engine puts the stock exactly on its
+  bound or threshold. The difference from its method's level is the residue of the contact. A
+  residue outside the band of the stock there stops the run (`contact_residue`). At a band entry,
+  the stock keeps its level ([change 46](../design/decisions.md#change-46)).
 - At each moment, the change of each level against the amounts of its legs is the residue of the
   step, which the engine checks. The record holds the total residue of each stock
   (`Manifest.residues`).

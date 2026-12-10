@@ -454,11 +454,16 @@ def bounds_of(made):
 def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_path, numerics):
     """The stopped tank rests on its bound. The restored run decides that bound again from the state
     that it restores, at its first step, so each resumed run gives the record of the straight run. Both
-    stages see a zero drain. At either tolerance the solver's step ends where the tank reaches its bound, and the trigger fires
-    there, at that contact: the tank's difference from zero at the end of the step is a roundoff,
-    whose sign the platform decides, so it is no approach that ends inside the band. The contact puts
-    the tank on zero, and the roundoff is the residue of the contact (docs/design/decisions.md,
-    change 37)."""
+    stages see a zero drain. Near empty the drain is 1 L/h. Where the band of `tank.water <= 0 L` lasts
+    less than the crossing tolerance at that rate (the default tolerance), the solver's step ends where
+    the tank reaches its bound, and the trigger fires there, at that contact: the tank's difference from
+    zero at the end of the step is a roundoff, whose sign the platform decides, so it is no approach
+    that ends inside the band. The contact puts the tank on zero, and the roundoff is the residue of the
+    contact (docs/design/decisions.md, change 37). Where the band lasts longer (the wide tolerance),
+    the trigger fires where the tank enters it (docs/language/numerics.md, "The band rule"): the tank
+    keeps its level there, inside the band, the component finds it on its bound, so its drain is zero,
+    and no contact follows. The tank is held on its bound with that level, which is less than its band
+    (docs/language/numerics.md, "Intervals and bounds"; docs/design/decisions.md, change 46)."""
     case = emptying()
     configuration = replace(case.configuration, numerics=numerics)
     made = Run(Plan.of(case.program, configuration), case.breakpoints)
@@ -472,8 +477,9 @@ def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_pat
     time_limit = (level_band + level_atol) / min_drain_rate + numerics.crossing
     emptying_time = pytest.approx(math.log(2), abs=time_limit, rel=0)
     assert stop.stop.t == emptying_time
+    entered = level_band / min_drain_rate >= numerics.crossing
     remaining = made.level('tank.water', stop.stop.t)
-    assert remaining == 0
+    assert 0 < remaining <= level_band if entered else remaining == 0
     assert abs(made.books.residues.get('tank.water', 0)) <= level_band
     held = bounds_of(made)
     assert held == [frozenset({(0, 'min')})], held
@@ -492,9 +498,12 @@ def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_pat
     assert made.level('tank.water', 2) == again.level('tank.water', 2) == remaining
     (firing,) = straight.entries('fire', 'tank.check.when[0]')
     contacts = straight.entries('contact', 'tank.water')
-    (contact,) = contacts
-    assert contact.t == firing.t
-    assert not firing.detail('band_entry')
+    if entered:
+        assert not contacts and firing.detail('band_entry')
+    else:
+        (contact,) = contacts
+        assert contact.t == firing.t
+        assert not firing.detail('band_entry')
     assert not [entry for entry in straight.entries('settle') if entry.detail('placements')]
 
 

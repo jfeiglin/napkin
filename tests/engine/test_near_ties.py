@@ -85,8 +85,9 @@ def test_a_comparison_inside_a_boolean_formula_is_read_through_it():
 
 
 def test_a_crossing_and_a_clock_move_through_their_thresholds():
-    """A tally that fills at 1 L/h crosses 2 L at 2 h, and the clock reaches 2.5 h: both differ by far
-    more than their tolerance an instant later, so the firings follow from when they cross."""
+    """A tally that fills at 1 L/h crosses 2 L at 2 h, and the clock reaches 2.5 h: both differ by more
+    than their tolerance at the first time that the run tells apart from now (`Clock.apart`), so the
+    firings follow from when they cross."""
     b = Builder(UNITS)
     b.entity(
         'meter',

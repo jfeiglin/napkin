@@ -7,15 +7,16 @@ one float from its source and gives the same float to its destination (`moment.p
 the legs make no level: the books read them to test the levels.
 
 **A contact** (`place`) puts the level of a stock exactly on its bound, or on the threshold that a
-crossing implies. The method's level there misses that target by the residue of the contact. The books
-add it to the residue of the stock and test it with the band of a residue (`numerics.residue_band`):
-the largest of the band of the stock at its target, the one test of a stock on its bound
-(`numerics.bound_band`, with the comparison factor and the floor of the larger of the stock's own scale
-and the size of the target), the roundoff of its traffic (`traffic`: what its legs carried since the
-books last read it, and its moves so far), and what its level moves within the precision of the time of
-the contact (`rate`). A residue outside its band stops the run (`contact_residue`). A stock that meets
-distinct targets at once keeps its level, which must be in the band of each: a tie, which the record
-reports (a `settle` entry of the part `stock placement`).
+crossing implies: at the root of a comparison. At a band entry, the stock keeps its level and is not
+placed (docs/design/decisions.md, change 46). The method's level there misses that target by the
+residue of the contact. The books add it to the residue of the stock and test it with the band of a
+residue (`numerics.residue_band`): the largest of the band of the stock at its target, the one test
+of a stock on its bound (`numerics.bound_band`, with the comparison factor and the floor of the
+larger of the stock's own scale and the size of the target), the roundoff of its traffic (`traffic`:
+what its legs carried since the books last read it, and its moves so far), and what its level moves
+within the precision of the time of the contact (`rate`). A residue outside its band stops the run
+(`contact_residue`). A stock that meets distinct targets at once keeps its level, which must be in
+the band of each: a tie, which the record reports (a `settle` entry of the part `stock placement`).
 
 **A move** that leaves an end outside its range within the band of a residue of the stock at its bound,
 with the traffic of its moves (`moved`), puts that end on the bound, and the other end moves by the

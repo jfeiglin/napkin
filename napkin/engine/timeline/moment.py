@@ -210,14 +210,19 @@ class Clock:
         return at <= self.reach(t) if opening and self.separate != t else at <= t
 
     def within(self, at, t):
-        """Whether a located contact is in the window of the independent moment t: from the time
-        tolerance before t to its end (`reach`), both included."""
-        return t - self.crossing <= at <= self.reach(t)
+        """Whether a located contact is in the window of the independent moment t: from its start
+        (`begins`) to its end (`reach`), both included."""
+        return self.begins(t) <= at <= self.reach(t)
+
+    def begins(self, t):
+        """The start of the window of the moment of time t: the time tolerance before t, included. This
+        is the one home of that edge of the window."""
+        return t - self.crossing
 
     def reach(self, t):
         """The end of the window of the moment of time t: the time tolerance after t, included. A time
         in the window is due at t or joins it (`due`, `within`); the run tells apart from t only a later
-        time (`apart`). This is the one home of the edge of the window."""
+        time (`apart`). This is the one home of that edge of the window."""
         return t + self.crossing
 
     def apart(self, t):
@@ -1103,9 +1108,9 @@ def near_ties(
 ):
     """The near-ties of a condition (see the module): (origin, comparison, difference, tolerance) of
     each numeric comparison that decides its answer, through boolean formulas, whose sides differ by
-    no more than the band of their two values, and with `later`, still do an instant later. `side(node)`
-    is the value of a side, as the
-    reader of the condition gives them. The terms read are those of the answer's path
+    no more than the band of their two values, and with `later`, still do at the first time that the
+    run tells apart from now (`Triggers._apart`). `side(node)` is the value of a side, as the reader of
+    the condition gives them. The terms read are those of the answer's path
     (`reads.decided`, the one walk of a condition): `and` and `or`
     stop at the term that decides, a conditional takes its selected side. Of those, the ones that
     decide are kept: every term of a true `and` or of a false `or`, since each one turned the other

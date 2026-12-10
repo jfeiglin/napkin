@@ -132,8 +132,6 @@ DIFFERENCE_ROUNDOFF = 64 * sys.float_info.epsilon
 """The roundoff of a difference, relative to its terms (the prediction of a comparison)."""
 PREDICTION_HALVINGS = 4096
 """The most halvings of one step that the prediction of a comparison reads."""
-JUST_AFTER = 1e-6
-"""The hours after now at which a condition is read "just after"."""
 # Two searches of one crossing from two origins place it to within the crossing tolerance, or where the
 # difference is within its comparison band: the factor of the band (1e-9) times the hours that the
 # difference takes to cross it, below 1e-6 h up to a thousand hours. A change that a kept prediction

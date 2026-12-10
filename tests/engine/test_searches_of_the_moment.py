@@ -18,7 +18,11 @@ is searched from now as before.
 
 The programs: n tanks, each of which fills at 1 L/h from 0 L on the method of the run, and watches
 one condition, which comes true at k h for the k-th tank: `t >= k h` (on the time) or
-`this.water >= k L` (on a moving store). There is no clock, and the horizon is at n + 0.5 h.
+`this.water >= k L` (on a moving store). There is no clock, and the horizon is at n + 0.5 h. The
+band of the k-th condition is 1e-9 times k, in h or in L. From k = 11 it lasts more than the crossing
+tolerance (1e-8 h), and the condition comes true where its difference enters its band, at k less
+1e-9 times k h (docs/language/numerics.md, "The band rule"). The entry of a line whose root is
+exact is exact too (`Triggers._line_entry`): a search from each time before it finds it, bit for bit.
 
 - On the time, each condition is searched a number of times that does not depend on n, on each
   method.
@@ -131,14 +135,23 @@ def fired(record):
     return sorted(entry.t for entry in record.trace if entry.kind == 'fire')
 
 
+def contacts(n, numerics):
+    """Where the condition of the k-th tank comes true, for k = 1 ... n: where its difference enters
+    its band, k less the comparison factor times k, where that is more than the crossing tolerance
+    before k; else at k."""
+    factor, crossing = numerics.comparison_factor, numerics.crossing
+    return [k * (1 - factor) if k * factor > crossing else k for k in range(1, n + 1)]
+
+
 def most(counts):
     return max(counts.values(), default=0)
 
 
 def checked_runs(on, method, monkeypatch):
-    """The records of the program of 8 conditions: the run, the checked run, and the run that makes
-    each prediction at each moment; and the searches of the first two."""
-    program, configuration = conditions(8, on, method)
+    """The records of the program of 24 conditions, 14 of which come true at their band entry: the
+    run, the checked run, and the run that makes each prediction at each moment; and the searches of
+    the first two."""
+    program, configuration = conditions(SIZES[-1], on, method)
     found, _, record, _ = searched(program, configuration)
     with monkeypatch.context() as patch:
         patch.setattr(failures, 'FAST_PATHS_CHECKED', True, raising=False)
@@ -151,9 +164,10 @@ def checked_runs(on, method, monkeypatch):
 def test_a_condition_on_the_time_is_searched_a_number_of_times_that_does_not_grow_with_n(method):
     counts = []
     for n in SIZES:
-        found, _, record, ways = searched(*conditions(n, 'time', method))
+        program, configuration = conditions(n, 'time', method)
+        found, _, record, ways = searched(program, configuration)
         assert record.failure is None and ways == {method}
-        assert fired(record) == pytest.approx(list(range(1, n + 1)), rel=1e-12)
+        assert fired(record) == pytest.approx(contacts(n, configuration.numerics), rel=1e-12)
         assert len(found) == n
         counts.append(most(found))
     assert counts[0] == counts[-1]
@@ -177,9 +191,12 @@ def test_a_condition_on_the_time_is_searched_a_number_of_times_that_does_not_gro
 def test_a_condition_on_a_store_is_searched_from_now_a_number_of_times_that_does_not_grow_with_n(method):
     counts = []
     for n in SIZES:
-        found, of_the_moment, record, ways = searched(*conditions(n, 'store', method))
+        program, configuration = conditions(n, 'store', method)
+        found, of_the_moment, record, ways = searched(program, configuration)
         assert record.failure is None and ways == {method}
-        assert fired(record) == pytest.approx(list(range(1, n + 1)), rel=1e-9)
+        # A curve, and a line whose root is not exact, place the entry to the crossing tolerance.
+        expected = contacts(n, configuration.numerics)
+        assert fired(record) == pytest.approx(expected, rel=0, abs=configuration.numerics.crossing)
         assert len(found) == n
         counts.append(most(of_the_moment))
     assert counts[0] == counts[-1]
@@ -249,7 +266,9 @@ def test_a_condition_on_a_store_is_made_again_a_number_of_times_that_does_not_gr
             assert len(left_their_bound(program, configuration)) == n
         found, _, record, ways = searched(program, configuration)
         assert record.failure is None and ways == {method}
-        assert fired(record) == pytest.approx(list(range(1, n + 1)), rel=1e-9)
+        # Where its difference enters its band (`contacts`), to the crossing tolerance on a curve.
+        expected = contacts(n, configuration.numerics)
+        assert fired(record) == pytest.approx(expected, rel=0, abs=configuration.numerics.crossing)
         assert len(found) == n
         counts.append(most(found))
     assert counts[0] == counts[-1]

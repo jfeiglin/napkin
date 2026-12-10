@@ -2031,7 +2031,7 @@ class Sparse(MovingTransfers, Way):
         sharing). Not at a horizon that is no other moment (`Run.bare`): the run ends there, so no
         segment starts there, and a run that goes on has no moment there and no decision in its trace
         there. The way decides there all the same (`Ways.decide`), for the conditions that the moment
-        reads there an instant after the horizon (`drift`)."""
+        reads after the horizon, at the first time that the run tells apart from it (`drift`)."""
         run = self.run
         return not (run.bare and self.t == run.plan.horizon)
 
@@ -3420,9 +3420,9 @@ class Sparse(MovingTransfers, Way):
         return float(self._step_state(t)[k])
 
     def drift(self):
-        """The rate of each store at the present state: what a condition read an instant after a moment
-        (`numerics.JUST_AFTER`) follows before the next step is made, as a line follows its rate. The
-        evaluation counts for no budget of the run."""
+        """The rate of each store at the present state: what a condition read after a moment, at the
+        first time that the run tells apart from it (`Clock.apart`), follows before the next step is
+        made, as a line follows its rate. The evaluation counts for no budget of the run."""
         if self._drift is None:
             self._decided()  # the rates that the next step starts with
             with self._reading_rates():

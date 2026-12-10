@@ -402,10 +402,7 @@ def _state(run, recorder, arrival):
         ),
         (
             'triggers',
-            tuple(
-                (state.armed, state.rearm_at, state.blocked_at, state.firings)
-                for state in run.triggers.states
-            ),
+            tuple((state.armed, state.rearm_at, state.firings) for state in run.triggers.states),
         ),
         (
             'moment',
@@ -489,10 +486,8 @@ def restore(run, saved):
     breaks.hits, breaks.done = found['hits'], set(found['done'])
     breaks.start, breaks.next = found['start'], found['next']
     _occurrences(run, parts['occurrences'], made)
-    for state, (armed, rearm_at, blocked_at, firings) in zip(
-        run.triggers.states, parts['triggers'], strict=True
-    ):
-        state.armed, state.rearm_at, state.blocked_at, state.firings = armed, rearm_at, blocked_at, firings
+    for state, (armed, rearm_at, firings) in zip(run.triggers.states, parts['triggers'], strict=True):
+        state.armed, state.rearm_at, state.firings = armed, rearm_at, firings
     found = parts['moment']
     moment = run.moment
     moment.phase, moment.again, moment.round = found['phase'], found['again'], found['round']

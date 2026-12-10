@@ -8,9 +8,10 @@ where an exact number is the answer (`EXACT` gives the reason of each function):
 model and its unit, and an override (rounded once); the clock of the moments; the opening of a stock
 and its bounds (rounded once into its level); an edit of a checkpoint; the sign of a gap or of a turn
 of a cubic at a crossing; the affine form of a captured value, for the time at which a request meets a
-hard limit; the test of a release before cancellation; the exact search of rule E; the gap and the band
-of a near tie, as the record writes them; and the amounts of the legs and of the transfers, and the
-allowance of a finished store, which the record keeps.
+hard limit; the test of a release before cancellation; the exact search of rule E; the entry of a line
+whose root is exact into its band; the gap and the band of a near tie, as the record writes them; and
+the amounts of the legs and of the transfers, and the allowance of a finished store, which the record
+keeps.
 
 The test here fails when a function of the engine that `EXACT` does not list reads exact arithmetic,
 and when a function of the list no longer does.
@@ -32,6 +33,11 @@ RELEASE = 'the test of a release on the accepted rates before cancellation (`sur
 SEARCH = (
     'the exact search of rule E, in exact fractions of the floats of a part: its levels, its corners '
     'and its test of a fixed point (`sharing._Search`, the ruling R3 under change 36)'
+)
+ENTRY = (
+    'the time at which a line whose root is exact enters its band, from its sides in exact fractions '
+    'of the clock or of the floats of the line and of what holds: the same from each origin, as a '
+    'prediction of exact roots needs (`Triggers._line_entry`, docs/design/decisions.md, change 46)'
 )
 # Each function of the engine that reads exact arithmetic, and why: `path::qualified name`, with
 # `<module>` for the top of a module.
@@ -82,6 +88,8 @@ EXACT = {
     'napkin/engine/timeline/stocks.py::Stocks.amount.parts': OPENING,
     'napkin/engine/timeline/stocks.py::Stocks.bounds': OPENING,
     'napkin/engine/timeline/stocks.py::Stocks.open': OPENING,
+    'napkin/engine/timeline/triggers.py::Triggers._exact_sides': ENTRY,
+    'napkin/engine/timeline/triggers.py::Triggers._line_entry': ENTRY,
     'napkin/engine/timeline/triggers.py::Triggers.fire': LITERAL,
     'napkin/engine/timeline/way.py::MovingTransfers.capacity_turns.affine': (
         'an exact affine form of a captured value, for the exact time of a kink of the sharing, where a '

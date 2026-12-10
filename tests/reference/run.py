@@ -39,9 +39,13 @@ unchanged and with its kept draws, which is the same as going on in place.)
 Between two moments every rate is constant, or a known polynomial in time, and each store is
 integrated exactly (`network.motion`). The next moment is the earliest of: a stage that is due,
 a reset timer, the first contact of a watched condition with its boundary, a store that meets a
-bound, and the horizon. At a moment of contacts, each stock of a contact goes exactly on its target,
-and the ledger books the difference as the residue of the contact (docs/design/decisions.md, change
-37); a stock with two targets keeps its level, a tie that the trace reports (`Run._place`).
+bound, and the horizon. The contact of a comparison of a watched condition is where its difference
+enters its band at an edge at which its answer changes, more than the crossing tolerance before its
+root (`Ev.entry`), else its root (docs/language/numerics.md, "The band rule"). At a moment of
+contacts at a root or a bound, each stock of a contact goes exactly on its target, and the ledger
+books the difference as the residue of the contact (docs/design/decisions.md, change 37); a stock
+with two targets keeps its level, a tie that the trace reports (`Run._place`). At a band entry the
+stock keeps its level (change 46).
 """
 
 import dataclasses
@@ -161,7 +165,6 @@ class Trig:
     armed: bool = True
     rearm_at: object = None
     caps: dict = dataclasses.field(default_factory=dict)
-    blocked_at: object = None
     firings: int = 0
 
     @property
@@ -1261,16 +1264,15 @@ class Run:
             ev = Ev(self, view, Scope(trig.ent, None, trig.caps))
             reset = trig.decl.reset
             if not trig.armed:
-                if reset is None:  # no reset written: the condition must become false first
-                    if not ev.truth(trig.decl.when):
-                        trig.armed = True
-                    elif not self._after(trig.decl.when, ev.scope):
-                        trig.armed, trig.blocked_at = True, t  # false just after: armed for a later visit
+                if reset is None:
+                    # No reset written: ready again where the moment reads the condition false. A
+                    # moment comes where its answer changes back: a band exit (`Ev.order`) or a write.
+                    trig.armed = not ev.truth(trig.decl.when)
                 elif reset[0] == 'when':
                     trig.armed = ev.truth(reset[1])
                 elif trig.rearm_at is not None and t >= trig.rearm_at:
                     trig.armed = True
-            if trig.armed and trig.blocked_at != t and ev.truth(trig.decl.when):
+            if trig.armed and ev.truth(trig.decl.when):
                 fires.append(trig)
         releases = [
             o
@@ -1288,13 +1290,6 @@ class Run:
         return sorted(
             (o for occs in self.view.occs.values() for o in occs if o.waiting), key=lambda o: o.number
         )
-
-    def _after(self, condition, scope):
-        """The outgoing truth of a default reset, including its comparison band."""
-        network.motion(self)
-        ev = Ev(self, self.view, scope, mode='germ')
-        ev.shared.rearming = True
-        return ev.truth(condition)
 
     def _fire(self, trig):
         """One firing: its captures, its body, then a `reset after` duration, captured now. The
@@ -1330,7 +1325,7 @@ class Run:
 
         def watch(expr, scope, strict, armed=False):
             ev = Ev(self, view, scope, mode='germ')
-            ev.shared.strict = strict
+            ev.shared.strict, ev.shared.watched = strict, True
             v = ev.val(expr)
             stops.extend(ev.shared.stops)
             if armed:

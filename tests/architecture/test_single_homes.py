@@ -1725,7 +1725,7 @@ def _shared_sites(tree, scope, flags=None):
     - 'turn': a text with the words of the kink where a request on the clock meets a hard limit on the
       clock (`TURN_WORDS`), in any case and spacing;
     - 'drift': arithmetic with the rate of the stores at the present state (`drift()`), the line that a
-      read an instant after a moment follows;
+      read after a moment (`Clock.apart`) follows;
     - 'pieces': the pieces of a step given to a recorder (`add_pieces`), in any context;
     - 'legs': the amounts of the legs read from a state that holds them after the stores: a slice from
       the count of the stores (`len` of `stores`, itself or through a name) to the end."""

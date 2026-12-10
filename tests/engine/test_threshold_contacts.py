@@ -31,6 +31,7 @@ from napkin.program.build import (
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, InputValue, Numerics, Quantity, Request
 from napkin.program.record import Key
+from tests.engine.band_timing import changes_between
 from tests.reference.from_program import run_of, value_at
 
 DRAFT = Path(__file__).resolve().parents[2] / 'examples/reservoir/model.scn'
@@ -43,6 +44,13 @@ def observed(record, program, path, times):
 
 @pytest.mark.parametrize('step', [1.0, 0.15])
 def test_reservoir_counts_80_hours_at_its_reused_threshold(step):
+    """The storm brings 0.06 a day, 0.0025 an hour, from 0.6: the water reaches the level of the
+    operator and the risk, 0.7, at 40 h. The band of `water >= 0.7`, 1e-9 (`comparison_factor` times
+    the scale of 1), lasts 4e-7 h at that rate, longer than the crossing tolerance, so the operator
+    decides where the water enters it (`changes_between`), and the water keeps its level there, within
+    the band of 0.7. The spillway then lets out what the storm brings, and the water holds that level:
+    the switch of `at_risk` reads it within its band, as 0.7, from the decision. It counts the hours
+    from there to the horizon, 80 h and the 4e-7 h of the band."""
     model = load_scenario(DRAFT)
     configuration = replace(
         model.configuration,
@@ -55,11 +63,15 @@ def test_reservoir_counts_80_hours_at_its_reused_threshold(step):
     record = run(model.program, configuration)
     assert record.failure is None
     (fire,) = record.entries('fire', 'operator.decide.when[0]')
-    assert fire.t == pytest.approx(40, abs=1e-8, rel=0)
-    (contact,) = record.entries('contact', 'reservoir.at_risk')
-    assert contact.t == fire.t and contact.detail('near')
-    assert observed(record, model.program, 'reservoir.risk_time', [120]) == pytest.approx([80], abs=1e-7)
-    assert observed(record, model.program, 'reservoir.water', [41, 120]) == (0.7, 0.7)
+    earliest, latest = changes_between(0.7, 0.06 / 24, configuration.numerics, start=0.6, scale=1)
+    assert earliest <= fire.t <= latest
+    assert not record.entries('contact', 'reservoir.at_risk')
+    assert observed(record, model.program, 'reservoir.risk_time', [120]) == pytest.approx(
+        [120 - fire.t], abs=1e-7
+    )
+    (held,) = observed(record, model.program, 'reservoir.water', [fire.t])
+    assert 0 < 0.7 - held <= configuration.numerics.comparison_factor
+    assert observed(record, model.program, 'reservoir.water', [41, 120]) == (held, held)
 
 
 def fast_tank(factor, switched=False):

@@ -32,6 +32,7 @@ from napkin.program.build import (
     when,
 )
 from napkin.program.config import Configuration, Request
+from tests.engine.band_timing import changes_between
 
 UNITS = {'h': {'time': 1}, 'person': {'people': 1}}
 
@@ -167,13 +168,18 @@ def test_a_crossing_with_a_clock_happens_at_the_clock_or_at_the_first_crossing_a
 
 
 def test_a_discrete_gate_observes_a_threshold_crossed_before_it_opens():
-    # The stock is empty from 10 h; a flag that a clock sets at 12 h opens the gate of the trigger,
-    # which then finds the threshold already crossed and fires at 12 h.
+    # The stock is empty from 10 h; a flag that a clock sets where t reaches 12 h opens the gate of the
+    # trigger, which then finds the threshold already crossed and fires then. The band of `t >= 12 h`,
+    # `comparison_factor` times 12 h, lasts longer than the crossing tolerance: the clock acts where t
+    # enters it (`changes_between`).
     program, record = delivering(
         value('flag', BOOL, False),
         at_time('open_gate', 12, assign(this.flag, True)),
         watch((this.stock <= q(0, 'person')) & this.flag),
     )
-    assert [entry.t for entry in record.entries('fire', 'service.watch.when[0]')] == [12]
+    (opened,) = (entry.t for entry in record.entries('fire', 'service.open_gate.when[0]'))
+    earliest, latest = changes_between(12, 1, Configuration(Request(24)).numerics)
+    assert earliest <= opened <= latest
+    assert [entry.t for entry in record.entries('fire', 'service.watch.when[0]')] == [opened]
     stock, served = read(record, program, ['service.stock', 'service.served'], [10.0, 24.0])
     assert stock.values[0] == 0 and served.values[1] == pytest.approx(10)

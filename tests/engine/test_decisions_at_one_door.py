@@ -37,7 +37,6 @@ import pytest
 
 from napkin.core.errors import ExpressionError
 from napkin.engine.failures import SimulationError
-from napkin.engine.numerics import JUST_AFTER
 from napkin.engine.timeline import Plan, Run, dumps, loads, resume, saved
 from napkin.engine.timeline import run as run_of
 from napkin.engine.timeline.moment import Moment
@@ -288,16 +287,17 @@ def _read(read, *arguments):
 
 
 def read_each(run):
-    """Each read of each way, at the time of the run and an instant after it (`JUST_AFTER`), as the
-    stages, the conditions and the predictions read: the level of each store, each result of a solver
-    and the rate of each flow and of each endpoint that a set gives (`Ways._given`), which a solver
-    whose problem moves answers at a trial state; the drift of each way that moves; the answers that a
-    set whose answers a read samples publishes (`answers_at`, which reads what the network of the set
-    gives, `values`); the next event of each way and of the ways; and each published answer. The
+    """Each read of each way, at the time of the run and at the first time that the run tells apart
+    from it (`Clock.apart`), as the stages, the conditions and the predictions read: the level of each
+    store, each result of a solver and the rate of each flow and of each endpoint that a set gives
+    (`Ways._given`), which a solver whose problem moves answers at a trial state; the drift of each
+    way that moves; the answers that a set whose answers a read samples publishes (`answers_at`, which
+    reads what the network of the set gives, `values`); the next event of each way and of the ways;
+    and each published answer. The
     answers of a solver whose problem moves are its publication where the run arrives at a moment,
     which prepares the fit of its incoming record (`Ways.opening`): no read."""
     ways, now = run.ways, run.now
-    for t in (now, now + JUST_AFTER):
+    for t in (now, run.clock.apart(now)):
         for _, (connected, instance) in sorted(ways.sets.items()):
             for name in ways._given(connected):
                 if name in connected.stores:

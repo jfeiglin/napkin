@@ -590,6 +590,18 @@ Else the contact is a moment of its own, at its located time. An earlier contact
 scheduled stages. A later contact stays pending across those stages when their writes keep its
 trajectory. A run whose horizon comes before the contact ends at the horizon.
 
+The contact of a comparison is where its answer changes ([the band
+rule](../language/numerics.md#the-band-rule)). Where the difference of its two sides enters its band
+at an edge of the comparison more than the crossing tolerance before the root of the difference, the
+contact is that entry (`Triggers._entry`). The engine places it to the crossing tolerance, and the
+stock keeps its level ([change 46](../design/decisions.md#change-46)). The entry of a line whose
+root is exact (of the time, or of one store on its line against what holds) comes from the line in
+exact arithmetic: it is the first float time that the run reads within the band
+(`Triggers._line_entry`), and a search from each time before it finds it, bit for bit. Else the contact is the root,
+and the engine puts the stock on the threshold.
+A line and a curve have this one rule and one search. A trigger with no reset rearms where a moment
+reads its condition false, which is the moment where its answer changes back.
+
 A comparison that a moment read within its band gives no new contact until its difference leaves its
 band (`Triggers._banded`). The search of a crossing places it where the difference of the two sides
 is within the band of what they read, which can be a rounding before the root of the difference as
@@ -644,9 +656,11 @@ The trigger's contact is 5e-9 h after the stage, inside the crossing tolerance. 
 
 ## Placement at a contact
 
-At a contact that the engine admits, it puts the stock exactly on its bound or threshold
-([change 37](../design/decisions.md#change-37), which amends rule 2 of
-[change 29](../design/decisions.md#change-29): no correction on the legs puts a stock there):
+At a contact at a bound or at the root of a comparison that the engine admits, it puts the stock
+exactly on its bound or threshold ([change 37](../design/decisions.md#change-37), which amends rule 2
+of [change 29](../design/decisions.md#change-29): no correction on the legs puts a stock there). At
+a band entry, the stock keeps its level ([change 46](../design/decisions.md#change-46)). At a
+placement:
 
 1. The level of the stock's method at the contact misses the target by the **residue** of the contact
    (`Books.place`, `napkin/engine/timeline/books.py`).

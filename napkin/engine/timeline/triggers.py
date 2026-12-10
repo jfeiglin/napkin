@@ -5,9 +5,9 @@ which their answers can change.
 before the event ever starts. The conditions of each round (`conditions`) read every trigger, reset
 and gate on the settled state:
 
-- a trigger that is not armed rearms: with no reset, when its condition is false, or false just
-  after now (it is then armed for a later visit, but not at this time); with `reset when C`, when
-  C holds; with `reset after D`, once the time that its firing captured has come;
+- a trigger that is not armed rearms: with no reset, when its condition is false (a moment comes
+  where its answer changes back, below); with `reset when C`, when C holds; with `reset after D`,
+  once the time that its firing captured has come;
 - an armed trigger whose condition holds fires: its captures take their values in written order,
   its body starts its event, it is disarmed, and a `reset after D` captures D;
 - a gate (`until C`) releases its occurrence when C holds.
@@ -53,11 +53,13 @@ answers. Between moments, each watched condition
 each assertion over state) gives the first time after now at which one of its comparisons on moving
 values can change its answer (`predict`). Where a comparison is affine in what it reads and each
 read is a line (the time; a store on its line; a rate of the family or of the lines, which holds
-between their events), that is the root of its line: of a comparison whose only moving read is the
-time (`t`, `since(e)`, the time less the newest start, or `elapsed(x)`), the time at which it
-changes in exact arithmetic, as the clock builds a time (`moment.Clock`); of one store on its line,
-its start plus its distance over its rate (their closed forms). So a condition on sets whose rates
-hold between moments is exact.
+between their events), the prediction finds the root of its line: of a comparison whose only moving
+read is the time (`t`, `since(e)`, the time less the newest start, or `elapsed(x)`), its root in
+exact arithmetic, as the clock builds a time (`moment.Clock`); of one store on its line, its start
+plus its distance over its rate (their closed forms). So the root of a condition on sets whose rates
+hold between moments is exact. Its answer changes where its difference enters its band before that
+root, for the time as for a store (below, "Where the answer of a comparison changes"): `t >= 24 h`
+at 24 h less 2.4e-8 h.
 
 **Values that turn** (docs/design/decisions.md, change 20). Where a read moves on a curve, the comparison is certified
 step by step (`_contact`). Its difference d, the left side less the right, is a sum of what moves
@@ -103,6 +105,25 @@ That time is a moment, and so is an event of a way that changes what a watched c
 rate that jumps). The prediction holds within the window of the ways that it reads (the ends of their
 steps) and is made again after it. A strict comparison whose difference moves has no first instant:
 the run stops with a diagnostic when such a condition is watched, never polling.
+
+**Where the answer of a comparison changes** (docs/language/numerics.md, "The band rule"). The
+answer of a comparison changes where its difference enters or leaves its band at an edge of the
+comparison (`_EDGES`): `x >= 5 L` holds from 5 L less the band. A line and a curve have one rule for
+its contact, with one home (`_entry`): the prediction finds the root of the difference (the root of
+its line, the crossing of its curve), and where the difference enters its band at such an edge before
+the window of that root (`Clock.begins`), with the search of a curve (`_contact`). That entry is the
+contact, placed to the crossing tolerance, and the stock stays at the level of its method. Else the
+root is the contact, and the engine puts the stock on the threshold there (`_observed`, `anchor`): an
+entry in the window of the root is in the crossing tolerance of it, and a difference that crosses
+its threshold toward an edge at which its answer does not change (`x >= 5 L` from above) changes
+where it leaves its band past the root (below). So a comparison whose band lasts longer than the
+crossing tolerance fires where it enters its band, and one that crosses its band faster fires at its
+root. A line outside its band at both ends of the search, on one side, is outside between, so the
+search does not run for it.
+
+A trigger with no reset rearms where the rounds of a moment read its condition false. A moment comes
+where its answer changes back (an exit from its band, `_leaves`, or a write at a moment), so it
+rearms there and nowhere else, and no fire comes between two fires but where its answer changed.
 
 **A comparison that a moment read within its band.** A search places a crossing where the difference
 is within the band of its operands (`locate.first_change`), which can be a rounding before the root
@@ -188,6 +209,12 @@ search from now gives, bit for bit, at each time before its contact:
 - the root of each line is the same. Of the time, it is -b/a of the difference a t + b in exact
   arithmetic, which does not read now. Of a store on its line, it is a function of the line, which
   the course of its set holds, and of what holds;
+- the entry of each line into its band before its root, where its answer changes there (change 46),
+  is the same: the first float time that the run reads within the band from the entry in exact
+  arithmetic, where the distance of the difference to zero meets the band of its two sides, which
+  are lines (`_line_entry`, `_exact_sides`). It is a function of the lines and of what holds, as
+  the root is, and of reads at times from it on. A search (`_contact`) places an entry only to the
+  crossing tolerance, at a time that depends on its origin, so it is not used for such a line;
 - the window of each comparison up to the next moment that the run knows has the same end: the run
   compares the end of the window of the prediction (`_kept_window`), up to that moment, with the end
   of the window of the search from now (`_window`). A kept window ends at the next event of the set
@@ -220,14 +247,16 @@ is a fault of the engine.
 
 **Near-ties** (change 10). A tiny difference can flip a discrete outcome; the engine does not
 compute it more precisely, it marks it. A condition whose answer was decided by a numeric comparison
-with sides that differ by no more than their comparison band, now
-and an instant later (`JUST_AFTER`), was decided within tolerance of its threshold: its trace entry has the
+with sides that differ by no more than their comparison band, now and at the first time that the run
+tells apart from now (`_apart`, `Clock.apart`), was decided within tolerance of its threshold: its
+trace entry has the
 detail `near`, one (origin, comparison, difference, tolerance) for each such comparison that decides
 its answer (`moment.near_ties`), the difference and the tolerance in canonical units. A firing
 also records `band_entry` for a deciding comparison whose answer would change with zero band.
 It keeps that row in `near` even when the sides move apart immediately after the firing. Sides that move
-through the boundary, as at a crossing, differ by more an instant later: the answer then follows from
-when they cross, and is no near-tie. So are marked:
+through the boundary, as at a crossing, differ by more at that time: the answer then follows from when
+they cross, and is no near-tie. A firing where a slow comparison enters its band is a near-tie: its
+sides are still within their band at that time. So are marked:
 
 - a firing, in its entry `fire`;
 - an armed trigger whose condition is false, in an entry `miss` ("came within tolerance of its
@@ -239,8 +268,8 @@ when they cross, and is no near-tie. So are marked:
 - a gate's release, in an entry `release` of the occurrence at the gate.
 
 A stage's guard, an `if` and the guard of a case are marked the same way in the entry of their commit,
-and a false guard in an entry `skip` of the stage that ran nothing (`moment.py`), with no instant
-later: a stage reads its test once. A gate that stays shut is read again in every round, and is not
+and a false guard in an entry `skip` of the stage that ran nothing (`moment.py`), with no read after
+now: a stage reads its test once. A gate that stays shut is read again in every round, and is not
 marked.
 """
 
@@ -267,7 +296,7 @@ from ..continuous.dense import Motion
 from ..continuous.integrate import contact_band, switch_time
 from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, EXIT, Edge, Line, first_change, inverse_level, next_to_root
-from ..numerics import JUST_AFTER, KEPT_CONTACT
+from ..numerics import KEPT_CONTACT
 from .held import on_line
 from .kept import Kept, Since, consulted, holds, owners
 from .moment import Tx, in_unit, near_ties
@@ -333,12 +362,11 @@ class _Held:
 @dataclass(eq=False)
 class State:
     """A trigger of one receiver in a run: whether it is armed, when it rearms after a `reset after`,
-    the time at which a visit cannot fire it, and how often it fired."""
+    and how often it fired."""
 
     plan: object
     armed: bool = True
     rearm_at: float | None = None
-    blocked_at: float | None = None
     firings: int = 0
 
 
@@ -404,9 +432,9 @@ class _Atom(NamedTuple):
     - `root`: of a line, the root of its line (also one in the past); of a curve, its first physical
       crossing; of an assertion, the first change of its answer; None for none;
     - `fixed`: the root that the complete condition reads (`_observed`), where it is one;
-    - `band`: of a curve, its first entry into its band before `root`; of a comparison that the rounds
-      of a moment read within its band, where its difference leaves its band at an edge at which its
-      answer changes;
+    - `band`: of a line or a curve, its first entry into its band at an edge at which its answer
+      changes, before the window of `root` (`_entry`); of a comparison that the rounds of a moment read
+      within its band, where its difference leaves its band at an edge at which its answer changes;
     - `within`: whether the rounds of a moment read the comparison within its band and its difference
       had not left its band at the origin (`_banded`): `root` and `band` are then searched from where
       it leaves its band (`_leaves`), and `root` is none before it;
@@ -414,7 +442,8 @@ class _Atom(NamedTuple):
     - `exit`: where `within`, the time at which its difference leaves its band, or None where it does
       not in the window; the prediction holds until then (`_unreached`);
     - `exact`: of a line, whether its root is exact (`_exact_root`): a search from each origin finds
-      it, whatever the end of its window is (`_exactly`)."""
+      it, and its entry into its band (`_line_entry`), whatever the end of its window is
+      (`_exactly`)."""
 
     left: object
     op: str
@@ -643,11 +672,13 @@ class Triggers:
         (`reads.py`)."""
         return lazily(node, lambda name: self.run.value(name, t), self.plan.units, t)
 
-    def _just_after(self, t, *parts):
-        """Sample all operands at one time inside their prepared trajectories.
-        During settlement a continuing step can end before t + JUST_AFTER. Preparing
-        a new step here would use an unsettled field."""
-        later = t + JUST_AFTER
+    def _apart(self, t, *parts):
+        """The time at which a near-tie reads the sides of a comparison after t (`near`): the first
+        time that the run tells apart from t (`Clock.apart`), where a change of the answer in the
+        window of t is read (`_search`). It reads each operand at one time inside its prepared
+        trajectory: during a settling, a step that goes on can end before that time, and to prepare a
+        new step there would read a field that is not settled."""
+        later = self.run.clock.apart(t)
         for name in self.moving_reads(*parts) - {'t'}:
             way = self._giver(name)
             if way is not None:
@@ -672,8 +703,8 @@ class Triggers:
 
     def near(self, node, origin, t, *, firing=None):
         """The near-ties of a condition that holds at time t (see the module): sides within the
-        tolerance of what they read, now and an instant later. A read of the rounds is made once
-        while what it read holds (`_read_once`)."""
+        tolerance of what they read, now and at the first time that the run tells apart from now
+        (`_apart`). A read of the rounds is made once while what it read holds (`_read_once`)."""
         if self.in_rounds:
             key = ('near', id(node), origin, t, firing)
             return self._read_once(key, node, None, lambda _: self._near(node, origin, t, firing))
@@ -681,9 +712,9 @@ class Triggers:
 
     def _near(self, node, origin, t, firing):
         def later(left, right):
-            # A side that cannot be read an instant later is not shown to move through: it stays marked.
+            # A side that cannot be read after now is not shown to move through: it stays marked.
             try:
-                at = self._just_after(t, left, right)
+                at = self._apart(t, left, right)
                 a, b = self.side(left, at), self.side(right, at)
             except (ExpressionError, ArithmeticError, LookupError):
                 return 0.0
@@ -768,15 +799,13 @@ class Triggers:
             if not state.armed:
                 reset = trigger.reset
                 if reset is None:
-                    if not self.holds(trigger.test):
-                        state.armed = True
-                    elif not self.holds(trigger.test, self._just_after(t, trigger.test)):
-                        state.armed, state.blocked_at = True, t
+                    # Its answer changed back: the moments come where it changes (`predict`).
+                    state.armed = not self.holds(trigger.test)
                 elif reset[0] == 'when':
                     state.armed = self.holds(reset[1])
                 elif state.rearm_at is not None and run.clock.due(state.rearm_at, t, run.moment.round == 1):
                     state.armed = True  # its time has come, by the clock (`moment.Clock`)
-            if state.armed and state.blocked_at != t:
+            if state.armed:
                 close = []
                 if self._truth(trigger.test, t, True, close):
                     near = self.near(trigger.test, trigger.origin, t)
@@ -797,7 +826,7 @@ class Triggers:
 
     def miss(self, trigger):
         """An armed trigger whose condition is false: an entry `miss` when it came within tolerance of
-        its threshold (`near`, now and an instant later), unless the trigger's last `miss` since it
+        its threshold (`near`, now and after now), unless the trigger's last `miss` since it
         last fired has the same near-ties, so that a near-tie that holds from moment to moment is in
         the trace once."""
         run = self.run
@@ -1049,8 +1078,8 @@ class Triggers:
     def _due(self, forecast, limit=None):
         """Whether a prediction gives a time up to the band of the end of the window to `limit`, by
         default the next moment that the run knows (`Clock.reach`, `Run.limit`): a root of a line, a
-        crossing or an entry into the band of a curve, or a change of an assertion, after now, which
-        `_gated` gives the run or reads past the end of that window."""
+        crossing of a curve, an entry into the band of either, or a change of an assertion, after now,
+        which `_gated` gives the run or reads past the end of that window."""
         run = self.run
         now, horizon = run.now, self.plan.horizon
         limit = run.limit if limit is None else limit
@@ -1426,6 +1455,7 @@ class Triggers:
                 exit, begin, changes = self._leaves(left, op, right, moving, now, until, start)
                 origin = None if exit is None or changes else exit
                 band = exit if changes else None
+            root, exact = None, False
             if linear:
                 # The root of its line, however near: a line within its band crosses it there, and
                 # leaves its band past it.
@@ -1434,24 +1464,15 @@ class Triggers:
                     root = Line.through(now, start, until, end).root()
                 if within and (origin is None or root <= origin):
                     root = None
-                fixed = self._observed(node, root) if root is not None and now < root <= until else root
-                found.append(
-                    atom(
-                        _LINE, until, root=root, fixed=fixed, band=band, within=within, exit=exit, exact=exact
-                    )
-                )
-                continue
-            root = None
-            if origin is not None:
+            elif origin is not None:
                 root = self._contact(left, op, right, moving, origin, until, float(begin), physical=True)
-                # A turning or asymptotic value can enter the comparison band without ever reaching the
-                # threshold, before its crossing or with none. It may fire there, but it has no level to
-                # snap.
-                band = self._contact(
-                    left, op, right, moving, origin, until if root is None else root, float(begin)
-                )
-            fixed = None if root is None else self._observed(node, root)
-            found.append(atom(_CURVE, until, root=root, fixed=fixed, band=band, within=within, exit=exit))
+            if origin is not None:
+                band = self._entry(left, op, right, moving, origin, until, begin, root, linear, exact)
+            fixed = self._observed(node, root) if root is not None and now < root <= until else root
+            kind = _LINE if linear else _CURVE
+            found.append(
+                atom(kind, until, root=root, fixed=fixed, band=band, within=within, exit=exit, exact=exact)
+            )
         return node, tuple(found)
 
     def _banded(self, left, right, now, start):
@@ -1483,6 +1504,113 @@ class Triggers:
         if self.within(left, right, exit, gap):
             return None, None, False
         return exit, gap, ('low' if gap < 0 else 'high') in _EDGES[op]
+
+    def _entry(self, left, op, right, moving, origin, until, start, root, linear, exact=False):
+        """The contact of a comparison where its difference (`start` at `origin`) enters its band at an
+        edge at which its answer changes (`_EDGES`), in (origin, until] and before the window of its
+        root (`root`: the root of its line or the crossing of its curve; None for none): its answer
+        changes there (docs/language/numerics.md, "The band rule"), and the stock keeps its level
+        (docs/design/decisions.md, change 46). None where it enters its band in the window of its
+        root: the root is then in the crossing tolerance of the change, and it is the contact, where
+        the engine puts the stock on the threshold (`_gated`). A value that turns, or comes near its
+        threshold and never reaches it, can enter its band with no root: the entry is its contact,
+        with no level to put the stock on. Where the window of the root begins in the window of now,
+        an entry before it is in the window of now, after now: the change is read at the first time
+        that the run tells apart from now (`Clock.apart`), as `_search` reads a change in that
+        window. One rule and one search for a line and a curve (`_contact`). A line that is outside
+        its band at `origin` and at the end of the search, on one side, is outside between, so the
+        search does not run: on one side of its root, the distance of its difference to zero less
+        its band is concave. A line whose root is exact (`exact`, `_exact_root`) has its entry in
+        closed form (`_line_entry`), the same from each origin."""
+        run = self.run
+        clock = run.clock
+        soon = False
+        if root is not None and origin < root:
+            until = min(until, clock.begins(root))
+            soon = until <= clock.reach(run.now)
+        if until <= origin:
+            return None
+        outside = linear and not self.within(left, right, origin, start)
+        if outside:
+            gap = self.side(left, until) - self.side(right, until)
+            if not self.within(left, right, until, gap) and (gap > 0) == (start > 0):
+                return None
+        if outside and exact:
+            found = self._line_entry(left, op, right, moving, origin, until, start)
+        else:
+            found = self._contact(left, op, right, moving, origin, until, float(start))
+        # `_search` reads a change no later than the end of its search, here in the window of now.
+        return clock.apart(run.now) if soon and found is not None else found
+
+    def _line_entry(self, left, op, right, moving, origin, until, start):
+        """Where the difference of a line whose root is exact (`_exact_root`), outside its band at
+        `origin` (`start`), enters its band at an edge at which its answer changes, in (origin, until]:
+        the first float time that the run reads within the band (`within`) from the entry of the line
+        in exact arithmetic. Its sides are lines (`_exact_sides`), and its band is the comparison
+        factor times the largest of the floor and the sizes of its sides
+        (docs/language/numerics.md, "The comparison band"): the entry is the first time at which the
+        distance of the difference to zero meets one of these five lines. The reads from there are of
+        the same lines. So the entry is a function of the line and of what holds, and not of the
+        origin: a search from each time before it finds it, bit for bit, as it finds an exact root
+        (`_exactly`, see the module). None where its answer does not change at the edge that it
+        meets (`_EDGES`: it changes past the root), or where the run reads it within its band only
+        past the end of the search: the window of its root, where its root is its contact."""
+        if ('high' if start > 0 else 'low') not in _EDGES[op]:
+            return None
+        (a0, a1), (b0, b1) = self._exact_sides(left, right, moving)
+        sign = 1 if start > 0 else -1
+        d0, d1 = sign * (a0 - b0), sign * (a1 - b1)
+        comparisons = self.plan.units.comparisons
+        factor = Fraction(str(comparisons.factor))
+        floor = factor * Fraction(str(comparisons.floor(left, right)))
+        bounds = ((floor, 0), (factor * a0, factor * a1), (-factor * a0, -factor * a1))
+        bounds += ((factor * b0, factor * b1), (-factor * b0, -factor * b1))
+        times = [(p0 - d0) / (d1 - p1) for p0, p1 in bounds if d1 < p1]
+        if not times:
+            return None
+
+        def inside(t):
+            return self.within(left, right, t, self.side(left, t) - self.side(right, t))
+
+        at = min(max(float(min(times)), math.nextafter(origin, math.inf)), until)
+        if not inside(at):
+            # The first float time read within the band, after the entry in exact arithmetic: halve
+            # from it to a time that the run reads within the band, up to the end of the search.
+            low, step = at, self.plan.numerics.crossing
+            high = min(at + step, until)
+            while not inside(high):
+                if high >= until:
+                    return None
+                step *= 2
+                high = min(at + step, until)
+            while (middle := low + (high - low) / 2) not in (low, high):
+                low, high = (low, middle) if inside(middle) else (middle, high)
+            at = high
+        return min(max(at, self.run.clock.apart(origin)), until)
+
+    def _exact_sides(self, left, right, moving):
+        """The two sides of a comparison whose root is exact (`_exact_root`), each as (its value at
+        0 h, its rate), in exact arithmetic: of the time, from the clock (`Clock.value`), which gives
+        each side whole where it gives their difference whole; of one store on its line, from its line,
+        and the other side what holds."""
+        run, now = self.run, self.run.now
+        if moving == {'t'}:
+            clock = run.clock
+            read = lambda name: run.value(name, now)  # noqa: E731 (what holds, now)
+            begin = clock.exact(now)
+            found = []
+            for side in (left, right):
+                first = Fraction(clock.value(side, read, begin))
+                rate = Fraction(clock.value(side, read, begin + 1)) - first
+                found.append((first - rate * begin, rate))
+            return tuple(found)
+        for side, other in ((left, right), (right, left)):
+            if isinstance(side, nodes.Ref) and moving == {side.name}:
+                value, slope, since = map(Fraction, run.ways.linear(side.name))
+                held = (Fraction(float(self.side(other, now))), Fraction(0))
+                moves = (value - slope * since, slope)
+                return (moves, held) if side is left else (held, moves)
+        raise InternalFault(f'{nodes.notation(left)} {nodes.notation(right)}: no exact sides')
 
     def _observed(self, node, root):
         """The time of a physical crossing that the complete condition reads. At a steep crossing,
@@ -1519,17 +1647,18 @@ class Triggers:
                 continue
             root, physical, continued = None, False, False
             ahead = atom.root is not None and now < atom.root  # a root of a line can be in the past
-            if ahead and atom.root <= until:
-                root, physical = atom.fixed, True
-            elif ahead and kind == _LINE and run.clock.within(atom.root, until):
-                root, physical = self._continued_root(atom.left, atom.right, atom.moving, until), True
-                continued = True
-            elif atom.band is not None and atom.band <= until:
+            if atom.band is not None and atom.band <= until:
+                # A band entry before the window of its root, or a band exit (`_entry`, `_leaves`).
                 root = atom.band
                 if run.clock.within(root, until):
                     crossing = self._continued_root(atom.left, atom.right, atom.moving, until)
                     if crossing is not None:
                         root, physical, continued = crossing, True, True
+            elif ahead and atom.root <= until:
+                root, physical = atom.fixed, True
+            elif ahead and kind == _LINE and run.clock.within(atom.root, until):
+                root, physical = self._continued_root(atom.left, atom.right, atom.moving, until), True
+                continued = True
             if continued and root is not None:
                 root = self._observed(forecast.reduced, root)
             if root is not None and root <= earliest:

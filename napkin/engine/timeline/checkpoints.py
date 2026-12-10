@@ -376,7 +376,7 @@ class Breaks:
         else:
             pending = (('', 'setup'),) if held is not None else ()
         triggers = tuple(
-            Trigger(state.plan.key, state.armed, state.rearm_at, state.blocked_at, state.firings)
+            Trigger(state.plan.key, state.armed, state.rearm_at, state.firings)
             for state in run.triggers.states
         )
         return State(tuple(values), occurrences, pending, triggers)

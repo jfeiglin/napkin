@@ -10,13 +10,19 @@ on random sums of decimal durations in hours and in days:
 - a chain of stages commits at the sums, in the round and the order of stages written directly at
   them (D5: one round, in the order in which their occurrences were made), and reads the same at
   each of those times, the last of them the horizon;
-- a trigger that resets after a duration fires at the sums, the last at the horizon;
+- a trigger that resets after a duration fires at the sums, from its first fire, the last by the
+  horizon;
 - `since`, `elapsed` and a gate change at the sum of the time from which they count and the
-  duration, as a trigger on that time written directly does;
+  duration, by the band rule of their comparison, as a trigger on that time written directly does by
+  its own;
 - two occurrences started at one time by a chain and by a direct schedule start in one moment and
   one round, and `.occurrences.at(t)` takes the one created later.
 
-The expected times are the sums in exact fractions, as a model writes them, never a run's output.
+The expected times are the sums in exact fractions, as a model writes them, never a run's output. A
+comparison of a time that moves at 1 h/h with a time T changes where its difference enters its band,
+`comparison_factor` times T (docs/language/numerics.md, "The band rule"), placed to the crossing
+tolerance after it: from T = 10 h that band lasts longer than the crossing tolerance, and the
+comparison changes before T (`acts`). Below, it changes at T, the time that the clock makes.
 """
 
 from __future__ import annotations
@@ -27,6 +33,7 @@ from fractions import Fraction
 
 import pytest
 
+from napkin.core.units import rational
 from napkin.engine.timeline import read, run
 from napkin.program.build import (
     Builder,
@@ -50,6 +57,7 @@ from napkin.program.build import (
     when,
 )
 from napkin.program.config import Configuration, Request
+from tests.engine.band_timing import changes_between
 
 UNITS = {
     'h': {'time': 1},
@@ -71,6 +79,15 @@ def durations(rng, n):
             hours = Fraction(rng.randint(1, 40), rng.choice([10, 20, 100, 4]))
             found.append((q(float(hours), 'h'), hours))
     return found
+
+
+def acts(found, level, numerics, start=0):
+    """Whether the time `found` is where a duration that grows at 1 h/h from the time `start` reaches
+    `level` by the band rule (`changes_between`): where the difference enters the band of `level`
+    (`comparison_factor` times `level`, the larger side), at level (1 - factor). Where that band lasts
+    less than the crossing tolerance, the change is at start + level, the time that the clock makes."""
+    earliest, latest = changes_between(level, 1, numerics, origin=start)
+    return earliest <= found <= latest
 
 
 def at(record, program, path, times):
@@ -130,8 +147,11 @@ def test_a_chain_of_stages_commits_where_the_same_stages_written_directly_do(see
 
 @pytest.mark.parametrize('seed', range(40))
 def test_a_trigger_that_resets_after_a_duration_fires_at_its_sums_the_last_at_the_horizon(seed):
-    """`when t >= a` with `reset after d` fires at a, a + d, ..., a + (n - 1) d; the horizon is the
-    last, which the trigger meets (the horizon is an inclusive cutoff)."""
+    """`when t >= a` with `reset after d` fires where t reaches a (`acts`), and then d after each fire:
+    the exact sum of the decimal that writes the time of the fire and d, rounded once (`Clock.later`).
+    Where t reaches a at a, the fires are at a, a + d, ..., a + (n - 1) d, and the last at the horizon,
+    which the trigger meets (the horizon is an inclusive cutoff); where the band of a lasts longer than
+    the crossing tolerance, each is that much before."""
     rng = random.Random(1000 + seed)
     (first, a), (period, d) = durations(rng, 2)
     times = [a + k * d for k in range(rng.randint(2, 15))]
@@ -146,9 +166,14 @@ def test_a_trigger_that_resets_after_a_duration_fires_at_its_sums_the_last_at_th
         ),
     )
     program = b.finish()
-    record = run(program, Configuration(Request(float(times[-1]))))
+    configuration = Configuration(Request(float(times[-1])))
+    record = run(program, configuration)
     assert record.failure is None
-    assert [entry.t for entry in record.entries('fire')] == [float(time) for time in times]
+    fires = [entry.t for entry in record.entries('fire')]
+    assert acts(fires[0], a, configuration.numerics)
+    assert fires == list(
+        itertools.accumulate(range(len(times) - 1), lambda at, _: float(rational(at) + d), initial=fires[0])
+    )
     assert at(record, program, 'plant.ticks', [times[-1]]) == [len(times)]
 
 
@@ -158,7 +183,9 @@ def test_a_trigger_that_resets_after_a_duration_fires_at_its_sums_the_last_at_th
 @pytest.mark.parametrize('seed', range(30))
 def test_since_elapsed_and_a_gate_change_at_the_sum_of_their_start_and_their_duration(seed):
     """A chain reaches S: it sets `mark` and starts `ping`. `since(ping) >= D`, `elapsed(mark) >= D`
-    and a gate on `since(ping) >= D` act at S + D, as a trigger on `t >= S + D` written directly."""
+    and a gate on `since(ping) >= D` act at one time, where the time since S reaches D (`acts`), and a
+    trigger on `t >= S + D` written directly acts where the time reaches S + D. Each is at S + D where
+    its band lasts less than the crossing tolerance."""
     rng = random.Random(2000 + seed)
     steps = durations(rng, rng.randint(1, 4))
     wait, length = durations(rng, 1)[0]
@@ -196,20 +223,25 @@ def test_since_elapsed_and_a_gate_change_at_the_sum_of_their_start_and_their_dur
     )
     b.setup(start(crew.go), start(crew.gated))
     program = b.finish()
-    record = run(program, Configuration(Request(expected + 1)))
+    configuration = Configuration(Request(expected + 1))
+    record = run(program, configuration)
     assert record.failure is None
+    numerics = configuration.numerics
     found = [
         at(record, program, f'crew.{name}', [expected + 1])[0]
         for name in ('since_at', 'elapsed_at', 'gate_at')
     ]
-    assert found == [expected] * 3
-    assert at(record, program, 'crew.direct_at', [expected + 1]) == [expected]
-    rounds = {
-        (entry.t, entry.round)
-        for entry in record.entries('commit')
-        if entry.part.endswith('step[0]') and entry.t == expected
-    }
-    assert len({round_ for _, round_ in rounds}) <= 2  # the firings' stages at S + D: no moment between
+    assert found == [found[0]] * 3
+    assert acts(found[0], length, numerics, reached)
+    (direct,) = at(record, program, 'crew.direct_at', [expected + 1])
+    assert acts(direct, reached + length, numerics)
+    for time in {found[0], direct}:
+        rounds = {
+            entry.round
+            for entry in record.entries('commit')
+            if entry.part.endswith('step[0]') and entry.t == time
+        }
+        assert len(rounds) <= 2  # the firings' stages at that time: no moment between
 
 
 # ---- occurrences started together ----------------------------------------------------------------

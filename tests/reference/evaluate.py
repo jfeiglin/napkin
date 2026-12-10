@@ -8,7 +8,11 @@ One evaluator serves four readers:
   objective comes out as rows;
 - the search for the next moment reads `t`, each moving store and each moving rate as a polynomial
   in the time since the moment (mode 'germ'). A comparison then answers for the instants just
-  after the moment, and notes the first time at which its answer can change.
+  after the moment, and notes the first time at which its answer can change: the root of its
+  difference, or where the difference leaves its band (`order`). For a comparison of a watched
+  condition (a trigger, a reset, a gate or an assertion), it is the entry of the difference into
+  its band where that changes the answer, more than the crossing tolerance before the root
+  (`entry`).
 
 There is no absent value (decision D4). A field declared without a value fails when it is read; a
 setting of a flow or an endpoint that the model left out reads as its default (a request of zero,
@@ -225,6 +229,11 @@ ITEM = '<item>'  # the bare name of the member that the test of a `where` is abo
 REVERSED = 'the interval of a membership test is reversed'
 
 
+# The side of its band (1 above, -1 below) from which a difference that enters the band changes the
+# answer of its comparison: `x >= 5 L` changes where `x` comes into the band from below
+# (docs/language/numerics.md, "The band rule").
+EDGES = {'>=': (-1,), '<': (-1,), '<=': (1,), '>': (1,), '==': (-1, 1), '!=': (-1, 1)}
+
 # The most values of a number that no quantity supplies that a floor follows through a selection: past
 # it, the smallest, the largest and the one nearest zero but zero stand for them all.
 SIDES = 16
@@ -321,7 +330,7 @@ class Ev:
             contact_reads=None,
             strict=False,
             positive=True,
-            rearming=False,
+            watched=False,
             busy=[],
             may_draw=may_draw,
             defer=defer,
@@ -1046,6 +1055,32 @@ class Ev:
         self.shared.stops.append(at)
         return 0
 
+    def entry(self, sym, x, y, operands, d):
+        """Where the difference `d` of a comparison of a watched condition, outside its band now,
+        enters its band at an edge at which the answer of the comparison changes (`EDGES`), more than
+        the crossing tolerance before its first root, or with no root: the contact of the comparison,
+        where its answer changes and the stock keeps its level (docs/language/numerics.md, "The band
+        rule"; docs/design/decisions.md, change 46). None where it has no such entry: its contact is
+        its root, where the run puts the stock on the threshold."""
+        a, b = poly(x), poly(y)
+        initial = d.c[0]
+        if abs(initial) <= self.band(*operands, a.c[0], b.c[0]):
+            return None
+        side = 1 if initial > 0 else -1
+        if side not in EDGES[sym]:
+            return None
+        factor = max(self.run.config.rtol, self.run.config.atol_factor)
+        gap = d * side
+        bounds = (self.band(*operands, 0, 0), a * factor, -a * factor, b * factor, -b * factor)
+        entries = [found for bound in bounds if (found := (gap - bound).first_root()) is not None]
+        if not entries:
+            return None
+        entry = min(entries, key=float)
+        root = d.first_root()
+        if root is not None and entry + self.run.config.crossing >= root:
+            return None
+        return entry
+
     def compare(self, sym, x, y, texts):
         """A comparison: a relation of a solve, a yes or no, or the sign just after a moment."""
         if isinstance(x, Lin) or isinstance(y, Lin):
@@ -1066,15 +1101,14 @@ class Ev:
                     f'a strict threshold on a value that changes continuously: {show(texts[0])} {sym} '
                     f'{show(texts[1])} has no first instant; use an inclusive threshold'
                 )
+        stops, contacts = len(self.shared.stops), len(self.shared.contacts)
         s = self.order(x, y, texts)
-        if isinstance(d, Poly) and self.shared.rearming and d.c[0]:
-            # At an independent moment strictly inside the band, the comparison
-            # stays equal immediately afterwards. Its nonzero physical gap
-            # alone cannot rearm a trigger before the actual crossing.
-            a = x.c[0] if isinstance(x, Poly) else x
-            b = y.c[0] if isinstance(y, Poly) else y
-            if abs(d.c[0]) < self.band(*texts, a, b):
-                s = 0
+        if isinstance(d, Poly) and self.shared.watched:
+            entry = self.entry(sym, x, y, texts, d)
+            if entry is not None:
+                # The contact is the band entry: no root, and no level to put the stock on.
+                del self.shared.stops[stops:], self.shared.contacts[contacts:]
+                self.shared.stops.append(entry)
         return {'==': s == 0, '!=': s != 0, '<=': s <= 0, '>=': s >= 0, '<': s < 0, '>': s > 0}[sym]
 
     def logic(self, sym, a, b):

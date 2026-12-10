@@ -118,12 +118,11 @@ class Occurrence:
 @dataclass(frozen=True)
 class Trigger:
     """A trigger at a stop (`tank.refill.when[0]`): whether it is armed, when it rearms after a `reset
-    after` and when a visit cannot fire it (None for none), and how often it fired."""
+    after` (None for none), and how often it fired."""
 
     key: str
     armed: bool
     rearm_at: float | None
-    blocked_at: float | None
     firings: int
 
 

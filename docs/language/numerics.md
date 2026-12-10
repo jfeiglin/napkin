@@ -223,6 +223,14 @@ condition to within the crossing tolerance (`crossing`, [Numerical settings](#nu
   window of the moment (`crossing`, both ends included). The stock at the time of the moment is
   within its own band of the threshold or the bound. Else the contact is a moment of its own, at its
   located time.
+- The contact of a comparison of a trigger's condition is where its answer changes
+  ([The band rule](#the-band-rule)). Where the difference of its sides enters its band at an edge of
+  the comparison more than the crossing tolerance before its root, the contact is that entry: the
+  engine places it to the crossing tolerance, and the stock stays at its level
+  ([change 46](../design/decisions.md#change-46)). Else the contact is the root, where the engine
+  puts the stock on its threshold. So a comparison that moves through its band in less than the
+  crossing tolerance has its contact at its root. This is the same for a stock on a line and for a
+  stock on a curve.
 - A comparison that a moment read within its band gives no new contact until the difference of its
   sides leaves the band. A moment reads a comparison within its band and acts on it. This occurs at
   a contact that the engine placed where the difference is within the band, which can be a rounding
@@ -249,8 +257,10 @@ condition to within the crossing tolerance (`crossing`, [Numerical settings](#nu
   the start of its occurrence, that is outside its range by no more than the band of the value at
   that bound starts on the bound. By more, it stops the run (`outside_range`). An input or a
   parameter outside its range within that band keeps its value.
-- At a contact, the engine puts the stock exactly on its bound or threshold. The difference from the
-  level of its method is the **residue** of the contact. A residue passes when it is within the band
+- At a contact at a bound or at the root of a comparison, the engine puts the stock exactly on its
+  bound or threshold. The difference from the level of its method is the **residue** of the contact.
+  At a band entry, the stock keeps its level, and the contact has no residue
+  ([change 46](../design/decisions.md#change-46)). A residue passes when it is within the band
   of the stock at its target, within the roundoff of the arithmetic that made the level, or within
   what the level moves in the precision of the time of the contact. The roundoff is 32 units of the
   float epsilon times the amounts that the flows of the stock carried since the engine last read it
@@ -326,7 +336,32 @@ and every method:
   band, the edge on that side is one band beyond its start.
 
 A trigger's condition changes where the difference of its sides enters or leaves its band: `x >= 5 L`
-holds from `5 L` less the band.
+holds from `5 L` less the band. A trigger with no reset is ready again where the engine reads its
+condition false: at the moment where its answer changes back.
+
+The time has a band, as every value has ([The comparison band](#the-comparison-band)). A value in `h`
+has a floor of 1 h, so the band of a comparison of the time is 1e-9 times the largest of 1 h and the
+two times that it compares. There is no exception for the time. A change whose band lasts no more
+than the crossing tolerance (1e-8 h) is at the time itself. Else the change is where the time enters
+the band, which the engine places from the line of the time in exact arithmetic
+([Where a change is placed](#where-a-change-is-placed)):
+
+- `t >= 3 h` has a band of 3e-9 h. It holds from 3 h.
+- `t >= 24 h` has a band of 2.4e-8 h. It holds from 24 h less 2.4e-8 h, and a trigger on it fires
+  there, at 23.999999976 h.
+- `since(x) >= D` compares the time since `x` started with `D`. `t >= S + D`, where `x` started at
+  `S`, compares the time with `S + D`. These are different values, so they have different bands, and
+  they can change at different times. For `S` = 100 h and `D` = 24 h, the first holds from 124 h less
+  2.4e-8 h, and the second from 124 h less 1.24e-7 h.
+- `reset after D` makes a trigger ready again `D` after it fired. That time is a clock time and not a
+  comparison, so it has no band. A trigger with `when t >= 2190 h` and `reset after 2190 h` fires at
+  the band entry, 2.19e-6 h before 2190 h. Each later fire is 2190 h after the fire before it, so each
+  fire is 2.19e-6 h before its multiple of 2190 h. The quarterly review of
+  `prototypes/cyber_workforce_sketch` fires so, 2.19e-6 h before the end of each quarter.
+- A trigger that counts its period from its own last fire starts each period at the fire. For
+  example, `when since(this.tick) >= 2190 h:` with `this.tick.start()` fires at the band entry,
+  2.19e-6 h before the end of its period. So each period is 2190 h less 2.19e-6 h, and the fires come
+  earlier by 2.19e-6 h in each period: the fourth fire is 8.76e-6 h before 8760 h.
 
 A limit of local sharing reads the same way: a capacity, a request or a floor of a flow, or a
 capacity or a request of an endpoint that several flows meet. Its surface is the rates that it limits,
@@ -342,11 +377,13 @@ decision ([methods.md](../engine/methods.md#sparse)).
 The engine finds the first change of a surface in a step from the most exact form that it has
 (`napkin/engine/locate.py`, `first_change`):
 
-- A closed form. A clock time. A line: a stock that moves at a held rate reaches a level at the start
-  of its line plus the distance over its rate, so a tank at 5 L that drains at 2 L/h is empty at
-  2.5 h exactly. The cubic of a step of the Radau method: the engine cuts it at its turns and decides
-  its sign in exact arithmetic near zero, so a touch counts and a miss narrower than the rounding of
-  the cubic does not.
+- A closed form. A clock time: the time at which a comparison of the time reaches its threshold, in
+  exact arithmetic. This is the exact form of the surface, and not an exact comparison: the change of
+  the comparison is at the edge of its band ([The band rule](#the-band-rule)). A line: a stock that
+  moves at a held rate reaches a level at the start of its line plus the distance over its rate, so a
+  tank at 5 L that drains at 2 L/h is empty at 2.5 h exactly. The cubic of a step of the Radau
+  method: the engine cuts it at its turns and decides its sign in exact arithmetic near zero, so a
+  touch counts and a miss narrower than the rounding of the cubic does not.
 - A bound on how the value moves over each piece of the step. A piece that cannot reach an edge of the
   band is skipped. A piece on which the value moves one way is decided by its ends. Any other piece is
   halved, up to 4096 halvings of one step; past that, the run stops (`contact_uncertified`).
@@ -363,16 +400,20 @@ Once the engine knows the two times between which a surface changes, it places t
   when the band of the operands is narrower;
 - the exit from a band at the first float time past the band;
 - a trigger's condition and the entry that a keyed read selects to the crossing tolerance, at the first
-  time read past the change. A change of a trigger's condition in the window of a moment, after the
+  time read past the change. The entry of a comparison of the time, or of one stock on a line against
+  what holds, into its band comes from the line in exact arithmetic: it is the first float time read
+  within the band. A change of a trigger's condition in the window of a moment, after the
   moment, is placed at the first time that the engine tells apart from the moment.
 
 A change is after the start of its step: a root next to the start is placed at the first float time
 past it. A step past a kink of local sharing is taken again from its start to the kink: the step ends
 there, and the rates past the kink are those of the next step.
 
-At a contact of a condition, the engine puts the stock that the condition reads at the level of its
-root. Where the band of the condition is below the roundoff of its values, no level of the stock holds
-the band: a quotient, or a formula with no unit and a small scale. For example,
+At a contact of a condition at its root, the engine puts the stock that the condition reads at the
+level of its root. At a contact where the difference enters its band, the stock keeps its level: it
+is within the band of the threshold ([change 46](../design/decisions.md#change-46)). Where the band of the condition is below the roundoff of its
+values, no level of the stock holds the band: a quotient, or a formula with no unit and a small
+scale. For example,
 `(this.clock * this.clock / (4000 L * 4000 L) - 0.5) / (1 - 0.5)` has a floor of 1.25 × 10⁻⁷ and a band of
 1.25 × 10⁻¹⁶ at 0, but near its root it rounds to 2.2 × 10⁻¹⁶. The contact then takes the level of the
 stock next to the root, on the side that the run reached, and the run goes on.
@@ -384,7 +425,8 @@ the other, a claim gets service or not. The engine does not calculate more preci
 case and marks it.
 
 - A decision is a near-tie when the two sides of the comparison that decides it are inside their
-  band, now and an instant later.
+  band, now and at the first time that the engine tells apart from now (`crossing`,
+  [Numerical settings](#numerical-settings)).
 - The trace marks a near-tie with the detail `near`: the origin, the comparison, the difference and
   the tolerance, in canonical units.
 - The entry `fire` of the trace marks a firing. The entry `miss` marks a trigger that came near and

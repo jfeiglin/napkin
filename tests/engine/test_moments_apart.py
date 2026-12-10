@@ -37,7 +37,9 @@ The programs:
   difference was within its band there, and the prediction made at its end found the root of the
   difference 5e-9 h later and made a moment there; and a moving solver placed the crossing of
   `clock-early` at 0.9999999950000009 h and made a moment at the root found again at
-  0.9999999950000018 h.
+  0.9999999950000018 h. With the second stock, the band of the comparison is about 1e-6 L on a
+  difference that moves at 1 L/h: the trigger fires where the difference enters its band, about
+  1e-6 h before its root and before the window of the stage (W18, `nearby_fire`).
 - the programs of the engine tests that `tests/engine/test_decisions_at_one_door.py` gathers (the
   checkpoint tests, the reads that only read and the decisions at one door), those of
   `tests/engine/test_kept_predictions.py`, a guard on the rate of a meter that reads a stock
@@ -55,8 +57,7 @@ The programs:
   stage read just after it fired again; on the other methods the stage made no moment after it, and
   none either where the difference left its band at an edge at which its answer changes.
 - `two_comparisons`: a trigger watches `x >= 1 L or y >= 1 L`; x falls slowly through 1 L at 1 h and
-  leaves its band 2e-6 h later, past the time just after a moment at which a rearm reads (1e-6 h);
-  y reaches 1 L at 2 h. Before, on the methods whose stores move on lines, no moment came where x left
+  leaves its band 2e-6 h later, past the window of the moment at 1 h; y reaches 1 L at 2 h. Before, on the methods whose stores move on lines, no moment came where x left
   its band, so the trigger did not rearm and did not fire at 2 h.
 - `edge`: a stock falls at 1 L/h and the stage of a clock at 1 h reads it half a band above 1 L, where
   a trigger watches `stock >= 1 L`; its difference leaves its band 1.5e-9 h later, in the window of
@@ -83,7 +84,14 @@ from napkin.program.build import SOURCE, Builder, flow, named, q, start, t, this
 from napkin.program.canonical import value_bytes
 from napkin.program.config import Configuration, Request
 from tests.engine.test_checkpoints import UNITS, alarm, ticks
-from tests.engine.test_contact_group_distance import METHODS, NEARBY, measured_rate, mixed_model, nearby_stage
+from tests.engine.test_contact_group_distance import (
+    METHODS,
+    NEARBY,
+    measured_rate,
+    mixed_model,
+    nearby_fire,
+    nearby_stage,
+)
 from tests.engine.test_decisions_at_one_door import CASES as DECIDING
 from tests.engine.test_kept_predictions import PROGRAMS as KEPT
 from tests.engine.test_threshold_transfer_placement import TIE, use_method
@@ -194,22 +202,27 @@ def test_a_trigger_that_fires_at_its_crossing_makes_one_moment_there(method, lev
 @pytest.mark.parametrize('case', list(NEARBY))
 @pytest.mark.parametrize('extra', [False, True], ids=['alone', 'extra'])
 def test_a_contact_near_a_stage_is_a_moment_with_it_or_one_of_its_own_and_no_other(case, method, extra):
-    """Where the trigger fires at the stage of the clock at 1 h, the band of the stage has one moment;
-    else the fire and the stage, and the fire is a moment of its own before the stage where it comes
-    before it. `extra`: with a stage at 0.5 h too, from which the search of the crossing starts."""
+    """Where the trigger fires at the stage of the clock at 1 h, the window of the stage has one moment;
+    where it fires in that window, the fire and the stage, and the fire is a moment of its own before
+    the stage where it comes before it; where it fires at a band entry before that window (the two
+    stocks, `nearby_fire`), the stage alone. `extra`: with a stage at 0.5 h too, from which the search
+    of the crossing starts."""
     threshold, second_stock, reset, expected = NEARBY[case]
     made = mixed_model(nearby_stage(threshold, second_stock, reset, extra), method)
     crossing = made.configuration.numerics.crossing
+    earliest, latest = nearby_fire(threshold, second_stock, expected, made.configuration.numerics)
     record, found = moments(made.program, made.configuration)
     assert record.failure is None
     (fire,) = fires(record)
-    assert fire == pytest.approx(float(expected), rel=0, abs=3e-12)
+    assert earliest - 3e-12 <= fire <= latest + 3e-12
     band = [time for time, _ in found if CLOCK - crossing <= time <= CLOCK + crossing]
     if fire == CLOCK:
         assert band == [CLOCK]
-    else:
+    elif CLOCK - crossing <= fire:
         assert band == sorted([fire, CLOCK])
         assert fire > CLOCK or dict(found)[fire] == CLOCK
+    else:
+        assert band == [CLOCK] and fire in dict(found)
     assert together(found, crossing, (fire,)) == []
 
 
@@ -343,9 +356,9 @@ yard:
 
 @pytest.mark.parametrize('method', METHODS)
 def test_where_a_comparison_read_within_its_band_leaves_it_and_its_condition_changes_is_a_moment(method):
-    """x reaches 1 L at 1 h, a moment that reads `x >= 1 L` within its band, also just after it, and
-    leaves its band 2e-6 h later: the condition is false from there to 2 h, where y reaches 1 L. So the
-    trigger, which fired at the start, rearms at that exit and fires again at 2 h."""
+    """x reaches 1 L at 1 h, a moment that reads `x >= 1 L` within its band, and leaves its band 2e-6 h
+    later: the condition is false from there to 2 h, where y reaches 1 L. So the trigger, which fired
+    at the start, rearms at that exit and fires again at 2 h."""
     record, found = moments(*model(use_method(TWO_COMPARISONS, method, 'drain')))
     assert record.failure is None
     assert fires(record) == [0.0, pytest.approx(2.0, rel=0, abs=1e-9)]

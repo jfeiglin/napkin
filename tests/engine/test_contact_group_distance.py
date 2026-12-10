@@ -295,7 +295,8 @@ def mixed_model(source, method):
 
 # A stock that crosses a threshold that reads a second moving operand near the stage of a clock at 1 h:
 # case -> (the threshold, in L; whether the second operand is a stock, else the time; the reset of the
-# trigger; where the trigger fires, in h).
+# trigger; where the difference reaches zero, or the stage at 1 h reads it within its band, in h: there
+# the trigger fires where the band lasts less than the crossing tolerance, `nearby_contact`).
 NEARBY = {
     'clock-early': ('0.999999995', False, '', '0.999999995'),
     'clock-late': ('1.000000005', False, '', '1.000000005'),
@@ -304,6 +305,33 @@ NEARBY = {
     'stock-banded-visit': ('1.000000005', True, '', '1'),
     'stock-once': ('1.000000005', True, 'reset when false', '1'),
 }
+
+
+def nearby_contact(threshold, second_stock, expected, numerics):
+    """The contact of a case of `NEARBY`, exact: where the reference fires, and where the engine fires to
+    the crossing tolerance (`nearby_fire`). The difference of the comparison, t - threshold, moves at
+    1 L/h. Its band is `comparison_factor` times the larger side (docs/language/numerics.md, "The
+    comparison band"). With the time, the band (about 2e-9 L) lasts less than the crossing tolerance,
+    and the contact is `expected`. With the second stock, the larger side before the root is the
+    threshold, threshold + 999 t L (about 1000 L): the band (about 1e-6 L) lasts about 1e-6 h, and the
+    difference enters it where t - threshold = -factor (threshold + 999 t), more than the crossing
+    tolerance before its root and before the stage. That entry is the contact ("The band rule":
+    `x >= 5 L` holds from 5 L less the band), and the stock keeps its level there
+    (docs/design/decisions.md, change 46). The factor is the decimal that the reference reads."""
+    if not second_stock:
+        return Fraction(expected)
+    factor = Fraction(repr(numerics.comparison_factor))
+    return Fraction(threshold) * (1 - factor) / (1 + 999 * factor)
+
+
+def nearby_fire(threshold, second_stock, expected, numerics):
+    """Where the engine fires in a case of `NEARBY`: (the earliest time, the latest time). At the contact
+    (`nearby_contact`); at a band entry, to the crossing tolerance after it ("Where a change is
+    placed")."""
+    contact = nearby_contact(threshold, second_stock, expected, numerics)
+    if not second_stock:
+        return float(contact), float(contact)
+    return float(contact), float(contact) + numerics.crossing
 
 
 def nearby_stage(threshold, second_stock, reset, extra=False):
@@ -354,18 +382,20 @@ def test_each_moving_stock_qualifies_at_a_nearby_stage(method, threshold, second
     case, empty = (
         mixed_model(nearby_stage(threshold, second_stock, reset, extra), method) for extra in (False, True)
     )
+    earliest, latest = nearby_fire(threshold, second_stock, expected, case.configuration.numerics)
     for cut, resume in ((False, False), (True, False), (True, True)):
         chosen = empty if cut else case
         record = results(chosen, resume, method=method)
-        assert times(record, 'watch') == pytest.approx([float(expected)], rel=0, abs=3e-12)
+        (fire,) = times(record, 'watch')
+        assert earliest - 3e-12 <= fire <= latest + 3e-12
         seen, stock = read(record, chosen.program, ['yard.seen', 'yard.stock'], [1])
-        assert seen.values == pytest.approx(
-            [float(expected) if float(expected) < 1 else -1], rel=0, abs=3e-12
-        )
+        assert seen.values == pytest.approx([fire if fire < 1 else -1], rel=0, abs=3e-12)
         assert stock.values == pytest.approx([rate], rel=0, abs=3e-12)
+    # The reference fires at the contact, exactly (tests/reference/evaluate.py, `Ev.entry`).
     oracle, error = run_of(case.program, case.configuration)
     assert error is None and oracle.view.t == Fraction('1.1')
-    assert [e.t for e in oracle.trace if e.kind == 'fire'] == [Fraction(expected)]
+    contact = nearby_contact(threshold, second_stock, expected, case.configuration.numerics)
+    assert [e.t for e in oracle.trace if e.kind == 'fire'] == [contact]
 
 
 def measured_rate(read_stock):

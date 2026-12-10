@@ -1375,9 +1375,9 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     def drift(self):
         """The rate of each store at the present state, a store held on a bound at zero: what a
-        condition read an instant after a moment (`numerics.JUST_AFTER`) follows before the next segment
-        is made, as a line follows its rate. It is the answer of an untraced solve there, which a read
-        makes (`_read`)."""
+        condition read after a moment, at the first time that the run tells apart from it
+        (`Clock.apart`), follows before the next segment is made, as a line follows its rate. It is the
+        answer of an untraced solve there, which a read makes (`_read`)."""
         flows, _, net, requests, arrays = self._read(self.t, self.y)
         return self._moving(flows, net, requests, arrays)
 

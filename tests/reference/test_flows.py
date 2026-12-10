@@ -100,15 +100,10 @@ def test_a_grouped_empty_contact_puts_the_stock_on_its_bound_and_books_the_resid
     assert run.conservation()['balanced']
 
 
-@pytest.mark.parametrize('direction', [-1, 1], ids=['drain', 'fill'])
-@pytest.mark.parametrize('scale', [1, 1000], ids=['small-scale', 'large-scale'])
-@pytest.mark.parametrize('room', [F(1, 9), 0], ids=['room', 'no-room'])
-def test_a_grouped_contact_puts_the_stock_on_its_threshold_whatever_the_room_of_its_pipe(
-    direction, scale, room
-):
-    """At 1 h the stock is 1e-10 from its threshold, and the clock groups the contact with it. The
-    contact puts the stock on the threshold, whether or not its pipe has room to carry the
-    difference: the 1e-10 is the residue of the contact (change 37)."""
+def gate_near_a_clock(direction, scale, room):
+    """A stock that starts 1e-10 L behind 0 L and moves at 1 L/h toward a gate at 1 L (`direction` 1)
+    or -1 L (-1), so that it reaches the gate 1e-10 h after a clock at 1 h; with the scale `scale`;
+    run to 1 h."""
     crumb = F(1, 10**10)
     m = Model()
     stock = N.yard.water
@@ -121,11 +116,41 @@ def test_a_grouped_contact_puts_the_stock_on_its_threshold_whatever_the_room_of_
         events=[event('watch', steps=[wait]), event('clock', steps=[after(1)])],
     )
     m.setup += [start(N.yard.watch), start(N.yard.clock)]
-    run = Run(m, horizon=1).run()
+    return Run(m, horizon=1).run()
+
+
+@pytest.mark.parametrize('direction', [-1, 1], ids=['drain', 'fill'])
+@pytest.mark.parametrize('room', [F(1, 9), 0], ids=['room', 'no-room'])
+def test_a_grouped_contact_puts_the_stock_on_its_threshold_whatever_the_room_of_its_pipe(direction, room):
+    """At 1 h the stock is 1e-10 from its threshold, and the clock groups the contact with it. The
+    contact puts the stock on the threshold, whether or not its pipe has room to carry the
+    difference: the 1e-10 is the residue of the contact (change 37). With the scale 1 L the band of
+    the gate, 1e-9 L, lasts 1e-9 h at 1 L/h, less than the crossing tolerance: the contact is the
+    root."""
+    crumb = F(1, 10**10)
+    stock = N.yard.water
+    run = gate_near_a_clock(direction, 1, room)
     assert run.read(stock, 1) == direction
     assert run.residues() == {'yard.water': direction * crumb}
     assert run.conservation()['balanced']
     assert not [e for e in run.trace if e.kind == 'near-tie']
+
+
+@pytest.mark.parametrize('direction', [-1, 1], ids=['drain', 'fill'])
+@pytest.mark.parametrize('room', [F(1, 9), 0], ids=['room', 'no-room'])
+def test_a_gate_releases_where_the_stock_enters_the_band_of_its_threshold(direction, room):
+    """With the scale 1000 L the band of the gate is 1e-6 L, which lasts 1e-6 h at 1 L/h, more than
+    the crossing tolerance: the gate releases where the stock enters it (docs/language/numerics.md,
+    "The band rule"), 1e-6 h before its root at 1 h + 1e-10 h, and not at the clock. The stock keeps
+    its level there (docs/design/decisions.md, change 46): it is 1e-10 L short of the threshold at
+    1 h, and no contact puts it on the threshold."""
+    crumb = F(1, 10**10)
+    stock = N.yard.water
+    run = gate_near_a_clock(direction, 1000, room)
+    assert run.times('release') == [1 + crumb - F(1, 10**6)]
+    assert run.read(stock, 1) == direction * (1 - crumb)
+    assert run.residues() == {}
+    assert run.conservation()['balanced']
 
 
 def test_a_quadratic_stock_goes_on_its_threshold_at_a_grouped_contact():

@@ -53,6 +53,7 @@ from napkin.program.build import (
 )
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
+from tests.engine.band_timing import changes_between
 
 EPS = np.finfo(float).eps
 # The denominators of the generated numbers: none is a power of two.
@@ -374,16 +375,21 @@ def timed(first, delay1, delay2, switch, level, rate, threshold, tick):
 
 @pytest.mark.parametrize('seed', [11, 12])
 def test_the_times_of_clocks_delays_and_a_crossing_are_the_exact_times_within_their_roundoff(seed):
-    """The exact times: a clock at its double; a delay after the time of the stage before it, so `c`
-    finishes at first + delay1 + delay2, the sum of the decimals that write them (`moment.Clock`, the
-    re-audit's 04); the crossing at switch + (threshold - level) / rate. The bounds are of the
-    arithmetic of doubles, far inside the crossing tolerance of 1e-8 h: the first delay's sum rounds
-    once, to half an ulp, and each delay after it reads the time that it starts from as its decimal,
-    within half an ulp of that time, so a chain of k delays is within k - 1/2 ulps; the crossing
-    rounds the difference, the quotient and the sum, each to half a unit of roundoff of the threshold
-    over the rate or of the time (`triggers.py`, the root of a line). At the horizon the level and the
-    tally are their exact values within 1e-13 of them."""
+    """The exact times: a clock where t reaches its double, by the band rule (`changes_between`: at
+    the double where its band, `comparison_factor` times the double, lasts less than the crossing
+    tolerance, else where t enters that band); a delay after the time of the stage before it, so `c`
+    finishes at a + delay1 + delay2, the sum of the decimals that write them (`moment.Clock`, the
+    re-audit's 04); the crossing at switch + (threshold - level) / rate, or where the level enters the
+    band of the threshold where that band lasts longer than the crossing tolerance at the rate. The
+    bounds are of the arithmetic of doubles, far inside the crossing tolerance of 1e-8 h: the first
+    delay's sum rounds once, to half an ulp, and each delay after it reads the time that it starts from
+    as its decimal, within half an ulp of that time, so a chain of k delays is within k - 1/2 ulps; the
+    crossing at its root rounds the difference, the quotient and the sum, each to half a unit of
+    roundoff of the threshold over the rate or of the time (`triggers.py`, the root of a line). At the
+    horizon the level and the tally are their exact values from the times of the switch and the
+    crossing, within 1e-13 of them."""
     rng = np.random.default_rng(seed)
+    factor = Fraction(Configuration(Request(1)).numerics.comparison_factor)
     checked = 0
     for _ in range(30):
         scale = 10 ** float(rng.integers(0, 5))
@@ -411,17 +417,30 @@ def test_the_times_of_clocks_delays_and_a_crossing_are_the_exact_times_within_th
             Configuration(Request(horizon)),
         )
         assert record.failure is None, record.failure
+        numerics = Configuration(Request(horizon)).numerics
         fired = {entry.part.split('.')[1]: entry.t for entry in record.entries('fire')}
         finished = {entry.part.split('.')[1]: entry.t for entry in record.entries('finish')}
-        assert fired['a'] == first and fired['switch'] == switch
+        for name, at in (('a', first), ('switch', switch)):
+            earliest, latest = changes_between(at, 1, numerics, scale=1)
+            assert earliest <= fired[name] <= latest
+        times['b'] = written(fired['a']) + written(delay1)
+        times['c'] = times['b'] + written(delay2)
         for name, delays in (('b', 1), ('c', 2)):
             ulp = exact(math.ulp(float(times[name])))
             assert abs(exact(finished[name]) - times[name]) <= (delays - Fraction(1, 2)) * ulp
-        between = sum(exact(switch) < times[name] < crossing for name in ('a', 'b', 'c'))
-        roundoff = exact(EPS) * (crossing + exact(threshold) / exact(rate))
-        assert abs(exact(fired['crossed']) - crossing) <= (1 + between) * roundoff
-        risen = exact(level) + exact(rate) * (exact(horizon) - exact(switch))
-        ticked = exact(tick) * (exact(horizon) - crossing)
+        crossing = exact(fired['switch']) + (exact(threshold) - exact(level)) / exact(rate)
+        if factor * max(1, exact(threshold)) / exact(rate) < numerics.crossing:
+            starts = (exact(fired['a']), times['b'], times['c'])
+            between = sum(exact(fired['switch']) < at < crossing for at in starts)
+            roundoff = exact(EPS) * (crossing + exact(threshold) / exact(rate))
+            assert abs(exact(fired['crossed']) - crossing) <= (1 + between) * roundoff
+        else:
+            earliest, latest = changes_between(
+                threshold, rate, numerics, origin=fired['switch'], start=level, scale=1
+            )
+            assert earliest <= fired['crossed'] <= latest
+        risen = exact(level) + exact(rate) * (exact(horizon) - exact(fired['switch']))
+        ticked = exact(tick) * (exact(horizon) - exact(fired['crossed']))
         ends = read(
             record,
             timed(first, delay1, delay2, switch, level, rate, threshold, tick),

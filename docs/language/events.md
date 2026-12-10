@@ -176,7 +176,8 @@ is read once, at 5 h. A loss of safety before 5 h has no effect on that check.
 - `after 0 h:` is a separate stage at the same time. Other work that is due can run before it.
 - The first rows under a stage can hold its text and its evidence.
 - Timing steps stand at the level of the event, never inside a branch.
-- There is no absolute `at T:` step. A trigger on `t >= T` says the same.
+- There is no absolute `at T:` step. A trigger on `t >= T` says the same, to the band of the time:
+  above 10 h, it fires 1e-9 × T before T ([the band rule](numerics.md#the-band-rule)).
 - An occurrence runs to its end. There is no interruption, cancellation or join. Stop its later
   work with a guard or a gate.
 

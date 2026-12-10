@@ -161,9 +161,11 @@ def test_a_limit_that_still_does_not_bind_replaces_the_group_immediately():
     assert fires == pytest.approx([3.5])
 
 
-@pytest.mark.parametrize('threshold', [0, 50], ids=['band-entry', 'physical-crossing'])
-def test_only_a_band_entry_passes_its_moving_operand_to_settlement(monkeypatch, threshold):
-    # Exponential decay approaches zero without reaching it, and crosses 50 L exactly once.
+@pytest.mark.parametrize(('threshold', 'decay'), [(0, 0.1), (50, 1)], ids=['band-entry', 'physical-crossing'])
+def test_only_a_band_entry_passes_its_moving_operand_to_settlement(monkeypatch, threshold, decay):
+    # Exponential decay approaches zero without reaching it, and crosses 50 L exactly once. At 50 L the
+    # decay of 1/h moves 50 L/h: the band of the comparison, 1e-9 * 100 L, lasts 2e-9 h, less than the
+    # crossing tolerance, so the contact is the root (docs/language/numerics.md).
     source = f"""scenario "A watched drain"
     horizon 300 h
 tank:
@@ -171,7 +173,7 @@ tank:
     drained: L = 0 L scale 100 L
     permit: L = 1 L
     flow drain: this.water -> this.drained
-        request = formula(0.1 * this.water / (1 h))
+        request = formula({decay} * this.water / (1 h))
     low = event():
         when this.permit == 1 L and this.water <= {threshold} L:
             this.low.start()
@@ -246,29 +248,31 @@ tank:
 def test_a_crossing_that_lands_on_its_threshold_one_ulp_above_the_exact_amount_survives_a_stage_stop(
     change_level, monkeypatch
 ):
-    # At hour 41.6 the physical watch lands on its threshold. The level of the tank is the float of its
-    # line, 0.0025 L/h * 41.6 h, one unit in the last place above the 0.104 L that the fill carried
-    # (docs/design/decisions.md, change 37): it meets the threshold exactly.
-    action = ':\n            this.threshold = 0.1040000005 L' if change_level else ''
+    # At hour 1.02 the physical watch lands on its threshold. The level of the tank is the float of its
+    # line, 0.2 L/h * 1.02 h, one unit in the last place above the 0.204 L that the fill carried
+    # (docs/design/decisions.md, change 37): it meets the threshold exactly. The band of the
+    # comparison, 1e-9 L, lasts 5e-9 h at 0.2 L/h, less than the crossing tolerance: the contact is
+    # the root, not the entry into the band (docs/language/numerics.md).
+    action = ':\n            this.threshold = 0.2040000005 L' if change_level else ''
     source = f"""scenario "Crossing during a scheduled stage"
-    horizon 42 h
+    horizon 2 h
 tank:
     water: L = 0 L
-    threshold: L = 0.10400000000000001 L
+    threshold: L = 0.20400000000000001 L
     flow fill: SOURCE -> this.water
-        request = 0.0025 L/h
-        capacity = 0.0025 L/h
+        request = 0.2 L/h
+        capacity = 0.2 L/h
     close = event():
         when this.water >= this.threshold:
             this.close.start()
         after 0 h
     clock = event():
-        after 41.6 h{action}
+        after 1.02 h{action}
 tank.clock.start()
 """
     model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
-    level = 0.0025 * 41.6
-    assert level == 0.10400000000000001
+    level = 0.2 * 1.02
+    assert level == 0.20400000000000001
     fire_at = Triggers.fire
     levels = []
 
@@ -280,13 +284,13 @@ tank.clock.start()
     direct = Run(Plan.of(model.program, model.configuration)).run()
     live = Run(Plan.of(model.program, model.configuration), (Breakpoint('tank.clock.step[0]'),))
     stop = live.run()
-    assert stop.stop.t == 41.6 and not stop.record.entries('fire')
+    assert stop.stop.t == 1.02 and not stop.record.entries('fire')
     for record in (direct, live.resume(), resume(model.program, loads(dumps(stop)))):
         (fire,) = record.entries('fire')
-        assert fire.t == 41.6
+        assert fire.t == 1.02
         if change_level:
             (tie,) = fire.detail('band_entry')
-            assert tie in fire.detail('near') and tie[2] == level - 0.1040000005
+            assert tie in fire.detail('near') and tie[2] == level - 0.2040000005
         else:
             assert fire.detail('band_entry') is None
     assert levels == [level, level, level]

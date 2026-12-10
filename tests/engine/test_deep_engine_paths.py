@@ -71,6 +71,7 @@ from napkin.program.build import (
     when,
 )
 from napkin.program.config import Configuration, Request
+from tests.engine.band_timing import changes_between
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 LIMIT = 400  # Python's recursion limit while the plan is made, the run goes and its record is read
@@ -178,11 +179,16 @@ def drained(depth):
 
 @pytest.mark.parametrize('depth', DEPTHS)
 def test_a_store_read_through_a_named_collection_on_every_link_has_its_contact_predicted(depth):
-    """The chain with a tank at its end (`drained`): the trigger fires at 4 h, found through every
-    link's reduction between moments."""
+    """The chain with a tank at its end (`drained`): the total reaches depth + 5 L at 4 h, found
+    through every link's reduction between moments. Its band, `comparison_factor` times depth + 5 L,
+    lasts longer than the crossing tolerance at 1 L/h, and the trigger fires where the total enters it
+    (`changes_between`)."""
     program = drained(depth)
     record, _ = ran(program, 6)
-    assert values(record, program, ['alarm.at'], 6) == [pytest.approx(4, abs=1e-7)]
+    numerics = Configuration(Request(6)).numerics
+    earliest, latest = changes_between(depth + 5, -1, numerics, start=depth + 9)
+    (fired,) = values(record, program, ['alarm.at'], 6)
+    assert earliest <= fired <= latest
 
 
 def test_a_contact_through_every_link_reads_each_link_a_fixed_number_of_times_and_keeps_no_copy_of_it(

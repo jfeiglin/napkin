@@ -56,6 +56,7 @@ from napkin.program.build import (
 )
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
+from tests.engine.band_timing import changes_between
 from tests.engine.resume_parity import first_difference
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
@@ -141,11 +142,14 @@ def test_a_step_with_a_setting_that_moves_asks_at_each_read(steps):
 
 
 def test_the_kept_reads_and_the_reads_made_again_give_one_run(steps, monkeypatch):
+    # The band of `t >= 30 h` lasts longer than the crossing tolerance: the pause is where t enters it.
+    earliest, latest = changes_between(30, 1, Configuration(Request(48)).numerics)
+
     def outcome():
         del steps[:]
         live = machine(STEADY, Breakpoint('yard.pause.step[0]'))
         stop = live.run()
-        assert isinstance(stop, Checkpoint) and stop.stop.t == 30
+        assert isinstance(stop, Checkpoint) and earliest <= stop.stop.t <= latest
         (way,) = {live.ways.instance_of(name) for name in ('yard.a', 'yard.b')}
         saved, evaluations = dumps(stop), way.evaluations
         record = live.resume()

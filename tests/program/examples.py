@@ -1188,7 +1188,12 @@ def grinder_trigger_and_manual():
 @example
 def crossing_drain():
     """Spec, "Monitoring a threshold": a tank at 11 L draining 1 L/h reaches `water <= 10 L` at
-    hour 1, between scheduled events, and the trigger fires then (acceptance row 24)."""
+    hour 1, between scheduled events, and the trigger fires then (acceptance row 24): where the water
+    enters the band of 10 L (docs/language/numerics.md, "The band rule"), 11 - t - 10 = 1e-9 (11 - t),
+    at t = 999999989/999999999 h, 1.00000001e-8 h before hour 1. That is more than the crossing
+    tolerance by 1e-16 h, less than the precision of a float time near 1 h: the engine can fire at
+    hour 1 too, within the tolerance of a time of a trace. The water keeps its level at the entry,
+    and it is 10 L at hour 1."""
     b = Builder(UNITS)
     b.entity(
         'tank',
@@ -1201,7 +1206,10 @@ def crossing_drain():
             after(q(0, 'h'), add(this.alarms, 1)),
         ),
     )
-    expected = [Traced('fire', 'tank.alarm.when[0]', (1,)), At(1, key('tank', 'water'), 10)]
+    expected = [
+        Traced('fire', 'tank.alarm.when[0]', (F(999999989, 999999999),)),
+        At(1, key('tank', 'water'), 10),
+    ]
     expected.append(At(2, key('tank', 'alarms'), 1))
     return _example('crossing_drain', b, 2, expected)
 
@@ -1210,7 +1218,8 @@ def crossing_drain():
 def crossing_rejoin():
     """Spec, "Monitoring a threshold": a tank at 10 L filling 1 L/h, and an occurrence that drains
     2 L/h more from hour 2 to hour 4: 12 L at hour 2, 10 L at hour 4, and a trigger on `>= 16 L`
-    fires at hour 10 (acceptance row 25)."""
+    fires at hour 10 (acceptance row 25): where the water enters the band of 16 L, 1.6e-8 L, 1.6e-8 h
+    before hour 10 (docs/language/numerics.md, "The band rule")."""
     b = Builder(UNITS)
     b.entity(
         'tank',
@@ -1229,7 +1238,7 @@ def crossing_rejoin():
         At(4, key('tank', 'water'), 10),
         At(10, key('tank', 'water'), 16),
     ]
-    expected.append(Traced('fire', 'tank.alarm.when[0]', (10,)))
+    expected.append(Traced('fire', 'tank.alarm.when[0]', (10 - 16 * F(1, 10**9),)))
     return _example('crossing_rejoin', b, 11, expected)
 
 
