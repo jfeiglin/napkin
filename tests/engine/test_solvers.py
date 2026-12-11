@@ -929,8 +929,10 @@ def test_a_kept_answer_serves_a_released_problem_only_where_its_own_problem_rele
     At 0 h the answer moves the basin off its bound, and the solver solves again with the basin free.
     Below the edge, that answer holds the tank, and the solver keeps it. Above the edge, it moves the
     tank off too, and the solver solves again with both stores free. In round 1, an event writes the
-    capacity of the fill with its own value. No time passes, so both stores are on their bounds again,
-    and the solver tests the kept answer at the problem as formed (`DeclaredWay._settled`). There the
+    setting `cap` that the capacity of the fill reads, `min(cap, 3/2 L/h)`: 3 L/h, not 2, so the set is
+    built again with the same capacity (a write of the value that is there would change nothing, and
+    build no set again). No time passes, so both stores are on their bounds again, and the solver tests
+    the kept answer at the problem as formed (`DeclaredWay._settled`). There the
     drain is fixed below 1 L/h, so the rate of the drain in the answer is not exact, and the test of
     the tank is a tie.
 
@@ -952,12 +954,12 @@ def test_a_kept_answer_serves_a_released_problem_only_where_its_own_problem_rele
     tank = b.entity('tank', value('water', 'L', 0, lower=0, upper=10)).water
     pipes = b.entity(
         'pipes',
-        value('cap', 'L/h', 1.5),
-        flow('fill', SOURCE, basin, request=q(0.5, 'L/h'), capacity=formula(this.cap)),
+        value('cap', 'L/h', 2),
+        flow('fill', SOURCE, basin, request=q(0.5, 'L/h'), capacity=formula(fmin(this.cap, q(1.5, 'L/h')))),
         flow('spill', basin, SINK, request=q(2, 'L/h'), capacity=q(2, 'L/h')),
         flow('drain', basin, tank, request=q(1.5, 'L/h'), capacity=q(1, 'L/h')),
         flow('out', tank, SINK, request=q(out, 'L/h')),
-        event('poke', after(q(0, 'h'), assign(this.cap, q(1.5, 'L/h')))),
+        event('poke', after(q(0, 'h'), assign(this.cap, q(3, 'L/h')))),
     )
     pipe, rates = named('pipes'), (local.fill.actual_rate, local.spill.actual_rate, local.out.actual_rate)
     parts = [given('fill', pipe.fill), given('spill', pipe.spill), given('out', pipe.out)]

@@ -3,6 +3,7 @@ timeline reaches a moment."""
 
 from abc import ABC, abstractmethod
 from bisect import bisect_right
+from contextlib import nullcontext
 from functools import cached_property
 from math import inf, isfinite
 from types import MappingProxyType
@@ -16,7 +17,7 @@ from ..continuous import dense, integrate, loop, rate_guard
 from ..continuous.scipy_adapter import step_solution
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
 from ..failures import UNREAD, InternalFault, SimulationError, budget_spent
-from ..surfaces import case, on_switch
+from ..surfaces import case, motion, on_switch
 from .rate_scope import clock_rates, rate_node
 from .reads import Held
 
@@ -362,6 +363,22 @@ class Way(ABC):
     def detected_switches(self):
         return ()
 
+    def held_sides(self, t):
+        """The switches that the step of the way through t holds on a side within their bands
+        (`Run.hold_sides`): (the texts of the switch, the gap of its comparison at t, the side, the
+        direction in which the gap moves there). A method whose rates hold between moments reads no
+        switch whose gap moves, so it holds none."""
+        return ()
+
+    def approaches(self, t):
+        """The stores that the step of the way through t moves toward one of their bounds inside the band
+        of that bound, off it, at a rate above its band, free (`Run.hold_approaches`,
+        `StockFaces.approaching`): (the store, its level at t, 1 toward its upper bound or -1 toward its
+        lower). A way that decides its stores at t leaves such a store free where its net rate goes on
+        moving it toward that bound (`surfaces.held_flags`, `Run.approaching`). A way that has no stores
+        holds none."""
+        return ()
+
     def incoming_level(self, name, t):
         """The incoming trajectory, including its continuation to a coalesced moment."""
         return self.level_at(name, t)
@@ -556,6 +573,24 @@ class MovingTransfers(Way):
         """The state on the incoming step or segment at t, also past its end up to a moment that it
         joins, or None where no step gives it (`incoming_level` then reads `level_at`)."""
 
+    @abstractmethod
+    def _state_through(self, t):
+        """The state at time t that the step or the segment through t gives, as the way commits it
+        there, or None where the way has neither and stands before t (`held_sides`)."""
+
+    def _segment_signs(self):
+        """The side of each switch that the step or the segment of the way holds (`held_sides`)."""
+        return self.region.signs
+
+    def _trial_reads(self):
+        """A context for reads at a trial state (`held_sides`), after which the way is as it was."""
+        return nullcontext()
+
+    @abstractmethod
+    def _switch_field(self, t, y):
+        """The rate of each store at time t and the state y, with the sides that the way installed: the
+        field along which the gap of a switch moves (`surfaces.motion`)."""
+
     # ---- what the methods that move share ----------------------------------------------------------
 
     def _clock_bounds(self):
@@ -740,15 +775,17 @@ class MovingTransfers(Way):
         (`integrate.switch_layers`). A fixed clock holds the side that it gives (`clocks`). Off its band,
         a switch takes the side where it is. A switch at which a rate steps (`jumps`) is a contact only on
         the switch: where its two sides are equal to their roundoff (`surfaces.on_switch`), or where the
-        method `located` it; elsewhere in its band it holds its band, as its comparison does there, to its
-        first exit (the band rule, docs/language/numerics.md). A contact takes the sign that the method
-        gives (`cased(pair, case, σ−, σ+)`) for its case (`_cases`), along the field of the layer that
+        method `located` it. Elsewhere in its band it keeps the side that the steps through t held, where
+        its gap at t is the one at their end and moves on in the direction in which it moved there
+        (`_kept`); else it holds its band, as its comparison does there, to its first exit (the band
+        rule, docs/language/numerics.md). A contact takes the sign that the method gives
+        (`cased(pair, case, σ−, σ+)`) for its case (`_cases`), along the field of the layer that
         `fields()` gives. After each layer, the method installs the signs (`choose`). A switch that the
         state cannot read is one that the segment does not read. Gives `signs`."""
         comparisons = self.plan.units.comparisons
         for layer in self.switch_layers:
             side = self._side(t, state)
-            contacts = []
+            contacts, kept = [], {}
             for pair in layer:
                 if pair in clocks:
                     continue
@@ -762,14 +799,103 @@ class MovingTransfers(Way):
                 if sign:
                     signs[pair] = sign
                 elif pair in self.jumps and not (located(pair) or on_switch(pair, values, comparisons)):
-                    signs[pair] = 0
+                    held, direction = self.run.held_side(pair, t, comparisons.gap_band(*pair, *values)[0])
+                    signs[pair] = held
+                    if held:
+                        kept[pair] = direction
                 else:
                     contacts.append(pair)
+            if kept:
+                self._kept(t, state, signs, kept, choose)
             along, missed, unread = fields()
             for pair, found, minus, plus in self._cases(contacts, signs, choose, along, missed, unread):
                 signs[pair] = cased(pair, found, minus, plus)
             choose(signs)
         return signs
+
+    def _kept(self, t, state, signs, kept, choose):
+        """The switches of `kept` ({a switch: the direction in which its gap moved at the end of the steps
+        through t}) on the sides that those steps held (`Run.held_side`), from the state at time t: each
+        keeps its side where its gap moves on in that direction along the field with these sides
+        (`surfaces.motion`); else its gap stops or turns at t, and it holds its band (0). The method
+        installs the sides (`choose`) before it reads the field, and again where one is dropped."""
+        choose(signs)
+        comparisons, side = self.plan.units.comparisons, self._side
+        rates = self._switch_field(t, state)
+        dropped = False
+        for pair, direction in kept.items():
+            try:
+                moves = motion(pair, side, t, state, rates, comparisons)
+            except UNREAD:
+                moves = 0
+            if moves != direction:
+                signs[pair], dropped = 0, True
+        if dropped:
+            choose(signs)
+
+    def held_sides(self, t):
+        """The switches at which a rate steps (`jumps`) that move in the segment (its `surfaces`) and the
+        ranks of two moving keys (`Region.rank_members`) that the step or the segment through t holds on a
+        side (`_segment_signs`) and that are within their bands at t, off their roots, on the state that it
+        reaches there (`_state_through`), before anything at t changes it (`Run.hold_sides`): (the texts
+        of the switch, the gap of its comparison at t, the side, the direction in which the gap moves
+        there along the field of the step, `surfaces.motion`). A way that decides its switches at t keeps
+        such a side where its gap moves on in that direction (`_switch_signs`, `surfaces.departing`). A
+        way that has no state at t holds none. The reads are those of a trial: they count for no budget
+        of the run, and the way keeps nothing of them."""
+        signs, region = self._segment_signs(), self.region
+        surfaces = set(region.surfaces)
+        pairs = [
+            pair
+            for pair, sign in signs.items()
+            if sign and ((pair in self.jumps and pair in surfaces) or pair in region.rank_owners)
+        ]
+        if not pairs:
+            return ()
+        y = self._state_through(t)
+        if y is None:
+            return ()
+        comparisons, held, rates = self.plan.units.comparisons, [], None
+        with self._trial_reads():
+            side = self._side(t, y)
+            for pair in pairs:
+                try:
+                    values = side(pair[0]), side(pair[1])
+                    if not (isfinite(values[0]) and isfinite(values[1])):
+                        continue
+                    if integrate.comparison_side(pair, None, comparisons, values):
+                        continue
+                    if rates is None:
+                        rates = self._switch_field(t, y)
+                    direction = motion(pair, self._side, t, y, rates, comparisons)
+                except UNREAD:
+                    continue
+                gap = comparisons.gap_band(*pair, *values)[0]
+                held.append((switch_texts(pair), gap, signs[pair], direction))
+        return held
+
+    def approaches(self, t):
+        """`Way.approaches` on the state that the step or the segment through t reaches there
+        (`_state_through`), at the rates of its field there (`_switch_field`): the reads are those of a
+        trial, which count for no budget of the run and leave the way as it was. A store held on a bound
+        (`_held_flags`) is none."""
+        if not self.stores:
+            return ()
+        y = self._state_through(t)
+        if y is None:
+            return ()
+        count = len(self.stores)
+        lower, upper = self._held_flags()
+        free = ~(np.asarray(lower, dtype=bool) | np.asarray(upper, dtype=bool))
+        levels = np.asarray(y[:count], dtype=float)
+        low, high = self.faces.flags(levels)
+        if not ((low | high) & free).any():
+            return ()
+        with self._trial_reads():
+            rates = self._switch_field(t, y)
+        going = self.faces.approaching(levels, rates[:count], free, t)
+        found = np.flatnonzero(going).tolist()
+        return [(self.stores[i], float(levels[i]), int(going[i])) for i in found]
 
     def _cases(self, contacts, signs, choose, along, missed, unread):
         """(pair, case, σ−, σ+) of each switch of `contacts` (`surfaces.case`): with σ− and σ+, its rates of

@@ -457,6 +457,10 @@ this)`, `destination` is a link of each route and `this` is the member that owns
 
 - `c.at(x)` reads the member with the greatest key at or below `x`. Of members with equal keys, it
   reads the member that the model creates later.
+- Keys compare with their comparison band, as every comparison does
+  ([numerics.md](numerics.md#the-comparison-band)): a key inside the band of `x` is at or below `x`,
+  and two keys inside the band of each other are equal. A key that moves keeps its side inside the
+  band as a comparison does ([The band rule](numerics.md#the-band-rule)).
 - `x` must be of the dimension of the key. The engine converts it before the comparison.
 - Above the last key, the last member applies. A lookup in an empty collection, or below the first
   key, fails when the run evaluates it.

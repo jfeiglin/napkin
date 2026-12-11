@@ -137,7 +137,7 @@ class Lines(HeldLines):
     derived = (
         't0 sets keys plan recorder columns net recorded flows stores requests request_nodes capped '
         'capacities end_settings stepped y lines lower upper faces instant place row leg_rows owner '
-        'flow_owner'
+        'flow_owner stopped'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -170,6 +170,10 @@ class Lines(HeldLines):
         self.amounts = HeldAmounts(t, len(connections))
         self.rate = np.zeros(len(connections))  # the rate of each connection
         self.stale = set()  # the stores that left a bound since their part was solved
+        # (a time, the stores that go on toward a bound at it that the solve there stops: `_stops`). Only
+        # a solve at that time reads it, and one that finds a store that goes on stopped adds it; a
+        # restored instance solves again what it reads.
+        self.stopped = (None, frozenset())
         # What the lines asked, and the instant of their flags, which a restored instance has (`saved`).
         self.asked = None if saved is None else saved['asked']
         self.instant = None
@@ -248,16 +252,90 @@ class Lines(HeldLines):
     # ---- lines ------------------------------------------------------------------------------------
 
     def _flags(self, stores, t):
-        """Set the flags of stores from their values at time t."""
+        """Set the flags of stores from their values at time t. A store that goes on toward a bound
+        inside its band (`_going`) is free."""
         for s in stores:
             value = self.lines.value(s, t)
-            self.instant.lower[s] = self.faces.at_lower(s, value)
-            self.instant.upper[s] = self.faces.at_upper(s, value)
+            going = self._going(s, t, value)
+            self.instant.lower[s] = self.faces.at_lower(s, value) and going >= 0
+            self.instant.upper[s] = self.faces.at_upper(s, value) and going <= 0
+
+    def _going(self, s, t, value):
+        """The direction in which the lines through t moved store s toward a bound inside its band, at its
+        value there (`Run.approaching`): 1 toward its upper bound, -1 toward its lower; 0 for none, and
+        where the solve at t stopped it (`_stops`)."""
+        at, stopped = self.stopped
+        if at == t and s in stopped:
+            return 0
+        return self.run.approaching((self.stores[s],), t, (value,))[0]
+
+    def _stops(self, t, solved):
+        """Whether the parts `solved` ((part, its stores, the values of its flows) of each) stop a store
+        that goes on toward a bound (`_going`): where its net rate with it free, from the values of its
+        flows, moves it on toward that bound by no more than the band of its rates (`StockFaces.rest`,
+        within the roundoff of its flows: `surfaces.held_net`), it counts as on the bound, as the rule of
+        every method has it (`surfaces.held_flags`). Such a store is kept for t (`stopped`), and the
+        parts are solved again with it flagged."""
+        net, value = self.net, None
+        stopped = set()
+        for _, stores, _ in solved:
+            for s in stores:
+                going = self._going(s, t, self.lines.value(s, t))
+                if not going:
+                    continue
+                if value is None:
+                    value = self.value.copy()
+                    for part, _, found in solved:
+                        value[part] = found
+                incoming = net.carried(value, self.asked, net.ends[IN].of(s))
+                outgoing = net.carried(value, self.asked, net.ends[OUT].of(s))
+                inflow, outflow = float(incoming.sum()), float(outgoing.sum())
+                moves = held_net(inflow - outflow, inflow + outflow, lambda: (incoming, outgoing))
+                if not going * moves > self.faces.rest(s, going):
+                    stopped.add(s)
+        if not stopped:
+            return False
+        at, before = self.stopped
+        self.stopped = (t, frozenset(stopped | (before if at == t else set())))
+        return True
 
     def _solve(self, t, seeds):
-        """Solve the parts of the flows `seeds` at time t; gives the stores whose flows changed."""
+        """Solve the parts of the flows `seeds` at time t; gives the stores whose flows changed. Where the
+        parts stop a store that goes on toward a bound (`_stops`), they are solved again with it flagged,
+        and the solve that it stopped leaves no mark: its count of general solves and its notes go."""
+        instant = self.instant
+        selected, notes = instant.selected, len(instant.notes)
+        while True:
+            solved = self._parts(t, seeds)
+            if not self._stops(t, solved):
+                break
+            instant.selected = selected
+            del instant.notes[notes:]
+        self._noted(t)
+        net, touched = self.net, set()
+        for part, stores, found in solved:
+            for g, value in zip(part, found.tolist()):
+                if value != self.value[g]:
+                    self.value[g] = value
+                    self.recorder.add(self.recorded[g], t, value, 0.0)
+            # A leg's rate follows its request too, which can change while its fraction holds.
+            mine = np.concatenate([net.conns.of(g) for g in part]) if not net.plain else np.array(part)
+            rates = net.carried(self.value, self.asked, mine)
+            for c in mine[rates != self.rate[mine]].tolist():
+                self.amounts.change(c, t, self.rate[c])
+                for s in (net.source[c], net.sink[c]):
+                    if s >= 0:
+                        touched.add(int(s))
+            self.rate[mine] = rates
+            for s in stores:
+                self.stale.discard(s)
+        return touched
+
+    def _parts(self, t, seeds):
+        """The parts of the flows `seeds` at time t, each settled (`network.Instant.settle`): (the part,
+        its stores, the values of its flows) of each, in the order in which they are solved."""
         instant, net = self.instant, self.net
-        touched, done = set(), set()
+        solved, done = [], set()
         pending = [int(f) for f in seeds]
 
         def ends(flows):
@@ -284,25 +362,9 @@ class Lines(HeldLines):
                 self._flags(stores, t)
                 if before == [(bool(instant.lower[s]), bool(instant.upper[s])) for s in stores]:
                     break
-            found = instant.settle(part)
-            self._noted(t)
+            solved.append((part, stores, np.array(instant.settle(part))))  # a copy: the next part is solved
             done.update(part)
-            for g, value in zip(part, found.tolist()):
-                if value != self.value[g]:
-                    self.value[g] = value
-                    self.recorder.add(self.recorded[g], t, value, 0.0)
-            # A leg's rate follows its request too, which can change while its fraction holds.
-            mine = np.concatenate([net.conns.of(g) for g in part]) if not net.plain else np.array(part)
-            rates = net.carried(self.value, self.asked, mine)
-            for c in mine[rates != self.rate[mine]].tolist():
-                self.amounts.change(c, t, self.rate[c])
-                for s in (net.source[c], net.sink[c]):
-                    if s >= 0:
-                        touched.add(int(s))
-            self.rate[mine] = rates
-            for s in stores:
-                self.stale.discard(s)
-        return touched
+        return solved
 
     def _noted(self, t):
         """Trace each answer of rule E that is not its one fixed point, with the words of its note
@@ -322,7 +384,8 @@ class Lines(HeldLines):
             slope = inflow - outflow
             value = lines.value(s, t)
             low, high = self.faces.at_lower(s, value), self.faces.at_upper(s, value)
-            if low or high:
+            if (low or high) and not self._going(s, t, value):
+                # A store that goes on toward its bound is free: its line meets the bound at its root.
                 # A store at its bound, held or released (`Instant.settle`): a rate within the
                 # roundoff of its flows holds it there, at a rate of zero (`books.py`).
                 slope = held_net(slope, inflow + outflow, lambda: (incoming, outgoing))
@@ -346,8 +409,15 @@ class Lines(HeldLines):
         self.asked = self._asked(t)
         count = len(self.stores)
         self.instant = Instant(self.net, self.asked, np.zeros(count, dtype=bool), np.zeros(count, dtype=bool))
-        self._flags(range(count), t)
-        self.value = self.instant.values(after=True)
+        while True:
+            # A set that a moment builds again can stop a store that goes on toward a bound (`_stops`): the
+            # instant is solved again with it flagged, and the solve that it stopped leaves no mark.
+            self._flags(range(count), t)
+            self.value = self.instant.values(after=True)
+            if not self._stops(t, [(np.arange(len(self.flows)), range(count), self.value)]):
+                break
+            self.instant.selected = 0
+            self.instant.notes.clear()
         self._noted(t)
         self.selected = bool(self.instant.selected)
         self.rate = self.net.carried(self.value, self.asked)
@@ -360,7 +430,7 @@ class Lines(HeldLines):
         a moment may, the groups downstream of the stores `forced` and of those (see the module)."""
         net = self.net
         touched = None
-        if self.closed and not self.selected and not seeds:
+        if self.closed and not self.selected and not seeds and not self._approached(t):
             touched = self._downstream(t, set(forced) | self.stale)
         if touched is None:
             seeds = set(seeds)
@@ -370,6 +440,16 @@ class Lines(HeldLines):
             touched = self._solve(t, sorted(seeds)) if seeds else set()
             self.selected = self.selected or bool(self.instant.selected)
         self._lines(t, touched, forced)
+
+    def _approached(self, t):
+        """Whether a store of the lines went on toward a bound inside its band through t (`_going`): the
+        moment solves whole parts then, which stop it where they do not move it on (`_stops`)."""
+        place = self.place
+        return any(
+            self._going(place[name], t, self.lines.value(place[name], t))
+            for name in self.run.approaches
+            if name in place
+        )
 
     def _downstream(self, t, changed):
         """The groups downstream of the stores `changed`, whose flags are set again at t, upstream

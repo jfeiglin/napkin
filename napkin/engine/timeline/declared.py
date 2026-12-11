@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+from contextlib import contextmanager
 from itertools import pairwise
 
 import numpy as np
@@ -294,9 +295,12 @@ class DeclaredWay(HeldLines):
     def _settled(self, t, low, high):
         """The answer at time t with the stores flagged on their bounds (`low`, `high`) where it holds
         them there: a store on one bound that the answer moves off is released, and the problem is
-        solved again without that bound, until the flags stay. The answer is then the one that holds
-        just after t, whatever moments other sets have, as the oracle's (`tests/reference/network.py`,
-        `solve`); it matters where the local sharing of a flow that it does not name reads the bound.
+        solved again without that bound, until the flags stay. A store that the steps through t moved
+        toward a bound inside its band, to its level on the lines at t (`Run.approaching`), is free where
+        the answer goes on moving it there (`surfaces.held_flags`); the solver then solves the problem
+        with it free, whatever answer it keeps. The answer is then the one that holds just after t,
+        whatever moments other sets have, as the oracle's (`tests/reference/network.py`, `solve`); it
+        matters where the local sharing of a flow that it does not name reads the bound.
         Where the answer with a released store free moves it back past its bound, no answer holds just
         after t,
         and the run stops by name (docs/design/decisions.md, change 10: a run that cannot answer stops with a named
@@ -314,10 +318,12 @@ class DeclaredWay(HeldLines):
         problem too (`_face_rates`). Gives the answer (flows, results), the lower and upper faces
         retained by that answer, and the arrays of its problem."""
         ways, sid = self.run.ways, self.declared.id
+        going = np.array(self.run.approaching(self.stores, t, self.lines.values(t)), dtype=int)
         problem, arrays, signature, traced = self._formed(t, low, high)
         last = ways.last.get(sid)
+        approached = bool(((going > 0) & high | (going < 0) & low).any())
         # A kept answer of other unknowns (a flow joined or left since) answers no problem here.
-        if last is not None and len(last[1]) == len(arrays.keys):
+        if last is not None and len(last[1]) == len(arrays.keys) and not approached:
             answer = self._values(arrays, last[1])
             ties = []
             leaving = self._moved(answer[0], low ^ high, low, arrays, ties, inward=True)
@@ -356,8 +362,15 @@ class DeclaredWay(HeldLines):
                 solved['arrays'], solved['traced'] = again[1], again[3]
             return self._used_rates(solved['answer'][2][0], watched, solved['arrays'])
 
+        rests = self.faces.rests(going)
         one_low, one_high = held_flags(
-            low & ~pinned, high & ~pinned, nets, lambda i: self.stores[i], *self._who()
+            low & ~pinned,
+            high & ~pinned,
+            nets,
+            lambda i: self.stores[i],
+            *self._who(),
+            going=going,
+            rests=rests,
         )
         low, high = one_low | pinned, one_high | pinned
         signature, x, (flows, results) = solved['answer']
@@ -1028,7 +1041,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         """At time t: a store held on a bound whose answer moves it off is released, until the
         flags hold; then the answer there is the present (a traced solve). Where the answer with a
         released store free moves it back past its bound, no answer holds just after t: the run
-        stops by name (`DeclaredWay._settled`)."""
+        stops by name (`DeclaredWay._settled`). A store that the steps through t moved toward a bound
+        inside its band is free where the answer goes on moving it there (`Run.approaching`)."""
         self.next_course()
         self.low, self.high = self.faces.flags(self.y)
         for name in departing:
@@ -1046,7 +1060,16 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             finally:
                 self.trial = None
 
-        self.low, self.high = held_flags(self.low, self.high, nets, lambda i: self.stores[i], *self._who())
+        going = np.array(self.run.approaching(self.stores, t, self.y), dtype=int)
+        self.low, self.high = held_flags(
+            self.low,
+            self.high,
+            nets,
+            lambda i: self.stores[i],
+            *self._who(),
+            going=going,
+            rests=self.faces.rests(going),
+        )
         flows, results, _, traced = answered['answer']
         self._trace_answer(t, traced, solved=True)
         changed = self._publish(t, flows, results)
@@ -1447,6 +1470,28 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     def _incoming_state(self, t):
         segment = self.pending
         return None if segment is None or t <= self.t else self._dense(segment.solution, t)
+
+    def _state_through(self, t):
+        """The state at time t that the segment through t gives, as the way commits it there (`_commit`,
+        `cut`)."""
+        if self.pending is None or t <= self.t:
+            return self.y if t == self.t else None
+        return self._state(t)
+
+    def _switch_field(self, t, y):
+        return self._branch_rates(t, y)
+
+    @contextmanager
+    def _trial_reads(self):
+        """Reads at a trial state (`MovingTransfers.held_sides`), after which what a checkpoint holds of
+        the solver is as it was, as after a read of the way (`_read`)."""
+        ways, name, former = self.run.ways, self.declared.id, self.former
+        requests, held = former.requests, ways.held_answer(name)
+        try:
+            yield
+        finally:
+            former.requests = requests
+            ways.answer_again(name, held)
 
     def level_at(self, name, t):
         """The value of a store, or of a result, at a time inside the present window; of a store,

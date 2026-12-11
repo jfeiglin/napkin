@@ -2045,6 +2045,60 @@ of the engine after the repair. Each item below names its package of work.
   it 1e-8 h early). `scenarios/heat_wave_blackout/MIGRATION.md` and
   `scenarios/iv_fluid_shortage/README.md` give the band. No answer of the engine changes (W22).
 
+- **Fixed: a moment inside the band of a switch or of a bound gave another answer where it built the
+  set again or started a segment.** A switch at which a rate steps (a comparison, a membership, a key
+  of a keyed read, the order of two keys) changes at its root, and the step before keeps its side up to
+  there (change 38, the band rule). Where a moment came inside its band, off its root, and its stages
+  wrote nothing that the set reads, the step went on with that side. Where a stage wrote a value that
+  the set reads, even the value that was there, the moment built the set again, and the new segment
+  read the switch as tied up to the exit from the band, past the root too. In the probe of W22 the
+  engine differed from the oracle by 5e-7 to 2e-6 L in 12 of 16 cases. A stock that moved toward its
+  bound inside the band of the bound had the same defect: where a moment built its set again or started
+  a segment of its way (a stage that writes what the set reads, the contact of a trigger, the start or
+  the end of an occurrence), the way held the stock inside the band, off its bound, at its level to the
+  end of the run; where the moment did neither, the stock went on and met the bound at its root. Now a
+  switch keeps the side that the step before held only where the step after continues the motion of
+  the step before: its difference at the moment is the one at the end of that step, and it still moves
+  toward the same side at a rate that is not at rest (the rates of its two sides outside their
+  comparison band). A stock against its bound follows the same rule: where its level at the moment is
+  the one at the end of the step before, and its net rate with it free still moves it toward the bound
+  at a rate outside the comparison band of its rates, it stays free and meets the bound at its root, on
+  every method, with and without a set built again. The run keeps these sides and stocks where it
+  arrives at a moment or at the event of a set (`Run.hold_sides`, `Run.hold_approaches`), every method
+  that decides a switch or the flags of its stocks at that time reads them (`MovingTransfers._switch_signs`
+  and `_kept`, `Region.rank_members`, `surfaces.departing`, `surfaces.motion`; `surfaces.held_flags`,
+  `Lines._stops`, `Family._start`), and a checkpoint saves them. Where the moment stops the motion or
+  turns it (a stage that sets the net rate of what the switch compares, or of the stock, to zero or
+  turns it), the step starts on the band, where the two sides are equal and the stock counts as on the
+  bound, as at the start of a run. A stage that writes the value that is there changes nothing now: it
+  builds no set again, so it gives the record of a write that no rate reads, bit for bit; an edit at a
+  stop still calculates the rates again ("Edits"). A keyed read whose keys do not move compares them
+  with their comparison band, as the oracle and every other comparison do (it took their float order
+  before). `Vector.choose` keeps its own copy of the sides that it installs: a caller added the sides
+  of each layer of switches to the dict that the vector held, so a layer with no contact installed
+  nothing, and one run of `test_rate_guard.py` read an outer switch as a kink (14 pieces, now 4; the
+  same values). The oracle (`tests/reference`) follows the same rules: it reads a key and the order of
+  two keys on the side that the step before held where the motion goes on (it read them as tied
+  before), it starts a stopped or turned difference on the band, and it keeps free a stock that goes on
+  toward its bound inside the band (it held each such stock at each moment before).
+  `tests/engine/test_a_moment_keeps_the_side_of_a_switch.py` checks the rules on each method and each
+  kind of switch, and at a bound, against the rules by arithmetic and against the oracle (668
+  tests; 365 fail on the base), and `tests/reference/test_switch_band.py` the oracle (28 new
+  tests; 20 fail on the base). `tests/engine/test_held_stock_in_band.py`, `test_checkpoints.py` and
+  `test_switch_segments.py` pinned a hold that came only from a segment that starts at the moment, or
+  from a set built again; their stocks now meet their bounds at their roots (58, 1 and 2 cases), as do
+  the recovery times of `examples/incident_response_tempo` (`tests/test_examples.py` and the README of
+  the example) and the store of `test_gate_roundoff.py`. Of the 22,076 records of tests/engine, 119
+  change: 109 in 42 tests where a stage writes the value that is there (no set is built again there, so
+  a solve or a piece of length 0 is gone; a store integrated across the moment takes other steps, and
+  its values move by roundoff, or on a curve by 2.8e-10 of their size at most, below `rtol`; a time
+  found from another start moves by one ulp; a budget of pieces ends at another boundary), 2 whose model
+  now writes another value, 6 where a stock meets its bound at its root (`test_checkpoints.py`,
+  `test_gate_roundoff.py`, `test_occurrences.py`) and 1 by the copy in `Vector.choose`; 294 more are in
+  tests that have other names now. None changes by a kept side or by the band of keys.
+  The reservoir of `test_threshold_contacts.py` counts its 80 h at risk, as before. The owner chose
+  the root for a value that still moves inside its band (change 47). (W23).
+
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
 

@@ -237,7 +237,7 @@ class Breaks:
             return
         run.recorder.entry(run.now, 'edit', stop.at, stop.owner, **details)
         self.transferred(name, delta)
-        run.write(name, value)
+        run.write(name, value, edit=True)
         run.occurrences.met(name)
 
     def transferred(self, name, delta):

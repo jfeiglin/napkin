@@ -80,6 +80,7 @@ from .evaluate import (
     Res,
     Scope,
     View,
+    _rate,
     label,
     largest,
 )
@@ -219,6 +220,10 @@ class Run:
         # The side that each ordered comparison of a rate holds into the next moment, and the reads of
         # this moment (`Ev.kept_side`, `_advance`).
         self.kept_sides, self.sides_read = {}, {}
+        # Each store that the step before this moment moved toward one of its bounds inside the band of
+        # that bound, free: (the time at which the step ends, its level there, the bound, 'lo' or 'hi')
+        # (`approaching`, `_advance`).
+        self.approaches = {}
         self.flow_numbers, self.occ_numbers = itertools.count(), itertools.count(1)
         self.sites = _sites(model)
         self.error = self.paused = None
@@ -697,6 +702,7 @@ class Run:
         if failure is not None:
             tau = failure[0]
             nxt = view.t + tau
+        self.approaches = self._approaches(nxt, tau)
         changes = Counter()
         for src, dst, p, name in self.moving:
             if p.c == (0,):
@@ -726,16 +732,59 @@ class Run:
             else:
                 del self.departures[key]
         # A comparison of a rate that the step read on a side holds that side at the next moment, with
-        # its difference there (`Ev.kept_side`).
-        self.kept_sides = {
-            key: KeptSide(nxt, d(tau) if isinstance(d, Poly) else d, side)
-            for key, (side, d) in self.sides_read.items()
-            if side
-        }
+        # its difference there and the direction in which the difference moved there, where it moved
+        # (`Ev.kept_side`).
+        self.kept_sides = {}
+        for key, (side, d, motion) in self.sides_read.items():
+            direction = motion(tau) if side and isinstance(d, Poly) else 0
+            if direction:
+                self.kept_sides[key] = KeptSide(nxt, d(tau), side, direction)
         self.sides_read = {}
         view.t, view.levels, view.rates = nxt, {}, {}
         if failure is not None:
             raise failure[1]
+
+    def _approaches(self, nxt, tau):
+        """The stores that the step to `nxt`, `tau` after the moment, moves toward one of their bounds
+        inside the band of that bound (`on_stock_target`), off it, free, at a rate above the comparison
+        band of its rates there (`rests`): {store: (nxt, its level there, the bound, 'lo' or 'hi')}. A
+        moment there keeps such a store free where its net rate goes on moving it toward that bound
+        (`approaching`, `network.solve`)."""
+        held = {cell for comp in self.components for cell, _ in comp.faces - comp.released}
+        found = {}
+        for cell, p in self.view.levels.items():
+            if cell in held:
+                continue
+            level, rate = p(tau), _rate(p, tau)
+            lo, hi = self.view.bounds.get(cell, (None, None))
+            for bound, which, outward in ((lo, 'lo', -1), (hi, 'hi', 1)):
+                if (
+                    bound is not None
+                    and outward * (bound - level) > 0
+                    and self.on_stock_target(cell, level, bound)
+                    and outward * rate > self.rests(cell, bound)
+                ):
+                    found[cell] = (nxt, level, which)
+        return found
+
+    def rests(self, cell, bound):
+        """The comparison band of the net rate of a stock toward its bound `bound`: the comparison factor
+        times the larger of its scale and the size of the bound, per hour; a rate within it is at rest
+        (docs/language/numerics.md, "The comparison band")."""
+        factor = max(self.config.rtol, self.config.atol_factor)
+        return factor * max(self.own_scales[cell], abs(bound))
+
+    def approaching(self, cell, which):
+        """Whether the step before this moment moved the store `cell` toward its bound `which` ('lo' or
+        'hi') inside its band, where its level now is its level at the end of that step (`_approaches`):
+        a stage, an edit or a placement that changed it starts it again, as at the start of the run."""
+        kept = self.approaches.get(cell)
+        return (
+            kept is not None
+            and kept[0] == self.view.t
+            and kept[1] == self.view.cells[cell]
+            and kept[2] == which
+        )
 
     def _place(self, at):
         """Put each stock of a contact of this moment (`_grouped`) exactly on its target: the

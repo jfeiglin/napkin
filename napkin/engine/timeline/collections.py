@@ -52,7 +52,12 @@ that integration and event detection see the same comparisons as each read.
 - *Which entry a key selects* (`at_or_below`): of keys in a stable order, the last at or below x: the
   greatest key at or below x, and of equal keys the one created later. `Keys` is the index of the
   keys of a collection, sorted once, stably; `greatest` is the same rule over comparisons that only
-  the caller can make (a key on a trajectory, with its comparison band: `region.Region`).
+  the caller can make (a key on a trajectory, with its comparison band: `region.Region`). A read of
+  keys that hold compares them with their comparison band too, as each evaluator does
+  (docs/language/numerics.md, "The comparison band"): a key inside the band of x is at or below x, and
+  two keys inside the band of each other are equal (`Keys.find`, `key_sides`). A read whose key moves
+  through the band keeps the side from which it comes to the root (`region.Region`; the band rule):
+  the search of the next change of a moving read, and a read by the time, take the sorted order.
 """
 
 from __future__ import annotations
@@ -65,7 +70,9 @@ from itertools import islice
 import numpy as np
 
 from ...core import expr as nodes
+from ...core.comparisons import against
 from ...core.errors import ExpressionError, digits
+from ...core.units import UnitRegistry
 from ...program.record import Unavailable
 from ...program.refs import REDUCTIONS
 from .reads import lazily
@@ -124,13 +131,30 @@ class Keys:
 
     def __init__(self, keys):
         keys = np.asarray(keys, dtype=float)
+        self.keys = keys
         self.order = np.argsort(keys, kind='stable')  # equal keys keep their order of creation
         self.sorted = keys[self.order]
 
-    def find(self, x):
-        """The entry that a key x selects (`at_or_below`), or None below the first key."""
+    def find(self, x, side=None):
+        """The entry that a key x selects (`at_or_below`), or None below the first key. With `side`, the
+        comparison band of the keys decides (`greatest`, `key_sides`): `side(i, j)` is the side of the
+        key of entry i, or of x where i is None, against the key of entry j: 1, 0 inside their band,
+        or -1. The band can change the entry only where the next key in the sorted order is inside the
+        band of x, or the key found is inside the band of the key before it; else the sorted order
+        finds it."""
         place = at_or_below(self.sorted, x)
+        if side is not None and self._near(place, side):
+            return greatest(range(len(self.keys)), lambda j: side(None, j) >= 0, side)
         return None if place < 0 else int(self.order[place])
+
+    def _near(self, place, side):
+        """Whether the band of the keys can change the entry that the sorted order finds at `place`
+        (`find`). Eligibility grows with the key, so the next key in the sorted order is the first that
+        can be inside the band of x."""
+        following = place + 1
+        if following < len(self.sorted) and side(None, int(self.order[following])) >= 0:
+            return True
+        return place >= 1 and side(int(self.order[place]), int(self.order[place - 1])) == 0
 
     def times(self):
         """The distinct keys, in order: the times at which a lookup by the time changes."""
@@ -536,7 +560,10 @@ def member_at(members, source, key, read, units, t, quoted, plan, keep=None, by=
         raise ExpressionError(f'{quoted}: no occurrence has started at or before the requested time')
     limit = lazily(key, read, units, t)
     keys = [known(read(plan.project(m, (by,)))) if by is not None else plan.number(m[1]) for m in members]
-    index = Keys(keys).find(limit)
+    side = None
+    if by is not None:
+        side = key_sides(units, key, float(limit), lambda i: nodes.ref(plan.project(members[i], (by,))), keys)
+    index = Keys(keys).find(limit, side)
     if index is None:
         raise ExpressionError(f'{quoted}: no member has a key at or below {digits(limit)}')
     return members[index]
@@ -592,12 +619,41 @@ def reduced(reduction, value, units, entries=None):
     return combined(reduction.op, [known(value(reduction.names[k])) for k in entries], reduction.spelled)
 
 
-def selected(keyed, value, units, t, index=None):
+def key_sides(units, key, x, nodes_of, keys):
+    """`side(i, j)` for `Keys.find`: the side of the key of entry i (`nodes_of(i)`, `keys[i]`), or of the
+    key of the read `key` with the value x where i is None, against the key of entry j, with the
+    comparison band of the two (docs/language/numerics.md, "The comparison band"): 1, 0 inside the
+    band, or -1. None where `units` has no comparisons (a registry of units alone): the sorted order
+    decides."""
+    if not isinstance(units, UnitRegistry):
+        return None
+    comparisons = units.comparisons
+
+    def side(i, j):
+        left, a = (key, x) if i is None else (nodes_of(i), float(keys[i]))
+        gap, band = comparisons.gap_band(left, nodes_of(j), a, float(keys[j]))
+        return 0 if against('eq', gap, band) else 1 if gap > 0 else -1
+
+    return side
+
+
+def selected(keyed, value, units, t, index=None, banded=True):
     """The entry that a keyed read of resolved entries selects at time t (the place of its member), or
-    None below its first key: the time matters to a key that reads it."""
+    None below its first key: the time matters to a key that reads it. With `banded`, the keys compare
+    with their comparison band (`Keys.find`); without, in their sorted order, as the search of the next
+    change of a read whose key moves takes them (`Sparse._selector`)."""
     index, entries = keyed.index(value, units) if index is None else index
-    place = index.find(float(lazily(keyed.key, value, units, t)))
+    x = float(lazily(keyed.key, value, units, t))
+    side = None
+    if banded:
+        side = key_sides(units, keyed.key, x, lambda i: key_node(keyed.keys[entries[i]]), index.keys)
+    place = index.find(x, side)
     return None if place is None else entries[place]
+
+
+def key_node(key):
+    """The node of the key of a resolved entry: the value of an engine name, or its row."""
+    return nodes.ref(key) if isinstance(key, str) else nodes.const(key)
 
 
 def _looked_up(keyed, value, units, t, index=None):

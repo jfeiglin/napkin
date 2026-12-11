@@ -316,6 +316,10 @@ def _state(run, recorder, arrival):
                 ('arrival', arrival),
                 ('contacts', run.contacts),
                 ('consumed', _pairs(run.consumed)),
+                # In the order of the texts of the switches, which is that of no set.
+                ('sides', tuple(sorted(run.sides.items()))),
+                # In the order of the names of the stores, which is that of no set.
+                ('approaches', tuple(sorted(run.approaches.items()))),
                 ('separate', run.clock.separate),
                 ('bounds_at_arrival', _pairs(run.bound_at)),
                 ('changed', tuple(sorted(run.changed, key=repr))),  # a set, in one order
@@ -529,6 +533,8 @@ def _run(run, found):
         run.opening = run.now, dict(run.saved_arrival[2])
     run.contacts, run.bound_at = tuple(found['contacts']), dict(found['bounds_at_arrival'])
     run.consumed = dict(found['consumed'])
+    run.sides = dict(found['sides'])
+    run.approaches = dict(found['approaches'])
     run.clock.separate = found['separate']
     run.changed, run.moved = set(found['changed']), set(found['moved'])
     run.unchecked_time_rates = dict(found['unchecked_time_rates'])

@@ -81,7 +81,7 @@ from ..failures import InternalFault, Outside, SimulationError, kind_of
 from .books import Books
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
-from .collections import Members
+from .collections import Members, key_node, key_sides
 from .contacts import Placements, contact_batch
 from .moment import Arrival, Clock, Defined, Moment, quantity, span
 from .occurrences import Occurrences
@@ -180,6 +180,14 @@ class Run:
         self.arrival_limits = {}
         self.arrival_through = 0.0
         self.consumed = {}  # switch operands or a watched firing's landed operands -> (located time, moment)
+        # The texts of each switch that the steps through the present moment hold on a side within its
+        # band while its gap moves -> (the time of the moment, the gap of its comparison there, the side,
+        # the direction in which the gap moves): `hold_sides`.
+        self.sides = {}
+        # Each store that the steps through the present moment move toward one of its bounds inside the
+        # band of that bound -> (the time of the moment, its level there, 1 toward its upper bound or -1
+        # toward its lower): `hold_approaches`.
+        self.approaches = {}
         self.bound_at = {}
         self.changed, self.moved = set(), set()
         self.joined, self.left = [], []  # the flows that join and that leave at this moment
@@ -240,7 +248,8 @@ class Run:
         keyed, entries = self.plan.collections[name], self.kept_of(name)
         index = self._index(name)
         x = float(lazily(keyed.key, self.value_of, self.plan.units, 0.0))
-        place = index.find(x)
+        nodes_of = lambda i: key_node(keyed.keys[entries[i]])  # noqa: E731
+        place = index.find(x, key_sides(self.plan.units, keyed.key, x, nodes_of, index.keys))
         return None if place is None else keyed.names[entries[place]]
 
     def _compute(self, name):
@@ -865,10 +874,14 @@ class Run:
             return self.ways.shared_value(name)
         return self._env.get(name)
 
-    def write(self, name, value):
+    def write(self, name, value, edit=False):
         """A commit writes a value: a store of a set waits for the settling, any other value holds
         it from now on. A definition (`Defined`), and a number in place of a request's or a
-        capacity's formula, changes what the value is from now on (`define`)."""
+        capacity's formula, changes what the value is from now on (`define`). A write of the value
+        that is there changes nothing: no reader of the value reads it again, and its history does
+        not change. An `edit` at a stop is the action of a caller, and the engine calculates the rates
+        that depend on the value again, also where the edit gives the value that is there
+        (docs/language/events.md, "Edits"; `checkpoints.Breaks.apply`)."""
         plan = self.plan
         found = plan.values.get(name)  # none for a distribution-valued value
         if isinstance(value, Defined) or (found is not None and found.kind == FORMULA):
@@ -882,6 +895,8 @@ class Run:
                 self.books.jump(name, value - before)  # a write, which no leg moved
         else:
             changed = self._env.get(name, _MISSING) != value
+        if not (changed or edit):
+            return  # the value that is there: the write changes nothing, and no set is built again for it
         if name in self.ways.set_of:
             self._written[name] = value
             self._stamp(name)
@@ -1388,6 +1403,8 @@ class Run:
         # A flow at a store of a finished occurrence carries no rate up to the event.
         self.occurrences.carried(self.now, at)
         self.stand_at(at)
+        self.hold_sides(at)
+        self.hold_approaches(at)
         through = self.clock.reach(at)
         apart = min(instance.separate_contacts(at, through), default=math.inf)
         if apart <= through:
@@ -1470,6 +1487,7 @@ class Run:
         self.arrival_limits = cutoffs
         self.occurrences.carried(self.now, moment)
         self.now = moment
+        self.hold_sides(moment)
         self.contacts, faces = contact_batch(
             self.bounds,
             (
@@ -1480,6 +1498,7 @@ class Run:
             ),
         )
         self.ways.opening(moment)
+        self.hold_approaches(moment)
         self.bound_at = dict(faces)
         levels, changed, crossings = self.triggers.arrival_at(moment, faces)
         if self.consumed:
@@ -1505,6 +1524,73 @@ class Run:
             moment == self.plan.horizon and not self.contacts and not self._besides(before, moment, contact)
         )
         return Arrival(moment, changed, set(), arrives=True)
+
+    def hold_sides(self, t):
+        """The run arrives at a moment or at the event of a way at time t, before a stage, a placement or
+        a step there changes the state: each switch at which a rate steps that the steps through t hold
+        on a side within its band, off its root, while its difference moves (`Way.held_sides`): with the
+        gap of its comparison at t and the direction in which the gap moves there. A way that decides
+        its switches at t, also one that the moment builds again, keeps that side where the step after
+        continues that motion (`held_side`). Where two ways hold one switch on two sides, with two gaps
+        or with two directions, it has no side. A checkpoint saves these sides (`saved.py`). A stock
+        against its bound has the same rule (`hold_approaches`)."""
+        sides, conflicts = {}, set()
+        for way in self.ways.instances:
+            for texts, gap, side, direction in way.held_sides(t):
+                if gap * side <= 0 or not direction:
+                    continue  # on the switch, past it, or at rest: a side that no decision keeps
+                found = (t, gap, side, direction)
+                if sides.setdefault(texts, found) != found:
+                    conflicts.add(texts)
+        for texts in conflicts:
+            del sides[texts]
+        self.sides = sides
+
+    def hold_approaches(self, t):
+        """The run arrives at a moment or at the event of a way at time t, before a stage, a placement or
+        a step there changes the state: each free stock that a way moves toward one of its bounds inside
+        the band of that bound, with its level at t and the direction (`Way.approaches`), which a decision
+        at t reads (`approaching`). At a moment the run reads them after the ways publish their answers
+        of t (`Ways.opening`), which read the same state, so the state at t is evaluated one time
+        (`Way._dense`). A checkpoint saves these stocks (`saved.py`)."""
+        self.approaches = {
+            name: (t, level, direction)
+            for way in self.ways.instances
+            for name, level, direction in way.approaches(t)
+        }
+
+    def approaching(self, names, t, levels):
+        """The direction in which the steps through t moved each store of `names` toward one of its
+        bounds inside the band of that bound (`hold_approaches`): 1 toward its upper bound, -1 toward its
+        lower, where its level at t (`levels`) is its level there at the end of those steps, so that
+        nothing at t changed it; else 0. A way that decides its stores at t leaves such a store free where
+        its net rate goes on moving it toward that bound, so that it meets the bound at its root
+        (`surfaces.held_flags`); else it counts as on the bound, as at the start of the run. Gives a
+        list."""
+        found = [0] * len(names)
+        if self.approaches:
+            for i, name in enumerate(names):
+                kept = self.approaches.get(name)
+                if kept is not None and kept[0] == t and kept[1] == levels[i]:
+                    found[i] = kept[2]
+        return found
+
+    def held_side(self, pair, t, gap):
+        """(the side of the switch `pair` that the steps through t held, the direction in which its gap
+        moved at their end) (`hold_sides`), where its gap at t is the gap there at the end of those
+        steps, so that nothing that the switch reads changed at t: a stage, an edit or a placement there
+        that changes it gives another gap. The way that decides keeps the side only where its gap moves
+        in that direction in the step after (`MovingTransfers._switch_signs`, `surfaces.departing`). A
+        switch of the two operands in the other order (`b >= a` of `a <= b`) has the other side, the
+        other gap and the other direction. Else (0, 0): the switch holds its band, as at the start of
+        the run."""
+        texts = tuple(map(nodes.text, pair))
+        found, sign = self.sides.get(texts), 1
+        if found is None:
+            found, sign = self.sides.get(texts[::-1]), -1
+        if found is None or found[0] != t or sign * found[1] != gap:
+            return 0, 0
+        return sign * found[2], sign * found[3]
 
     def consumed_in(self, surfaces, t):
         """Located switches of this set still consumed at t, including on a rebuilt or restored set."""

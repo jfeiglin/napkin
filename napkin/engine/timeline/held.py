@@ -16,6 +16,8 @@ import heapq
 import math
 from abc import abstractmethod
 
+import numpy as np
+
 from ..failures import InternalFault
 from .way import Way
 
@@ -106,6 +108,16 @@ class HeldLines(Way):
     def linear(self, store):
         """The line of a store: (value, rate, since)."""
         return self.lines.line(self.place[store])
+
+    def approaches(self, t):
+        """`Way.approaches` on the lines of the stores at t: a store held on a bound has the rate zero
+        there, or one that moves it off, so only a free store moves toward a bound."""
+        lines = self.lines
+        if lines is None or not len(self.stores):
+            return ()
+        values = lines.values(t)
+        going = self.faces.approaching(values, lines.slope, None, t)
+        return [(self.stores[i], float(values[i]), int(going[i])) for i in np.flatnonzero(going).tolist()]
 
     def make_next(self):
         """The queue of the lines starts with an entry that holds (`HeldState.prune`): a line holds

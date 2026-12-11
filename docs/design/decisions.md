@@ -14,6 +14,7 @@ the entry says what replaced it.
 | Change 44 | Package S1 of [the repair of the engine](../progress.md): merge 3 of the audit | 2026-12-04 |
 | Change 45 | Package S2 of [the repair of the engine](../progress.md): merge 5 of the audit | 2026-12-04 |
 | Change 46 | The ruling of the owner on a question of package W18 of [the repair of the engine](../progress.md) | 2026-12-10 |
+| Change 47 | The ruling of the owner on a question of package W23 of [the repair of the engine](../progress.md) | 2026-12-16 |
 
 Each change from 36 names the package of work that applies it, in
 [the repair of the engine](../progress.md). Until that package merges, the code follows the earlier
@@ -762,7 +763,9 @@ crossing tolerance. It lists each contributing leg by the name of its stock, out
 then in the order of declaration. The text names the first five and counts the rest. JSON and Python
 keep the full ordered list, and the tests compare it with the independent interpreter.
 
-Amended by [change 37](#change-37) and [change 40](#change-40).
+Amended by [change 37](#change-37), [change 40](#change-40) and [change 47](#change-47) (rule 3: a
+stock that a step still moves toward a bound, or a value that a step still moves toward the threshold
+of a switch in a rate, meets it at its root).
 
 ### Change 30
 
@@ -1457,3 +1460,32 @@ stock that no flow carried. So a placement at a band entry would either stop run
 amounts. Where the floor of the comparison follows the scale of the stock (`x >= 1 L`,
 `2 * x >= 2 L`, `x / 1000 >= 0.001 L`), the move fits the band of a residue, but one rule applies
 to each comparison.
+
+### Change 47
+
+**A moving value meets a bound or a switch where it gets there.** The owner, 2026-12-16, on a question
+of package W23 of [the repair of the engine](../progress.md). Package W23 applies it.
+
+- A stock that a step moves toward its bound meets the bound at its root. A value that a step moves
+  toward the threshold of a switch in a rate (a comparison, a membership, a key of a keyed read or the
+  order of two keys) changes the switch at its root ([change 38](#change-38),
+  [numerics.md](../language/numerics.md#the-band-rule)).
+- This holds across a moment that does not stop or turn that motion, on every method, whether or not
+  the moment builds a set again. A moment where nothing changes for the value changes no answer.
+- Where the motion stops or turns inside the band, where a step starts with the value inside the band
+  (the start of a run), and where a stage, an edit or a placement at the moment changes the value,
+  rule 3 of [change 29](#change-29) applies: a stock inside its own band of a bound counts as on the
+  bound, and the two sides of a switch are equal inside its band.
+- A watched condition (a trigger, a reset, a gate or an assertion) still changes where the difference
+  of its sides enters or leaves its band ([change 46](#change-46)).
+
+**What it amends.** Rule 3 of [change 29](#change-29): "A stock within its own comparison band of a
+bound or a threshold counts as on it" now applies to a value at rest in the band, or whose motion a
+moment stops or turns, and not to a value that a step still moves toward the bound or the threshold.
+
+**Why.** The two rules disagreed for the last band of a value that still moves: rule 3 counted it as
+on the bound from the entry into the band, and the band rule of the engine let it meet the bound at
+its root. The engine took one or the other by whether a moment inside the band built the set again,
+so a stage that wrote a value that the set reads, even the value that was there, changed the answer
+by up to 2e-6 L in the probe of package W22. The owner chose the root, which [change 38](#change-38)
+already gives for a switch (a stock falling from 20 L "reaches 10 L at 5 h").

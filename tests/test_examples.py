@@ -18,7 +18,7 @@ from napkin.model.language.problems import LanguageError
 from napkin.model.library import vocabulary_path
 from napkin.paths import ENTRY
 from napkin.program.checkpoint import Breakpoint
-from tests.comparison_bands import ROUNDING, TIME, band, change, changes_between, clock
+from tests.comparison_bands import TIME, change, changes_between, clock
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / 'examples'
@@ -298,25 +298,26 @@ def recovery_attempts(work, detection, containment, numerics):
     (`until this.pending <= 0 h`) and starts the next attempt 1 h later. The queue has the scale 24 h,
     so that comparison has the band 2.4e-8 h at 0 h. The crew clears the queue at 1 h an hour from the
     detection and passes the band in 2.4e-8 h, longer than the crossing tolerance: the gate releases
-    where the queue enters the band (`change`), and the queue keeps that level, the band (change 46).
-    So the first release comes the work less 2.4e-8 h after the detection, and each later one comes the
-    work after its attempt. Containment blocks an attempt from where `since(response.detect) >=
-    containment` holds (`clock`), and the sequence ends there."""
-    kept = band(0, numerics, scale=24)
-    attempts, queue, origin = [Fraction(0)], Fraction(work), Fraction(detection)
+    where the queue enters the band (`change`), and the queue keeps that level there (change 46). The
+    release changes nothing about the motion of the queue, so the crew goes on clearing it, and it meets
+    its bound 0 h at its root, 2.4e-8 h later (docs/language/numerics.md, "The band rule"), before the
+    next attempt. So each release comes the work less 2.4e-8 h after the detection or after its attempt.
+    Containment blocks an attempt from where `since(response.detect) >= containment` holds (`clock`),
+    and the sequence ends there."""
+    attempts, origin = [Fraction(0)], Fraction(detection)
     while attempts[-1] < clock(containment, numerics, origin=detection):
-        attempts.append(change(0, -1, numerics, origin=origin, start=queue, scale=24) + 1)
-        queue, origin = kept + work, attempts[-1]
+        attempts.append(change(0, -1, numerics, origin=origin, start=Fraction(work), scale=24) + 1)
+        origin = attempts[-1]
     return attempts, len(attempts) - 1
 
 
 @pytest.mark.parametrize(
     ('run', 'work', 'detection', 'containment', 'admitted'),
     [
-        # Attempts at 0 h, then at 6 and 9 h less 2.4e-8 h: the third comes before containment at 9 h
-        # less 6e-9 h, and containment blocks the fourth, at 12 h less 2.4e-8 h.
+        # Attempts at 0 h, then at 6 h less 2.4e-8 h and 9 h less 4.8e-8 h: the third comes before
+        # containment at 9 h less 6e-9 h, and containment blocks the fourth, at 12 h less 7.2e-8 h.
         ('recovery_linked', 2, 3, 6, 3),
-        # Attempts at 0 h, then at 7 and 11 h less 2.4e-8 h: containment blocks the third.
+        # Attempts at 0 h, then at 7 h less 2.4e-8 h and 11 h less 4.8e-8 h: containment blocks the third.
         ('recovery_linked', 3, 3, 6, 2),
         # Attempts at 0 h, then at 4 h less 2.4e-8 h: containment at 3 h blocks the second.
         ('recovery_linked_rapid', 2, 1, 2, 1),
@@ -342,8 +343,6 @@ def test_recovery_timing_determines_when_the_next_attempt_arrives(
     )
     arrived, blocked, pending, completed = (row.values[0] for row in results)
     assert (arrived, blocked) == (admitted, 1)
-    # The queue keeps the level at which it entered its band: the band, less the rate times the
-    # rounding of the time of that entry. The work that the crew did is the rest of the work admitted.
-    kept = band(0, configuration.numerics, scale=24)
-    assert kept - ROUNDING * math.ulp(24) <= pending <= kept
-    assert completed + pending == pytest.approx(work * admitted, rel=TIME)
+    # The queue meets its bound at its root after the last release, and the crew did all the work admitted.
+    assert pending == 0
+    assert completed == pytest.approx(work * admitted, rel=TIME)

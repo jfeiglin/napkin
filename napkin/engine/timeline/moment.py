@@ -934,8 +934,9 @@ class Moment:
             # The endpoint shares its flows by its new rule once its set settles again.
             self.plan.allocate(store, side, ranking)
             run.changed.add(store)
+        edited = {details['target'] for _, _, details, _ in tx.edits}
         for name, value in tx.writes.items():
-            run.write(name, value)
+            run.write(name, value, edit=name in edited)
         for member, event, args, evidence in tx.starts:
             run.occurrences.register(member, event, args, evidence)
         for name, residue in tx.residues:  # last: a failure of the commit books none (`_Savepoint`)

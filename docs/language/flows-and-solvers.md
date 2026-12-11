@@ -156,7 +156,8 @@ The range of a stock is its inventory bound. A flow never takes a stock outside 
 - A stock held at `[0, 0]` is a junction: its total inflow equals its total outflow at each
   instant. A junction can carry 8 W through a stock of 0 Wh.
 - A stock inside its own **comparison band** of a bound counts as on that bound
-  ([numerics.md](numerics.md#the-comparison-band)).
+  ([numerics.md](numerics.md#the-comparison-band)). A stock that a step still moves toward its bound
+  meets the bound at its root ([numerics.md](numerics.md#intervals-and-bounds)).
 - A stock leaves its bound only when the net rate away from it is more than a limit. The limit is
   10⁻¹² times the sum of its gross inflow and outflow. Equality holds the stock on the bound.
 - What a flow moves out of one stock, it moves into the other: conservation holds to roundoff, and

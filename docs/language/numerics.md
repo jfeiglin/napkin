@@ -134,7 +134,9 @@ through a float. `0.1 day` is exactly 2.4 h, and `48 people/day` is exactly 2 pe
 - The interval `[x, x]` holds the values that compare equal to `x`.
 - Hard bounds that are inverted by less than their band admit one point, their midpoint.
 - A stock inside its own band of a bound counts as on the bound, for sharing, comparisons and
-  triggers. The residual on its books stays.
+  triggers. The residual on its books stays. A stock that a step still moves toward its bound is the
+  exception: it meets the bound at its root, also across a moment that does not stop or turn its
+  motion ([The band rule](#the-band-rule), [change 47](../design/decisions.md#change-47)).
 - A stock leaves a bound only when the net rate away from it is more than 10⁻¹² times its gross
   inflow plus outflow. Equality holds the stock on the bound. Every method uses the same rule.
 
@@ -332,6 +334,34 @@ and every method:
   way, with the edge of the band on that side one band beyond its start. A moment that groups a switch
   holds the side after the switch from up to the crossing tolerance before its time: the step reads
   the switch again once the value comes over.
+- A moment inside the band of a switch at which a rate steps (a comparison, a membership, a key of a
+  keyed read or the order of two keys) keeps the side that the step before held only where the step
+  after continues the motion of the step before. That is, the difference of the two sides at the
+  moment is the one at the end of the step before, and it still moves toward the same side at a rate
+  that is not at rest. The rate of the difference is at rest where the rates of the two sides are
+  inside their comparison band: the comparison factor times the largest of the floor of the
+  comparison per hour and the two rates. The step after then changes where it reaches the surface,
+  as the step before would have. This is so on every method, also where the moment builds the set
+  again. A stage that writes the value that is there changes nothing, so it builds no set again. An
+  edit at a breakpoint calculates the rates that depend on the value again, also where it gives the
+  value that is there ([Edits](events.md#edits)).
+- A stock against its bound follows the same rule. A moment inside the band of a bound, before the
+  bound, leaves the stock free where the step before moved it toward the bound and the step after
+  continues that motion. That is, the level of the stock at the moment is the level at the end of the
+  step before, and its net rate with it free still moves it toward the bound at a rate that is not at
+  rest. The net rate is at rest where it is inside the comparison band of the rates of the stock and
+  of the bound: the comparison factor times the larger of the scale of the stock and the size of the
+  bound, per hour. The step after then meets the bound at its root, as the step before would have.
+  This is so on every method, also where the moment builds the set again. Where the moment stops the
+  motion or turns it, at the start of a run, and where a stage, an edit or a placement at the moment
+  changed the level, the stock counts as on the bound ([Intervals and bounds](#intervals-and-bounds)).
+- Where the moment stops the difference, or turns it, the step starts on the band, and the two sides
+  are equal inside it. For example, a stage can set the net rate of a stock that a switch compares
+  to zero, or a stage can stop a stock inside its own band of a bound, which then counts as on the
+  bound ([Intervals and bounds](#intervals-and-bounds)). A switch that the step before did not hold on
+  a side also starts on the band: at the start of a run, where a stage, an edit or a placement at the
+  moment changed the difference, and for `==` and `!=`
+  ([methods.md](../engine/methods.md#branches-and-the-comparison-band)).
 - A step that holds an equality changes at the first exit from the band. When it starts out of the
   band, the edge on that side is one band beyond its start.
 

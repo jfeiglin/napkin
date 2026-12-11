@@ -72,6 +72,7 @@ from napkin.program.build import case as on
 from napkin.program.canonical import value_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint, CheckpointError
 from napkin.program.config import SAMPLED, Configuration, Numerics, Request
+from napkin.program.record import Key
 from tests.engine.resume_parity import assert_resume_parity, assert_trace_prefix
 from tests.program.examples import DISPATCH, DISPATCH_SWITCH, EXAMPLES, pump_dispatch
 
@@ -288,9 +289,8 @@ def dispatch_no_spare():
 
 def emptying():
     """A tank of 1 L that drains at 1 L/h and its water an hour, a component: 2 e^-t - 1 L, empty at
-    ln 2 h, when a trigger starts a check. Its first stage reads the drain there, 0 L/h, so the
-    component finds the bound that its tank rests on; the run stops before the second, which reads
-    it again, and goes on to 2 h with the tank empty."""
+    ln 2 h, when a trigger starts a check. Its first stage reads the drain there; the run stops before
+    the second, which reads it again, and goes on to 2 h with the tank empty."""
     b = Builder(UNITS)
     rate = formula(q(1, 'L/h') + this.water / q(1, 'h'))
     b.entity(
@@ -452,18 +452,20 @@ def bounds_of(made):
     'numerics', [Numerics(rtol=1e-7, atol_factor=1e-8), Numerics()], ids=['wide', 'default']
 )
 def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_path, numerics):
-    """The stopped tank rests on its bound. The restored run decides that bound again from the state
-    that it restores, at its first step, so each resumed run gives the record of the straight run. Both
-    stages see a zero drain. Near empty the drain is 1 L/h. Where the band of `tank.water <= 0 L` lasts
-    less than the crossing tolerance at that rate (the default tolerance), the solver's step ends where
-    the tank reaches its bound, and the trigger fires there, at that contact: the tank's difference from
-    zero at the end of the step is a roundoff, whose sign the platform decides, so it is no approach
-    that ends inside the band. The contact puts the tank on zero, and the roundoff is the residue of the
-    contact (docs/design/decisions.md, change 37). Where the band lasts longer (the wide tolerance),
-    the trigger fires where the tank enters it (docs/language/numerics.md, "The band rule"): the tank
-    keeps its level there, inside the band, the component finds it on its bound, so its drain is zero,
-    and no contact follows. The tank is held on its bound with that level, which is less than its band
-    (docs/language/numerics.md, "Intervals and bounds"; docs/design/decisions.md, change 46)."""
+    """The restored run decides the bound of the stopped tank again from the state that it restores, at
+    its first step, so each resumed run gives the record of the straight run. Near empty the drain is
+    1 L/h. Where the band of `tank.water <= 0 L` lasts less than the crossing tolerance at that rate (the
+    default tolerance), the solver's step ends where the tank reaches its bound, and the trigger fires
+    there, at that contact: the tank's difference from zero at the end of the step is a roundoff, whose
+    sign the platform decides, so it is no approach that ends inside the band. The contact puts the tank
+    on zero, and the roundoff is the residue of the contact (docs/design/decisions.md, change 37): the
+    stopped tank rests on its bound, and both stages see a zero drain. Where the band lasts longer (the
+    wide tolerance), the trigger fires where the tank enters it (docs/language/numerics.md, "The band
+    rule"): the tank keeps its level there, inside the band (docs/design/decisions.md, change 46). Its
+    stages only read, so the moment changes nothing about its motion: the tank is free there, as a
+    stock against its bound that the step after moves on toward it ("The band rule"), and both stages
+    see the drain at the entry, 1 L/h plus the level. The tank meets its bound at its root, ln(1 + the
+    level) h after the entry (the tank holds 2 e^-t - 1 L), with no contact entry, and rests there."""
     case = emptying()
     configuration = replace(case.configuration, numerics=numerics)
     made = Run(Plan.of(case.program, configuration), case.breakpoints)
@@ -482,24 +484,28 @@ def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_pat
     assert 0 < remaining <= level_band if entered else remaining == 0
     assert abs(made.books.residues.get('tank.water', 0)) <= level_band
     held = bounds_of(made)
-    assert held == [frozenset({(0, 'min')})], held
+    assert held == [frozenset() if entered else frozenset({(0, 'min')})], held
     again = Run.restored(Plan.of(case.program, configuration), loads(dumps(stop)))
     straight = run(case.program, configuration)
     (fresh,) = in_a_fresh_process(case.program, [stop], tmp_path)
     for final in (made.resume(), again.resume(), fresh):
         assert_resume_parity(straight, final)
     found = read(straight, case.program, ['tank.seen', 'tank.late', 'tank.at', 'tank.water'], [2])
+    drain = 1 + remaining if entered else 0  # L/h, at the stop
     assert [reading.values[0] for reading in found] == [
-        0,
-        0,
+        pytest.approx(drain, rel=0, abs=1e-15),
+        pytest.approx(drain, rel=0, abs=1e-15),
         emptying_time,
-        remaining,
+        0,
     ]
-    assert made.level('tank.water', 2) == again.level('tank.water', 2) == remaining
+    assert made.level('tank.water', 2) == again.level('tank.water', 2) == 0
     (firing,) = straight.entries('fire', 'tank.check.when[0]')
     contacts = straight.entries('contact', 'tank.water')
     if entered:
         assert not contacts and firing.detail('band_entry')
+        (water,) = [history for history in straight.histories if history.key == Key('tank', ('water',))]
+        empty = min(piece.t for piece in water.pieces if piece.value == 0 and piece.t > 0)
+        assert empty == pytest.approx(stop.stop.t + math.log1p(remaining), abs=time_limit, rel=0)
     else:
         (contact,) = contacts
         assert contact.t == firing.t

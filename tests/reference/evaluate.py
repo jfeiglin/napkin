@@ -9,9 +9,12 @@ One evaluator serves four readers:
 - the search for the next moment reads `t`, each moving store and each moving rate as a polynomial
   in the time since the moment (mode 'germ'). A comparison then answers for the instants just
   after the moment, and notes the first time at which its answer can change: the root of its
-  difference, or where the difference leaves its band (`order`). An ordered comparison of a rate
-  that the step before held on a side keeps that side within its band, and its answer changes at its
-  root (`kept_side`): the side from which the state comes, then the side to which it crossed. For a
+  difference, or where the difference leaves its band (`order`). An ordered comparison of a rate,
+  or a key of a keyed read and the order of two keys, that the step before held on a side keeps that
+  side within its band where the difference goes on moving in the direction in which it moved at the
+  end of that step, and its answer changes at its root (`kept_side`): the side from which the state
+  comes, then the side to which it crossed. Where the moment stops the difference or turns it, the
+  step starts on the band, where the two operands are equal. For a
   comparison of a watched condition (a trigger, a reset, a gate or an assertion), it is the entry of
   the difference into its band where that changes the answer, more than the crossing tolerance
   before the root (`entry`); within its band, at its root too where the difference moves to a side
@@ -220,12 +223,14 @@ class Departure:
 
 @dataclass
 class KeptSide:
-    """The side that a step held for an ordered comparison of a rate (`Ev.kept_side`): the time at which
-    the step ends, the difference of the comparison there, and the side, 1 or -1."""
+    """The side that a step held for an ordered comparison of a rate, or for a key of a keyed read
+    (`Ev.kept_side`): the time at which the step ends, the difference of the comparison there, the side,
+    1 or -1, and the direction in which the difference moved there, 1 or -1 (`Ev.motion`)."""
 
     at: Fraction
     gap: Fraction
     side: int
+    direction: int
 
 
 class _Boundary:
@@ -251,6 +256,16 @@ EDGES = {'>=': (-1,), '<': (-1,), '<=': (1,), '>': (1,), '==': (-1, 1), '!=': (-
 # The most values of a number that no quantity supplies that a floor follows through a selection: past
 # it, the smallest, the largest and the one nearest zero but zero stand for them all.
 SIDES = 16
+
+
+def _difference(x, y):
+    """The difference of two operands, as a polynomial in the time since the moment where one moves."""
+    return plain(poly(x) - poly(y)) if isinstance(x, Poly) or isinstance(y, Poly) else x - y
+
+
+def _rate(p, tau):
+    """The rate of change of the polynomial `p` at the time `tau` after the moment."""
+    return sum((k * c * tau ** (k - 1) for k, c in enumerate(p.c) if k), Fraction(0))
 
 
 def kept(values):
@@ -673,16 +688,41 @@ class Ev:
             return (d - initial).sign_after() or kept.side
         return kept.side
 
-    def kept_side(self, key, d):
-        """The side that the step before this moment held for the ordered comparison of a rate `key`
-        with the difference `d` (`Run.kept_sides`), where the difference at the moment is the one at
-        the end of that step; else 0. A stage, an edit or a contact that changed what it compares
-        starts it again, as at the start of the run."""
+    def kept_side(self, key, x, y, operands):
+        """The side that the step before this moment held for the ordered comparison `key` of a rate, or
+        of two keys of a keyed read, of `x` and `y` (`Run.kept_sides`), where the difference at the
+        moment is the one at the end of that step and goes on moving in the direction in which it moved
+        there (`motion`); else 0. A stage, an edit or a contact that changed what it compares starts it
+        again, as at the start of the run; so does a moment that stops the difference or turns it."""
         kept = self.run.kept_sides.get(key)
+        d = _difference(x, y)
         initial = d(0) if isinstance(d, Poly) else d
         if kept is None or kept.at != self.view.t or kept.gap != initial:
             return 0
-        return kept.side
+        return kept.side if self.motion(x, y, operands, 0) == kept.direction else 0
+
+    def motion(self, x, y, operands, tau):
+        """The direction in which the difference of `x` and `y` moves at the time `tau` after the moment:
+        1 or -1 where the rates of the two differ by more than their comparison band (the comparison
+        factor times the largest of the floor of the comparison, per hour, and the two rates), else 0:
+        at rest (docs/language/numerics.md, "The band rule")."""
+        rates = [_rate(poly(value), tau) for value in (x, y)]
+        width = self.band(*operands, *rates)
+        change = rates[0] - rates[1]
+        return 1 if change > width else -1 if change < -width else 0
+
+    def sided(self, x, y, operands, edges=()):
+        """The order of `x` and `y` (`order`; `edges`: of a watched condition). In a rate, with the side
+        that the step before held (`kept_side`), which the next moment keeps where the difference goes on
+        moving (`Run.kept_sides`): a comparison of numbers, a key of a keyed read and the order of two
+        keys."""
+        sided = self.mode == 'germ' and not self.shared.watched
+        key = self.contact_key(operands) if sided else None
+        kept = self.kept_side(key, x, y, operands) if sided else 0
+        s = self.order(x, y, operands, edges, kept)
+        if sided and not self.shared.probing_faces:
+            self.run.sides_read[key] = s, _difference(x, y), lambda tau: self.motion(x, y, operands, tau)
+        return s
 
     def sign(self, d, operands=None):
         """The sign of a difference. For a moving value: the sign just after the moment, and the
@@ -1141,12 +1181,8 @@ class Ev:
         stops, contacts = len(self.shared.stops), len(self.shared.contacts)
         # An ordered comparison of a rate holds a side from one step to the next (`kept_side`). The
         # answer of `==` and `!=` within the band is the same on its two sides.
-        sided = self.mode == 'germ' and not self.shared.watched and sym not in ('==', '!=')
-        key = self.contact_key(texts) if sided else None
-        kept = self.kept_side(key, d) if sided else 0
-        s = self.order(x, y, texts, EDGES[sym] if self.shared.watched else (), kept)
-        if sided and not self.shared.probing_faces:
-            self.run.sides_read[key] = s, d
+        edges = EDGES[sym] if self.shared.watched else ()
+        s = self.sided(x, y, texts, edges) if sym not in ('==', '!=') else self.order(x, y, texts, edges)
         if isinstance(d, Poly) and self.shared.watched:
             entry = self.entry(sym, x, y, texts, d)
             if entry is not None:
@@ -1304,13 +1340,13 @@ class Ev:
             found = None
             for item in c.items:  # the greatest key at or below x; of equal keys the later-created member
                 key = self.attr(item[1], c.key_field) if c.key_field else item[0]
-                if self.order(x, item[0], (args[0], key)) < 0:
+                if self.sided(x, item[0], (args[0], key)) < 0:
                     continue
                 if found is None:
                     found = item
                     continue
                 previous = self.attr(found[1], c.key_field) if c.key_field else found[0]
-                order = self.order(item[0], found[0], (key, previous))
+                order = self.sided(item[0], found[0], (key, previous))
                 if order > 0 or (order == 0 and item[1].number > found[1].number):
                     found = item
             if found is None:

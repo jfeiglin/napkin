@@ -188,7 +188,7 @@ MATHEMATICS = {
         'an index: each connection has three limits (its capacity, its request and its floor) before the ends',
     ),
     ('napkin.engine.surfaces', 'leaving', '6'): (1, 'the weights 1/6 of the classical Runge-Kutta step'),
-    ('napkin.engine.surfaces', 'difference', '4'): (
+    ('napkin.engine.surfaces', '_changes', '4'): (
         2,
         'the one-sided difference of the second order: (4 (g1 - g0) - (g2 - g0)) / 2h',
     ),

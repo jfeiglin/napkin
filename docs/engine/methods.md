@@ -282,6 +282,13 @@ another set integrate together, level by level.
 - SciPy's Radau integrates it, with the sparse pattern of its Jacobian.
 - The flags of the bounds hold through a segment. A segment ends where a stock reaches a bound, where
   a stock leaves a bound, or where a keyed read selects another member.
+- A moment or an event inside the band of a switch that the step through its time held on a side
+  leaves that side to the segment that starts there where the step continues the motion of the
+  switch, also where the moment builds the set again, and the switch changes at its root
+  ([Branches](#branches-and-the-comparison-band), `Run.hold_sides`). Where the moment stops or turns
+  the motion, the segment starts on the band. A stock that moves toward its bound inside the band of
+  the bound has the same rule ([Bounds inside a step](#bounds-inside-a-step)). Component and
+  MovingDeclared do the same.
 - A step ends where local sharing changes which limit binds (`Sparse._kinks`): where the rates meet a
   capacity, a request or a floor of a flow, or a capacity or a request of an endpoint that several
   flows meet, after they were away from it by more than its band. The rates are continuous there and
@@ -375,7 +382,11 @@ state of a step, by the solver of the set. The engine does not trace these trial
   write what the problem reads; the stocks stand at their levels on the segment there
   (`MovingDeclared.cut`). No new curve starts at the moment, so the course of the set holds, and a
   checkpoint there saves the rest of the segment as plain data (`MovingDeclared.kept`). A moment that
-  changes what the problem reads builds the set again (`Moment._region`).
+  changes what the problem reads builds the set again (`Moment._region`). The new set keeps the side
+  of each switch that the segment held within its band where its motion continues, as Sparse does.
+  The motion comes from the rates of the branches of the problem at the moment, which the set reads
+  with the problem of the moment and puts back after (`MovingDeclared._switch_field`,
+  `MovingDeclared._trial_reads`).
 - The engine finds each event on the dense solution of the step, and solves the problem there with
   the new flags.
 - A segment also ends where a request that is a line on the clock meets a hard limit that is a line
@@ -472,14 +483,38 @@ One step never mixes two branches:
   value, a difference of second order along the field gives it (`surfaces.difference`).
 - A switch at which a rate steps (a comparison, a membership or a keyed read) is at a switch only on
   it: its two sides are equal to the roundoff of their size (`surfaces.on_switch`), the step before
-  located it, or the segment before rests on it. Elsewhere in its band, it holds its band, as its
-  comparison does there, and the segment ends at its first exit from the band (the band rule in
-  [numerics.md](../language/numerics.md)). The order of two keys of a keyed read that move has the
-  same rule (`Region.rank_members`, `surfaces.departing`). On their switch, or where the step before
-  located it or the run consumed its contact at the moment, they take the order to which they move
-  apart along the field. Elsewhere in their band, the two keys are equal, and the member that the
-  model creates later ranks first ([values-and-types.md](../language/values-and-types.md)) to the
-  first exit from the band. No segment rests on a rank.
+  located it, or the segment before rests on it. Elsewhere in its band, it keeps the side that the
+  steps up to that time held where the step after continues their motion: its difference there is
+  the difference at the end of those steps (no stage, edit or placement at that time changed what
+  it reads), and the difference still moves toward the same side at a rate that is not at rest. The
+  rate of the difference is a one-sided difference of second order along the field of the step
+  (`surfaces.motion`), and it is at rest where the rates of the two sides are inside their comparison
+  band (the comparison factor times the largest of the floor of the comparison per hour and the two
+  rates) or inside the roundoff of the difference. The run keeps these sides, with the difference and
+  the direction in which it moves, where it arrives at a moment or at the event of a set, before
+  anything there changes the state (`Run.hold_sides`, from `Way.held_sides` of each set), and a
+  decision reads them (`Run.held_side`, `MovingTransfers._kept`, `surfaces.departing`). The segment
+  then ends at the root of the switch, as the step before would have. This is so where the same set
+  decides again and where a moment builds the set again, on each method, and a checkpoint saves the
+  kept sides. A stage that writes the value that is there changes nothing, so it builds no set again
+  (`Run.write`); an edit at a stop calculates the rates again, also where it gives the value that is
+  there ([Edits](../language/events.md#edits)). Where the moment stops the difference or turns it (a
+  stage that sets the net rate of what the switch compares to zero, a stock that a way holds inside
+  its band of a bound), at the start of a run, and where a stage, an edit or a placement changed what
+  the switch reads, it holds its band, as its comparison does there, and the segment ends at its
+  first exit from the band (the band rule in [numerics.md](../language/numerics.md)). The order of
+  two keys of a keyed read that move has the same rule (`Region.rank_members`,
+  `surfaces.departing`). On their switch, or where the step before located it or the run consumed
+  its contact at the moment, they take the order to which they move apart along the field. Elsewhere
+  in their band, they keep the order that the steps up to that time held where the step after
+  continues their motion; else the two keys are equal, and the member that the model creates later
+  ranks first ([values-and-types.md](../language/values-and-types.md)) to the first exit from the
+  band. No segment rests on a rank.
+- A keyed read whose key and the keys of its members do not move compares them with their band too
+  (`collections.Keys.find`, `collections.key_sides`): a key inside the band of the key of the read is
+  at or below it, and two keys inside the band of each other are equal, so the member that the model
+  creates later wins. The search for the next change of a keyed read that moves takes the keys in
+  their order, to the root (`Sparse._selector`).
 - A switch whose rates do not step (of `min`, `max`, `clip` or `abs`) has one rate on its two sides at
   a contact, anywhere in its band: the segment takes the side to which that rate moves the state
   (`surfaces.leaving`), and where it moves to neither side, it starts on the threshold and the root at
@@ -513,7 +548,9 @@ One step never mixes two branches:
   problem that it forms read the held branches (`Run.in_region`), never a fresh decision at each time.
 
 Component, Sparse and MovingDeclared supply the same information to these functions. Family, Lines
-and Declared have no moving rate, so their branches change only at moments.
+and Declared have no moving rate, so their branches change only at moments. No switch of their rates
+moves (a set whose switch moves is not theirs: `method_cannot_hold`), so at a moment each switch of
+their rates is at rest, and inside its band its two sides are equal.
 
 ## Bounds inside a step
 
@@ -537,6 +574,19 @@ its two ends:
   stock held on its bound watches the edge of that band on the inside: past it, the stock is no longer
   on its bound (`StockFaces.armed`). Sparse, MovingDeclared and the Radau steps of Component use these
   bands.
+- **Toward a bound inside its band.** Where the run arrives at a moment or at the event of a set, before
+  anything there changes the state, it keeps each free stock that the step through that time moves
+  toward one of its bounds inside the band of that bound, off the bound, at a rate above the
+  comparison band of its rates (the comparison factor times the floor of the band of the stock at the
+  bound, per hour), with its level there (`Run.hold_approaches`, from `Way.approaches` of each set,
+  `StockFaces.approaching`). A set that decides its stores at that time, also one that the moment
+  builds again, leaves such a stock free where its level is that level and its net rate with it free
+  still moves it toward the bound by more than that band (`Run.approaching`, `surfaces.held_flags`,
+  `Lines._stops`, `Family._start`). Its step starts on its side of the bound, so it meets the bound at
+  its root, as the step before would have (the band rule in [numerics.md](../language/numerics.md)).
+  Else the moment stops or turns it there, and it counts as on the bound; so does a stock inside the
+  band at the start of a run, and one whose level a stage, an edit or a placement at the moment
+  changed. A checkpoint saves the kept stocks (`saved.py`). Every method does this.
 - **On a held line** (`napkin/engine/allocation.py`, `StockFaces.contact`). The time of the next
   physically distinct bound, in closed form (`locate.Line`). A residue inside the band, already on its
   bound, cannot give the same root again. Family, Lines, Declared and Component use it for a stock on

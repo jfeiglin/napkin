@@ -14,6 +14,7 @@ class Region:
         self.lookups = lookups or {}
         keys = (pair for name in self.lookups for pair in self.lookup_surfaces(name))
         self.surfaces = tuple(dict.fromkeys((*surfaces, *keys)))
+        self.rank_owners = {}  # a rank of two moving keys -> the keyed reads that it orders (`rank_members`)
         self.set({}, {})
 
     def lookup_surfaces(self, name):
@@ -51,8 +52,10 @@ class Region:
         """Certify the selected row until its eligibility or its rank changes on this trajectory: a key
         comparison of two values that move takes the side that it leaves on along the field `rates` on
         its switch (`surfaces.departing`), or where the step before located it (`contacted`, or a contact
-        that the run consumed at the moment of t); elsewhere in its band the two keys are equal, and the
-        member created later ranks first, to the first exit from the band. No segment rests on a rank."""
+        that the run consumed at the moment of t); elsewhere in its band it keeps the side that the steps
+        through t held, where its gap at t is the one at their end and moves on in the direction in which
+        it moved there (`Run.held_side`, `surfaces.motion`); else the two keys are equal, and the member
+        created later ranks first, to the first exit from the band. No segment rests on a rank."""
         operand = side_at(t, y)
         ranks = {}
         self.rank_owners = {}
@@ -62,7 +65,16 @@ class Region:
             if a == b or not (moving(a) or moving(b)):
                 return comparison_side(pair, operand, run.plan.units.comparisons)
             located = pair in contacted or bool(run.consumed_in((pair,), t))
-            direction = departing(pair, t, y, side_at, rates, run.plan.units.comparisons, located)
+            direction = departing(
+                pair,
+                t,
+                y,
+                side_at,
+                rates,
+                run.plan.units.comparisons,
+                located,
+                lambda gap: run.held_side(pair, t, gap),
+            )
             if direction is not None:
                 ranks[pair] = direction
                 self.rank_owners.setdefault(pair, []).append(name)

@@ -151,3 +151,36 @@ class StockFaces:
         low = on_bound(values, self.lower[rows], -1, self.factor, self.low_floor[rows])
         high = on_bound(values, self.upper[rows], 1, self.factor, self.high_floor[rows])
         return low, high
+
+    def rests(self, going):
+        """The comparison band of the net rate of each stock toward the bound of `going` (1: its upper
+        bound, -1: its lower, 0: none, with a band of 0): the comparison factor times the floor of the
+        band of the stock there, per hour. It is the band of two rates, the stock's and the bound's,
+        which is 0, as for a switch (docs/language/numerics.md, "The comparison band"): a net rate
+        within it is at rest."""
+        going = np.asarray(going)
+        return self.factor * np.where(going > 0, self.high_floor, np.where(going < 0, self.low_floor, 0.0))
+
+    def rest(self, i, going):
+        """`rests` of the stock of index i toward the bound of `going` (1: its upper, -1: its lower)."""
+        return float(self.factor * (self.high_floor[i] if going > 0 else self.low_floor[i]))
+
+    def approaching(self, values, slopes, free, t):
+        """The direction of each stock that moves toward a finite bound inside its band (`numerics.on_bound`)
+        at time t, at its value `values` and its net rate `slopes` there: 1 toward its upper bound, -1
+        toward its lower, else 0. Only a free stock (`free`; None: each) that is off the bound, on its
+        side, can be one, and only where its rate toward the bound is above its band (`rests`) and it
+        meets the bound after t, at the next float time or later (`Run.hold_approaches`)."""
+        values, slopes = np.asarray(values, dtype=float), np.asarray(slopes, dtype=float)
+        low, high = self.flags(values)
+        going = np.where(
+            high & ~low & (values < self.upper), 1, np.where(low & ~high & (values > self.lower), -1, 0)
+        )
+        if free is not None:
+            going = np.where(free, going, 0)
+        if not going.any():
+            return going
+        with np.errstate(divide='ignore', invalid='ignore'):
+            bound = np.where(going > 0, self.upper, self.lower)
+            reach = t + (bound - values) / slopes
+            return np.where((going * slopes > self.rests(going)) & (reach > t), going, 0)

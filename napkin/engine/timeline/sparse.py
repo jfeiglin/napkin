@@ -395,10 +395,13 @@ class Vector:
         """Install branch choices on the expressions that read their switching operands, with the
         schedules that the evaluations make for them (`schedule`). An installation keeps its nodes, and its
         schedules until the next segment (`forget`): the corners of a rest take turns at each evaluation
-        (`Sparse._rested`), and the probes of the decisions of segments install the same sides again."""
+        (`Sparse._rested`), and the probes of the decisions of segments install the same sides again. The
+        vector keeps its own copy of the sides that it installs: a caller that changes `signs` afterwards
+        (`MovingTransfers._switch_signs` adds the sides of each layer to one dict) changes nothing that it
+        holds, and the next call with them installs them."""
         if signs == self.branches:
             return
-        self.branches = signs
+        self.branches = dict(signs)
         key = frozenset(signs.items())
         found = self._installed.get(key)
         if found is None or found[0] != len(self.formulas):
@@ -826,6 +829,7 @@ class Sparse(MovingTransfers, Way):
     records_on_arrival = False  # its step is recorded when it ends, or when a reader needs it
     looks_ahead = True  # a step of its solver can end inside the band of a moment (`lookahead`)
     last_carried = None  # the carried rates of the last evaluation of the field (`field`)
+    last_rates = None  # (the carried rates, the primary rates, the instant) of that evaluation
     # The notes of rule E of the sharing of the evaluations that a decision collects (`_given`, `_flags`),
     # else None.
     sharing_notes = None
@@ -1184,13 +1188,14 @@ class Sparse(MovingTransfers, Way):
 
     def _selector(self, keyed):
         """A function (t, y) -> the entry that a keyed read selects there (None below its first
-        key), from what its key, its members' keys and their tests read."""
+        key), from what its key, its members' keys and their tests read. The read moves, so its keys
+        take their sorted order, and the entry changes at the root of a key (`collections.selected`)."""
         plan = self.plan
         index = self.run.index_for(keyed.name)
 
         def select(t, y):
             trial = self._probe(t, y)
-            return selected(keyed, trial.value, plan.units, t, index)
+            return selected(keyed, trial.value, plan.units, t, index, banded=False)
 
         return select
 
@@ -1901,10 +1906,12 @@ class Sparse(MovingTransfers, Way):
         walked by `MovingTransfers._switch_signs`. A switch at which a rate steps (`jumps`) is
         a contact only on the switch: where its two sides are equal to their roundoff
         (`surfaces.on_switch`), where the step before located it (`contacted`), or where the segment
-        before rests on it (`rested`). Elsewhere in its band it holds its band, as its comparison does
-        there, to its first exit (the band rule, docs/language/numerics.md). The entries of the trace of
-        the rests, with α, and of the repelling switches go to `noted`. A switch that the state cannot
-        read is one that the segment does not read."""
+        before rests on it (`rested`). Elsewhere in its band it keeps the side that the steps through t
+        held, where its gap at t is the one at their end and moves on in the direction in which it moved
+        there (`MovingTransfers._kept`), also where a moment builds the set again; else it holds its
+        band, as its comparison does there, to its first exit (the band rule, docs/language/numerics.md).
+        The entries of the trace of the rests, with α, and of the repelling switches go to `noted`. A
+        switch that the state cannot read is one that the segment does not read."""
         t = self.t
         trial = self.faces.trial(self.y)
         signs, resting, self.noted = dict(clocks), [], []
@@ -2507,9 +2514,11 @@ class Sparse(MovingTransfers, Way):
         by the rule of every method (`surfaces.held_flags`): where its sharing with it free moves it back
         past the bound that it left, no rates hold just after the moment and the run stops by name.
         Gives the notes of rule E of the sharing with the flags that hold (`_given`), which the trace
-        shows with the decision (`_decide`)."""
+        shows with the decision (`_decide`). A store that the steps through the start moved toward a
+        bound inside its band is free where its sharing goes on moving it there (`Run.approaching`)."""
         y = self.y
         at_lower, at_upper = self.faces.flags(y)
+        going = np.array(self.run.approaching(self.stores, self.t, y), dtype=int)
         self.held_levels = y
 
         def nets(low, high, watched):
@@ -2519,7 +2528,7 @@ class Sparse(MovingTransfers, Way):
 
         try:
             self.lower_flags, self.upper_flags = held_flags(
-                at_lower, at_upper, nets, lambda i: self.stores[i]
+                at_lower, at_upper, nets, lambda i: self.stores[i], going=going, rests=self.faces.rests(going)
             )
             notes = self.sharing_notes
         finally:
@@ -3356,6 +3365,34 @@ class Sparse(MovingTransfers, Way):
 
     def _incoming_state(self, t):
         return None if self.pending is None else self._step_state(t, incoming=True)
+
+    def _state_through(self, t):
+        """The state at time t that the step through t gives, as the way commits it there
+        (`commit_through`, `snap`): at its end, the state of the solver there. A way without stores
+        has no state of its own."""
+        pending = self.pending
+        if not self.stores or pending is None or t <= self.t:
+            return self.y if not self.stores or t == self.t else None
+        _, end, solution, y, _ = pending
+        return y if t == end else self._dense(solution, t)
+
+    def _segment_signs(self):
+        return self.signs
+
+    def _switch_field(self, t, y):
+        return self.field(t, y, allocation=True)
+
+    @contextmanager
+    def _trial_reads(self):
+        """Reads at a trial state (`MovingTransfers.held_sides`): they count for no budget of the run
+        (`_reading_rates`), and the marks that the reads of its sharing and of its field leave hold as
+        they were."""
+        below, given, carried, rates = self.below, self.given, self.last_carried, self.last_rates
+        try:
+            with self._reading_rates():
+                yield
+        finally:
+            self.below, self.given, self.last_carried, self.last_rates = below, given, carried, rates
 
     def incoming_rates(self, t):
         # An incoming read must not call _start: it can be part of closing the

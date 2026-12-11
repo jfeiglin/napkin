@@ -497,10 +497,17 @@ def test_nearness_in_litres_cannot_make_a_later_switch_due(capped):
     assert not record.entries('contact')
 
 
+@pytest.mark.parametrize('moves', [False, True], ids=['rests', 'moves'])
 @pytest.mark.parametrize('capped', [False, True])
 @pytest.mark.parametrize('multiple,expected', [(0.02, 0), (2, 0.0002)])
-def test_reallocation_at_a_stage_uses_the_stocks_own_bound_band(capped, multiple, expected):
-    """At 1 h the tank holds 100.0001 L. Headroom lies inside or outside its band."""
+def test_reallocation_at_a_stage_uses_the_stocks_own_bound_band(capped, multiple, expected, moves):
+    """At 1 h the tank holds 100.0001 L, and a stage asks 0.0002 L/h of its fill. The headroom to its
+    upper bound lies inside or outside its own band there. Where the tank rests up to the stage (it
+    starts at 100.0001 L, with no fill), the step from the stage starts with it at rest: inside its band
+    it counts as on its bound, and the fill is 0; outside it, the fill takes 0.0002 L/h. Where the tank
+    fills at 0.0001 L/h from 100 L up to the stage, the stage goes on moving it toward its bound, so it
+    is free inside the band too (docs/language/numerics.md, "The band rule"). Where the fill takes 0.0002
+    L/h, the tank meets its bound at its root, the headroom over 0.0002 L/h after 1 h."""
     config = Configuration(Request(1.1), method='sparse' if capped else None)
     (room,) = band_samples(config, 100.0001, multiples=(multiple,))
     builder = Builder(UNITS)
@@ -509,12 +516,12 @@ def test_reallocation_at_a_stage_uses_the_stocks_own_bound_band(capped, multiple
         value(
             'water',
             'L',
-            100,
+            100 if moves else 100.0001,
             lower=0,
             upper=100.0001 + room,
             inflow=endpoint(capacity=rate(10)) if capped else None,
         ),
-        value('want', 'L/h', 0.0001),
+        value('want', 'L/h', 0.0001 if moves else 0),
         value('again', 'L/h', -1),
         flow('fill', SOURCE, this.water, request=formula(this.want + t * q(0, 'L/h/h'))),
         event(
@@ -527,9 +534,16 @@ def test_reallocation_at_a_stage_uses_the_stocks_own_bound_band(capped, multiple
     program = builder.finish()
     record = run(program, config)
     assert record.failure is None
-    assert read(record, program, ['tank.again'], [1])[0].values == pytest.approx([expected])
+    again = 0.0002 if moves else expected
+    assert read(record, program, ['tank.again'], [1])[0].values == pytest.approx([again])
     assert read(record, program, ['tank.water'], [1])[0].values == pytest.approx([100.0001], rel=0, abs=5e-12)
     assert not record.entries('contact')
+    if again:
+        (fill,) = [
+            history for history in record.histories if history.key == Key('tank', ('fill', 'actual_rate'))
+        ]
+        assert fill.pieces[-1].value == 0
+        assert fill.pieces[-1].t == pytest.approx(1 + room / again, rel=1e-9)
 
 
 @pytest.mark.parametrize('capped', [False, True])

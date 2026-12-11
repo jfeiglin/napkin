@@ -39,9 +39,9 @@ def test_a_gate_on_a_stock_that_empties_opens_where_it_empties_whatever_the_sign
     1e-7 L (`comparison_factor` times its scale of 100 L), 5e-8 h before 8 h: more than the crossing
     tolerance, so the gate opens at that entry (docs/language/numerics.md, "The band rule"), to the
     crossing tolerance after it (`changes_between`), where the store holds no more than the band and
-    no roundoff of 0 is read. The store keeps that level: inside its band of 0 L it counts as on its
-    bound, and while it is held there its level does not change (docs/language/numerics.md, "Intervals
-    and bounds"; docs/design/decisions.md, change 46)."""
+    no roundoff of 0 is read. The store keeps its level at that entry (docs/design/decisions.md, change
+    46). The release changes nothing about its motion, so it goes on at 2 L/h and meets its bound at its
+    root, 8 h (docs/language/numerics.md, "The band rule")."""
     side = triggers.Triggers.side
 
     def rounded(self, node, t):
@@ -61,3 +61,5 @@ def test_a_gate_on_a_stock_that_empties_opens_where_it_empties_whatever_the_sign
     assert earliest <= release <= latest
     (waiting,) = read(record, model.program, ['office.waiting'], [release])
     assert 0 < waiting.values[0] <= numerics.comparison_factor * 100
+    (emptied,) = read(record, model.program, ['office.waiting'], [9])
+    assert emptied.values[0] == 0

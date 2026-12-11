@@ -11,8 +11,10 @@ later: σ and h/2 times the second derivative of g. So where σ is in its band, 
 turns it within h, the second derivative decides (a tangent). A switch of `min`, `max`, `clip` or `abs`
 is at a contact anywhere in its band. A switch at which a rate steps (`stepping`) is at a contact only
 on the switch: where its two sides are equal to their roundoff (`on_switch`), where the method located
-it, or where the method rests on it. Elsewhere in its band, it holds its band, as its comparison does
-there, to its first exit (the band rule, docs/language/numerics.md).
+it, or where the method rests on it. Elsewhere in its band, it keeps the side that the steps up to
+that time held, where nothing at that time changed what it reads and its g goes on moving in the
+direction in which it moved at their end (`Run.held_side`, `motion`); else it holds its band, as its
+comparison does there, to its first exit (the band rule, docs/language/numerics.md).
 
 | Case | σ− and σ+ | What the segment does |
 | --- | --- | --- |
@@ -360,12 +362,12 @@ def _rebuilt(node, children):
     return nodes.call(node.function, children)
 
 
-def difference(pair, side_at, t, y, rates, factor):
-    """(σ, its band) by a one-sided difference of g along the field `rates` from the state y at time t
-    (`side_at(t, y)`: a reader of the values of nodes), of the second order: g at t, t + h and t + 2h on
-    the line of the field, with h the cube root of ε times the time (at least one hour), where the errors
-    of the difference and of the roundoff of the operands are about the same. Its band is the comparison
-    factor of the change of each operand and the roundoff of the operands."""
+def _changes(pair, side_at, t, y, rates):
+    """(the change of each operand of `pair` times 2h, the roundoff of those changes times 2h, h) by a
+    one-sided difference along the field `rates` from the state y at time t (`side_at(t, y)`: a reader of
+    the values of nodes), of the second order: each operand at t, t + h and t + 2h on the line of the
+    field, with h the cube root of ε times the time (at least one hour), where the errors of the
+    difference and of the roundoff of the operands are about the same."""
     h = DIFFERENCE_STEP * max(1.0, abs(t))
     reads = [side_at(t + k * h, y + k * h * rates) for k in range(3)]
     a = [read(pair[0]) for read in reads]
@@ -375,15 +377,40 @@ def difference(pair, side_at, t, y, rates, factor):
     roundoff = DIFFERENCE_OPERANDS_ROUNDOFF * sum(
         w * (abs(x) + abs(z)) for w, x, z in zip((3, 4, 1), a, b, strict=True)
     )
+    return (left, right), roundoff, h
+
+
+def difference(pair, side_at, t, y, rates, factor):
+    """(σ, its band) by a one-sided difference of g along the field `rates` from the state y at time t
+    (`side_at(t, y)`: a reader of the values of nodes), of the second order (`_changes`). Its band is the
+    comparison factor of the change of each operand and the roundoff of the operands."""
+    (left, right), roundoff, h = _changes(pair, side_at, t, y, rates)
     return (left - right) / (2 * h), (factor * (abs(left) + abs(right)) + roundoff) / (2 * h)
 
 
-def departing(pair, t, y, side_at, rates, comparisons, located=False):
+def motion(pair, side_at, t, y, rates, comparisons):
+    """The direction in which g = left - right of a switch moves at time t from the state y along the
+    field `rates` (the rate of each store at t and y; `side_at(t, y)`: a reader of the values of nodes):
+    1 or -1, or 0 where it is at rest. The rate of each side is a one-sided difference along the field,
+    of the second order (`_changes`), as in `difference`. g is at rest where the two rates differ by no
+    more than their comparison band (docs/language/numerics.md, "The comparison band"): the comparison
+    factor times the largest of the floor of the comparison, per hour, and the two rates; and no more
+    than the roundoff of the difference, from that of the operands. So a rate that a rebuild moves by
+    its roundoff gives the same direction."""
+    (left, right), roundoff, h = _changes(pair, side_at, t, y, rates)
+    left, right = left / (2 * h), right / (2 * h)
+    band = comparisons.factor * max(comparisons.floor(*pair), abs(left), abs(right))
+    return sign(left - right, max(band, roundoff / (2 * h)))
+
+
+def departing(pair, t, y, side_at, rates, comparisons, located=False, held=None):
     """The side of a comparison of two values that move at time t and the state y: off its band, the side
     where it is; on the switch (`on_switch`, or `located`: the step before located it), the sign of its
     change over a short time along the field `rates(t, y)` (`leaving`, by differences: `difference`), 0
-    where that is in its band too; elsewhere in its band 0: the two values are equal there, to the first
-    exit from the band (the band rule). None where the state cannot read it."""
+    where that is in its band too; elsewhere in its band, the side that the steps through t held where
+    its gap moves on in the direction in which it moved at their end (`held(gap)`: the side and that
+    direction, `Run.held_side`; `motion`), else 0: the two values are equal there, to the first exit
+    from the band (the band rule). None where the state cannot read it."""
     side = side_at(t, y)
     factor = comparisons.factor
 
@@ -393,8 +420,13 @@ def departing(pair, t, y, side_at, rates, comparisons, located=False):
     try:
         values = side(pair[0]), side(pair[1])
         found = comparison_side(pair, side, comparisons, values)
-        if found or not (located or on_switch(pair, values, comparisons)):
+        if found:
             return found
+        if not (located or on_switch(pair, values, comparisons)):
+            kept, direction = held(comparisons.gap_band(*pair, *values)[0]) if held is not None else (0, 0)
+            if kept and motion(pair, side_at, t, y, rates(t, y), comparisons) == direction:
+                return kept
+            return 0
         ((way, _),) = leaving((slope,), rates, t, y, rates(t, y))
         return way
     except UNREAD:
@@ -530,7 +562,16 @@ def held_nets(net, traffic, held, terms):
     return result
 
 
-def held_flags(low, high, nets, name, who='local sharing has no rates that hold', moves='its sharing'):
+def held_flags(
+    low,
+    high,
+    nets,
+    name,
+    who='local sharing has no rates that hold',
+    moves='its sharing',
+    going=None,
+    rests=None,
+):
     """The flags of the stores that stay on their bounds just after an instant: the one rule of
     every method (docs/design/decisions.md, change 10). A store rests on a bound while its rates keep
     it there. Where its rates with it held move it off, it is free just after: its flag is cleared,
@@ -545,21 +586,44 @@ def held_flags(low, high, nets, name, who='local sharing has no rates that hold'
     for each store of `watched`: a net within it is zero. The values of other stores are not read.
     `name(i)` names a store. Each bound is left on its own: a store on both of its bounds (lower and
     upper equal) that a net rate moves up leaves its lower bound and stays on its upper. Gives the
-    flags that hold."""
+    flags that hold.
+
+    A store that the instant finds inside the band of one bound, off it, where the steps through the
+    instant moved it toward that bound (`going`, of each store: 1 toward its upper bound, -1 toward its
+    lower, else 0; `Run.approaching`), is free first. Where its net rate with it free moves it on toward
+    that bound by more than its comparison band (`rests`, of each store: `StockFaces.rests`), it stays
+    free, and the method finds where it meets the bound, at its root. Else the instant stops it or turns
+    it there, and it counts as on the bound (docs/language/numerics.md, "The band rule")."""
     low, high = np.array(low, dtype=bool), np.array(high, dtype=bool)
-    net = nets(low, high, low | high)
+    on = np.zeros(low.size, dtype=bool)
+    if going is not None:
+        on = (high & ~low & (going > 0)) | (low & ~high & (going < 0))
+        low, high = low & ~on, high & ~on
+    while True:
+        low, high, net = _releases(low, high, nets, name, who, moves, on)
+        stopped = on & ~(going * net > rests) if on.any() else on
+        if not stopped.any():
+            return low, high
+        on = on & ~stopped
+        low, high = low | (stopped & (going < 0)), high | (stopped & (going > 0))
+
+
+def _releases(low, high, nets, name, who, moves, on):
+    """The release of `held_flags`, from the flags `low` and `high`, with the net of each store of `on`
+    after the test of a release too: (the flags that hold, the net rate into each store with them)."""
+    net = nets(low, high, low | high | on)
     for _ in range(2 * low.size + 1):
         from_low, from_high = low & (net > 0), high & (net < 0)
         if not (from_low | from_high).any():
             break
         low, high = low & ~from_low, high & ~from_high
         free = (from_low | from_high) & ~(low | high)
-        net = nets(low, high, low | high | free)
+        net = nets(low, high, low | high | free | on)
         back = (free & from_low & (net < 0)) | (free & from_high & (net > 0))
         if back.any():
             i = int(np.flatnonzero(back)[0])
             raise SimulationError(no_rates(name(i), bool(from_low[i]), who, moves), kind='chattering')
-    return low, high
+    return low, high, net
 
 
 def no_rates(store, lower, who='local sharing has no rates that hold', moves='its sharing'):

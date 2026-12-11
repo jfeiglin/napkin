@@ -270,14 +270,39 @@ def solve(run, comp):
     stops by name (`NotCovered`, as the engine stops; docs/design/decisions.md, change 10). The cache
     holds the problem that the solve settled on, with its answer and its releases: it serves again
     where the problem is that one, as assembled or with the bounds released that the cached answer
-    moves off. The solve is noted once."""
+    moves off. The solve is noted once.
+
+    A store inside the band of a bound, off it, that the step before moved toward that bound
+    (`Run.approaching`) is free first: where the answer with it free moves it on toward that bound by
+    more than the comparison band of its rates (`Run.rests`), it stays free, and `motion` finds where it
+    meets the bound, at its root. Else the moment stops it or turns it there: it counts as on the bound,
+    and the component is solved again with its face (docs/language/numerics.md, "The band rule"); the
+    solve that it stopped leaves no note."""
     comp.busy = True
-    problem = _after(run, comp)
-    answer = (_settled if problem['sharing'] is not None else _released)(run, comp, problem)
+    going = {face for face in comp.faces if run.approaching(*face)}
+    comp.faces -= going
+    noted = len(run.trace)
+    while True:
+        problem = _after(run, comp)
+        answer = (_settled if problem['sharing'] is not None else _released)(run, comp, problem)
+        stopped = {face for face in going if not _goes_on(run, problem, answer, *face)}
+        if not stopped:
+            break
+        del run.trace[noted:]
+        going -= stopped
+        comp.faces |= stopped
     run.view.results.update(answer)
     for leg, request in problem['leg_request'].items():
         run.view.results['rate', leg] = answer['frac', leg.flow] * request
     comp.busy, comp.done = False, True
+
+
+def _goes_on(run, problem, answer, cell, which):
+    """Whether the answer moves the store `cell` toward its bound `which` ('lo' or 'hi') by more than the
+    comparison band of its rates (`Run.rests`)."""
+    lo, hi = run.view.bounds[cell]
+    rate = problem['nets'][cell].at(answer)
+    return (rate if which == 'hi' else -rate) > run.rests(cell, hi if which == 'hi' else lo)
 
 
 def _settled(run, comp, problem):

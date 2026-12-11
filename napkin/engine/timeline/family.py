@@ -342,14 +342,26 @@ class Family(HeldLines):
 
     def _start(self, k, t):
         """Row k delivers what it asks from time t, unless a bound holds it back (`sharing.Single`):
-        its stores start their lines there, and the time at which one reaches its bound is due."""
+        its stores start their lines there, and the time at which one reaches its bound is due. A store
+        that the lines through t moved toward that bound inside its band (`Run.approaching`) is free where
+        the row goes on moving it there by more than the band of its rate (`StockFaces.rest`); else the
+        row stops or turns it there, and it counts as on the bound (`surfaces.held_flags`)."""
         source, sink, asked = self.source[k], self.sink[k], self.asked[k]
         ends = [end for end in (source, sink) if end >= 0]
         for end in ends:
             self.y[end], self.since[end] = self.lines.value(end, t), t
         empty = source >= 0 and self.faces.at_lower(source, self.y[source])
         full = sink >= 0 and self.faces.at_upper(sink, self.y[sink])
-        rate = sharing.share(sharing.Single(asked, empty, full, source == sink))
+        moves = source != sink  # a flow from a store into itself moves nothing
+        down = empty and moves and self._going(source, t) < 0
+        up = full and moves and self._going(sink, t) > 0
+        while True:
+            rate = sharing.share(sharing.Single(asked, empty and not down, full and not up, source == sink))
+            stops_down = down and not rate > self.faces.rest(source, -1)
+            stops_up = up and not rate > self.faces.rest(sink, 1)
+            if not (stops_down or stops_up):
+                break
+            down, up = down and not stops_down, up and not stops_up
         if t > self.t0 and rate != self.rate[k]:
             self.amounts.change(k, t, self.rate[k])
         self.rate[k] = rate
@@ -373,6 +385,10 @@ class Family(HeldLines):
                     bounded += (int(end),)
             if self._due(reach):
                 heapq.heappush(self.due, (reach, k, int(self.version[k]), bounded))
+
+    def _going(self, s, t):
+        """`Run.approaching` of store s at its value at time t."""
+        return self.run.approaching((self.stores[s],), t, (self.y[s],))[0]
 
     def begin(self):
         """Every row from its start."""
