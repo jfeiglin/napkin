@@ -262,9 +262,13 @@ own them, which finish. A prediction is made again from the moment in the window
 that the run knows, which places each contact as before (`Triggers._of_the_moment`), where a search
 from the moment can place one of its changes before that moment. Two searches of one change place it
 apart by up to the crossing tolerance and the rounding of the read over the slope of the difference
-(`locate.spread`), so each prediction keeps where a search from a later time can place each change
-(`Triggers._due`). A prediction whose comparisons are lines and curves, in the window of that search,
-is made again from the moment only where a search from the moment can place a change in the band of
+(`locate.spread`), so each prediction that the run keeps holds where a search from a later time can
+place each change (`Triggers._due`). A prediction does the work that the run needs to keep it (that
+bound, and the stamps and the facts of what it read) only where the run can keep it: where no
+contact, no event of the ways and no moment that the run knows comes before what it found, or, for a
+prediction that reads nothing of the ways, where the next moment does not reach it
+(`Triggers._settled`, `Triggers.begin`). A prediction whose comparisons are lines and curves, in the
+window of that search, is made again from the moment only where a search from the moment can place a change in the band of
 the earliest contact of the run (`Triggers._later`); a prediction of exact roots (of the time, or of a
 store on its line) gives what that search gives, bit for bit (the entry of such a line into its band
 is exact too, `Triggers._line_entry`). With no clock, the next moment that the

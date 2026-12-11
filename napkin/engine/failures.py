@@ -44,8 +44,9 @@ from ..core.errors import ExpressionError
 # derivative of a switch (`_Structure.slope`), the kept answer to a read of the rates of a set
 # (`Sparse._read_values`), the kept reads of a round and the kept tables of what holds
 # (`Triggers._read_once`, `Triggers._still`), the kept predictions and the searches that the run does
-# not make again (`Triggers._kept_forecast`, `Triggers._of_the_moment`, `Triggers._later`), and the kept
-# findings about the structure of the plan (`kept.Kept.get`).
+# not make again (`Triggers._kept_forecast`, `Triggers._of_the_moment`, `Triggers._later`), the kept
+# findings about the structure of the plan (`kept.Kept.get`), and the entry of a line into its band in
+# ratios of integers (`Triggers._line_entry`, in fractions from all five lines).
 FAST_PATHS_CHECKED = os.environ.get('NAPKIN_VERIFY_FAST_PATHS') == '1'
 
 # {kind: what stops the run}: the rules that can stop a run. A table in docs/engine/README.md gives

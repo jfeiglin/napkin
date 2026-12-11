@@ -609,7 +609,8 @@ stock keeps its level ([change 46](../design/decisions.md#change-46)). The entry
 root is exact (of the time, or of one store on its line against what holds) comes from the line in
 exact arithmetic: it is the first float time that the run reads within the band
 (`Triggers._line_entry`), and a search from each time before it, in a window that ends at the same
-time, finds it, bit for bit. Else the contact is the root,
+time, finds it, bit for bit. Exact ratios of integers give the float of the entry, as fractions do
+(`triggers._band_entry`). Else the contact is the root,
 and the engine puts the stock on the threshold.
 A line and a curve have this one rule and one search. A trigger with no reset rearms where a moment
 reads its condition false, which is the moment where its answer changes back.
@@ -776,16 +777,20 @@ the registry of the sets say. The last problem of a declared solver and a read o
 the same rule (`kept.holds`). Where a search places a crossing depends on the time from which it
 searched and on its window: two searches of one change place it apart by up to the crossing
 tolerance and the rounding of the read over the slope of the difference (`locate.spread`), which no
-tolerance bounds. So each prediction keeps where a search from a later time can place each of its
-changes (`_Atom.early`, `_Atom.width`), and where a search from the moment can place one up to the end
+tolerance bounds. So each prediction that the run can keep keeps where a search from a later time
+can place each of its changes (`_Atom.early`, `_Atom.width`), and where a search from the moment can place one up to the end
 of the window of the next moment that the run knows, it is made again from the moment in the window
 to that moment, and the run takes its contacts from that one (`Triggers._of_the_moment`, `_due`):
 each contact that the run acts on is placed as a run that makes each prediction at each moment
 places it. A prediction whose comparisons are lines and curves, in the window of that search
 (`Triggers._bounded`), is made again from the moment only where a search from the moment can place a
 change in the band of the earliest contact of the run (`Triggers._later`); a prediction of exact roots
-(`Triggers._exactly`) gives what that search gives, bit for bit. A checkpoint holds each kept
-prediction whole, and a restore makes none, so a run that resumes keeps what the run that did not
+(`Triggers._exactly`) gives what that search gives, bit for bit. A prediction makes that bound, its
+stamps and what it read of the plan only where the run can keep it: where no contact, no event of
+the ways and no moment that the run knows comes before what it found, or, for a prediction that
+reads nothing of the ways, where the next moment does not reach it (`Triggers._settled`,
+`Triggers.begin`); the run makes each other prediction again at the next moment. A checkpoint holds
+each prediction that the run can keep whole, and a restore makes none, so a run that resumes keeps what the run that did not
 stop keeps. With `NAPKIN_VERIFY_FAST_PATHS=1` each kept prediction is made again and must find the
 same, to within `numerics.KEPT_CONTACT`, with each change at or after the bound of the kept one or in
 the stretch at its origin (`_Atom.stretch`), and the search from the moment of each prediction that the run does not make again must give the same

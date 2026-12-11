@@ -26,15 +26,28 @@ second stock `other` drains from 5 L at 0.5 L/h, far from 1 L, for the condition
 
 At 1 L/h the band of the stock lasts 2e-9 h, less than the crossing tolerance (1e-8 h). At 0.02 and
 0.005 L/h it lasts 1e-7 and 4e-7 h, less than 1e-6 h, and at 0.0002 L/h 1e-5 h, more.
+
+The entry of a line whose root is exact into its band is the float of its entry in exact arithmetic
+(`Triggers._line_entry`). Exact ratios of integers give it, from what the root read of the sides
+(`triggers._band_entry`, `triggers._ratios`). Before, exact fractions gave the time at which the
+distance meets each of the five lines of the band, at each entry, and the sides were found again in
+exact arithmetic after the root had found them (`_exact_root`). The checked run finds the entry in
+fractions too, and stops where the two differ.
 """
 
 from __future__ import annotations
 
+import math
+import random
+from collections import Counter
 from fractions import Fraction
 
 import pytest
 
+from napkin.core.units import rational
 from napkin.engine import failures, run
+from napkin.engine.failures import InternalFault
+from napkin.engine.timeline import triggers
 from napkin.engine.timeline.triggers import Triggers
 from napkin.program.canonical import value_bytes
 from tests.engine.test_contact_group_distance import METHODS, mixed_model
@@ -243,3 +256,95 @@ def test_a_run_through_band_entries_is_the_run_that_makes_each_prediction_again(
         assert value_bytes(run(*made(text, method))) == value_bytes(kept)
     as_before(monkeypatch)
     assert value_bytes(run(*made(text, method))) == value_bytes(kept)
+
+
+def exact_entry(sides, sign, factor, floor, after, until):
+    """The entry of a line into its band in exact arithmetic, from all five lines of its band, as the
+    checked run finds it (`Triggers._entry_lines`): the floor, and the factor times each side and its
+    negative, each as (its value at 0 h, its rate)."""
+    (a0, a1), (b0, b1) = triggers._exact_sides(sides)
+    times = [time for time in met(0, (a0, a1), (b0, b1), sign, factor, floor) if time is not None]
+    return min(max(float(min(times)), after), until) if times else None
+
+
+def met(at, left, right, sign, factor, floor):
+    """The time at which the distance of the difference of two sides to zero (the difference times
+    `sign`) meets each line of their band, in the order of `Triggers._entry_lines`, in exact arithmetic:
+    `at` plus the time from there; None for a line that the distance does not come to."""
+    (l0, l1), (r0, r1) = left, right
+    exact = Fraction(str(factor))
+    lines = [(exact * Fraction(str(floor)), 0)]
+    lines += [(scale * value, scale * rate) for value, rate in (left, right) for scale in (exact, -exact)]
+    d0, d1 = sign * (l0 - r0), sign * (l1 - r1)
+    return [at + (p0 - d0) / (d1 - p1) if d1 < p1 else None for p0, p1 in lines]
+
+
+def entries(seed, count):
+    """`count` entries of a line into its band, from a seed. The sides meet at a time after now: of the
+    time, each side now and an hour later, in exact arithmetic; of a store on its line against what
+    holds, in floats. Sizes from 1e-40 to 1e40 and zero, the comparison factor of a run or none, a
+    floor, a distance that comes to its band or goes away from it, and windows that start now or
+    nearer the root and end before, near or after it."""
+    draw = random.Random(seed)
+    found = []
+    for _ in range(count):
+        size = 10.0 ** draw.choice((-40, -9, 0, 0, 0, 3, 40))
+
+        def number(size=size):
+            return draw.choice((0.0, draw.uniform(-size, size), draw.uniform(-size, size)))
+
+        now = draw.choice((0.0, draw.uniform(0, 100), draw.uniform(0, 1e6)))
+        root = max(now + draw.uniform(1e-12, 1) * draw.choice((1e-9, 1, 1e3)), math.nextafter(now, math.inf))
+        left_rate, right_rate = draw.choice((1.0, number())), draw.choice((0.0, number()))
+        if draw.random() < 0.5:
+            begin = rational(now)
+            left_rate, right_rate, left = rational(left_rate), rational(right_rate), rational(number())
+            right = left + (left_rate - right_rate) * (rational(root) - begin)
+            sides = ('time', begin, [left, right, left + left_rate, right + right_rate])
+            start = float(left - right)
+        else:
+            value, held = number(), number()
+            slope = (held - value) / (root - now) if draw.random() < 0.8 else left_rate
+            sides = ('store', draw.random() < 0.5, (value, slope, now), held)
+            start = (value - held) if sides[1] else (held - value)
+        sign = (1 if start > 0 else -1) * draw.choice((1, 1, 1, -1))
+        origin = draw.choice((now, now + (root - now) * draw.random()))
+        until = draw.choice((math.inf, root, root * (1 + draw.uniform(-1e-6, 1e-6)), origin + 1e-9))
+        until = max(until, math.nextafter(origin, math.inf))
+        factor = draw.choice((1e-9, 1e-9, 1e-6, 0.0))
+        floor = draw.choice((1.0, 0.0, 1e-3, abs(number())))
+        found.append((sides, sign, factor, floor, math.nextafter(origin, math.inf), until))
+    return found
+
+
+def test_ratios_of_integers_give_the_entry_of_a_line_into_its_band_as_fractions_do():
+    """The entry of a line whose root is exact into its band (`Triggers._line_entry`) in exact ratios
+    of integers (`triggers._band_entry`): of 4000 entries, of the time and of a store on its line, each
+    is the entry in exact fractions from all five lines of the band, and the distance comes to no line
+    of the band in some of them."""
+    found = Counter()
+    for entry in entries(12, 4000):
+        exact = exact_entry(*entry)
+        assert triggers._band_entry(*entry) == exact
+        found[exact is None] += 1
+    assert found[True] and found[False]
+
+
+@pytest.mark.parametrize('method', ('family', 'lines', 'component', 'declared'))
+def test_the_checked_run_stops_where_the_entry_in_ratios_is_not_the_entry_in_fractions(method, monkeypatch):
+    """An entry in ratios of integers one float later than the entry in fractions, as a fault in the
+    arithmetic of the ratios would give, is a fault of the engine: the checked run stops there. The
+    stock on a line of these methods enters the band of 1 L at 0.0002 L/h from a root that is exact."""
+    text = passing(CONDITIONS['>='][0], True, RATES[-1], False)
+    plain = triggers._band_entry
+
+    def later(*arguments):
+        at = plain(*arguments)
+        return None if at is None else math.nextafter(at, math.inf)
+
+    monkeypatch.setattr(triggers, '_band_entry', later)
+    monkeypatch.setattr(failures, 'FAST_PATHS_CHECKED', False, raising=False)
+    assert run(*made(text, method)).failure is None
+    monkeypatch.setattr(failures, 'FAST_PATHS_CHECKED', True, raising=False)
+    failure = run(*made(text, method)).failure
+    assert failure is not None and failure.detail('kind') == InternalFault.kind

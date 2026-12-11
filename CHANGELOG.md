@@ -1153,10 +1153,12 @@ of the engine after the repair. Each item below names its package of work.
   last answer and the basis of its solver, which a checkpoint holds.
 - **A condition is evaluated again in a round only where what it read changed.** Each round of a
   moment read every trigger, reset, gate and assertion again, changed or not. Now a read of a round
-  keeps its answer, its comparisons within tolerance and what it read: the name of each value with
-  its stamp (`Run.stamps`, F1), the members of each collection that it consulted, and whether it
-  read a level, a rate or a result of the ways. In a later round of the same moment it gives the
-  kept answer where each stamp is the same, the ways changed nothing that it read (`Ways.version`,
+  keeps its answer, its comparisons within tolerance and what it read: the name of each value and
+  the count of the stamps then (`Run.stamps`, `Run.stamped`, F1; it kept the stamp of each name, a
+  key that each read made whether a later round asked for it or not, S12), the members of each
+  collection that it consulted, and whether it read a level, a rate or a result of the ways. In a
+  later round of the same moment it gives the kept answer where no name that it read was stamped
+  since, the ways changed nothing that it read (`Ways.version`,
   which grows where an instance publishes, is cut or observed, and where a set joins or leaves), no
   formula was frozen, and the plan of the run changed nothing but the members of collections that it
   did not consult. A read that draws is made again. The state machine of the triggers runs in every
@@ -1891,7 +1893,8 @@ of the engine after the repair. Each item below names its package of work.
   the range in which a search from now finds the secant of its reads (`Triggers._line_read`,
   `_root_range`, `numerics.LINE_ROOT_ROUNDOFF`), and where its root is exact, the earliest time at
   which the run can read it within its band (`Triggers._entry_bound`). Each prediction keeps these
-  bounds (`_Atom.early`, `_Atom.width`, `_Atom.stretch`), and `Triggers._due` takes them, not the
+  bounds (`_Atom.early`, `_Atom.width`, `_Atom.stretch`; this held only in part: a prediction that
+  the run cannot keep made them too, S12), and `Triggers._due` takes them, not the
   time that the prediction found: for the kept predictions, and in `Triggers._later`, which now
   holds each prediction of lines and curves with the window of the search from now, so that a curve
   too is searched from now only where its contact can be the next moment. The checked run makes the
@@ -1965,6 +1968,56 @@ of the engine after the repair. Each item below names its package of work.
   items leave the page. The READMEs of the reservoir, the incident example and `iv_fluid_shortage`,
   and the transcript of `napkin play` in `docs/cli.md`, give the times of the band. No answer of the
   engine changes, and the quick set is the same bit for bit (W21).
+
+- **A prediction and a read of a round do only the work that the run uses, and the entry of a line
+  into its band is found in ratios of integers.** On the family `events` of `tools/bench` (a clock
+  rings n times, and each ring sets the time of the next), the least CPU time of 10 warm runs at
+  size 40 grew from 0.0324 s at the end of track S (a81c832) to 0.0551 s (efcd348). The ring comes
+  true at the next moment, so the run makes its prediction again there and keeps none. But at each
+  moment the run made, for that prediction, its stamps and what it read of the plan
+  (`Triggers._consulted`, A1 and A3), the bound of its line and of the entry into its band
+  (`_line_read`, `_entry_bound`, A7), the check at the next moment of whether it holds
+  (`_unchanged`), and the test and the search from now of a prediction that is due (`_due`,
+  `_of_the_moment`, `_later`, A1 and A4). The run used none of this work. Now a prediction made now
+  whose window of each comparison is the window of the search from now is that search
+  (`Triggers._searched`). A prediction makes its bound, its stamps and what it read of the plan only
+  where the run can keep it (`_Forecast.keeps`): where no contact that the run holds, no event of
+  the ways and no moment that the run knows comes before what it found (`Triggers._settled`), or,
+  for a prediction that reads nothing of the ways, where the next moment does not reach it
+  (`Triggers.begin`). The walk gives each step of its bound as a step to do later, which does not
+  change where it places a change (`locate.first_change`, `later`), and the prediction does the
+  steps only where the run can keep it (`Triggers._bound_now`, `_complete`). A checkpoint holds only
+  the predictions that hold their keys. Each read of a round made a key for a later round of the
+  moment: the stamp of each name that it read (`Triggers._read_once`, A2). On `events` at size 40
+  the run made 203 keys (4.83 a moment), and no later round used one. Now a read keeps the names
+  that it read and the count of the stamps then (`Run.stamped`), and a later round finds from these
+  whether the read holds (`Triggers._holds_yet`): a name with a stamp past that count was stamped
+  since. The exact arithmetic of the entry of a line into its band (W18, `Triggers._line_entry`) was
+  6.5 % of the CPU time of `events` at size 40: it evaluated the sides of the line again, and it
+  found the entry in fractions from all five lines of the band. Now the entry takes what the root
+  read of the sides (`Triggers._exact_root`), and exact ratios of integers give its float from the
+  five lines (`triggers._band_entry`), as fractions do; the checked run finds it in fractions too,
+  and stops with an internal fault where the two differ. That arithmetic is now 2.4 % of `events`.
+  Floats with a proven bound of their error decided none of the 325 entries of the timing set and of
+  the families, and cost more than they saved, so they do not decide it. In the test
+  (`tests/engine/test_work_of_the_predictions.py`), a clock that rings each hour and a tank that an
+  event empties at 2 L make no key, no bound and no test of a search that is due, on each method
+  (for 8 rings, on the base: 9 keys, 18 bounds of a line, 17 tests of a search that is due and 8
+  checks of a prediction that the run does not keep; the tank on the sparse integrator: 67 keys and
+  152 steps of the bound of a walk). Two clocks that ring each 1 h and each 0.73 h keep the 17
+  predictions that they kept before, each with its keys and its bound (37 keys before, 17 now); each
+  program is the run that makes each prediction at each moment, and the checked run, bit for bit.
+  The reads of a round of the clock make no key (43 for 8 rings before), and a later round takes
+  each of the 19 reads of the two clocks that hold, with no key (120 before). In
+  `tests/engine/test_band_entries.py`, 4,000 drawn entries of the time and of a store on its line
+  are the entry in fractions, and a checked run stops where the entry in ratios is one float later.
+  The guard family keeps each read that a later round took (111 at size 10, 1,641 at size 40). On
+  `events` the CPU time is 0.78 of the base at size 40 and 0.85 at size 10, on the guard families
+  0.93 to 0.96, and on `formulas` and `stiff` the same within the spread of the runs. The records of
+  tests/engine are the same, bit for bit (0 of 21,984 records change); 469 checkpoints of 15 files
+  differ only in the kept predictions: they hold 608 fewer, and each of the 115 that they hold is
+  the one of the base, bit for bit. The quick set and the timing set are the same, bit for bit
+  (S12).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

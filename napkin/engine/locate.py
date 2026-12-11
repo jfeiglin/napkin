@@ -138,6 +138,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from fractions import Fraction
+from functools import partial
 
 import numpy as np
 from scipy.optimize import brentq
@@ -296,6 +297,7 @@ def first_change(
     name='a surface',
     settles=False,
     early=None,
+    later=None,
     widen=None,
 ):
     """The first change of the surface g on the step (start, end], or None (see the module).
@@ -322,7 +324,10 @@ def first_change(
       (STRETCH, edge), the end of a stretch at the start of the walk on which only a search from a start
       before that end can place a crossing (`STRETCH`); `widen`: for a placement of the caller's own, a
       function (s, e) -> (its tolerance, the band of the operands over the piece (s, e): how far from its
-      edge a read can be where a search places a root, beyond the roundoff of the read).
+      edge a read can be where a search places a root, beyond the roundoff of the read). `later`: a
+      list, to which the search puts each step that lowers `early`, in its order, as a function of no
+      arguments, and does not do it: the caller does the steps where it needs the bound. The steps do
+      not change where the search places a change.
 
     A `Cubic` is located in the fraction of its step (`start` and `end` of the call are its own)."""
     if isinstance(exact, Cubic):
@@ -366,11 +371,12 @@ def first_change(
             return exact  # the time that the caller knows, of a surface that the step holds
     if isinstance(exact, Line):
         return _on_line(exact, edges, sign, start, end)
-    search = _Search(surface, value, sampled, place, side, within, crossing, name, settles)
+    search = _Search(surface, value, sampled, place, side, within, crossing, name, settles, later)
     if motion is not None:
         return search.walk(start, end, edges, motion, breaks, early, widen)
     if early is not None:
-        _lower(early, None, -math.inf)  # the ends decide: nothing bounds where another search places one
+        # The ends decide: nothing bounds where another search places one.
+        search.lower(_lower, early, None, -math.inf)
     return search.ends(start, end, edges)
 
 
@@ -383,13 +389,24 @@ def crossing_time(gap, start, end, *, accepted=None):
 class _Search:
     """The search of one surface on a step: by its ends, or by the certified walk (see the module)."""
 
-    def __init__(self, surface, value, sampled, place, side, within, crossing, name, settles):
+    def __init__(self, surface, value, sampled, place, side, within, crossing, name, settles, later=None):
         self.surface, self.value, self.sampled, self.place, self.side = surface, value, sampled, place, side
         self.within, self.crossing, self.name, self.settles = within, crossing, name, settles
         # What the walk keeps for `early`: the pieces that it passed with no change (`clear`), the edges
         # that it bounded (`lower_root`), the scale of the roundoff of another search (`grow`), and
-        # whether a piece bounded a settle of another search (`apart`).
+        # whether a piece bounded a settle of another search (`apart`); and where the steps that make
+        # them go (`lower`).
         self.passed, self.bounded, self.scale, self.apart_done = [], set(), [0.0, 0.0], False
+        self.later = later
+
+    def lower(self, step, *args):
+        """A step of the bound of the walk (`early`): done now, or put on the list `later` of the caller
+        (`first_change`) in its order. Only the steps of the bound read and change what the walk keeps
+        for `early`, so the walk places each change where it places it with no bound."""
+        if self.later is None:
+            step(*args)
+        else:
+            self.later.append(partial(step, *args))
 
     def ends(self, start, end, edges):
         """The first change where the ends decide: an edge past at the end, placed inside the step. An
@@ -436,12 +453,12 @@ class _Search:
             monotone = piece.spread == 0 or abs(piece.rate) > piece.spread
             settles = early is not None and self.settles
             if settles and (monotone or not near or e - s <= crossing):
-                self.grow(s, e, piece, at, reach, read, band, edges, offset)
+                self.lower(self.grow, s, e, piece, at, reach, read, band, edges, offset)
             if not near:
                 if early is not None:
-                    self.passed.append((s, e, at, None, reach, read))
+                    self.lower(self.passed.append, (s, e, at, None, reach, read))
                     if settles:
-                        self.apart(early, s, e, piece, at, None, reach, read, e, None, monotone)
+                        self.lower(self.apart, early, s, e, piece, at, None, reach, read, e, None, monotone)
                 return None  # every edge is farther than the surface can move here
             if monotone or e - s <= crossing:
                 # Its rate keeps its sign (or the piece is within the crossing tolerance): its ends decide.
@@ -451,32 +468,37 @@ class _Search:
                     # It reaches zero at the end of the piece within its roundoff, whose sign depends on
                     # the platform's arithmetic: a store that empties at a step's end. It crosses there.
                     if early is not None:
-                        self.bound(early, s, e, piece, at, last, near, (), read, widen, s == start)
-                        self.apart(early, s, e, piece, at, ended, reach, read, e, last, monotone)
+                        self.lower(
+                            self.bound, early, s, e, piece, at, last, near, (), read, widen, s == start
+                        )
+                        self.lower(self.apart, early, s, e, piece, at, ended, reach, read, e, last, monotone)
                     return e, None
                 changed = [edge for edge in near if edge.past(last, e)]
                 if not changed:
                     if early is not None:
-                        self.bound(early, s, e, piece, at, last, near, (), read, widen, s == start)
-                        self.passed.append((s, e, at, ended, reach, read))
+                        self.lower(
+                            self.bound, early, s, e, piece, at, last, near, (), read, widen, s == start
+                        )
+                        self.lower(self.passed.append, (s, e, at, ended, reach, read))
                         if settles:
-                            self.apart(early, s, e, piece, at, ended, reach, read, e, last, monotone)
+                            self.lower(
+                                self.apart, early, s, e, piece, at, ended, reach, read, e, last, monotone
+                            )
                     return None
                 if self.place == CROSSING and e - s <= crossing:
                     if early is not None:
-                        _lower(early, None, s)
+                        self.lower(_lower, early, None, s)
                     return e, changed[0]
                 speed = abs(piece.rate) + piece.spread if abs(piece.rate) > piece.spread else None
                 found = [(self.placed(edge, s, e, speed), edge) for edge in changed]
                 if early is not None:
-                    self.bound(early, s, e, piece, at, last, near, found, read, widen, s == start)
+                    self.lower(self.bound, early, s, e, piece, at, last, near, found, read, widen, s == start)
                 found = [item for item in found if item[0] is not None]
                 change = min(found, key=lambda item: item[0], default=None)
                 if settles:
                     # A settle of another search before the change that this walk gives.
                     time = e if change is None else change[0]
-                    there = last if time == e else self.surface(time)
-                    self.apart(early, s, e, piece, at, None, reach, read, time, there, monotone)
+                    self.lower(self.apart_to, early, s, e, piece, at, reach, read, time, last, monotone)
                 return change
             halvings[0] += 1
             if halvings[0] > PREDICTION_HALVINGS:
@@ -606,6 +628,12 @@ class _Search:
         scale = self.scale
         scale[0] = max(scale[0], piece.size + piece.grows + abs(at) + reach + band + moved)
         scale[1] = max(scale[1], 2 * read + abs(offset))
+
+    def apart_to(self, early, s, e, piece, at, reach, read, time, last, monotone):
+        """`apart` up to the change that the walk gives on a piece (s, e), or its end (`time`), with the
+        read there: `last`, the read at e, or a read at `time`."""
+        there = last if time == e else self.surface(time)
+        self.apart(early, s, e, piece, at, None, reach, read, time, there, monotone)
 
     def apart(self, early, s, e, piece, at, last, reach, read, time, there, monotone):
         """Lower the bound of a settle of another search (`early`, by None) by a piece (s, e) up to the
