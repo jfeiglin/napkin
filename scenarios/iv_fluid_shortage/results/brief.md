@@ -36,7 +36,7 @@ Readings at 1440 h. [Run readings and evidence](readings.md).
 | other_care_reserve.shortage_days | days | 32 | 36.9896 | 4.98958 | 15.5924 |
 | release_work_done | work_h | 1008 | 911.75 | -96.25 | -9.54861 |
 | resuscitation_reserve.deficit | L | 1446.25 | 1198.75 | -247.5 | -17.1132 |
-| other_care_reserve.deficit | L | 19200 | 22193.8 | 2993.75 | 15.5924 |
+| other_care_reserve.deficit | L | 19200 | 22193.7 | 2993.75 | 15.5924 |
 | fluid_sent_elsewhere | L | 6240 | 3845 | -2395 | -38.3814 |
 | procedure_loss | USD2025_bn | 0.00096 | 0.00110969 | 0.000149687 | 15.5924 |
 | people_needing_courses | people | 18000 | 18000 | 0 | 0 |

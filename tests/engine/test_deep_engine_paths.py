@@ -71,7 +71,7 @@ from napkin.program.build import (
     when,
 )
 from napkin.program.config import Configuration, Request
-from tests.engine.band_timing import changes_between
+from tests.comparison_bands import changes_between
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 LIMIT = 400  # Python's recursion limit while the plan is made, the run goes and its record is read

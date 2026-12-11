@@ -56,7 +56,7 @@ from napkin.program.build import (
 )
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
-from tests.engine.band_timing import changes_between
+from tests.comparison_bands import changes_between
 from tests.engine.resume_parity import first_difference
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}

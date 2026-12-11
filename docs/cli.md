@@ -316,6 +316,10 @@ reservoir.water           fraction   0.6           0.9
 reservoir.gate                       CLOSED        CLOSED
 operator.decide#0.order              unavailable   WAIT
 operator.decide#0.order at 0 h: unavailable: operator.decide#0 has not started at 0 h
+Near-ties (1 total, from 40 h to 40 h)
+source                    kind   count   first   last
+operator.decide.when[0]   fire   1       40 h    40 h
+For every entry, play the same stops and edits in Python and read session.record.near_ties().
 edit at 40 h, before operator.decide.step[0].do[1]: operator.decide#0.order OPEN -> WAIT
 ```
 

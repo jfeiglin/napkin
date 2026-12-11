@@ -31,7 +31,7 @@ from napkin.program.build import (
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, InputValue, Numerics, Quantity, Request
 from napkin.program.record import Key
-from tests.engine.band_timing import changes_between
+from tests.comparison_bands import changes_between
 from tests.reference.from_program import run_of, value_at
 
 DRAFT = Path(__file__).resolve().parents[2] / 'examples/reservoir/model.scn'

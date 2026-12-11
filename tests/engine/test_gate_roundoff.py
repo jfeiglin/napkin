@@ -12,7 +12,7 @@ from napkin.core import expr as nodes
 from napkin.engine.timeline import Plan, Run, read, triggers
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request
-from tests.engine.band_timing import changes_between
+from tests.comparison_bands import changes_between
 
 BACKLOG = """scenario "A backlog that empties at a whole hour"
     horizon 20 h

@@ -90,7 +90,7 @@ from napkin.program.build import (
 from napkin.program.canonical import value_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
-from tests.engine.band_timing import changes_between
+from tests.comparison_bands import changes_between
 from tests.engine.test_checkpoints import UNITS, alarm, in_a_fresh_process, stages, ticks
 from tests.engine.test_decisions_at_one_door import PROGRAMS as DECIDING
 from tests.engine.test_decisions_at_one_door import STAGED

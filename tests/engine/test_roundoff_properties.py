@@ -53,7 +53,7 @@ from napkin.program.build import (
 )
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
-from tests.engine.band_timing import changes_between
+from tests.comparison_bands import changes_between
 
 EPS = np.finfo(float).eps
 # The denominators of the generated numbers: none is a power of two.

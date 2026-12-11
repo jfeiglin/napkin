@@ -1948,6 +1948,24 @@ of the engine after the repair. Each item below names its package of work.
   of the timing set changes, bit for bit. In the checked run, no test of tests/engine stops with the
   fault of local sharing (W20).
 
+- The tests of the examples and the scenarios, and their pages, follow the band rule of W18. 46
+  tests of the everyday tier failed from W18 on. Each read an exact time or an exact zero that the
+  band moves: `t >= 72 h` holds from 71.999999928 h, and a stage of work ends where its queue enters
+  the band of 0 and keeps that band, 1e-6 work_h. The tests now take each time and each level from
+  the rule, with the documented settings (`tests/comparison_bands.py`: `band`, `change`, `clock`,
+  and `changes_between`, which moves there from `tests/engine/band_timing.py`), and keep exact each
+  order, count and balance that the band does not touch. The band breaks one tie: in
+  `examples/incident_response_tempo`, `recovery_linked` with 2 h of work admits three attempts, not
+  two, because its third attempt arrives at 9 h less 2.4e-8 h, before containment holds at 9 h less
+  6e-9 h. Two pages change in their sixth figure, on a rounding tie: the deficit of
+  `iv_fluid_shortage` (22193.75 L before, 22193.749978 L now) and the emergency water deficit of the
+  Clayton variant of `water_controls_wipe` (0.01243225 Mgal, to the last bits of the float). In
+  `near_ideal_persistent` of `iv_fluid_shortage`, the first fluid arrives 1.024e-6 h before the
+  reserve for other care enters its band, so the reserve does not run out, and its two evidence
+  items leave the page. The READMEs of the reservoir, the incident example and `iv_fluid_shortage`,
+  and the transcript of `napkin play` in `docs/cli.md`, give the times of the band. No answer of the
+  engine changes, and the quick set is the same bit for bit (W21).
+
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
 

@@ -13,6 +13,7 @@ import pytest
 import napkin
 from scenarios.water_controls_wipe.tests import family
 from scenarios.water_controls_wipe.tests.water_service import person_days
+from tests.comparison_bands import TIME, clock
 from tests.helpers import catalogue_model, catalogue_study
 
 RUN = 'delayed_none'
@@ -290,9 +291,13 @@ def test_customers_who_keep_their_normal_use_get_no_advisory(sid):
 
 @pytest.mark.parametrize('sid', PORTFOLIO)
 def test_an_advisory_ends_a_clearance_time_after_normal_use_comes_back(sid):
-    """Each advisory ends a clearance time after its last sampling starts. The sampling starts when the
-    customers get their normal use again, and they lose no water while the laboratory tests it."""
-    for run in catalogue_model(sid).declared.runs:
+    """Each advisory ends a clearance time after its last sampling starts: where `elapsed(clearance) >=
+    clearance_time` holds, which is where the time since the sampling enters its band (`clock`). The
+    sampling starts when the customers get their normal use again, and they lose no water while the
+    laboratory tests it."""
+    model = catalogue_model(sid)
+    numerics = model.configuration.numerics
+    for run in model.declared.runs:
         record = completed(sid, run=run.name)
         for system in family.systems(sid):
             (clearance,) = at(sid, record, [f'{system}.clearance_time'], 0).values()
@@ -300,9 +305,10 @@ def test_an_advisory_ends_a_clearance_time_after_normal_use_comes_back(sid):
             cleared = started(record, f'{system}.cleared')
             assert len(cleared) == len(started(record, f'{system}.pressure_lost')), (run.name, system)
             for end in cleared:
-                begin = end - clearance
-                assert any(begin == pytest.approx(t, abs=1e-6) for t in sampled), (run.name, system, end)
-                (unserved,) = samples(sid, record, [f'{system}.unserved'], [begin, end]).values()
+                ends = {t: float(clock(clearance, numerics, origin=t)) for t in sampled}
+                begins = [t for t in sampled if end == pytest.approx(ends[t], rel=TIME)]
+                assert len(begins) == 1, (run.name, system, end)
+                (unserved,) = samples(sid, record, [f'{system}.unserved'], [begins[0], end]).values()
                 assert unserved[1] == pytest.approx(unserved[0], abs=1e-9), (run.name, system, end)
 
 

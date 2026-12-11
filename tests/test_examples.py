@@ -18,6 +18,7 @@ from napkin.model.language.problems import LanguageError
 from napkin.model.library import vocabulary_path
 from napkin.paths import ENTRY
 from napkin.program.checkpoint import Breakpoint
+from tests.comparison_bands import ROUNDING, TIME, band, change, changes_between, clock
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / 'examples'
@@ -210,14 +211,22 @@ def test_the_water_of_the_reservoir_balances_and_follows_the_operator(inflow, sp
             strict=True,
         )
     )
-    record = napkin.run(model.program, configure(model, edits))
+    configuration = configure(model, edits)
+    record = napkin.run(model.program, configuration)
     assert record.failure is None and record.end == 120
     incoming, release = Fraction(inflow) / 24, Fraction(spillway) / 24
     threshold, opening_level, start = Fraction(risk), Fraction(level), Fraction('0.6')
-    opens = (opening_level - start) / incoming
-    assert [e.t for e in record.entries('fire', 'operator.decide.when[0]')] == pytest.approx(
-        [float(opens)], rel=1e-9
-    )
+    # The water has the scale 1, so `water >= level` has the band 1e-9 (docs/language/numerics.md, "The
+    # comparison band"). The storm passes it in 1e-9 / incoming h, 3e-7 h or more, longer than the
+    # crossing tolerance: the operator decides where the water enters the band. The set of the water
+    # moves (`at_risk` reads the water), so the engine places the decision to the crossing tolerance
+    # after the entry (`changes_between`). From the decision on, the water follows the flows. At the
+    # decision it keeps its level, within the band of the opening level, and a comparison with the risk
+    # level reads it as the opening level.
+    earliest, latest = changes_between(opening_level, incoming, configuration.numerics, start=start, scale=1)
+    (decision,) = [e.t for e in record.entries('fire', 'operator.decide.when[0]')]
+    assert earliest <= decision <= latest
+    opens = Fraction(decision)
     times = (0, 24, 40, 60, 80, 96, 120)
     water, spilled, risk_time = napkin.read(
         record, model.program, ['reservoir.water', 'reservoir.spilled', 'reservoir.risk_time'], times
@@ -281,23 +290,60 @@ def test_attack_and_response_clocks_set_the_workload(
     assert completed.values[-1] == pytest.approx(2 * admitted)
 
 
+def recovery_attempts(work, detection, containment, numerics):
+    """The attempts of a run that links the next attempt to the recovery, by the band rule, and how
+    many of them come before containment.
+
+    Each admitted attempt adds `work` to the queue. `queue.recover` waits until the queue is empty
+    (`until this.pending <= 0 h`) and starts the next attempt 1 h later. The queue has the scale 24 h,
+    so that comparison has the band 2.4e-8 h at 0 h. The crew clears the queue at 1 h an hour from the
+    detection and passes the band in 2.4e-8 h, longer than the crossing tolerance: the gate releases
+    where the queue enters the band (`change`), and the queue keeps that level, the band (change 46).
+    So the first release comes the work less 2.4e-8 h after the detection, and each later one comes the
+    work after its attempt. Containment blocks an attempt from where `since(response.detect) >=
+    containment` holds (`clock`), and the sequence ends there."""
+    kept = band(0, numerics, scale=24)
+    attempts, queue, origin = [Fraction(0)], Fraction(work), Fraction(detection)
+    while attempts[-1] < clock(containment, numerics, origin=detection):
+        attempts.append(change(0, -1, numerics, origin=origin, start=queue, scale=24) + 1)
+        queue, origin = kept + work, attempts[-1]
+    return attempts, len(attempts) - 1
+
+
 @pytest.mark.parametrize(
-    ('run', 'work', 'attempts', 'admitted'),
+    ('run', 'work', 'detection', 'containment', 'admitted'),
     [
-        ('recovery_linked', 2, [0, 6, 9], 2),
-        ('recovery_linked', 3, [0, 7, 11], 2),
-        ('recovery_linked_rapid', 2, [0, 4], 1),
+        # Attempts at 0 h, then at 6 and 9 h less 2.4e-8 h: the third comes before containment at 9 h
+        # less 6e-9 h, and containment blocks the fourth, at 12 h less 2.4e-8 h.
+        ('recovery_linked', 2, 3, 6, 3),
+        # Attempts at 0 h, then at 7 and 11 h less 2.4e-8 h: containment blocks the third.
+        ('recovery_linked', 3, 3, 6, 2),
+        # Attempts at 0 h, then at 4 h less 2.4e-8 h: containment at 3 h blocks the second.
+        ('recovery_linked_rapid', 2, 1, 2, 1),
     ],
 )
-def test_recovery_timing_determines_when_the_next_attempt_arrives(run, work, attempts, admitted):
+def test_recovery_timing_determines_when_the_next_attempt_arrives(
+    run, work, detection, containment, admitted
+):
     from napkin.engine import edits_for
 
     model = napkin.load_scenario(EXAMPLES / 'incident_response_tempo')
     edits = edits_for(model, {'set': {'attack.work_per_attempt': f'{work} h'}})
-    record = napkin.run(model.program, model.configure(run, edits))
+    configuration = model.configure(run, edits)
+    record = napkin.run(model.program, configuration)
     assert record.failure is None
-    assert [entry.t for entry in record.entries('start') if entry.part == 'attack.attempt'] == attempts
-    results = napkin.read(
-        record, model.program, ['attack.admitted', 'attack.blocked', 'queue.completed'], [24]
+    attempts, before = recovery_attempts(work, detection, containment, configuration.numerics)
+    assert before == admitted
+    assert [entry.t for entry in record.entries('start') if entry.part == 'attack.attempt'] == pytest.approx(
+        [float(t) for t in attempts], rel=TIME
     )
-    assert [row.values[0] for row in results] == [admitted, 1, work * admitted]
+    results = napkin.read(
+        record, model.program, ['attack.admitted', 'attack.blocked', 'queue.pending', 'queue.completed'], [24]
+    )
+    arrived, blocked, pending, completed = (row.values[0] for row in results)
+    assert (arrived, blocked) == (admitted, 1)
+    # The queue keeps the level at which it entered its band: the band, less the rate times the
+    # rounding of the time of that entry. The work that the crew did is the rest of the work admitted.
+    kept = band(0, configuration.numerics, scale=24)
+    assert kept - ROUNDING * math.ulp(24) <= pending <= kept
+    assert completed + pending == pytest.approx(work * admitted, rel=TIME)

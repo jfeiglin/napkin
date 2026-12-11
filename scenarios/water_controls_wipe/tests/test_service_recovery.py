@@ -10,6 +10,7 @@ import napkin
 from scenarios.tests.sources import oracle_inputs, oracle_names
 from scenarios.water_controls_wipe.tests import family
 from scenarios.water_controls_wipe.tests.water_service import gross_loss, person_days, work_completion
+from tests.comparison_bands import TIME, clock
 from tests.helpers import catalogue_model, catalogue_study
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -179,23 +180,32 @@ def test_a_field_report_reopens_repair_and_clearance_only_when_observed(has_repo
     def starts(event):
         return [e.t for e in record.entries('start') if e.owner.split('#')[0] == event]
 
-    assert starts('incident.reported') == [4]
-    assert starts('responders.recognized') == [28]
-    assert starts('juneau.observed_setback') == ([200] if has_report else [])
+    # By the band rule, a comparison of the time holds from where the time enters its band (`clock`):
+    # `t >= 4 h` at 4 h (its band of 4e-9 h is shorter than the crossing tolerance), `since(reported) >=
+    # 24 h` at 28 h less 2.4e-8 h, `t >= 200 h` at 200 h less 2e-7 h, and the clearance of 48 h at
+    # 48 h less 4.8e-8 h after its sampling starts.
+    numerics = config.numerics
+    reported, setback = clock(4, numerics), clock(200, numerics)
+    recognized = clock(24, numerics, origin=reported)
+    assert starts('incident.reported') == pytest.approx([float(reported)], rel=TIME)
+    assert starts('responders.recognized') == pytest.approx([float(recognized)], rel=TIME)
+    assert starts('juneau.observed_setback') == pytest.approx(
+        [float(setback)] if has_report else [], rel=TIME
+    )
     restored = starts('juneau.controls_back')
     lost, samples, cleared = (
         starts(f'juneau.{name}') for name in ('pressure_lost', 'sampling_starts', 'cleared')
     )
     assert len(restored) == (2 if has_report else 1)
-    assert 28 < restored[0] < 200
+    assert recognized < restored[0] < setback
     # Each restoration gives the customers their normal use again, so the sampling starts at once.
     assert all(any(t == pytest.approx(sample) for sample in samples) for t in restored)
     # Each advisory ends a clearance time after its sampling starts, and the report adds one only when observed.
     assert len(lost) == len(samples) == len(cleared)
-    assert cleared == pytest.approx([t + 48 for t in samples])
-    assert any(t >= 200 for t in lost) == has_report
+    assert cleared == pytest.approx([float(clock(48, numerics, origin=t)) for t in samples], rel=TIME)
+    assert any(t >= setback for t in lost) == has_report
     if has_report:
-        assert 200 < restored[1] < 330
+        assert setback < restored[1] < 330
     keys = ['juneau.controls', 'juneau.controls_added', 'juneau.controls_work', 'juneau.controls_done']
     state, added, pending, done = napkin.read(record, model.program, keys, [0, 4, 199, 200, 330])
     assert state.values == ('INTACT', 'WIPED', 'RESTORED', 'WIPED' if has_report else 'RESTORED', 'RESTORED')

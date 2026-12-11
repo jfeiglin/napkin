@@ -15,12 +15,14 @@ For hourly attempts and standard response, the first three attempts have already
 
 Two further runs explicitly couple the next attempt to the defender’s recovery. An admitted attempt starts a recovery event that waits for the repair queue to empty. Only then does the one-hour return clock start. A blocked attempt creates no work and ends this sequence.
 
-| Run | Repair finishes | Attempts arrive | Result |
-|---|---|---|---|
-| `recovery_linked` | Hours 5 and 8 | Hours 0, 6 and 9 | Two admitted. Containment blocks the third at hour 9. |
-| `recovery_linked_rapid` | Hour 3 | Hours 0 and 4 | One admitted. Containment blocks the second at hour 4. |
+The wait compares the queue with zero within the comparison band of the queue ([the band rule](../../docs/language/numerics.md#the-band-rule)). The queue has a scale of 24 h, so its band is 2.4e-8 h. The wait ends where the queue enters this band, 2.4e-8 h before the crew clears the last work, and the queue keeps that last 2.4e-8 h. So each attempt after the first arrives 2.4e-8 h before its whole hour, and the next work starts from the same 2.4e-8 h.
 
-Changing the work per incident from two hours to three shifts the standard sequence to hours 0, 7 and 11. Those timestamps follow from the repair trajectory.
+| Run | Wait ends | Attempts arrive | Result |
+|---|---|---|---|
+| `recovery_linked` | Hours 5, 8 and 11, less 2.4e-8 h | Hour 0, and hours 6, 9 and 12, less 2.4e-8 h | Three admitted: the third arrives before containment at hour 9. Containment blocks the fourth. |
+| `recovery_linked_rapid` | Hour 3, less 2.4e-8 h | Hour 0, and hour 4, less 2.4e-8 h | One admitted. Containment at hour 3 blocks the second. |
+
+Changing the work per incident from two hours to three shifts the standard sequence to hour 0, and hours 7 and 11, less 2.4e-8 h. Two are admitted, and containment blocks the third. Those timestamps follow from the repair trajectory.
 
 Run from the repository root to inspect the trajectory.
 

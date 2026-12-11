@@ -9,7 +9,7 @@ napkin run examples/reservoir --at 0h,40h,120h \
     --value reservoir.water,reservoir.spilled,reservoir.risk_time
 ```
 
-The spillway opens at 40 h. At 120 h the reservoir is 40% full, half its capacity has gone over the spillway, and the water has spent zero hours at or above the 80% risk level.
+The spillway opens at 40 h, less 4e-7 h: there the water enters the comparison band of the opening level, 1e-9 of the capacity ([the band rule](../../docs/language/numerics.md#the-band-rule)). The run reports this decision as a near-tie. At 120 h the reservoir is 40% full, half its capacity has gone over the spillway, and the water has spent zero hours at or above the 80% risk level.
 
 To play the operator, pause after the forecast is drawn and before the choice takes effect.
 
