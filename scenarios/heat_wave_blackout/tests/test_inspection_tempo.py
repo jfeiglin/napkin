@@ -1,6 +1,7 @@
 """Overlapping work holds and the times and sampled interval of the heat recovery exercise."""
 
 import json
+import math
 from dataclasses import replace
 
 import pytest
@@ -9,6 +10,7 @@ import napkin
 from napkin.engine import edits_for
 from napkin.engine.sampling import SamplingSettings, sampled
 from scenarios.heat_wave_blackout.tests.support import FOLDER, model, readings
+from tests.comparison_bands import ROUNDING, TIME, band, change, clock
 
 
 def simulate(name, horizon, inputs, *, seed=None):
@@ -84,13 +86,30 @@ def test_follow_up_waits_for_real_clearance_of_the_first_work_order():
             'utility.check_time': 6,
         },
     )
-    # Inspection ends at 2. Repair crews start at 7 and finish its extra work at 8.
-    assert starts(record, 'incident.report') == [1, 10]
+    # Inspection ends at 2. Repair crews start at 7 (the checks 6 h after the determination at 1 h) and
+    # redo its 1 h of extra work at 1 h/h. The follow-up waits for `rework_left <= 0 h`, which holds
+    # where the queue enters the band of 0 h (scale 100 h: 1e-7 h), 1e-7 h before 8 h (`change`); the
+    # next report comes its interval of 2 h after. A comparison of 1 h or 6 h has a band shorter than
+    # the crossing tolerance, so it holds at its hour (`clock`).
+    numerics = model().configuration.numerics
+    repairs = clock(6, numerics, origin=clock(1, numerics))
+    cleared = change(0, -1, numerics, origin=repairs, start=1, scale=100)
+    assert starts(record, 'incident.report') == pytest.approx(
+        [float(clock(1, numerics)), float(cleared + 2)], rel=TIME
+    )
     values = readings(
         record, ['crews.rework_done', 'crews.rework_left', 'incident.paused'], [2, 7, 8, 10, 12]
     )
-    assert values['crews.rework_done'] == pytest.approx([0, 0, 1, 1, 2])
-    assert values['crews.rework_left'] == pytest.approx([1, 1, 0, 1, 0])
+    # The queue keeps its level where it enters its band (docs/design/decisions.md, change 46) and,
+    # inside the band of its bound, counts as on the bound, so the crews stop: the first task leaves the
+    # band in the queue. The second report adds its 1 h to it at 10 h less 1e-7 h, and the crews redo
+    # 1 h from 11 h less 1e-7 h, to the band again before 12 h. So the crews did 2 h less the band, and
+    # the queue keeps the band. The level at the entry is a float of the time of the entry, to
+    # `ROUNDING` units in the last place of a time.
+    kept = float(band(0, numerics, scale=100))
+    exactly = {'rel': 0, 'abs': ROUNDING * math.ulp(12)}
+    assert values['crews.rework_done'] == pytest.approx([0, 0, 1 - kept, 1 - kept, 2 - kept], **exactly)
+    assert values['crews.rework_left'] == pytest.approx([1, 1, kept, 1 + kept, kept], **exactly)
     assert values['incident.paused'] == (False, False, False, True, False)
 
 

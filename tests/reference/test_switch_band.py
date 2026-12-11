@@ -1,4 +1,5 @@
-"""A raw zero inside a moving comparison band cannot change a followed request."""
+"""A raw zero inside a moving comparison band cannot change a followed request. A moment inside the band
+of a switch that the state reached from one side keeps that side."""
 
 from decimal import Decimal
 from fractions import Fraction
@@ -8,7 +9,7 @@ import pytest
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
-from tests.comparison_bands import band_samples
+from tests.comparison_bands import band, band_samples
 from tests.reference.from_program import run_of, value_at
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
@@ -28,6 +29,54 @@ def total(condition, at, horizon=1):
     run, failure = run_of(model.program, model.configuration)
     assert failure is None, failure
     return value_at(run, model.program, TOTAL, at)
+
+
+CROSSED = """scenario "A switch read again within its band"
+    horizon 1001 h
+tank:
+    level: L = {start} L
+    flow fill: {ends}
+        request = 1 L/h
+box:
+    total: L = 0 L
+    flow add: SOURCE -> this.total
+        request = formula(1 L/h if tank.level {op} 1000 L else 0 L/h)
+clerk:
+    mark: L = 0 L
+    look = event():  @note
+        after {stage} h:
+            this.mark = 1 L
+clerk.look.start()
+record note: assumption "A stage inside the band that writes nothing that a rate reads."
+"""
+
+
+@pytest.mark.parametrize('side', [-1, 1], ids=['before-the-root', 'past-the-root'])
+@pytest.mark.parametrize(
+    'op, start, ends, before',
+    [
+        ('<=', 0, 'SOURCE -> this.level', True),
+        ('>', 0, 'SOURCE -> this.level', False),
+        ('<', 2000, 'this.level -> SINK', False),
+        ('>=', 2000, 'this.level -> SINK', True),
+    ],
+    ids=['le-rising', 'gt-rising', 'lt-falling', 'ge-falling'],
+)
+def test_a_moment_inside_the_band_keeps_the_side_that_the_switch_holds(op, start, ends, before, side):
+    # The tank moves at 1 L/h and meets 1000 L at 1000 h. The band of the switch there is 1e-9 times
+    # 1000 L, 1e-6 L, so the tank is in the band for 1e-6 h on each side of 1000 h. The stage is half a
+    # band before or past 1000 h, so its moment is inside the band. In each case, the answer of the
+    # comparison inside the band (tied) is not the side that the state holds there.
+    half = band(1000, Configuration(Request(1)).numerics) / 2
+    stage = Decimal(1000) + side * Decimal(half.numerator) / Decimal(half.denominator)
+    model = compile_text(CROSSED.format(op=op, start=start, ends=ends, stage=stage), UNITS)
+    run, failure = run_of(model.program, model.configuration)
+    assert failure is None, failure
+    # The step from the stage holds the side of the step before it: before the root, the side from
+    # which the state comes, up to the root; past the root, the side to which the state crossed
+    # (docs/language/numerics.md, "The band rule"; change 38). So the switch changes at 1000 h only,
+    # and `add` moves 1 L/h for the 1000 h before the root, or for the 1 h from the root to the horizon.
+    assert value_at(run, model.program, TOTAL, 1001) == (1000 if before else 1001 - 1000)
 
 
 @pytest.mark.parametrize('clock', ['t', 't * (t / 1 h)'])

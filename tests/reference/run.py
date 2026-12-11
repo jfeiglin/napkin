@@ -72,6 +72,7 @@ from .evaluate import (
     Failed,
     FlowRT,
     FormulaV,
+    KeptSide,
     LegRT,
     NeedsSettle,
     Occ,
@@ -215,6 +216,9 @@ class Run:
         self.moving, self.stops = [], []
         self.contacts, self.bound_contacts, self.contact_targets = [], [], {}
         self.departures = {}
+        # The side that each ordered comparison of a rate holds into the next moment, and the reads of
+        # this moment (`Ev.kept_side`, `_advance`).
+        self.kept_sides, self.sides_read = {}, {}
         self.flow_numbers, self.occ_numbers = itertools.count(), itertools.count(1)
         self.sites = _sites(model)
         self.error = self.paused = None
@@ -721,6 +725,14 @@ class Run:
                 kept.curve = None
             else:
                 del self.departures[key]
+        # A comparison of a rate that the step read on a side holds that side at the next moment, with
+        # its difference there (`Ev.kept_side`).
+        self.kept_sides = {
+            key: KeptSide(nxt, d(tau) if isinstance(d, Poly) else d, side)
+            for key, (side, d) in self.sides_read.items()
+            if side
+        }
+        self.sides_read = {}
         view.t, view.levels, view.rates = nxt, {}, {}
         if failure is not None:
             raise failure[1]
@@ -1265,8 +1277,8 @@ class Run:
             reset = trig.decl.reset
             if not trig.armed:
                 if reset is None:
-                    # No reset written: ready again where the moment reads the condition false. A
-                    # moment comes where its answer changes back: a band exit (`Ev.order`) or a write.
+                    # No reset written: ready again where the moment reads the condition false, as
+                    # after a write. At a band exit it reads false just after the moment (`_stops`).
                     trig.armed = not ev.truth(trig.decl.when)
                 elif reset[0] == 'when':
                     trig.armed = ev.truth(reset[1])
@@ -1330,17 +1342,23 @@ class Run:
             stops.extend(ev.shared.stops)
             if armed:
                 self.contacts.extend((*found, expr) for found in ev.shared.contacts)
-            return v
+            return v, ev.shared.contacts
 
         for trig in self.triggers:
             scope = Scope(trig.ent, None, trig.caps)
-            watch(trig.decl.when, scope, True, trig.armed)
+            after, contacts = watch(trig.decl.when, scope, True, trig.armed)
+            if not trig.armed and trig.decl.reset is None and after is False:
+                # The moment of the exit from its band, where its answer changes back: it reads false
+                # just after the moment, so it is ready again (docs/language/numerics.md, "The band
+                # rule"), with the contacts of its condition.
+                trig.armed = True
+                self.contacts.extend((*found, trig.decl.when) for found in contacts)
             if not trig.armed and trig.decl.reset is not None and trig.decl.reset[0] == 'when':
                 watch(trig.decl.reset[1], scope, True)
         for occ in self._gates():
             watch(occ.event.steps[occ.step].condition, self.scope_of(occ), True, True)
         for a in self.model.asserts:  # an assertion on state is also checked just after each moment
-            if watch(a.condition, Scope(self.ents[a.owner]) if a.owner else Scope(), False) is False:
+            if watch(a.condition, Scope(self.ents[a.owner]) if a.owner else Scope(), False)[0] is False:
                 raise RunFailed(f'assert {a.text or show(a.condition)} fails just after t = {view.t} h')
         return stops
 

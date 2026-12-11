@@ -2019,6 +2019,32 @@ of the engine after the repair. Each item below names its package of work.
   the one of the base, bit for bit. The quick set and the timing set are the same, bit for bit
   (S12).
 
+- The deep tests (`-m deep`) follow the band rule of W18. 29 deep tests failed from W18 on: each
+  passes at 05bdea4 and at 6d20490, and fails at b91c468. 17 read an exact time or an exact zero
+  that the band moves: a clock holds f × D before D (`since(x) >= 24 h` from 24 h less 2.4e-8 h),
+  and a queue or a reserve ends where it enters the band of 0 and keeps that band. One reads a sum
+  of floats that change 37 closes with a residue: `crews.rework_done` is 2.9999999999999964 h in
+  `fixed_inspections` of `heat_wave_blackout`, and the residue of the queue, -3.55e-15 h, balances
+  the books. 11 compare the run with a reference that did not have the band. The tests now take
+  each time and level from the rule with `tests/comparison_bands.py`, and keep exact each order,
+  count and balance that the band does not touch. The oracle of `tests/reference`
+  resolved a watched comparison at its root at once: a trigger with no reset was not ready again at
+  the exit from the band, and fired later or less often in 4 programs of
+  `tests/engine/test_occurrences.py` (seed 1008: at 4 h, not 1 h; seeds 696 and 1882: 3 starts, not
+  7). Where the difference moves to a side at which the answer changes, the
+  oracle now keeps the answer within the band up to the exit on that side, as the engine does
+  (`Ev.order`), and a trigger is ready again there (`Run._stops`). The oracle also read a condition
+  in a rate as tied at a moment inside its band, off its root, and so moved the change of the switch
+  to the exit from the band. It now keeps the side that the step before held, and the switch changes
+  at its root: the side from which the state comes, then the side to which it crossed (change 38;
+  `Ev.kept_side`). `tests/reference/test_switch_band.py` pins it. The ledger of `heat_wave_blackout`
+  (`tests/outage.py`) now times its clocks by the band rule, and a hold or a work order that comes
+  where the switching work left is in its band adds no work, as the model's stage says.
+  `tests/comparison_bands.py` reads the settings as the decimals that write them: a change whose band
+  lasts the crossing tolerance, `t >= 10 h`, is at 10 h, as docs/language/numerics.md says (W21 put
+  it 1e-8 h early). `scenarios/heat_wave_blackout/MIGRATION.md` and
+  `scenarios/iv_fluid_shortage/README.md` give the band. No answer of the engine changes (W22).
+
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
 

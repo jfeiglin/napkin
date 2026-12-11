@@ -3,14 +3,17 @@ times of the recovery events, the fluid of the two reserves and of the deliverie
 work, the patients, the costs and the clinical outcomes reported after their delay."""
 
 import math
+from fractions import Fraction
 
 import pytest
 
 import napkin
 from napkin.engine import edits_for
 from napkin.engine.report import Lag, report
+from napkin.program.config import Numerics
 from napkin.program.record import Unavailable
 from scenarios.iv_fluid_shortage.tests.clinical_industrial_damage_support import model, record
+from tests.comparison_bands import TIME, band, change, clock
 
 pytestmark = pytest.mark.deep
 
@@ -124,6 +127,19 @@ OUTCOMES = (
 )
 
 
+# The times of the model follow the band rule (docs/language/numerics.md), with the default numerical
+# settings. A comparison of the time (`since(x) >= D`, `t >= D`) holds from D (1 - 1e-9) after x, where
+# 1e-9 D is longer than the crossing tolerance, else from D after x (`clock`). A queue of work (scale
+# 1000 work_h) ends its stage where it enters the band of 0, 1e-6 work_h, 1e-6 / pace h before it is
+# empty, and a reserve (scale 9000 L) runs out where it enters the band of 0, 9e-6 L (`change`): each
+# keeps that level. The delay of a stage (`after D`) has no band, and a stock arrives at its bound at its
+# root. The stocks move on lines, so each of these times is exact, to the rounding of the times of a
+# record (`TIME`).
+NUMERICS = Numerics()
+WORK = 1000
+RESERVE = 9000
+
+
 def executed(m, rows):
     """{path: its values} of read or reported rows in execution units (hours, litres, people, work hours,
     US dollars): a number times the scale of its unit; a yes/no, a member of an enum or an unavailable
@@ -143,55 +159,80 @@ def overlap(a, b, c, d):
 
 
 def events(x):
-    """The hour of each recovery event in the study. Hospitals start emergency procurement after their
-    delay, and the containment ends after its time. The release team does its ordinary work (with any
-    routine records work) at its pace; an additional records task joins its queue at procurement,
-    after the ordinary work. Release restarts once the team is ready, procurement has started and the
-    containment is complete, if release is allowed. Fluid arrives after the shipping lead, and the
-    records service is back after the reset delay. A lot that needs a check is sampled after the
-    sample delay and the discrepancy is found after the time to find. The team then does the product
-    work; replacements are released once that work and the records service are done, and arrive after
-    the lead."""
-    pace, lead = x['release_team.pace'], x['deliveries.lead_time']
-    procurement, containment = x['hospitals.start_delay'], x['manufacturer.containment_time']
+    """The hour of each recovery event in the study, and the stages of the release team's work. Hospitals
+    start emergency procurement after their delay, and the containment ends after its time. The release
+    team does its ordinary work (with any routine records work) at its pace; an additional records task
+    joins its queue at procurement, after the ordinary work. Release restarts once the team is ready,
+    procurement has started and the containment is complete, if release is allowed. Fluid arrives after
+    the shipping lead, and the records service is back after the reset delay. A lot that needs a check is
+    sampled after the sample delay and the discrepancy is found after the time to find. The team then does
+    the product work; replacements are released once that work and the records service are done, and
+    arrive after the lead.
+
+    Each delay but the sample delay (the delay of a stage) is a comparison of the time since its start
+    (`clock`). Each stage of work ends where its queue enters the band of 0 (`change`), and the queue keeps
+    that level: so the product work, which joins the queue that the records task left in its band, ends
+    its size over the pace after the hold. A stage is (the time at which its work joins the queue, its
+    start, its work, its end)."""
+    pace, lead = Fraction(x['release_team.pace']), Fraction(x['deliveries.lead_time'])
+    procurement = clock(x['hospitals.start_delay'], NUMERICS)
+    containment = clock(x['manufacturer.containment_time'], NUMERICS)
     additional = x['records.initial_review'] == 'ADDITIONAL'
-    records = x['release_team.records_work']
-    ready = (x['release_team.ordinary_work'] + (0.0 if additional else records)) / pace
+    records = Fraction(x['release_team.records_work'])
+    ordinary = Fraction(x['release_team.ordinary_work']) + (0 if additional else records)
+    stages = [(0, 0, ordinary, change(0, -pace, NUMERICS, start=ordinary, scale=WORK))]
     if additional and records > 0:
-        ready = max(ready, procurement) + records / pace
+        start = max(stages[0][3], procurement)
+        stages.append((procurement, start, records, change(0, -pace, NUMERICS, start, records, scale=WORK)))
     times = {'hospitals.emergency_procurement': procurement, 'manufacturer.containment_complete': containment}
     if x['manufacturer.release_allowed']:
-        restart = max(ready, procurement, containment)
-        restored = restart + x['manufacturer.reset_delay']
+        restart = max(stages[-1][3], procurement, containment)
+        restored = clock(x['manufacturer.reset_delay'], NUMERICS, origin=restart)
         times |= {
             'release_team.restart_release': restart,
-            'deliveries.first_arrival': restart + lead,
+            'deliveries.first_arrival': clock(lead, NUMERICS, origin=restart),
             'manufacturer.records_restored': restored,
         }
         if x['records.released_lot'] == 'NEEDS_CHECK':
-            found = restart + x['records.sample_delay'] + x['manufacturer.time_to_find']
-            reconciled = max(found + x['release_team.product_work'] / pace, restored)
+            sampled = restart + Fraction(x['records.sample_delay'])
+            found = clock(x['manufacturer.time_to_find'], NUMERICS, origin=sampled)
+            product = Fraction(x['release_team.product_work'])
+            # The queue holds the band that the records task left, if one came.
+            kept = band(0, NUMERICS, WORK) if len(stages) > 1 else 0
+            stages.append(
+                (found, found, product, change(0, -pace, NUMERICS, found, kept + product, scale=WORK))
+            )
+            reconciled = max(stages[-1][3], restored)
             times |= {
                 'manufacturer.discrepancy_confirmed': found,
                 'release_team.reconciled_against_product': reconciled,
-                'deliveries.arrival_after_reconciliation': reconciled + lead,
+                'deliveries.arrival_after_reconciliation': clock(lead, NUMERICS, origin=reconciled),
             }
-    return {event: time for event, time in times.items() if time <= x['manufacturer.study_length']}
+    end = x['manufacturer.study_length']
+    return (
+        {event: float(time) for event, time in times.items() if time <= end},
+        [tuple(float(time) for time in stage) for stage in stages],
+    )
 
 
 def without_release(stock, drain, hours):
     """A reserve without released fluid for some hours: the stock it has left and the need that goes
-    unmet. Its stock falls at `drain`, its need less the outside supply that comes in, until it is
-    empty; from then on that much of its need goes unmet."""
-    return max(0.0, stock - drain * hours), drain * max(0.0, hours - stock / drain)
+    unmet. Its stock falls at `drain`, its need less the outside supply that comes in, until it runs out
+    where it enters the band of 0 (`change`); it keeps that level, and from then on that much of its need
+    goes unmet."""
+    empty = max(0.0, float(change(0, -drain, NUMERICS, start=stock, scale=RESERVE)))
+    return stock - drain * min(hours, empty), drain * max(0.0, hours - empty)
 
 
 def reserve(x, times, need, drain, t):
-    """The stock, the held fluid and the unmet need of a reserve at `t`, in litres. It starts with the
-    days on hand of its need. From the first arrival, released fluid (half of the deliveries, which
-    the model asserts is the need) meets its need, and its stock holds. A confirmed discrepancy sets
-    aside the released fluid that it received, as far as its stock goes; it is then without released
-    fluid until the replacements arrive."""
+    """The stock, the held fluid, the unmet need and the need that nothing meets, of a reserve at `t`, in
+    litres. It starts with the days on hand of its need. From the first arrival, released fluid (half of
+    the deliveries, which the model asserts is the need) meets its need, and its stock holds. A confirmed
+    discrepancy sets aside the released fluid that it received, as far as its stock goes; it is then
+    without released fluid until the replacements arrive. Where released fluid is due and the deliveries
+    are empty (`drawn`), the reserve gives its need from its stock, down to its band: a stock within that
+    band counts as on its bound, 0, and gives nothing. No need goes unmet then, as the use of the reserve
+    asks for the need."""
     first = times.get('deliveries.first_arrival', math.inf)
     stock, unmet = without_release(x['hospitals.days_on_hand'] * need, drain, min(t, first))
     held = 0.0
@@ -201,7 +242,9 @@ def reserve(x, times, need, drain, t):
         again = min(t, times.get('deliveries.arrival_after_reconciliation', math.inf))
         stock, more = without_release(stock - held, drain, again - hold)
         unmet += more
-    return stock, held, unmet
+    dry = need * (released(times, t) - drawn(x, times, t))
+    given = min(dry, max(0.0, stock - float(band(0, NUMERICS, RESERVE))))
+    return stock - given, held, unmet, dry - given
 
 
 def released(times, t):
@@ -213,59 +256,15 @@ def released(times, t):
     return overlap(first, hold, 0, t) + overlap(again, math.inf, 0, t)
 
 
-def work(x, times, t):
-    """The release team's accounts at `t`, in work hours. The ordinary work is done at the team's pace
-    from the start. An additional records task moves from the reserve at procurement and is done after
-    the ordinary work; the product work moves from the reserve at a confirmed discrepancy and is done
-    from then on."""
-    pace = x['release_team.pace']
-    additional = x['records.initial_review'] == 'ADDITIONAL'
-    records = x['release_team.records_work']
-    product = (
-        x['release_team.product_work'] if additional or x['records.released_lot'] == 'NEEDS_CHECK' else 0.0
-    )
-    ordinary = x['release_team.ordinary_work'] + (0.0 if additional else records)
-    qualified = ordinary / pace
-    accounts = {
-        'release_team.ordinary_left': ordinary - pace * min(t, qualified),
-        'release_team.reserve': (records if additional else 0.0) + product,
-        'release_team.to_reconcile': 0.0,
-        'release_team.work_done': pace * min(t, qualified),
-    }
-    procurement = times['hospitals.emergency_procurement']
-    tasks = []
-    if additional and records > 0 and procurement <= t:
-        tasks.append((max(qualified, procurement), records))
-    if times.get('manufacturer.discrepancy_confirmed', math.inf) <= t:
-        tasks.append((times['manufacturer.discrepancy_confirmed'], x['release_team.product_work']))
-    for start, size in tasks:
-        done = pace * overlap(start, start + size / pace, 0, t)
-        accounts['release_team.reserve'] -= size
-        accounts['release_team.to_reconcile'] += size - done
-        accounts['release_team.work_done'] += done
-    return accounts
-
-
-def state(x, times, t):
-    """The stocks and outcomes of the model at `t`, in execution units."""
-    end = x['manufacturer.study_length']
-    need, other_need = x['resuscitation_reserve.daily_need'], x['other_care_reserve.daily_need']
-    outside, course = x['other_makers.daily_supply'], x['resuscitation_patients.course_volume']
-    share, drain = x['high_risk_patients.share'], need - outside
-    stock, held, deficit = reserve(x, times, need, drain, t)
-    other_stock, other_held, other_deficit = reserve(x, times, other_need, other_need, t)
-    total, timely, unserved = need * end / course, (need * t - deficit) / course, deficit / course
-    # Courses are missed at one rate, so the hours of missed courses since procurement are the unmet need
-    # since then over that rate. Rescue takes the high-risk share of them, up to its capacity.
-    since = deficit - reserve(x, times, need, drain, min(t, times['hospitals.emergency_procurement']))[2]
-    rescued = min(share * drain / course, x['hospitals.rescue_capacity']) * since / drain
-    first = times.get('deliveries.first_arrival', math.inf)
-    planned = x['deliveries.daily_supply'] * (
-        end
+def planned(x):
+    """The released fluid that the deliveries plan for the study, in litres: their daily supply for the
+    whole study where a review or a check comes, else from the earliest receipt of the nominal hours."""
+    return x['deliveries.daily_supply'] * (
+        x['manufacturer.study_length']
         if x['records.initial_review'] == 'ADDITIONAL' or x['records.released_lot'] == 'NEEDS_CHECK'
         else max(
             0.0,
-            end
+            x['manufacturer.study_length']
             - x['deliveries.lead_time']
             - max(
                 x['hospitals.start_delay'],
@@ -274,15 +273,72 @@ def state(x, times, t):
             ),
         )
     )
+
+
+def drawn(x, times, t):
+    """The hours up to `t` in which the deliveries send released fluid, at their daily supply: the hours
+    with released fluid until their planned fluid is gone. A stock arrives at its bound at its root (a
+    bound has no band entry), so the deliveries are empty at the root and hold there. In `minimal` the
+    first arrival comes 1.69e-6 h before the earliest receipt of the nominal hours (840 h less 1e-6 / 0.6
+    h, and 24 h less 2.4e-8 h), and the study ends 1.44e-6 h before 1440 h: the deliveries are empty
+    2.5e-7 h before the study ends."""
+    return min(released(times, t), planned(x) / x['deliveries.daily_supply'])
+
+
+def work(x, stages, t):
+    """The release team's accounts at `t`, in work hours. The team does its stages (`events`) in their
+    order at its pace: the ordinary work from the start, then an additional records task, which moves from
+    the reserve at procurement, and the product work, which moves from the reserve at a confirmed
+    discrepancy. Each stage ends with the band of 0 in its queue."""
+    pace = x['release_team.pace']
+    additional = x['records.initial_review'] == 'ADDITIONAL'
+    product = (
+        x['release_team.product_work'] if additional or x['records.released_lot'] == 'NEEDS_CHECK' else 0.0
+    )
+    (_, _, ordinary, qualified), *tasks = stages
+    accounts = {
+        'release_team.ordinary_left': ordinary - pace * min(t, qualified),
+        'release_team.reserve': (x['release_team.records_work'] if additional else 0.0) + product,
+        'release_team.to_reconcile': 0.0,
+        'release_team.work_done': pace * min(t, qualified),
+    }
+    for moved, start, size, end in tasks:
+        if moved <= t:
+            done = pace * overlap(start, end, 0, t)
+            accounts['release_team.reserve'] -= size
+            accounts['release_team.to_reconcile'] += size - done
+            accounts['release_team.work_done'] += done
+    return accounts
+
+
+def state(x, times, stages, t):
+    """The stocks and outcomes of the model at `t`, in execution units. The study ends where `t >=
+    study_length` holds (`clock`, 1.44e-6 h before 1440 h): the needs, the supplies and the time out of
+    operation stop there, and their stocks keep their levels. The release team works on."""
+    end = x['manufacturer.study_length']
+    accounts = work(x, stages, t)
+    t = min(t, float(clock(end, NUMERICS)))
+    need, other_need = x['resuscitation_reserve.daily_need'], x['other_care_reserve.daily_need']
+    outside, course = x['other_makers.daily_supply'], x['resuscitation_patients.course_volume']
+    share, drain = x['high_risk_patients.share'], need - outside
+    stock, held, deficit, idle = reserve(x, times, need, drain, t)
+    other_stock, other_held, other_deficit, other_idle = reserve(x, times, other_need, other_need, t)
+    used = need * t - deficit - idle
+    total, timely, unserved = need * end / course, used / course, deficit / course
+    # Courses are missed at one rate, so the hours of missed courses since procurement are the unmet need
+    # since then over that rate. Rescue takes the high-risk share of them, up to its capacity.
+    since = deficit - reserve(x, times, need, drain, min(t, times['hospitals.emergency_procurement']))[2]
+    rescued = min(share * drain / course, x['hospitals.rescue_capacity']) * since / drain
+    first = times.get('deliveries.first_arrival', math.inf)
     values = {
         'resuscitation_reserve.stock': stock,
         'other_care_reserve.stock': other_stock,
-        'resuscitation_reserve.used': need * t - deficit,
-        'other_care_reserve.used': other_need * t - other_deficit,
+        'resuscitation_reserve.used': used,
+        'other_care_reserve.used': other_need * t - other_deficit - other_idle,
         'resuscitation_reserve.held': held,
         'other_care_reserve.held': other_held,
-        **work(x, times, t),
-        'deliveries.supply_left': planned - x['deliveries.daily_supply'] * released(times, t),
+        **accounts,
+        'deliveries.supply_left': planned(x) - x['deliveries.daily_supply'] * drawn(x, times, t),
         'resuscitation_patients.eligible': total - timely - unserved,
         'resuscitation_patients.timely': timely,
         'resuscitation_patients.unserved': unserved,
@@ -329,21 +385,21 @@ def test_recovery_events_stocks_and_reported_outcomes_follow_the_arithmetic_of_t
     m = model()
     assert r.end == HOURS[-1] and r.failure is None
     x = {path: values[0] for path, values in executed(m, napkin.read(r, m.program, INPUTS, [0])).items()}
-    times = events(x)
+    times, stages = events(x)
     for event in EVENTS:
         starts = [entry.t for entry in r.entries('start') if entry.owner.split('#')[0] == event]
-        assert starts == pytest.approx([times[event]] if event in times else [], abs=1e-6), (label, event)
+        assert starts == pytest.approx([times[event]] if event in times else [], rel=TIME), (label, event)
     stocks = executed(m, napkin.read(r, m.program, STOCKS, HOURS))
     delay = x['high_risk_patients.harm_delay']
     config = m.configure(name, edits_for(m, {'runs': {name: edits}}))
     shown = report(r, m.program, config, OUTCOMES, HOURS, dict.fromkeys(CLINICAL, Lag(delay, delay)))
     outcomes = executed(m, shown.values)
     for i, t in enumerate(HOURS):
-        expected = state(x, times, t)
+        expected = state(x, times, stages, t)
         for path in STOCKS:
             assert stocks[path][i] == pytest.approx(expected[path], rel=1e-8, abs=1e-6), (label, t, path)
         if t >= delay:
-            expected |= clinical(x, state(x, times, t - delay)['high_risk_patients.unresolved'])
+            expected |= clinical(x, state(x, times, stages, t - delay)['high_risk_patients.unresolved'])
         for path in OUTCOMES:
             value = outcomes[path][i]
             if path in CLINICAL and t < delay:

@@ -3,8 +3,9 @@ moves on a line changes by the band rule (docs/language/numerics.md, "The compar
 rule" and "Where a change is placed").
 
 The times of the band rule are exact fractions of the documented settings of a run
-(`Numerics.comparison_factor` and `Numerics.crossing`). They come from the rule, not from the engine:
-a test compares the float times of a record with them."""
+(`Numerics.comparison_factor` and `Numerics.crossing`), each read as the decimal that writes it
+(1e-9 and 1e-8 h): a band of 10 h lasts 1e-8 h, the same as the crossing tolerance. They come from the
+rule, not from the engine: a test compares the float times of a record with them."""
 
 import math
 import sys
@@ -25,10 +26,15 @@ def band_samples(configuration, scale, multiples=(0.5, 2)):
     return tuple(multiple * width for multiple in multiples)
 
 
+def setting(value):
+    """A numerical setting as the exact decimal that writes it (its `repr`): `1e-9` is 1/10**9."""
+    return Fraction(repr(value))
+
+
 def band(level, numerics, scale=0):
     """The band of a comparison with `level`: `comparison_factor` times the larger of `scale` (the
     floor of the comparison) and the size of the level."""
-    return Fraction(numerics.comparison_factor) * max(Fraction(scale), abs(Fraction(level)))
+    return setting(numerics.comparison_factor) * max(Fraction(scale), abs(Fraction(level)))
 
 
 def change(level, rate, numerics, origin=0, start=0, scale=0):
@@ -37,11 +43,12 @@ def change(level, rate, numerics, origin=0, start=0, scale=0):
 
     The difference enters the band `band / |rate|` before the root. Where that lasts longer than the
     crossing tolerance, the change is at the entry, and a stock keeps its level there: the band, on the
-    side from which it comes. Else the change is at the root."""
+    side from which it comes. Else, where it lasts no more than the crossing tolerance, the change is
+    at the root."""
     level, rate, origin, start = (Fraction(x) for x in (level, rate, origin, start))
     root = origin + (level - start) / rate
     lasts = band(level, numerics, scale) / abs(rate)
-    return root if lasts < numerics.crossing else root - lasts
+    return root if lasts <= setting(numerics.crossing) else root - lasts
 
 
 def clock(duration, numerics, origin=0):
@@ -60,7 +67,7 @@ def changes_between(level, rate, numerics, origin=0, start=0, scale=0):
     The engine places a change at a band entry to the crossing tolerance after the entry
     (`Triggers._entry`): from the entry, less `ROUNDING` units in the last place of the root for the
     rounding of the times, to the entry and the crossing tolerance, and that rounding. Where the band
-    lasts less than the crossing tolerance, the change is at the root, and both ends are its float."""
+    lasts no more than the crossing tolerance, the change is at the root, and both ends are its float."""
     at = change(level, rate, numerics, origin, start, scale)
     root = Fraction(origin) + (Fraction(level) - Fraction(start)) / Fraction(rate)
     if at == root:

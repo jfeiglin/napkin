@@ -35,4 +35,8 @@ def oracle_values(record):
     for (name, _), row in zip(paths.items(), observations, strict=True):
         scale = model().program.unit(row.unit).scale if row.unit else 1
         out[name] = float(row.values[0]) * float(scale)
+    # The comparison band and the crossing tolerance of the run, and the declared scale of the work (the
+    # floor of the band of a comparison of the work), for the band rule.
+    out['numerics'] = record.manifest.numerics
+    out['work_scale'] = dict(record.manifest.comparison_scales)['crews.remaining']
     return out

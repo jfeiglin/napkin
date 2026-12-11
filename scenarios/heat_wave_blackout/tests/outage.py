@@ -2,8 +2,9 @@
 
 Every time is in hours from the start of the outage (t = 0). `service(t)` is the share of people whose
 power is back. Inputs arrive in a plain dict under this module's own short names, in execution units
-(hours, degrees Celsius, people, per-hour rates). Costs are in USD billions. The module imports no engine
-code and accepts no engine trajectory or expression.
+(hours, degrees Celsius, people, per-hour rates), with the numerical settings of the run under
+`numerics` and the declared scale of the work under `work_scale` (the band rule of the comparisons,
+`tests/comparison_bands.py`). Costs are in USD billions. The module imports no engine code and accepts no engine trajectory or expression.
 
 The mathematics, in the order of the specification:
 
@@ -23,11 +24,15 @@ The mathematics, in the order of the specification:
 
 import math
 from bisect import bisect_right
+from fractions import Fraction
 from itertools import pairwise
 
 from scipy.integrate import quad
 from scipy.optimize import brentq
 from scipy.special import expi
+
+from tests.comparison_bands import band as comparison_band
+from tests.comparison_bands import clock
 
 # The constants that the specification fixes.
 SHORTEST_OUTAGE_H = 2.0
@@ -86,24 +91,40 @@ class Profile:
 
 
 class Ledger:
-    """Solve the work queue from supplied inspection times and durations in hours."""
+    """Solve the work queue from supplied inspection times and durations in hours.
+
+    A time that a trigger compares with the time is where that comparison holds by the band rule
+    (`clock`, with the settings `p['numerics']`): the containment and the determination after the
+    outage starts at 0, the checks after the determination, and the hold and the extra work after 0.
+    The duration of the hold is a stage delay, which has no band. Those times are not whole hours, so the
+    timeline is solved in exact fractions, and its segments are floats.
+
+    A hold or extra work adds work only while switching work remains (`crews.remaining > 0 h`): where the
+    work still to do is more than its band of 0 h, the comparison factor times the declared scale of the
+    work. Work within that band reads as none."""
 
     def __init__(self, p):
         self.p = p
         self.work = p['work_h']
-        self.start = max(p['contain_h'], p['determination_h'] + p['check_h'])
-        q = [(self.start, 'release')]
+        work = Fraction(self.work)
+        numerics = p['numerics']
+        # The band of `crews.remaining > 0 h`: the remaining work is on its bound within it.
+        none = comparison_band(0, numerics, scale=p['work_scale'])
+        checked = clock(p['check_h'], numerics, origin=clock(p['determination_h'], numerics))
+        start = max(clock(p['contain_h'], numerics), checked)
+        q = [(start, 'release')]
         if p['hold']:
-            q.extend([(p['hold_at'], 'hold'), (p['hold_at'] + p['hold_duration'], 'resume')])
+            hold = clock(p['hold_at'], numerics)
+            q.extend([(hold, 'hold'), (hold + Fraction(p['hold_duration']), 'resume')])
         if p['extra']:
-            q.append((p['extra_at'], 'extra'))
+            q.append((clock(p['extra_at'], numerics), 'extra'))
         q.sort(key=lambda item: item[0])
-        initial = (0.0,) * 5
-        state = list(initial)
-        self.segments = []
+        initial = (0,) * 5
+        state = [Fraction(0)] * 5
+        segments = []
         active = paused = False
-        now = 0.0
-        while state[0] < self.work:
+        now = Fraction(0)
+        while state[0] < work:
             if not active or paused:
                 rates = initial
             elif state[2] > 0:
@@ -112,35 +133,33 @@ class Ledger:
                 rates = (0, -1, 0, 1, 0)
             else:
                 rates = (1, 0, 0, 0, 0)
-            finish = (
-                self.work - state[0]
-                if rates[0]
-                else state[1]
-                if rates[1]
-                else state[2]
-                if rates[2]
-                else math.inf
-            )
-            at = min(now + finish, q[0][0] if q else math.inf)
+            finish = work - state[0] if rates[0] else state[1] if rates[1] else state[2] if rates[2] else None
+            ends = [] if finish is None else [now + finish]
+            if q:
+                ends.append(q[0][0])
+            at = min(ends)
             if at > now:
-                self.segments.append((now, at, tuple(state), rates))
+                segments.append((now, at, tuple(state), rates))
                 state = [x + speed * (at - now) for x, speed in zip(state, rates, strict=True)]
                 now = at
-            if state[0] >= self.work:
+            if state[0] >= work:
                 break
             while q and q[0][0] == now:
                 _, event = q.pop(0)
+                if event in ('hold', 'extra') and work - state[0] <= none:
+                    continue
                 if event == 'release':
                     active = True
                 elif event == 'hold':
                     paused = True
-                    state[1] += p['repeat_work']
+                    state[1] += Fraction(p['repeat_work'])
                 elif event == 'resume':
                     paused = False
                 else:
-                    state[2] += p['extra_work']
-        self.full = now
-        self.segments.append((now, math.inf, tuple(state), initial))
+                    state[2] += Fraction(p['extra_work'])
+        self.start, self.full = float(start), float(now)
+        segments.append((now, math.inf, tuple(state), initial))
+        self.segments = [(float(a), float(b), tuple(map(float, x)), r) for a, b, x, r in segments]
         self._starts = [segment[0] for segment in self.segments]
         self.profile = Profile([(lo, x[0] / self.work) for lo, _, x, _ in self.segments])
 

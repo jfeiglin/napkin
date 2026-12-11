@@ -1,13 +1,34 @@
 """Independent patient, volume and delayed clinical accounting."""
 
+from fractions import Fraction
+
 import pytest
 
 import napkin
 from napkin.engine import edits_for
 from napkin.engine.report import Lag, report
+from napkin.program.config import Numerics
 from scenarios.iv_fluid_shortage.tests.clinical_industrial_damage_support import model, readings, record
+from tests.comparison_bands import change, clock
 
 pytestmark = pytest.mark.deep
+
+NUMERICS = Numerics()
+
+
+def without_fluid(t):
+    """The hours up to `t` in which the resuscitation patients go without fluid, by the band rule
+    (docs/language/numerics.md) with the default settings. Their reserve, 3 days of 600 L/day (1800 L),
+    falls at 5 L/h, the need less the outside supply. It runs out where it enters the band of 0 (scale
+    9000 L: 9e-6 L), 9e-6 L / (5 L/h) = 1.8e-6 h before 1800 L / (5 L/h) = 360 h, and keeps that level
+    (`change`). Fluid comes back 24 h after the release restarts (a comparison of the time, `clock`:
+    2.4e-8 h before). The release restarts where the queue of 504 work_h of ordinary work, done at
+    1 work_h/h, enters the band of 0 (scale 1000 work_h: 1e-6 work_h), 1e-6 h before 504 h: the fluid
+    comes back at 504 h + 24 h less 1e-6 h and 2.4e-8 h."""
+    empty = change(0, -5, NUMERICS, start=1800, scale=9000)
+    restart = change(0, -1, NUMERICS, start=504, scale=1000)
+    back = clock(24, NUMERICS, origin=restart)
+    return float(max(0, min(Fraction(t), back) - empty))
 
 
 def test_fluid_patient_and_litre_ledgers_support_distinct_damage_counts():
@@ -22,7 +43,7 @@ def test_fluid_patient_and_litre_ledgers_support_distinct_damage_counts():
     ]
     people = readings(r, paths, hours)
     for i, t in enumerate(hours):
-        unserved = max(0, min(t, 528) - 360) * 2.5
+        unserved = without_fluid(t) * 2.5
         assert sum(people[k][i] for k in paths[:3]) == pytest.approx(18000)
         assert sum(people[k][i] for k in paths[3:]) == pytest.approx(1800)
         assert people[paths[2]][i] == pytest.approx(unserved)
@@ -37,7 +58,7 @@ def test_fluid_patient_and_litre_ledgers_support_distinct_damage_counts():
     )
     for row, risk in zip(observed.values, (0.49, 0.10, 0.59), strict=True):
         for t, value in zip(hours[1:], row.values, strict=True):
-            assert value == pytest.approx(max(0, min(t - 6, 528) - 360) * 0.25 * risk)
+            assert value == pytest.approx(without_fluid(t - 6) * 0.25 * risk)
 
 
 @pytest.mark.parametrize(('treated', 'serious'), [(0, 0.1), (0.5, 0.5)])

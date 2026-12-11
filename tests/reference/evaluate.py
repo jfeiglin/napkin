@@ -9,10 +9,14 @@ One evaluator serves four readers:
 - the search for the next moment reads `t`, each moving store and each moving rate as a polynomial
   in the time since the moment (mode 'germ'). A comparison then answers for the instants just
   after the moment, and notes the first time at which its answer can change: the root of its
-  difference, or where the difference leaves its band (`order`). For a comparison of a watched
-  condition (a trigger, a reset, a gate or an assertion), it is the entry of the difference into
-  its band where that changes the answer, more than the crossing tolerance before the root
-  (`entry`).
+  difference, or where the difference leaves its band (`order`). An ordered comparison of a rate
+  that the step before held on a side keeps that side within its band, and its answer changes at its
+  root (`kept_side`): the side from which the state comes, then the side to which it crossed. For a
+  comparison of a watched condition (a trigger, a reset, a gate or an assertion), it is the entry of
+  the difference into its band where that changes the answer, more than the crossing tolerance
+  before the root (`entry`); within its band, at its root too where the difference moves to a side
+  on which the answer is another, it answers as within the band up to the exit from the band on that
+  side, where its answer changes just after the moment of the exit.
 
 There is no absent value (decision D4). A field declared without a value fails when it is read; a
 setting of a flow or an endpoint that the model left out reads as its default (a request of zero,
@@ -212,6 +216,16 @@ class Departure:
     gap: Fraction
     side: int
     curve: Poly | None = None
+
+
+@dataclass
+class KeptSide:
+    """The side that a step held for an ordered comparison of a rate (`Ev.kept_side`): the time at which
+    the step ends, the difference of the comparison there, and the side, 1 or -1."""
+
+    at: Fraction
+    gap: Fraction
+    side: int
 
 
 class _Boundary:
@@ -659,6 +673,17 @@ class Ev:
             return (d - initial).sign_after() or kept.side
         return kept.side
 
+    def kept_side(self, key, d):
+        """The side that the step before this moment held for the ordered comparison of a rate `key`
+        with the difference `d` (`Run.kept_sides`), where the difference at the moment is the one at
+        the end of that step; else 0. A stage, an edit or a contact that changed what it compares
+        starts it again, as at the start of the run."""
+        kept = self.run.kept_sides.get(key)
+        initial = d(0) if isinstance(d, Poly) else d
+        if kept is None or kept.at != self.view.t or kept.gap != initial:
+            return 0
+        return kept.side
+
     def sign(self, d, operands=None):
         """The sign of a difference. For a moving value: the sign just after the moment, and the
         first time at which it can change is noted as a stop."""
@@ -1009,8 +1034,11 @@ class Ev:
         )
         return max(self.run.config.rtol, self.run.config.atol_factor) * max(floor, abs(x), abs(y))
 
-    def order(self, x, y, operands):
-        """The relative order of two keys or comparison operands, including a moving tie."""
+    def order(self, x, y, operands, edges=(), kept=0):
+        """The relative order of two keys or comparison operands, including a moving tie. `edges`: of
+        a comparison of a watched condition, the sides of its band at which its answer changes
+        (`EDGES`). `kept`: of an ordered comparison of a rate, the side that the step before held
+        (`kept_side`)."""
         a, b = poly(x), poly(y)
         difference = plain(a - b)
         outgoing = self.outgoing(difference, operands)
@@ -1020,18 +1048,27 @@ class Ev:
         width = self.band(*operands, a.c[0], b.c[0])
         if abs(initial) > width:
             return self.sign(difference, operands)
+        if initial * kept > 0:
+            # Within its band, on the side that the step before held: the step holds that side, and
+            # it changes where the difference reaches the surface, its root (docs/language/numerics.md,
+            # "The band rule"). After a crossing, that is the side to which the state crossed (change 38).
+            return self.sign(difference, operands)
         if a.c == b.c or (a.constant and b.constant):
             return 0
         factor = max(self.run.config.rtol, self.run.config.atol_factor)
         if not initial:
             # At physical equality consider the first order at which the motions differ.
             # Resolve a real departure immediately, independently of the requested horizon.
-            # Nearly identical moving operands can remain tied up to a later band exit.
+            # Nearly identical moving operands can remain tied up to a later band exit. A watched
+            # condition keeps its answer within its band, at its root too, where the difference moves
+            # to a side on which its answer changes (`edges`): it changes only where the difference
+            # leaves its band on that side (docs/language/numerics.md, "The band rule"). On another
+            # side its answer is the same within the band and past it.
             for k, delta in enumerate((a - b).c[1:], 1):
                 if delta:
                     da = a.c[k] if k < len(a.c) else 0
                     db = b.c[k] if k < len(b.c) else 0
-                    if abs(delta) > factor * max(abs(da), abs(db)):
+                    if abs(delta) > factor * max(abs(da), abs(db)) and difference.sign_after() not in edges:
                         return self.sign(difference, operands)
                     break
 
@@ -1102,7 +1139,14 @@ class Ev:
                     f'{show(texts[1])} has no first instant; use an inclusive threshold'
                 )
         stops, contacts = len(self.shared.stops), len(self.shared.contacts)
-        s = self.order(x, y, texts)
+        # An ordered comparison of a rate holds a side from one step to the next (`kept_side`). The
+        # answer of `==` and `!=` within the band is the same on its two sides.
+        sided = self.mode == 'germ' and not self.shared.watched and sym not in ('==', '!=')
+        key = self.contact_key(texts) if sided else None
+        kept = self.kept_side(key, d) if sided else 0
+        s = self.order(x, y, texts, EDGES[sym] if self.shared.watched else (), kept)
+        if sided and not self.shared.probing_faces:
+            self.run.sides_read[key] = s, d
         if isinstance(d, Poly) and self.shared.watched:
             entry = self.entry(sym, x, y, texts, d)
             if entry is not None:

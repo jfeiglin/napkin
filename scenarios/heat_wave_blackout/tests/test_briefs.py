@@ -1,6 +1,8 @@
 """Publication choices, and the civilian outputs of the featured responses against the package's oracle."""
 
+import math
 from dataclasses import replace
+from fractions import Fraction
 
 import pytest
 
@@ -8,6 +10,7 @@ import napkin
 from napkin.engine.study import edits_for
 from scenarios.heat_wave_blackout.tests.outage import Blackout, Ledger, interruption_costs
 from scenarios.heat_wave_blackout.tests.support import model, oracle_values, readings, study
+from tests.comparison_bands import ROUNDING, band, clock
 from tools.publish.brief import brief_of
 
 # The oracle's closed forms are exact to rounding and its quadratures reach 1e-12, and the engine's
@@ -228,12 +231,41 @@ def test_named_exercises_account_for_interruption_work_in_the_time_of_service_re
     name, accepted, restored_at
 ):
     record = study(name)
+    numerics = model().configuration.numerics
     # Nominal repair begins at hour 25 and takes 15 switching hours. Each separate
     # admitted report adds a two-hour hold and one hour of priority reinspection.
-    found = readings(
-        record, ['incident.accepted', 'crews.rework_done', 'supply.share_restored'], [record.end]
-    )
-    assert found['incident.accepted'] == found['crews.rework_done'] == (accepted,)
+    paths = ['incident.accepted', 'crews.rework_caused', 'crews.rework_done', 'crews.rework_left']
+    found = readings(record, [*paths, 'supply.share_restored'], [record.end])
+    assert found['incident.accepted'] == found['crews.rework_caused'] == (accepted,)
+    # The reinspection done and what its queue keeps are what the reports caused, with the residue of
+    # the contacts of the queue with its bound (docs/design/decisions.md, change 37): the books balance.
+    (done,), (left,) = found['crews.rework_done'], found['crews.rework_left']
+    residue = dict(record.manifest.residues).get('crews.rework_left', 0.0)
+    assert done + left - residue == accepted
+    if name == 'clearance_inspections':
+        # A follow-up report waits until `rework_left <= 0 h` holds: where the queue enters the band of
+        # 0 h (scale 100 h: 1e-7 h). The queue keeps its level there (change 46) and, inside the band of
+        # its bound, counts as on the bound, so the crews stop: the last report leaves the band in the
+        # queue, to the rounding of the time of the entry at 1 h/h (`ROUNDING` units in the last place
+        # of a time before the service returns). No contact puts the queue on its bound.
+        assert residue == 0
+        assert left == pytest.approx(
+            float(band(0, numerics, scale=100)), rel=0, abs=ROUNDING * math.ulp(restored_at)
+        )
+    else:
+        # A report holds the work for its duration, and the crews then redo its work, from the end of
+        # the hold to a stage that long after. The first report comes where `t >= first_report` holds
+        # (`clock`: 26 h less 2.6e-8 h), and each next one its interval later, so the two times of a
+        # task are not whole hours: the flow carries the difference of their floats, and at the stage
+        # the queue meets its bound and goes on it, with the rest as its residue (change 37).
+        inputs = ['first_report', 'interval', 'inspection_duration', 'inspection_work']
+        given = readings(record, [f'incident.{part}' for part in inputs], [0])
+        first, interval, duration, work = (given[f'incident.{part}'][0] for part in inputs)
+        carried = 0.0
+        for k in range(accepted):
+            begins = clock(first, numerics) + k * Fraction(interval) + Fraction(duration)
+            carried += float(begins + Fraction(work)) - float(begins)
+        assert left == 0 and done == carried
     assert found['supply.share_restored'] == (1,)
     marks = [e.t for e in record.entries('start') if e.part == 'supply.come_back']
     assert marks == pytest.approx([restored_at])

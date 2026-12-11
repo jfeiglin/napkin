@@ -979,6 +979,7 @@ def _trajectories(run, *, settling):
         return [], moving, [], []
     for depth in range(len(view.live) + 1):
         changed, stops, contacts, again = [], [], [], {}
+        run.sides_read = {}  # the sides of this pass alone (`Ev.kept_side`)
         for comp in run.components:
             ev = Ev(run, view, None, mode='germ', unknowns=set(comp.vars))
             problem = assemble(run, comp, ev, again)

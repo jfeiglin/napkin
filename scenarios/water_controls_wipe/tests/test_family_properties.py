@@ -195,13 +195,21 @@ def test_earlier_recognition_keeps_the_supplied_field_report_and_its_work(sid):
         f'{utility}.setback_work': '10 work_h',
     }
     keys = [f'{utility}.rework_caused', 'rework_caused']
+    numerics = catalogue_model(sid).configuration.numerics
     for recognition in (1, 24):
         record = completed(
             sid, {**common, 'responders.recognition_time': recognition, 'responders.removal_time': 1}
         )
         onset = {e.owner.split('#')[0]: e.t for e in record.entries('start')}
-        assert onset['responders.recognized'] == recognition
-        assert onset[reported] == 4
+        # The report comes where `t >= incident.begins` holds, the recognition where `since(incident.reported)
+        # >= recognition_time` holds, and the field report where `t >= 4 h` holds: each where the time enters
+        # its band (`clock`). A band of 1e-9 h (1 h) or 4e-9 h (4 h) is shorter than the crossing tolerance,
+        # so those hold at the hour; 24 h holds 2.4e-8 h before its hour.
+        (begins,) = at(sid, record, ['incident.begins'], 0).values()
+        recognized = clock(recognition, numerics, origin=clock(begins, numerics))
+        assert [onset['responders.recognized'], onset[reported]] == pytest.approx(
+            [float(recognized), float(clock(4, numerics))], rel=TIME
+        )
         for readings in samples(sid, record, keys, [3, 4, record.end]).values():
             assert readings == pytest.approx([0, 10, 10])
 

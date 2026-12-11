@@ -39,15 +39,17 @@ from napkin.program.build import (
 )
 from napkin.program.config import Configuration, Numerics, Request
 from napkin.program.record import Key
+from tests.comparison_bands import TIME, band
 from tests.reference.errors import NotCovered
 from tests.reference.from_program import run_of
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 
 
-def tank(check, *stages, water=10, request=None, horizon=9):
+def tank(check, *stages, water=10, request=None, horizon=9, ended=False):
     """A tank of `water` L that drains at 1 L/h (or `request`), with the assertion `check` and an
-    event of `stages`, started by the setup; the run's record, and the oracle's failure."""
+    event of `stages`, started by the setup; the run's record, and the oracle's failure. With
+    `ended`, also the time at which the oracle ended."""
     b = Builder(UNITS)
     b.entity(
         'tank',
@@ -61,20 +63,26 @@ def tank(check, *stages, water=10, request=None, horizon=9):
     program = b.finish()
     configuration = Configuration(Request(horizon))
     try:
-        _, failed = run_of(program, configuration)
+        reference, failed = run_of(program, configuration)
     except NotCovered:  # the oracle moves no store on a curve
-        failed = None
-    return run(program, configuration), failed
+        reference, failed = None, None
+    record = run(program, configuration)
+    return (record, failed, reference.view.t) if ended else (record, failed)
 
 
 def test_a_store_that_leaves_its_interval_between_moments_fails_when_it_leaves():
     """R-A2-15: 10 L drains at 1 L/h with `assert water >= 5 L`, and a stage refills it at 7 h: the
-    run fails just after 5 h, not at the refill."""
-    record, oracle = tank(this.water >= q(5, 'L'), after(q(7, 'h'), assign(this.water, q(10, 'L'))))
+    run fails where the water leaves the band of 5 L, just after 5 h, not at the refill."""
+    record, oracle, ended = tank(
+        this.water >= q(5, 'L'), after(q(7, 'h'), assign(this.water, q(10, 'L'))), ended=True
+    )
     assert record.failure.t == pytest.approx(5)
     assert record.failure.detail('kind') == 'assertion'
     assert 'tank.assert[0]' in record.failure.detail('message')
-    assert 'just after t = 5 h' in str(oracle)
+    # The band of 5 L is 1e-9 x 5 L (the floor of a value in L with no scale is 1 L). The water is 5 L
+    # at 5 h and goes down at 1 L/h: the oracle fails just after 5 h + 5e-9 L / (1 L/h).
+    leaves = 5 + band(5, Numerics(), scale=1) / 1
+    assert oracle is not None and ended == pytest.approx(float(leaves), rel=TIME)
 
 
 def test_a_strict_assertion_fails_at_its_boundary():
@@ -111,7 +119,7 @@ def test_an_assertion_still_inside_its_band_at_the_horizon_holds():
     """At 5 h the stock is at raw equality. It leaves the closed band after the horizon."""
     record, oracle = tank(this.water >= q(5, 'L'), after(q(7, 'h')), horizon=5)
     assert record.failure is None and record.end == 5
-    assert oracle is not None  # the exact-arithmetic oracle has no comparison band
+    assert oracle is None  # the oracle reads the band too: the water leaves it 5e-9 h after 5 h
 
 
 def test_a_failed_stage_records_the_paid_prefix_of_an_unrelated_solver():

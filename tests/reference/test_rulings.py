@@ -283,7 +283,8 @@ def test_14_pause():
 
 def test_15_asserts():
     """An assertion on state is checked after every round, just after every moment and at each
-    contact between moments: 10 L draining at 1 L/h breaks `water >= 5 L` just after 5 h."""
+    contact between moments: 10 L draining at 1 L/h breaks `water >= 5 L` where the water leaves the
+    band of 5 L, just after 5 h and the time that the drain takes to pass the band."""
     m = Model()
     m.entity(
         'tank',
@@ -293,8 +294,14 @@ def test_15_asserts():
     )
     m.setup = [start(N.tank.refill)]
     m.check(N.tank.water >= 5, text='tank.water >= 5 L')
-    with pytest.raises(RunFailed, match=r'fails just after t = 5 h'):
-        run(m, 8)
+    r = Run(m, Config(horizon=8))
+    with pytest.raises(RunFailed):
+        r.run()
+    # The band of 5 L is 1e-9 x 5 L (docs/language/numerics.md, "The comparison band"). The water is
+    # 5 L at 5 h and goes down at 1 L/h: it leaves the band at 5 h + 5e-9 L / (1 L/h), and the
+    # assertion is false just after that moment.
+    band = max(r.config.rtol, r.config.atol_factor) * 5
+    assert r.view.t == 5 + band / 1
 
 
 def test_16_report():

@@ -19,6 +19,7 @@ from scenarios.heat_wave_blackout.tests.outage import (
     interruption_costs,
 )
 from scenarios.heat_wave_blackout.tests.support import oracle_values, readings, study
+from tests.comparison_bands import TIME
 
 pytestmark = pytest.mark.deep
 
@@ -102,12 +103,13 @@ def test_restoration_ledger_and_interruption_cost(edits):
         }
         for name, v in expected.items():
             assert agrees(actual[name][i], v, LEDGER_FLOOR.get(name, COST_FLOOR)), (t, name)
-    assert [event.t for event in record.entries('fire') if event.part == 'crews.repairs_start.when[0]'] == [
-        ledger.start
-    ]
-    assert [event.t for event in record.entries('start') if event.part == 'crews.repairs_complete'] == [
-        ledger.full
-    ]
+    # The ledger's start and end are times of the band rule, which the run rounds (`TIME`).
+    assert [
+        event.t for event in record.entries('fire') if event.part == 'crews.repairs_start.when[0]'
+    ] == pytest.approx([ledger.start], rel=TIME)
+    assert [
+        event.t for event in record.entries('start') if event.part == 'crews.repairs_complete'
+    ] == pytest.approx([ledger.full], rel=TIME)
 
 
 def test_cost_integral_agrees_with_quadrature_of_the_cost_curve():
