@@ -49,6 +49,9 @@ ELSEWHERE = {
     'napkin.engine.timeline.record._NeedsHistory': 'a signal',
     'napkin.engine.timeline.record._Pending': 'a signal',
     'napkin.engine.timeline.sparse._RateSample': 'a signal',
+    # A read of g that has no value past the start of a search, which `locate.first_change` turns into
+    # the end of what the search sees.
+    'napkin.engine.locate._Unseen': 'a signal',
     # The solve library imports of the engine only its numbers (`numerics`), not its failures: it has
     # its own failure, with its own names (solve/failures.py), which a declared solver gives the kind
     # solve_failed, and its own signals.

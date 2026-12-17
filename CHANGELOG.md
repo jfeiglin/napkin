@@ -2282,6 +2282,24 @@ of the engine after the repair. Each item below names its package of work.
   before the root that the builder of W26 found is 5e-7 L/h, inside 3.16e-6 L/h. A closed form holds no
   such rate, and Lines, the family and Declared stop the run with `method_cannot_hold` where a
   configuration names them. No answer of the engine changes. (W30)
+- **Fixed: a search ahead of the run stopped the run at the start of its step where a formula had no
+  value past a root.** A pipe from SOURCE to SINK whose request is `1 L/h * sqrt((tank.level - 1000 L)
+  / 1 L)`, with no switch, on a tank that falls through 1000 L at 1 L/h (and the mirror on a rising
+  tank) stopped with `evaluation` at 0 h, at a stage half a band before the root, or at 132.13 h,
+  111.21 h or 999.9999995 h on Sparse. The set of a pipe has no store, so no step of the solver reads
+  its request: the search for the change of its switch (the request against the capacity,
+  `Triggers.switching_time`) read the request at the end of its window, past the root, and the failure
+  of that read left the search and stopped the run where it stood. numerics.md ("The band rule") and
+  methods.md say that it stops just after the root, as a flow into a stock does (W26). Now each search
+  of the engine that reads a formula at a time ahead of the run (a switch, a contact, a key) takes a
+  time at which the formula has no value as the end of what it sees (`locate.first_change`): it gives
+  the first change before that time, and else that time, so the step ends there or before, and the run
+  stops with `evaluation` only at a time that it reaches. The pipe stops at 1000.0000000000001 h on the
+  default method and at 1000.0000000000014 h (falling) or 1000.0000000000006 h (rising) on Sparse, and
+  each value that the record holds before is the oracle's. The same holds for a switch whose side has
+  no value past the root (in a pipe, and in a moving declared solver), the exit of a pipe from the band
+  of its capacity, and a pipe that asks the price of a keyed read past its first key (W28), which now
+  stops at the root of the key as the oracle does. (W32)
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

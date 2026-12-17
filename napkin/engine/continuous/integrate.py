@@ -36,17 +36,16 @@ def switch_time(pair, reader, start, end, units, side, *, accepted=None, exact=N
     """Locate departure from held equality or a physical return from the selected open side
     (`locate.first_change`): the first instant out of the band of an equality that holds at the start,
     or the root of the difference of the sides where it leaves the open side `side`, within the band of
-    its operands. The ends decide: each call reads its interval afresh."""
+    its operands. The ends decide: each call reads its interval afresh. A side that has no value at a
+    time past the start ends what the search sees there (`locate.first_change`)."""
     if side == 0:
 
         def outside(t):
             return -1.0 if comparison_side(pair, reader(t), units.comparisons) != 0 else 1.0
 
-        if outside(end) > 0 or outside(start) < 0:
+        if outside(start) < 0:
             return None
-        return first_change(
-            outside, start, end, held=0, edges=(Edge(0.0, -1, EXIT, OUTSIDE),), accepted=(1.0, -1.0)
-        )
+        return first_change(outside, start, end, held=0, edges=(Edge(0.0, -1, EXIT, OUTSIDE),))
 
     def gap(t):
         read = reader(t)

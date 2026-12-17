@@ -561,6 +561,21 @@ One step never mixes two branches:
   member, `>=`, and each switch of its where, `==`, with their bands (`Triggers._keyed`,
   `Triggers._key_atoms`), and reads the entry that the read selects now up to where one of them
   changes its answer (`Triggers._held`, `Run.holding`): there the run makes a moment.
+- A search of the engine reads formulas at times ahead of the run: the switches of a set with no
+  stocks (`Triggers.switching_time`, with `integrate.switch_time` or the walk of a curve,
+  `Triggers._contact`), the switches, the keys, the end of a rest and the kinks of a step of the
+  solver (`Sparse._changes`, `MovingDeclared._switches`, `Sparse._switch`, `Sparse._rest_ends`,
+  `Sparse._arrived`), the crossing of an allowance (`occurrences`) and the contacts of a watched
+  condition (`Triggers._contact`). A formula that has no value at such a time is the end of what the
+  search sees (`locate.first_change`): the search halves to the first time that a float holds at
+  which the formula has no value, and searches again up to the time before it. It gives the first
+  change that it finds there, and else that first time, so the step ends there or before. The run
+  arrives there, and the next read of the formula stops the run with the kind `evaluation`, at a time
+  that it reached. So a pipe from SOURCE to SINK that asks `1 L/h * sqrt((x - 1000 L) / 1 L)`, with
+  no switch, stops just after the root, as a flow into a stock does. A search that reads its window
+  at its end or at the horizon before it walks (`Triggers.switching_time`, `Triggers._contact`) does
+  the same where that read has no value. A formula that has no value at the start of a search stops
+  the run there: the run stands there.
 - A switch whose rates do not step (of `min`, `max`, `clip` or `abs`) has one rate on its two sides at
   a contact, anywhere in its band: the segment takes the side to which that rate moves the state
   (`surfaces.leaving`), and where it moves to neither side, it starts on the threshold and the root at

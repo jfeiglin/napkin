@@ -728,7 +728,11 @@ first such time, within the crossing tolerance, as for a step that no solver mad
 ([methods.md](methods.md#sparse)). The record gives each value before that time and `Unavailable`
 after it. For example, `1 L/h * sqrt((tank.level - 1000 L) / 1 L) if tank.level >= 1000 L else 0 L/h`
 on a tank that falls through 1000 L takes 0 L/h from the root on, and the run goes on. The same
-square root with no switch stops the run just after the root, where the level is below 1000 L.
+square root with no switch stops the run just after the root, where the level is below 1000 L. This
+is also true where no step of the solver reads the formula, as in a pipe from SOURCE to SINK: a
+search that reads formulas at times ahead of the run (the change of a switch, a contact, a key) sees
+up to the first time at which a formula has no value, and ends the step there or before
+([methods.md](methods.md#branches-and-the-comparison-band)).
 
 The failure entry gives the words of the failure (`detail('message')`) and its kind
 (`detail('kind')`): the name of the rule that stopped the run. A contact that misses its targets

@@ -127,6 +127,17 @@ bounds that roundoff. Then, by None for each edge:
 
 The piece of the walk's own settle is such a piece, and it bounds its edges as a piece with no change.
 
+**Where g has no value.** A search reads g at times ahead of the run. A read of g that has no value
+(`failures.UNREAD`: an argument outside the domain of a function, a keyed read that selects no member)
+at a time past the start of the search is the end of what the search sees, as the rates that have no
+value end a step of the solver (`loop.accept_step`). The search finds the first time at which g has no
+value, by halving from the last time at which it read a value to adjacent representable times
+(`_Sight.edge`), and searches again up to the time before it. It gives the first change there, and else
+the first time at which g has no value. So the step of the caller ends there or before, the run arrives
+there, and the next read of g there stops the run with the kind `evaluation`, at a time that the run
+reached. A read of g that has no value at the start of the search raises: the run stands there. A
+search that meets such a time bounds nothing for another search (`early`).
+
 `first_change` with `held=None` and no edges is the root of g between two times that bracket it
 (`crossing_time`). Also here: `bound_crossings`, the first changes of the rows of a Radau step at their
 faces; `inverse_level`, the representable level nearest the root of a residual of one store, and
@@ -145,7 +156,7 @@ from scipy.optimize import brentq
 
 from ..core.errors import digits
 from .continuous.dense import is_step
-from .failures import SimulationError
+from .failures import UNREAD, SimulationError
 from .numerics import (
     ARRIVAL_ROOT_ITERATIONS,
     ARRIVAL_ROOT_TOLERANCE,
@@ -329,55 +340,133 @@ def first_change(
       arguments, and does not do it: the caller does the steps where it needs the bound. The steps do
       not change where the search places a change.
 
-    A `Cubic` is located in the fraction of its step (`start` and `end` of the call are its own)."""
+    A `Cubic` is located in the fraction of its step (`start` and `end` of the call are its own).
+
+    A read of g that has no value at a time past `start` (`failures.UNREAD`: an argument outside the
+    domain of a function, a keyed read that selects no member) is the end of what the search sees (see
+    the module, "Where g has no value"): the search gives the first change before the first time at which
+    g has no value, and else that time. A read that has no value at `start` raises."""
     if isinstance(exact, Cubic):
         return _on_cubic(exact, band)
     if end <= start and not isinstance(exact, Line):
         return None
-    read = {}
+    sight = _Sight(g, start)
     sampled = {} if accepted is None else {start: accepted[0], end: accepted[1]}
+    marked = None if later is None else len(later)
 
-    def value(t):
-        """g as its form gives it, read once at each time."""
-        found = read.get(t)
+    def find(end, early, later):
+        """The first change in (start, end], with g read by `sight` (see `first_change`)."""
+        value = sight.value
+        if held is None and edges is None:
+            if isinstance(exact, Line):
+                at = exact.root(exact.origin)
+                return at if start < at <= end else None
+            return _root(value, start, end, side=side, exact=exact, speed=speed, within=within, ends=sampled)
+        sign = held if held in (1, -1) else 1
+        leaves = held if side is None and edges is None and held else side
+
+        def surface(t):
+            """The surface in the sign of the side that the step holds, with the accepted samples at its
+            ends."""
+            found = sampled.get(t)
+            return sign * (value(t) if found is None else found)
+
+        width = band if callable(band) else None
+        watched = edges
+        if watched is None:
+            first = sign * exact(start) if isinstance(exact, Line) else surface(start)
+            watched = rule(held, first, band, width(start) if width else band)
+            if (
+                exact is not None
+                and not isinstance(exact, Line)
+                and watched[0].kind == ARRIVAL
+                and start < exact <= end
+            ):
+                return exact  # the time that the caller knows, of a surface that the step holds
+        if isinstance(exact, Line):
+            return _on_line(exact, watched, sign, start, end)
+        search = _Search(surface, value, sampled, place, leaves, within, crossing, name, settles, later)
+        if motion is not None:
+            return search.walk(start, end, watched, motion, breaks, early, widen)
+        if early is not None:
+            # The ends decide: nothing bounds where another search places one.
+            search.lower(_lower, early, None, -math.inf)
+        return search.ends(start, end, watched)
+
+    try:
+        return find(end, early, later)
+    except _Unseen:
+        pass
+    # g has no value from a time past the start: the search sees up to the first such time.
+    if later is not None:
+        del later[marked:]
+    if early is not None:
+        # What the search lowered before it met that time bounds nothing: nothing bounds a search
+        # that ends there.
+        if later is None:
+            _lower(early, None, -math.inf)
+        else:
+            later.append(partial(_lower, early, None, -math.inf))
+    sampled.pop(end, None)
+    while True:
+        seen, blind = sight.edge()
+        if seen <= start:
+            return blind
+        try:
+            found = find(seen, None, None)
+        except _Unseen:
+            continue
+        return blind if found is None else found
+
+
+class _Unseen(Exception):
+    """The signal of a read of g that has no value at a time past the start of a search (`_Sight`)."""
+
+
+class _Sight:
+    """What a search sees of g from `start` (`first_change`): each read of g once at each time, and the
+    times past the start at which g has no value (`failures.UNREAD`), where a read gives `_Unseen`."""
+
+    def __init__(self, g, start):
+        self.g, self.start, self.read, self.unseen = g, start, {}, set()
+
+    def value(self, t):
+        """g as its form gives it, read once at each time; `_Unseen` past the start where it has no
+        value. A read with no value at the start raises."""
+        found = self.read.get(t)
         if found is None:
-            found = read[t] = g(t)
+            if t in self.unseen:
+                raise _Unseen
+            try:
+                found = self.read[t] = self.g(t)
+            except UNREAD:
+                if t <= self.start:
+                    raise
+                self.unseen.add(t)
+                raise _Unseen from None
         return found
 
-    if held is None and edges is None:
-        if isinstance(exact, Line):
-            at = exact.root(exact.origin)
-            return at if start < at <= end else None
-        return _root(value, start, end, side=side, exact=exact, speed=speed, within=within, ends=sampled)
-    sign = held if held in (1, -1) else 1
-    if side is None and edges is None and held:
-        side = held
+    def valued(self, t):
+        """Whether g has a value at the time t."""
+        try:
+            self.value(t)
+        except _Unseen:
+            return False
+        return True
 
-    def surface(t):
-        """The surface in the sign of the side that the step holds, with the accepted samples at its ends."""
-        found = sampled.get(t)
-        return sign * (value(t) if found is None else found)
-
-    width = band if callable(band) else None
-    if edges is None:
-        first = sign * exact(start) if isinstance(exact, Line) else surface(start)
-        edges = rule(held, first, band, width(start) if width else band)
-        if (
-            exact is not None
-            and not isinstance(exact, Line)
-            and edges[0].kind == ARRIVAL
-            and start < exact <= end
-        ):
-            return exact  # the time that the caller knows, of a surface that the step holds
-    if isinstance(exact, Line):
-        return _on_line(exact, edges, sign, start, end)
-    search = _Search(surface, value, sampled, place, side, within, crossing, name, settles, later)
-    if motion is not None:
-        return search.walk(start, end, edges, motion, breaks, early, widen)
-    if early is not None:
-        # The ends decide: nothing bounds where another search places one.
-        search.lower(_lower, early, None, -math.inf)
-    return search.ends(start, end, edges)
+    def edge(self):
+        """(the last time at which g has a value, the first time past it at which it has none) before the
+        first time read with none, by halving from the last time read with a value before it to
+        adjacent representable times: as far as the halving can tell, g has a value at each time from
+        the start to the first, and has none at the second."""
+        high = min(self.unseen)
+        low = max((t for t in self.read if t < high), default=self.start)
+        while (mid := low + 0.5 * (high - low)) not in (low, high):
+            if self.valued(mid):
+                low = mid
+            else:
+                high = mid
+        return low, high
 
 
 def crossing_time(gap, start, end, *, accepted=None):

@@ -380,6 +380,7 @@ from ..locate import (
     ARRIVAL,
     CROSSING,
     EXIT,
+    OUTSIDE,
     STRETCH,
     Edge,
     Line,
@@ -2571,7 +2572,12 @@ class Triggers:
             if outgoing == 0:
                 return switch_time(pair, reader, now, until, units, outgoing)
             start = self.side(left, now) - self.side(right, now)
-            end = self.side(left, until) - self.side(right, until)
+            try:
+                end = self.side(left, until) - self.side(right, until)
+            except failures.UNREAD:
+                # The sides have no value at the end of the window: the search ends where they have
+                # none from (`locate.first_change`), or at a change before it.
+                return switch_time(pair, reader, now, until, units, outgoing)
             if start == end:
                 return None
             exact, _ = self._exact_root(left, right, moving, now)
@@ -2618,7 +2624,20 @@ class Triggers:
             )
             if at is not None:
                 return at
-            start = value(left, horizon) - value(right, horizon)
+            try:
+                start = value(left, horizon) - value(right, horizon)
+            except failures.UNREAD:
+                # The sides have no value at the horizon: the search ends at the first time at which
+                # they have none (`locate.first_change`, placed `OUTSIDE`).
+
+                def valued(t):
+                    try:
+                        value(left, t), value(right, t)
+                    except failures.UNREAD:
+                        return -1.0
+                    return 1.0
+
+                return first_change(valued, now, horizon, place=OUTSIDE, accepted=(1.0, -1.0))
             now = horizon
         return self._search(
             left, op, right, moving, now, until, start, outgoing, physical, zero_band, asked, early
