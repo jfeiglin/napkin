@@ -2269,7 +2269,9 @@ class Sparse(MovingTransfers, Way):
         """The crossing of a store with a fixed threshold when the store moves at one rate through
         the whole step: the start plus the gap over that rate. A root search on the dense output
         lands a place or two to either side of it, and which side depends on the platform's
-        arithmetic. None unless the rate is the same at both ends and the root is in the band."""
+        arithmetic. None unless the rate is the same at both ends and the root is in the band, and where
+        the rates have no value at an end of the step (a line that ends where they have none,
+        `loop.accept_step`): the reads of the step find the root then."""
         sides = [
             (self.place[node.name], direction)
             for node, other, direction in ((pair[0], pair[1], 1), (pair[1], pair[0], -1))
@@ -2279,8 +2281,13 @@ class Sparse(MovingTransfers, Way):
             return None
         k, direction = sides[0]
         if not ends:
-            with self._reading_rates():
-                ends.extend(self._net(self.values(at, solution(at))[1]) for at in (start, end))
+            try:
+                with self._reading_rates():
+                    ends.extend(self._net(self.values(at, solution(at))[1]) for at in (start, end))
+            except failures.UNREAD:
+                ends[:] = None, None
+        if ends[0] is None or ends[1] is None:
+            return None
         rate = ends[0][k]
         if not rate or rate != ends[1][k]:
             return None
@@ -2395,7 +2402,11 @@ class Sparse(MovingTransfers, Way):
         change is decided again with them: a store that its bound holds at the level of a switch moves
         at its held rate there, so the switch takes the side that holds, or rests at the α of the held
         rates. The trace then records the rests and the repelling switches of the segment. The answer
-        that the last read of the rates kept goes (`_read_values`)."""
+        that the last read of the rates kept goes (`_read_values`). Where a rate of the program's own
+        branches has no value at the start, the first flags give way to those of the sides: a square root
+        just past its root, on the side that the band reads there, where the switch keeps the side that the
+        steps through the start held (`MovingTransfers._kept`), has no value on a side that the segment does
+        not take. A rate that has no value with the sides that it takes stops the run there."""
         self._rates_read = None
         self.vector.forget()
         self.choose({})
@@ -2413,10 +2424,13 @@ class Sparse(MovingTransfers, Way):
             consumed=self.contact_clocks,
         )
         self.choose(clocks)
-        notes = self._flags()
+        try:
+            notes = self._flags()
+        except failures.UNREAD:
+            notes = None  # no value on the program's own branches: the flags of the sides settle (see above)
         self._classify(clocks, rested)
         self._rank()
-        if self.signs and any(mask.any() for mask in self.faces.flags(self.y)):
+        if notes is None or (self.signs and any(mask.any() for mask in self.faces.flags(self.y))):
             decided = self.lower_flags, self.upper_flags
             notes = self._flags()  # compute bound release with the actual outgoing branches installed
             if self.rest is not None and not (

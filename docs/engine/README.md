@@ -701,6 +701,21 @@ A run that cannot continue stops with a named failure. Its record holds the hist
 the stop and the failure as the last trace entry. The engine never gives a different answer in place
 of one that it cannot calculate.
 
+**A run stops only at a time that it reaches.** Between moments, a method that moves evaluates its
+rates at states that the run does not reach: the trial states of a step of the solver, and the states
+past an event that ends the step. An evaluation that fails there does not stop the run. The loop
+makes the step shorter, and a step that is not longer than the crossing tolerance goes on the line of
+the rates at its start, to the first time on that line at which the rates have no value
+(`loop.accept_step`). An event on that line ends the step, as on a step of the solver: a switch that
+the line meets changes at its root, and at the root the switch takes the side to which the motion
+goes ([the band rule](../language/numerics.md#the-band-rule)). The run stops with the kind
+`evaluation` only at a time that it reaches where a formula of the side in force has no value: the
+first such time, within the crossing tolerance, as for a step that no solver made
+([methods.md](methods.md#sparse)). The record gives each value before that time and `Unavailable`
+after it. For example, `1 L/h * sqrt((tank.level - 1000 L) / 1 L) if tank.level >= 1000 L else 0 L/h`
+on a tank that falls through 1000 L takes 0 L/h from the root on, and the run goes on. The same
+square root with no switch stops the run just after the root, where the level is below 1000 L.
+
 The failure entry gives the words of the failure (`detail('message')`) and its kind
 (`detail('kind')`): the name of the rule that stopped the run. A contact that misses its targets
 (`contact_residue`) also gives what it found (`placements`), a frozen occurrence the flows that

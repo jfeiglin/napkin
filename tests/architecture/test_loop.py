@@ -4,8 +4,9 @@ The loop holds the construction of the solver of a moving method, and it accepts
 (`loop.accept_step`): the rate guard steps the solver, then the stall rule, the events and the progress
 rule follow. A method supplies its field, its watches and its booking.
 
-The tests here fail when a module of `napkin/` other than the loop makes a Radau solver or calls
-`solve_ivp` (the adapter of the private parts of SciPy makes none, `test_scipy.py`), and when a class of
+The tests here fail when a module of `napkin/` other than the loop makes a Radau solver (SciPy's, or
+`scipy_adapter.Sided`, the Radau of the loop) or calls `solve_ivp` (the adapter of the private parts of
+SciPy makes none, `test_scipy.py`), and when a class of
 a method (`ways.WAYS`), or a class that it inherits, steps a solver itself (`rate_guard.step`, or the
 `step` of a solver).
 """
@@ -16,12 +17,23 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from scipy.integrate import Radau
 
+from napkin.engine.continuous import scipy_adapter
 from napkin.engine.timeline.ways import WAYS
 
 ROOT = Path(__file__).resolve().parents[2]
 LOOP = 'napkin/engine/continuous/loop.py'
-SOLVERS = ('Radau', 'solve_ivp')
+# SciPy's Radau, each Radau of the adapter, and `solve_ivp`.
+SOLVERS = (
+    'Radau',
+    *(
+        name
+        for name, found in vars(scipy_adapter).items()
+        if isinstance(found, type) and issubclass(found, Radau) and found is not Radau
+    ),
+    'solve_ivp',
+)
 
 
 def _name(function):
@@ -68,6 +80,7 @@ def _modules():
 
 
 def test_only_the_loop_makes_a_solver():
+    assert 'Sided' in SOLVERS
     making = {name for name, tree in _modules() if _made(tree)}
     assert making == {LOOP}, 'a solver is made outside the loop'
 

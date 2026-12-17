@@ -18,11 +18,15 @@ from scipy.integrate import OdeSolution, Radau
 
 from napkin.engine.continuous.scipy_adapter import (
     C,
+    Sided,
+    accepted_rates,
     end_at,
     fast_reads,
     newton_norm,
     newton_tolerance,
     next_step,
+    place,
+    rates_at,
     restart_newton,
     retry_shorter,
     shortest_step,
@@ -426,3 +430,130 @@ def test_the_settings_of_the_constructor_are_attributes_that_the_engine_reads():
     solver.max_step = 1e-3
     solver.step()
     assert solver.t - solver.t_old <= 1e-3
+
+
+# ---- the solver of the loop, and a step that the solver did not take -------------------------------------
+
+
+def same_jacobian(one, other):
+    """Whether two Jacobians of Radau, dense or sparse, hold the same floats at the same places."""
+    if sp.issparse(one):
+        one, other = one.toarray(), other.toarray()
+    return one.tobytes() == other.tobytes()
+
+
+@JACOBIANS
+def test_a_sided_solver_is_radau_where_the_rates_have_a_value(sparsity):
+    """Where the rates have a value at each state that it evaluates, `Sided` is SciPy's Radau bit for bit:
+    the same Jacobian, and the same steps, evaluations and Jacobians after it."""
+    sided = Sided(
+        stiff, 0.0, [0.0, 1.0, 0.5], 10.0, rtol=1e-8, atol=1e-10, jac_sparsity=sparsity, unvalued=ValueError
+    )
+    plain = stiff_solver(sparsity)
+    assert same_jacobian(sided.J, plain.J)
+    while plain.status == 'running':
+        sided.step()
+        plain.step()
+        assert (sided.t, sided.y.tobytes(), sided.nfev, sided.njev) == (
+            plain.t,
+            plain.y.tobytes(),
+            plain.nfev,
+            plain.njev,
+        )
+        assert same_jacobian(sided.J, plain.J)
+
+
+def root_field(t, y):
+    """(-sqrt(y0), -y1): no value where y0 is below zero (`math.sqrt` raises `ValueError`)."""
+    return np.array([-math.sqrt(y[0]), -y[1]])
+
+
+def reflected(start):
+    """`root_field` where it has a value, and elsewhere the rates that `Sided` gives a column of its
+    Jacobian at the state `start`: 2 f(start) - f(2 start - y), the state moved to the other side."""
+    rates = root_field(0.0, start)
+
+    def field(t, y):
+        if y[0] >= 0:
+            return root_field(t, y)
+        return 2 * rates - root_field(t, 2 * start - y)
+
+    return field
+
+
+@pytest.mark.parametrize('sparsity', [None, sp.csc_array(np.eye(2))], ids=['dense', 'sparse'])
+def test_a_difference_of_the_jacobian_takes_the_side_that_has_a_value(sparsity):
+    """Next to the root of a square root, Radau moves the state of its Jacobian past the root, in the
+    direction of the rate there, and the rates have no value: SciPy's Radau fails. `Sided` takes the
+    columns that have no value at the state moved the other way, which gives the Jacobian of Radau on the
+    field that is 2 f(y) - f(2 y - y') at each state y' past the root, bit for bit. A trial state of a step,
+    at a time past that of the solver, still fails."""
+    start = np.array([1e-15, 1.0])
+    settings = dict(first_step=1e-3, rtol=1e-8, atol=1e-6, jac_sparsity=sparsity)
+    with pytest.raises(ValueError):
+        Radau(root_field, 0.0, start, 1.0, **settings)
+    sided = Sided(root_field, 0.0, start, 1.0, unvalued=ValueError, **settings)
+    oracle = Radau(reflected(start), 0.0, start, 1.0, **settings)
+    assert same_jacobian(sided.J, oracle.J)
+    assert np.isfinite(sided.J.toarray() if sp.issparse(sided.J) else sided.J).all()
+    with pytest.raises(ValueError):
+        sided.step()
+
+
+def test_the_rates_of_a_solver_are_those_at_its_state_and_an_evaluation_is_counted_and_watched():
+    """`accepted_rates` gives the rates at the state at which the solver stands, at its start and after
+    each step. `rates_at` evaluates the rates as a step does: the solver counts it, and a watch sees it."""
+    solver = stiff_solver(None)
+    watched = []
+    watch_rates(solver, watched.append)
+    for _ in range(3):
+        assert accepted_rates(solver).tobytes() == stiff(solver.t, solver.y).tobytes()
+        solver.step()
+    counted, at = solver.nfev, solver.t + 1e-3
+    state = solver.y + 1e-3 * accepted_rates(solver)
+    assert rates_at(solver, at, state).tobytes() == stiff(at, state).tobytes()
+    assert solver.nfev == counted + 1 and watched[-1] == at
+
+
+def test_a_solver_placed_at_the_end_of_a_line_goes_on_from_there():
+    """`place` puts the solver at the end of a step that it did not take, the line y + (t - t0) f of the
+    rates f at its state (`loop.accept_step`): it stands there with the given rates, and the solution of
+    its last step is the line. Its next step starts there, and Newton's iteration starts at the line: the
+    first states that the step evaluates are those of the line at its nodes. The step factors its matrices
+    again, and the solver goes on to the end of its interval, where its states agree with those of a new
+    solver from the end of the line, to the tolerance of the solvers. Placed at the end of its interval, it
+    is finished."""
+    calls = []
+
+    def field(t, y):
+        calls.append((t, np.array(y, dtype=float)))
+        return stiff(t, y)
+
+    solver = Radau(field, 0.0, [0.0, 1.0, 0.5], 3.0, rtol=1e-8, atol=1e-10)
+    for _ in range(4):
+        solver.step()
+    start, y, rates = solver.t, solver.y, accepted_rates(solver)
+    end = start + 1e-3
+    q = np.zeros((3, 3))
+    q[:, 0] = (end - start) * rates
+    line = step_solution(start, end, y, q)
+    there = rates_at(solver, end, line(end))
+    place(solver, end, line(end), there, line)
+    assert (solver.t_old, solver.t, solver.status) == (start, end, 'running')
+    assert solver.y.tobytes() == line(end).tobytes() and accepted_rates(solver) is there
+    assert solver.dense_output() is line
+    first, factored = len(calls), solver.nlu
+    solver.step()
+    assert solver.t_old == end and solver.nlu > factored
+    tried = (calls[first][0] - end) / C[0]
+    for (t, state), node in zip(calls[first : first + 3], end + tried * C, strict=True):
+        assert t == pytest.approx(node, rel=4e-16)
+        np.testing.assert_allclose(state, line(node), rtol=1e-12, atol=1e-14)
+    fresh = Radau(stiff, end, line(end), 3.0, rtol=1e-8, atol=1e-10)
+    while solver.status == 'running':
+        solver.step()
+    while fresh.status == 'running':
+        fresh.step()
+    np.testing.assert_allclose(solver.y, fresh.y, rtol=1e-6, atol=1e-8)
+    place(solver, 3.0, solver.y, accepted_rates(solver), line)
+    assert solver.status == 'finished'

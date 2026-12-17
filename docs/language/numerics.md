@@ -356,6 +356,16 @@ and every method:
   This is so on every method, also where the moment builds the set again. Where the moment stops the
   motion or turns it, at the start of a run, and where a stage, an edit or a placement at the moment
   changed the level, the stock counts as on the bound ([Intervals and bounds](#intervals-and-bounds)).
+- A branch can have no value past its switch: `1 L/h * sqrt((x - 1000 L) / 1 L) if x >= 1000 L else
+  0 L/h`, where `x` falls through 1000 L. Its value does not stop the run where the run does not get:
+  the step meets the switch at its root, and the switch changes there. At the root, the switch takes
+  the side to which the motion goes, the side `x < 1000 L` here: the side of the square root has no
+  value past the root, so no motion goes on into it ([change 38](../design/decisions.md#change-38),
+  [change 47](../design/decisions.md#change-47)). The run stops with the kind `evaluation` only at a
+  time that it reaches where the formula of the side in force has no value. So the same square root
+  with no switch stops the run just after the root. A value at rest inside the band below 1000 L
+  counts as on the threshold, so `x >= 1000 L` holds there, and the square root reads the actual
+  value of `x`: the run stops there by name ([methods.md](../engine/methods.md#sparse)).
 - Where the moment stops the difference, or turns it, the step starts on the band, and the two sides
   are equal inside it. For example, a stage can set the net rate of a stock that a switch compares
   to zero, or a stage can stop a stock inside its own band of a bound, which then counts as on the

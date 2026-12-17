@@ -628,6 +628,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     method = MOVING_DECLARED
     samples_at_opening = True
+    _unread = _UNREAD
     # Its state (`Way.state`) beyond the state of its step (`MovingTransfers`): the flags of its stores,
     # the branches and keyed rows of its region, which `restored` installs again, and the rest of a
     # segment that a moment kept (`kept`).

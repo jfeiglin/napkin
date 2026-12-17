@@ -302,6 +302,20 @@ another set integrate together, level by level.
   (`MovingTransfers.capacity_turns`). Component does the same on the loop.
 - A failure of the solver stops the run, and so do 1,000 accepted steps in a row each shorter than
   the crossing tolerance (`chattering`).
+- A trial state of a step never stops the run (`loop.accept_step`). Where the rates have no value at
+  a state that the solver tries, the step is made again from its start, half as long. A step that is
+  not longer than the crossing tolerance and still fails goes on the line of the rates at its start
+  (`loop._line`): the state at the time t is y0 + (t − t0) f0. It ends at the first time on that line
+  at which the rates have no value, which the engine halves to as for a step that no solver made
+  (`locate.first_change`), or at its own end where they have a value there. No trial state of the
+  solver is on the line, and its books and its record are those of the rates at its start
+  (`CollocationRates.line`). Its events end it as they end a step of the solver, so a switch that
+  the line meets changes at its root ([Branches](#branches-and-the-comparison-band)). Where no event
+  ends the line before a time at which the rates have no value, the run arrives there, and the next
+  step, which has no rates at its start, stops the run (`loop.rate_failure`): with the kind of its
+  failure, `evaluation` where the failure has none. A difference of the Jacobian next to a state at
+  which the rates have a value takes the side of that state that has one
+  (`scipy_adapter.Sided`). Component and MovingDeclared do the same.
 - A step that no solver made (a set with no stocks, a closed form of Component) ends at the first
   time at which the network gives no rates (`Sparse._valid_end`). The engine reads the rates of such a
   step only for the record. Where the record fits them from samples, the first sample that has no
@@ -394,7 +408,8 @@ state of a step, by the solver of the set. The engine does not trace these trial
   the answers of each segment, so no piece spans it. A kink of the answers at another time is inside
   a piece, within the tolerance of its fit.
 - The rules of the loop hold: where an evaluation fails at a trial state, the loop makes the step
-  shorter; the step cap reads the field inside a long step; the stall rule and the progress rule stop
+  shorter, and a step not longer than the crossing tolerance goes on a line ([Sparse](#sparse)); the
+  step cap reads the field inside a long step; the stall rule and the progress rule stop
   the run.
 - Past its switch, a branch that the segment holds can have no answer: a limit `<= fmax(0 L/h, x)`
   held on `x`, where `x` falls below zero. At such a trial state, the program's own branches answer
@@ -481,6 +496,16 @@ One step never mixes two branches:
   uses its physical net rate. The derivative of the difference goes through the formulas that it
   reads (`surfaces.gradient`, with `core/derivatives.py`). Where the engine has no derivative of a
   value, a difference of second order along the field gives it (`surfaces.difference`).
+- A side of a switch at which a rate steps can have no value along the short time: a square root past
+  its root, such as `sqrt((x - 1000 L) / 1 L)` held on the side `x >= 1000 L` while `x` falls. That
+  side has no σ, and no motion goes on into it. Where the other side moves the state away from the
+  switch into itself, the segment takes that side (`MovingTransfers._cases`): the side to which the
+  motion goes ([change 38](../design/decisions.md#change-38),
+  [change 47](../design/decisions.md#change-47)). Else the switch has no case, and the segment reads
+  its comparison at each state, as for a switch whose change the state cannot read. Where a rate of
+  the side that a decision of a moment holds has no value at the state (a square root of a value just
+  below zero, at a root that the engine locates with roundoff), the switch holds no side for the next
+  segment (`Way.held_sides`), and that segment decides it as above.
 - A switch at which a rate steps (a comparison, a membership or a keyed read) is at a switch only on
   it: its two sides are equal to the roundoff of their size (`surfaces.on_switch`), the step before
   located it, or the segment before rests on it. Elsewhere in its band, it keeps the side that the
@@ -526,7 +551,10 @@ One step never mixes two branches:
   whose equivalent control has no unique answer stop the run (`sliding_undetermined`).
 - The sides and the flags of the bounds of a segment agree (`Sparse._decide`): the engine settles the
   flags with the program's own branches, classifies the switches, and settles the flags again with
-  the sides that it chose. A rest decided with flags that this changes is decided again with the new
+  the sides that it chose. Where a rate of the program's own branches has no value at the start (a
+  square root just past its root, on the side that the band reads, where the switch keeps the other
+  side), the flags settle only with the sides that it chose. A rate that has no value with those sides
+  stops the run there. A rest decided with flags that this changes is decided again with the new
   flags, so a store that its bound holds at the level of a switch moves at its held rate there. The
   trace records the rests and the repelling switches of the final decision.
 - A set decides at one door (`Sparse.decide`): where it starts, where it makes its next step, in each

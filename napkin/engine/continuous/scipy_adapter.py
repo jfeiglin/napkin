@@ -17,12 +17,17 @@ part of SciPy. This module holds each of them, behind a function whose text is i
   the longer step that it takes again to an event;
 - `fast_reads` and `step_solution`: the solution of the last step of a solver, and the solution of a step
   of Radau made again from its parts with no solver, each of which gives its value at one time with less
-  work than SciPy's, the same floats (`_Solution`).
+  work than SciPy's, the same floats (`_Solution`);
+- `Sided`: SciPy's Radau, whose difference of the Jacobian takes, where the rates have no value at the
+  state that it perturbs, the perturbation of the other sign;
+- `accepted_rates`, `rates_at` and `place`: the rates at the state that a solver accepted, an evaluation
+  of its rates as its steps evaluate them, and a solver put at the end of a step that it did not take
+  (the line of `loop.accept_step`).
 
 The project allows `scipy>=1.18,<2`, and a minor release of SciPy can change each of these parts.
 `tests/engine/test_scipy_adapter.py` pins each contract on the installed SciPy, so a release that breaks
 one fails that test. `tests/architecture/test_scipy.py` keeps the private parts of SciPy in this module.
-This module makes no solver and steps none: the loop does.
+This module makes no solver and steps none: the loop does, of the class `Sided`.
 
 Outside this module, the engine uses the public interface of a solver: `step`, `dense_output`, the
 attributes `t`, `y`, `t_old`, `t_bound` and `status`, and the settings of its constructor `max_step`,
@@ -39,6 +44,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+from scipy.integrate import Radau
 from scipy.integrate._ivp.radau import RadauDenseOutput
 
 from ..numerics import RADAU_SHORTEST_SPACINGS
@@ -178,3 +184,82 @@ class _Solution(RadauDenseOutput):
         found = np.dot(self.Q, np.array((x, x * x, x * x * x)))
         found += self.y_old
         return found
+
+
+class Sided(Radau):
+    """SciPy's Radau whose difference of the Jacobian takes the side of a state that has a value. Radau
+    makes its Jacobian by finite differences (`num_jac`): it evaluates the rates at the state of the
+    Jacobian moved by a small perturbation of each column, or of each group of the columns of its sparse
+    pattern, in the direction of the rate of the column there. Those states are trial states: the run
+    reaches none of them. Where the rates have no value at one of them (`unvalued`, the failures of an
+    evaluation), they are taken at the state moved the other way: 2 f - f(y - d) stands for f(y + d), so
+    that the difference is the one on the other side, of the same order. The Jacobian of a solver at a
+    state next to the root of a square root, where the rate moves the state past the root, is such a
+    difference. Where the rates have a value at each state, the Jacobian is that of SciPy, bit for
+    bit: the columns go through SciPy's own evaluation, as one call. Where they have none on the two sides,
+    the first failure stands.
+
+    SciPy evaluates the columns with the function `fun_vectorized`, which its constructor sets and which
+    `num_jac` reads at each Jacobian: the property here gives it the columns of SciPy back on the side
+    that has a value. The state of the Jacobian is the state at which the solver stands: its constructor
+    takes it there, and a step takes it at its start (`Radau._step_impl`)."""
+
+    def __init__(self, *args, unvalued, **kwargs):
+        self.unvalued = unvalued
+        super().__init__(*args, **kwargs)
+
+    @property
+    def fun_vectorized(self):
+        return self._sided
+
+    @fun_vectorized.setter
+    def fun_vectorized(self, columns):
+        self._columns = columns
+
+    def _sided(self, t, states):
+        """The rates at the time t at each column of `states`, the state of the solver perturbed (see the
+        class)."""
+        try:
+            return self._columns(t, states)
+        except self.unvalued:
+            if t != self.t:
+                raise
+        found = np.empty_like(states)
+        for k in range(states.shape[1]):
+            column = states[:, k : k + 1]
+            try:
+                found[:, k] = self._columns(t, column)[:, 0]
+            except self.unvalued as problem:
+                try:
+                    other = self._columns(t, 2 * self.y[:, None] - column)[:, 0]
+                except self.unvalued:
+                    raise problem from None
+                found[:, k] = 2 * self.f - other
+        return found
+
+
+def accepted_rates(solver):
+    """The rates at the state at which `solver` stands, which it evaluated there: at its first state, in
+    its constructor, and at the end of each step that it accepts (`f`)."""
+    return solver.f
+
+
+def rates_at(solver, t, y):
+    """The rates of `solver` at the time t and the state y, as its steps evaluate them (`fun`): the solver
+    counts the evaluation, and a watch (`watch_rates`) sees it."""
+    return solver.fun(t, y)
+
+
+def place(solver, t, y, rates, solution):
+    """Put `solver` at the state y at the time t, with the rates `rates` there, after a step from where it
+    stands that it did not take, whose dense solution is `solution` (`step_solution`): the line of
+    `loop.accept_step`. Its next step starts there, as after a step that it accepted: Newton's iteration
+    starts at `solution`, the control of the step size forgets the error of its last step (as at a first
+    step), and the Newton factors go, as each holds 1/h. The Jacobian stays. At the end of its interval
+    the solver is finished."""
+    solver.t_old, solver.y_old = solver.t, solver.y
+    solver.t, solver.y, solver.f = t, y, rates
+    solver.sol = solution
+    solver.h_abs_old = solver.error_norm_old = None
+    solver.LU_real = solver.LU_complex = None
+    solver.status = 'finished' if t >= solver.t_bound else 'running'

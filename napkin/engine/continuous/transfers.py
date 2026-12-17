@@ -316,6 +316,15 @@ class CollocationRates:
             self.samples[at] = self.again(at, step(at))
         return self._missed(solver, step, nodes) <= tolerance
 
+    def line(self, step):
+        """The samples of a step on the line of the rates at its start (`loop._line`): the sample at its
+        start, at each of its nodes. The rates of its legs hold through it, as the rates of its stores do,
+        so its books hold its change. The evaluations on the line that found where the rates have a value
+        are no samples of it."""
+        start = self.last[1]
+        for at in (*(step.t_old + step.h * C[:2]), step.t):
+            self.samples[at] = start
+
     def stops(self, step, cut):
         """Whether a leg whose rate is not zero at the start of `step` (its sample there: `start`, or
         the end node of the step before) has a rate of zero at a node of it past the time `cut`: there

@@ -2154,6 +2154,47 @@ of the engine after the repair. Each item below names its package of work.
   asserts that the records service is back before the product work ends. The MIGRATION page of
   `heat_wave_blackout`, and the items and the rows of W21 and W22, say that a queue keeps the band
   only where its stage stops the work. No answer of the engine changes (W25).
+- **Fixed: a branch that has no value past its switch stopped the run before the switch.** A step of
+  the solver evaluates the rates at states that the run does not reach: the trial states of the step
+  (its nodes and the iterates of Newton's iteration), the states of the differences of its Jacobian,
+  and the state ahead from which Radau selects its first step. Past the root of a switch, the branch
+  that the segment holds can have no value there: `1 L/h * sqrt((tank.level - 1000 L) / 1 L) if
+  tank.level >= 1000 L else 0 L/h` on a tank that falls through 1000 L. The loop made the step shorter,
+  and a failure in a step no longer than the crossing tolerance stopped the run at the start of that
+  step, with the kind `evaluation`: at 999.9999999976264 h, or at 999.9999996893147 h with a stage half
+  a band before the root, so the run stopped before the root, at a state that had rates. The
+  differences of the Jacobian (`num_jac`) next to the root, and the first step of a solver that a
+  moment built again there, failed the same way, as did a moment that built the set again a fifth of a
+  band past the root, and a declared solver whose limit reads such a branch (at 1000 h). Now a run
+  stops with the kind `evaluation` only at a time that it reaches, where a formula of the side in force
+  has no value. A step that is not longer than the crossing tolerance and still fails goes on the line
+  of the rates at its start, to the first time on that line at which the rates have no value
+  (`loop._line`, `locate.first_change`); its events end it as on a step of the solver, so the switch
+  changes at its root. At the root, the switch takes the side to which the motion goes: the side that
+  has a value moves the state away from the switch, and no motion goes on into the side that has none
+  (`MovingTransfers._cases`; changes 38 and 47). The differences of the Jacobian take the side of a
+  state that has a value (`scipy_adapter.Sided`); a solver whose first step Radau cannot select tries
+  its whole interval, and the steps make it shorter (`loop.solver`); a decision whose program's own
+  branches have no value at its start settles the flags of its bounds with the sides that it chose
+  (`Sparse._decide`); a switch whose held side has no value at a moment holds none
+  (`Way.held_sides`). The guarded square root now completes on every method (Sparse, Component, its
+  closed form, MovingDeclared), with 0 L/h from the root and the integral of the square root in the
+  box. With no switch, the run stops just after the root (1000.0000000000003 h falling,
+  1000.0000000000001 h rising, on each method), with each value
+  before it and `Unavailable` after it. A tank at rest inside the band below 1000 L counts as on the
+  threshold, so `>=` holds and the square root of its level stops the run there by name, at the time
+  of the rest, on every method (Family, Lines, Declared, Sparse, Component). A membership in a range
+  from 1000 L to the level, behind the same switch, gave 1500.0000011511586 L where the oracle gives
+  1500 L, because the switch left the set at the root; now it gives the oracle's value. Runs in which
+  no evaluation fails give the same records bit for bit. The records of runs that stopped by a failed
+  evaluation change (type A): a moving solver with no answer once a store falls below its bound stops
+  at the time of that bound (5.0 h, not 4.9999999915838 h; 2.0 h, not 1.9999999960083972 h); a
+  capacity that goes below zero at 400 h stops at 400.00000000000006 h, not 399.99999999949415 h; a
+  rate with no value past 1.1 h stops at 1.1000000000000003 h, not 1.099999997217206 h; a store of
+  1e300 e^t on Sparse, whose solver overflows in its trial states from 17.3939 h, stops by the rule of
+  short steps (`chattering`) at 17.39391057487321 h, not with `evaluation` at 17.39390189958808 h; and
+  the trace of a guarded square root gives the side of its `else` at the root (the values are the
+  same). (W26)
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

@@ -263,8 +263,12 @@ budgets above, `crossing` shapes the answers of a run:
   ([language/numerics.md](language/numerics.md#where-a-change-is-placed)). The record places each
   change of a yes/no that it fits to within `crossing`.
 - A run whose solver takes 1,000 accepted steps in a row, each shorter than `crossing`, stops with
-  `chattering`. An evaluation of the rates that fails in a step no longer than `crossing` stops the
-  run.
+  `chattering`. An evaluation of the rates that fails in a step no longer than `crossing` does not
+  stop the run there: the step goes on the line of the rates at its start, to the first time on that
+  line at which the rates have no value. An event on the line, such as the root of a switch, ends it.
+  Else the run stops at that time, with `evaluation`, and the record gives each value before it and
+  `Unavailable` after it
+  ([engine/README.md](engine/README.md#when-a-run-stops)).
 
 It is a setting as the tolerances of integration are: a time that a run computes in floats carries
 roundoff, so the engine tells two moments apart only from a least time, above that roundoff and below

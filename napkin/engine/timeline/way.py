@@ -5,7 +5,7 @@ from abc import ABC, abstractmethod
 from bisect import bisect_right
 from contextlib import nullcontext
 from functools import cached_property
-from math import inf, isfinite
+from math import inf, isfinite, nan
 from types import MappingProxyType
 
 import numpy as np
@@ -508,6 +508,9 @@ class MovingTransfers(Way):
 
     moves = True
     _selected_guard = None  # the guard of the arms that the solver last selected (`guard_for`)
+    # What a read of the field of the way raises where the state cannot read it (`held_sides`): a
+    # formula with no value there. The answer of a declared solver raises its own failure there.
+    _unread = UNREAD
     # The state of its step, which the integration loop starts each solver from (`continuous/loop.py`;
     # docs/design/decisions.md, change 39), one for each method that moves: the time `t` at which its
     # stores stand (their levels are in the arguments of the constructor), the first step of its next
@@ -901,8 +904,9 @@ class MovingTransfers(Way):
         of the switch, the gap of its comparison at t, the side, the direction in which the gap moves
         there along the field of the step, `surfaces.motion`). A way that decides its switches at t keeps
         such a side where its gap moves on in that direction (`_switch_signs`, `surfaces.departing`). A
-        way that has no state at t holds none. The reads are those of a trial: they count for no budget
-        of the run, and the way keeps nothing of them."""
+        way that has no state at t holds none, and a switch whose side has no value there (a square root
+        at its root, `_unread`) none. The reads are those of a trial: they count for no budget of the
+        run, and the way keeps nothing of them."""
         signs, region = self._segment_signs(), self.region
         surfaces = set(region.surfaces)
         pairs = [
@@ -928,7 +932,7 @@ class MovingTransfers(Way):
                     if rates is None:
                         rates = self._switch_field(t, y)
                     direction = motion(pair, self._side, t, y, rates, comparisons)
-                except UNREAD:
+                except self._unread:
                     continue
                 gap = comparisons.gap_band(*pair, *values)[0]
                 held.append((switch_texts(pair), gap, signs[pair], direction))
@@ -966,9 +970,13 @@ class MovingTransfers(Way):
         switch, so both hold: its case is the side to which the field moves it, or its band where it moves
         to neither; these switches share one field, with every contact on the side of its threshold. A
         switch whose change the state cannot read there (`missed`, or an error of `unread` of the field)
-        has no case: the segment reads its comparison at each state. The steady switches come first,
-        then the others in their order; a sign that the caller gives a contact between two of them
-        changes no field, since each field puts every contact on the side of its threshold."""
+        has no case: the segment reads its comparison at each state. A switch at which a rate steps whose
+        change the state can read on one side only, as the other side has no value along the short time
+        (a square root past its root), takes the side to which the motion goes: the side that it can read,
+        where that side moves the state away from the switch into itself, as no motion goes on into a
+        side that has no value; else it has no case. The steady switches come first, then the others in
+        their order; a sign that the caller gives a contact between two of them changes no field, since
+        each field puts every contact on the side of its threshold."""
         threshold = dict.fromkeys(contacts, 0)
         steady = [pair for pair in contacts if pair not in self.jumps]
         if steady:
@@ -983,17 +991,25 @@ class MovingTransfers(Way):
         for pair in contacts:
             if pair not in self.jumps:
                 continue
-            sides = []
-            try:
-                for side in (-1, 1):
-                    choose({**signs, **threshold, pair: side})
-                    sides.append(along([pair])[pair])
-            except unread:
-                continue
-            if pair in missed:
-                continue
-            (_, (minus, _)), (_, (plus, _)) = sides
-            yield pair, case(*sides), minus, plus
+            sides = []  # the change on each side, or None where the state cannot read it there
+            for side in (-1, 1):
+                choose({**signs, **threshold, pair: side})
+                try:
+                    found = along([pair])[pair]
+                except unread:
+                    found = None
+                if pair in missed:
+                    found = None
+                    missed.discard(pair)
+                sides.append(found)
+            if None not in sides:
+                (_, (minus, _)), (_, (plus, _)) = sides
+                yield pair, case(*sides), minus, plus
+            elif sides != [None, None]:
+                side = 1 if sides[0] is None else -1  # the side that the state can read
+                way, (sigma, _) = sides[(side + 1) // 2]
+                if way == side:
+                    yield pair, side, *((nan, sigma) if side > 0 else (sigma, nan))
 
     @abstractmethod
     def _transfer_amount(self, solution, start, end):
