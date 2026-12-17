@@ -539,7 +539,11 @@ One step never mixes two branches:
   (`collections.Keys.find`, `collections.key_sides`): a key inside the band of the key of the read is
   at or below it, and two keys inside the band of each other are equal, so the member that the model
   creates later wins. The search for the next change of a keyed read that moves takes the keys in
-  their order, to the root (`Sparse._selector`).
+  their order, to the root (`Sparse._selector`). A step reads a keyed read by the time at its key
+  times (`collections.Stepped`), and a keyed read of members that change in a run by their natural
+  keys (the start of an occurrence, the creation number of a flow) with no band
+  (`collections.member_at`, `at_keys`); a formula that is no rate reads both with their band
+  ([numerics.md](../language/numerics.md#the-band-rule)).
 - A switch whose rates do not step (of `min`, `max`, `clip` or `abs`) has one rate on its two sides at
   a contact, anywhere in its band: the segment takes the side to which that rate moves the state
   (`surfaces.leaving`), and where it moves to neither side, it starts on the threshold and the root at
@@ -841,10 +845,11 @@ no set. The sets that integrate together on the sparse integrator move at each s
 are made again together: each change reaches each of them
 (`tests/engine/test_sets_of_one_instance.py`). The window of the search is what holds whatever the
 moments before its end do: the next event of each set that it reads (`Way.peek_of`), the end of the
-window of the next key time of a keyed read by the time, or the end of the window of the horizon
-(`Clock.reach`). At the end of a moment a prediction is kept where nothing that it read changed,
-nothing that it found came, and each comparison is within its band now where it was when the
-prediction was made; else it is made again. One rule says what a change of the plan reaches
+window of the next key time of a keyed read by the time (with the entry of the time into the band
+of a key time that a watched condition reads, `Run.key_times`), or the end of the window of the
+horizon (`Clock.reach`). At the end of a moment a prediction is kept where nothing that it read
+changed, nothing that it found came, and each comparison is within its band now where it was when
+the prediction was made; else it is made again. One rule says what a change of the plan reaches
 (`kept.reached`): the members of a
 collection where they change, a name where it gets a definition, an occurrence where it finishes
 (its formulas freeze there), and the names of the scales that a run evaluated. So a start or a

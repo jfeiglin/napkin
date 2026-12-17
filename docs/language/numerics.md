@@ -397,6 +397,17 @@ and every method:
   in an assertion reads its band: inside the band, the two sides are equal
   ([change 46](../design/decisions.md#change-46)). A read of a rate in that comparison gets the value
   of the rate, as above.
+- A keyed read in a formula that is no rate compares its key with the keys of the members with their
+  band, as a comparison does ([Keys](values-and-types.md#collections-keys-and-projections)). This is
+  so also for a natural key: the start of an occurrence and the creation number of a flow. A keyed
+  read by the time selects the entry of a key time from the entry of the time into the band of the
+  key time: from the key time less its band. Each reader of the formula reads it so: a stage before
+  and after a write, a guard, a formula that reads it, the record, `read` and `report`, a trigger's
+  condition, a reset, a gate and an assertion. So a watched condition on it changes there too. Where
+  the band of the key time lasts no more than the crossing tolerance, a watched condition on it
+  changes at the key time itself, as one on the time does (below). A rate reads the same keyed read
+  at its key times, and by its natural keys with no band, as its step does (above). Where a rate and
+  a formula that is no rate read the same keyed read, each reads it by what it is.
 
 A trigger's condition changes where the difference of its sides enters or leaves its band: `x >= 5 L`
 holds from `5 L` less the band. A trigger with no reset is ready again where the engine reads its
@@ -412,6 +423,10 @@ the band, which the engine places from the line of the time in exact arithmetic
 - `t >= 3 h` has a band of 3e-9 h. It holds from 3 h.
 - `t >= 24 h` has a band of 2.4e-8 h. It holds from 24 h less 2.4e-8 h, and a trigger on it fires
   there, at 23.999999976 h.
+- `Reading.instances.by(hour).at(t).factor`, with a reading at 1000 h, compares the time with
+  1000 h, with a band of 1e-6 h. In a formula that is no rate, it reads the factor of that reading
+  from 1000 h less 1e-6 h, and a trigger on the formula fires there. In a request, it reads that
+  factor from 1000 h, where the step changes.
 - `since(x) >= D` compares the time since `x` started with `D`. `t >= S + D`, where `x` started at
   `S`, compares the time with `S + D`. These are different values, so they have different bands, and
   they can change at different times. For `S` = 100 h and `D` = 24 h, the first holds from 124 h less

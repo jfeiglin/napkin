@@ -25,7 +25,11 @@ One evaluator serves four readers:
   the difference into its band where that changes the answer, more than the crossing tolerance
   before the root (`entry`); within its band, at its root too where the difference moves to a side
   on which the answer is another, it answers as within the band up to the exit from the band on that
-  side, where its answer changes just after the moment of the exit.
+  side, where its answer changes just after the moment of the exit. A key of a keyed read that a
+  watched condition reads outside a rate is read as a formula that is no rate reads it: the read
+  selects a member from the entry of the key into the band of the member's key (`keyed`), as a
+  keyed read by the time does from the entry of the time into the band of a key time; a rate reads
+  it at the root, as its step does.
 
 There is no absent value (decision D4). A field declared without a value fails when it is read; a
 setting of a flow or an endpoint that the model left out reads as its default (a request of zero,
@@ -393,6 +397,7 @@ class Ev:
             may_draw=may_draw,
             defer=defer,
             in_formula=0,
+            rating=0,  # how deep the evaluation is in rates (`_rate_setting`)
             probing_faces=False,
             reading=None,  # the sides of the step of a frame that a report reads (`View.sides`)
             rate_sides=None,  # those sides, in the evaluation of a rate that the report reads
@@ -472,8 +477,10 @@ class Ev:
                 raise Diagnostic(f'the formula {label(c)} reads itself')
             self.shared.busy.append(c)
             self.shared.in_formula += 1
+            rate = _rate_setting(c)
+            self.shared.rating += rate
             sides = self.shared.rate_sides
-            if sides is None and _rate_setting(c):
+            if sides is None and rate:
                 if self.shared.reading is not None:
                     # A rate that a report reads: the value that the step of the frame used (`sided`).
                     self.shared.rate_sides = self.shared.reading
@@ -486,6 +493,7 @@ class Ev:
             finally:
                 self.shared.busy.pop()
                 self.shared.in_formula -= 1
+                self.shared.rating -= rate
                 self.shared.rate_sides = sides
         if self.shared.contact_reads is not None and c in self.run.stores:
             self.shared.contact_reads.add(c)
@@ -777,6 +785,22 @@ class Ev:
         s = self.order(x, y, operands, edges, kept)
         if sided and not self.shared.probing_faces:
             self.run.sides_read[key] = s, _difference(x, y), lambda tau: self.motion(x, y, operands, tau)
+        return s
+
+    def keyed(self, x, key, operands):
+        """The order of the key `x` of a keyed read and the key of a member (`sided`). A watched condition
+        that reads it outside a rate reads it as a formula that is no rate does, with the band: where
+        `x` moves toward the key, the read selects the member from where `x` enters the band of the key,
+        more than the crossing tolerance before the root (`entry`), and that is where its answer
+        changes; a rate reads it at the root, as its step does (docs/language/numerics.md, "The band
+        rule")."""
+        stops, contacts = len(self.shared.stops), len(self.shared.contacts)
+        s = self.sided(x, key, operands)
+        if isinstance(x, Poly) and self.shared.watched and not self.shared.rating:
+            entry = self.entry('>=', x, key, operands, plain(poly(x) - poly(key)))
+            if entry is not None:
+                del self.shared.stops[stops:], self.shared.contacts[contacts:]
+                self.shared.stops.append(entry)
         return s
 
     def sign(self, d, operands=None):
@@ -1395,7 +1419,7 @@ class Ev:
             found = None
             for item in c.items:  # the greatest key at or below x; of equal keys the later-created member
                 key = self.attr(item[1], c.key_field) if c.key_field else item[0]
-                if self.sided(x, item[0], (args[0], key)) < 0:
+                if self.keyed(x, item[0], (args[0], key)) < 0:
                     continue
                 if found is None:
                     found = item

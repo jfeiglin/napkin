@@ -170,7 +170,10 @@ consulted; and how far the plan of the run had changed (`RunPlan.structure`) and
 sets held (`Ways.registered`) where it was made or last held. The window of its search ends where
 what it reads can change whatever the moments before do: at the next event of each set that it reads
 (`Way.peek_of`, not at an event of another set of its instance), at the band of the next key time of
-a keyed read by the time, or at the band of the horizon (`_kept_window`), not at the next moment. At
+a keyed read by the time, or of the next entry of the time into the band of a key time that a
+watched condition reads through formulas that are no rates (`banded`, `Run.key_times`: there that
+condition reads the keyed read change), or at the band of the horizon (`_kept_window`), not at the
+next moment. At
 the end of each moment (`predict_all`) the prediction of each watched condition is kept where all of
 these hold, and else it is made again:
 
@@ -666,6 +669,9 @@ class Triggers:
         # The keys of the predictions made since the last moment that read nothing of the ways and wait
         # for the next moment to get their bound and their keys, or none (`_settled`, `begin`).
         self.waiting = []
+        # The keyed reads by the time that the watched conditions read with their band (`banded`), or
+        # None: found again after the rounds of each moment.
+        self.banded_steps = None
 
     def begin(self):
         """A moment begins: what the predictions found and what the rounds read hold no more (see the
@@ -674,6 +680,7 @@ class Triggers:
         else holds none (`_Forecast.keeps`). At the horizon the run predicts nothing (`Run.ahead`), and
         keeps none."""
         waiting, self.waiting = self.waiting, []
+        self.banded_steps = None
         run = self.run
         reach = math.inf if run.now >= self.plan.horizon else run.clock.reach(run.now)
         forecasts = self.forecasts
@@ -1081,6 +1088,24 @@ class Triggers:
         for index, (_, _, node) in enumerate(self.plan.checks):
             found.append((('assert', index), node))
         return found
+
+    def banded(self, again=False):
+        """The keyed reads by the time over keys that the inputs fix that a watched condition reads
+        through formulas, reductions and keyed reads that are no rates (`Plan.banded_steps`): the
+        condition reads each with its band, so its answer can change where the time enters the band of
+        a key time, which the run makes a moment (`Run.key_times`). Found again with `again`, after the
+        rounds of a moment (`Run.discrete`), where what is watched can have changed; each condition's
+        finding is kept until what it read changes (`kept`)."""
+        if again or self.banded_steps is None:
+            found = set()
+            for _, node in self.watched():
+                found |= self.kept.get(
+                    ('banded', node),
+                    lambda facts, node=node: self.plan.banded_steps(node),
+                    _names_of((node,)),
+                )
+            self.banded_steps = frozenset(found)
+        return self.banded_steps
 
     def reads_any(self, names):
         """Whether a watched condition reads any of `names`."""

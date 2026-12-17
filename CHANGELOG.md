@@ -2195,6 +2195,34 @@ of the engine after the repair. Each item below names its package of work.
   short steps (`chattering`) at 17.39391057487321 h, not with `evaluation` at 17.39390189958808 h; and
   the trace of a guarded square root gives the side of its `else` at the root (the values are the
   same). (W26)
+- **Fixed: a formula that is no rate read a keyed read by the time at its key times, and a natural
+  key with no band.** A keyed read compares its key with the keys of its members with their
+  comparison band, as a comparison does. A formula that is no rate must so select the entry of a key
+  time from where the time enters the band of the key time: from the key time less its band (1e-6 h
+  before 1000 h). The run read a keyed read by the time over keys that the inputs fix at its key
+  times, where the step of a way reads it (`Stepped`), for a stage before its writes, a guard, a
+  formula that reads it, a trigger, a reset, a gate and an assertion. So for up to the band before
+  each key time, these read the entry before it, where a stage after a write and the record read the
+  entry of the key, and a trigger, a reset, a gate or an assertion on the formula changed at the key
+  time, not at the entry into its band. A read of members that change in a run by their natural keys
+  (the start of an occurrence, the creation number of a flow) compared them with no band, in the run
+  and in the record. Now a read that is no rate compares the time and the natural keys with their
+  band, at the one place where the run evaluates a read of a collection (`Run._evaluated`,
+  `Collection.present`, `collections.member_at`), and in the record (`Reader._dynamic`). A rate and
+  the step of a way read them at their keys, as before (`at_keys`, `Plan.reads_at_keys`): W24 holds.
+  Where a watched condition reads a keyed read by the time through formulas that are no rates
+  (`Plan.banded_steps`, `Triggers.banded`), the run makes a moment where the time enters the band of
+  each key time (`Run.band_entries`, `collections.band_entry`, `Run.key_times`), and the condition
+  changes there, as `t >= K` does (W18); where that band lasts no more than the crossing tolerance
+  (a key time up to 10 h), at the key time. The oracle does the same for a key of a keyed read that
+  a watched condition reads outside a rate (`Ev.keyed`).
+  `tests/engine/test_a_formula_that_is_no_rate_reads_a_key_time_with_its_band.py` (116 tests: a
+  stage before and after a write, a guard, a formula that reads the price, the record, a trigger, a
+  reset, a gate and an assertion; key times of 1000 h and 1234.5678 h, rising and falling, on each
+  of the six methods; times before the band, inside it, at the key time and past it; a stop and a
+  resume inside the band; natural keys of occurrences and flows) fails in 101 on f9307bb, and the
+  new test of `tests/reference/test_collection_keys.py` fails there in the oracle. No record of
+  tests/engine, of the quick set or of the timing set changes (W27).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

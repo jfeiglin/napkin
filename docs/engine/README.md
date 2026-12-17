@@ -111,7 +111,10 @@ The plan (`napkin/engine/timeline/plan.py`) reads the program once for each conf
   - which entries a `where` keeps (`where`): each entry whose test holds, and each entry with no
     test, in their order;
   - which entry a key selects (`at_or_below`): the entry with the greatest key at or below the key.
-    Of equal keys, the entry created later wins.
+    Of equal keys, the entry created later wins. A read that is no rate compares the keys with
+    their band (`Keys.find`, `key_sides`). A rate and the step of a way read a keyed read by the
+    time at its key times (`Stepped`), and the natural keys of members that change in a run with no
+    band (`member_at`, `at_keys`).
 - **Stocks.** A value is a stock when a flow or a `move` touches it anywhere in the program. This
   also holds in an occurrence that did not start yet. The plan finds them from the ends of the flows
   and the targets of the moves (`Plan._declare_ends`, `Plan._stock_targets`).
@@ -221,6 +224,9 @@ first time that the engine tells apart from the moment is the first float time p
 Between two moments each connected set runs on its method. The next moment is the earliest of:
 
 - a stage that is due, the end of a `reset after D`, or a key time of a keyed read by the time;
+- the entry of the time into the band of a key time of a keyed read by the time that a watched
+  condition or assertion reads through formulas that are no rates (`Triggers.banded`,
+  `Run.band_entries`), where that band lasts more than the crossing tolerance;
 - the horizon;
 - the first contact of a watched condition or assertion;
 - an event of a method (a stock that reaches a bound, the end of a segment) that changes what a
@@ -453,8 +459,12 @@ through the formulas and the collections that it reads (`Reader._evaluated`). So
 that the step in force used, also inside the band of a switch
 ([numerics.md](../language/numerics.md#the-band-rule)). A rate with no such entry, as one of a way
 that holds its values, reads each comparison with its band, which is the side of its step there, and
-each keyed read by the time at its key times, as its step does (`Reader._stepping`). A comparison
-that is written in a formula that is no rate reads its band. A record has one reader (`Reader.of`),
+each keyed read by the time at its key times, and each keyed read of members that change in a run
+by their natural keys with no band, as its step does (`Reader._stepping`, `Plan.reads_at_keys`). A
+comparison that is written in a formula that is no rate reads its band, and so does a keyed read in
+it: a keyed read by the time selects the entry of a key time from where the time enters the band of
+the key time ([numerics.md](../language/numerics.md#the-band-rule)). A record has one reader
+(`Reader.of`),
 which its first read makes with its plan, and every later `read`, `report` and `Reader.history` of
 the record shares it.
 

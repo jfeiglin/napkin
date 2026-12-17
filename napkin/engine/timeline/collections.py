@@ -31,10 +31,11 @@ parts:
 - **Its selection by key** (`op` `at`): the entry with the greatest key at or below the key of the
   read (`key`, x), of equal keys the one created later; below the first key, or on an empty
   collection, it fails when it is read. x the time `t` (`by_time`) on keys that the inputs fix
-  selects its entry only at the keys, its key times (`Plan.stepped`, `Stepped`); any other x, and
-  keys that change, select it where the read is evaluated. The keyed reads of one collection share
-  its entries, its kept entries and, where the inputs fix its keys, its index (`Plan.lookup_reads`,
-  `Run.index_for`).
+  changes its entry only at the keys, its key times (`Plan.stepped`): a rate and the step of a way
+  select it at the key times (`Stepped`), and a read that is no rate from where the time enters the
+  band of a key time (`Keys.find`, `band_entry`). Any other x, and keys that change, select it where
+  the read is evaluated. The keyed reads of one collection share its entries, its kept entries and,
+  where the inputs fix its keys, its index (`Plan.lookup_reads`, `Run.index_for`).
 - **Its reduction** (`op` in REDUCTIONS): `sum`, `count`, `any`, `all`, `min` or `max` of its kept
   entries. An empty `sum` is zero in its unit, `count` zero, `any` false and `all` true; `min` and
   `max` of an empty collection fail when they are read (D4). A sum adds in the shape of a pairwise
@@ -55,13 +56,18 @@ that integration and event detection see the same comparisons as each read.
   the caller can make (a key on a trajectory, with its comparison band: `region.Region`). A read of
   keys that hold compares them with their comparison band too, as each evaluator does
   (docs/language/numerics.md, "The comparison band"): a key inside the band of x is at or below x, and
-  two keys inside the band of each other are equal (`Keys.find`, `key_sides`). A read whose key moves
-  through the band keeps the side from which it comes to the root (`region.Region`; the band rule):
-  the search of the next change of a moving read, and a read by the time, take the sorted order.
+  two keys inside the band of each other are equal (`Keys.find`, `key_sides`). The natural keys of
+  members that change in a run, the start of an occurrence and the creation number of a flow, hold
+  too, and compare so (`member_at`). A rate and the step of a way read a keyed read by the time at its
+  key times, and the natural keys with no band, as the step does (`at_keys`, `Plan.reads_at_keys`).
+  A read whose key moves through the band keeps the side from which it comes to the root
+  (`region.Region`; the band rule): the search of the next change of a moving read, and a read by the
+  time in a rate, take the sorted order.
 """
 
 from __future__ import annotations
 
+import math
 from bisect import bisect_right
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -142,27 +148,41 @@ class Keys:
         or -1. The band can change the entry only where the next key in the sorted order is inside the
         band of x, or the key found is inside the band of the key before it (or, on the sides in force,
         `_near`, is equal to x or reads below the key before it); else the sorted order finds it."""
-        place = at_or_below(self.sorted, x)
-        if side is not None and self._near(x, place, side):
-            return greatest(range(len(self.keys)), lambda j: side(None, j) >= 0, side)
-        return None if place < 0 else int(self.order[place])
+        return found_in_order(self.sorted, len(self.sorted), x, side, lambda place: int(self.order[place]))
 
-    def _near(self, x, place, side):
-        """Whether the band of the keys can change the entry that the sorted order finds for x at `place`
-        (`find`). Eligibility grows with the key, so the next key in the sorted order is the first that
-        can be inside the band of x. A read of a rate on the sides in force (`Run._sides_of`) can read a
-        key equal to x as above it, and two keys in the sorted order as in the other order: the band
-        decides those too."""
-        following = place + 1
-        if following < len(self.sorted) and side(None, int(self.order[following])) >= 0:
-            return True
-        if place >= 0 and self.sorted[place] == x and side(None, int(self.order[place])) < 0:
-            return True
-        return place >= 1 and side(int(self.order[place]), int(self.order[place - 1])) <= 0
+    @staticmethod
+    def in_order(keys, count, x, side=None):
+        """`find` over the first `count` of `keys` that are in their sorted order already, equal keys in
+        their order of creation (the starts of the occurrences of an event): no sort, and a search of
+        the order, unless the band can change the entry (`_near`)."""
+        return found_in_order(keys, count, x, side, int)
 
     def times(self):
         """The distinct keys, in order: the times at which a lookup by the time changes."""
         return np.unique(self.sorted)
+
+
+def found_in_order(ordered, count, x, side, entry):
+    """The entry that a key x selects among the first `count` keys in their sorted order (`ordered`),
+    `entry(place)` the entry of the key at a place of that order (`Keys.find`)."""
+    place = at_or_below(ordered, x, hi=count)
+    if side is not None and _near(ordered, count, x, place, side, entry):
+        return greatest(range(count), lambda j: side(None, j) >= 0, side)
+    return None if place < 0 else entry(place)
+
+
+def _near(ordered, count, x, place, side, entry):
+    """Whether the band of the keys can change the entry that the sorted order finds for x at `place`
+    (`Keys.find`). Eligibility grows with the key, so the next key in the sorted order is the first that
+    can be inside the band of x. A read of a rate on the sides in force (`Run._sides_of`) can read a
+    key equal to x as above it, and two keys in the sorted order as in the other order: the band
+    decides those too."""
+    following = place + 1
+    if following < count and side(None, entry(following)) >= 0:
+        return True
+    if place >= 0 and ordered[place] == x and side(None, entry(place)) < 0:
+        return True
+    return place >= 1 and side(entry(place), entry(place - 1)) <= 0
 
 
 @dataclass(frozen=True)
@@ -418,10 +438,20 @@ class Collection:
         this read (`MemberFilter.kept`): all of them when it has none."""
         return members if self.keep is None else self.keep.kept(plan, members, value, units, t)
 
-    def member_at(self, members, plan, read, t, units):
+    def member_at(self, members, plan, read, t, units, at_keys=False):
         """The member, of `members` that change in a run, that its key selects (`member_at`)."""
         return member_at(
-            members, self.source, self.key, read, units, t, self.quoted, plan, self.keep, self.by
+            members,
+            self.source,
+            self.key,
+            read,
+            units,
+            t,
+            self.quoted,
+            plan,
+            self.keep,
+            self.by,
+            at_keys=at_keys,
         )
 
     def index(self, value, units, entries=None):
@@ -442,11 +472,13 @@ class Collection:
         names = tuple(self.names[entries[index.find(key)]] for key in times.tolist())
         return Stepped(self.quoted, times, names)
 
-    def present(self, run, value=None, units=None, fresh=False):
+    def present(self, run, value=None, units=None, fresh=False, at_keys=False):
         """Its members now in a run (`Members`), from what the run holds of them (`Run.kept_of`,
         `Run.index_for`, `Run.stepped_of`); with `fresh`, while a stage's own writes can change them,
         what a read finds from `value(name)`: the kept entries of a reduction (a keyed read finds them
-        as it reads)."""
+        as it reads). A keyed read by the time over keys that the inputs fix selects its entry at its
+        key times (`Stepped`) where the read is `at_keys`: a rate, and the step of a way; any other read
+        compares the time with the keys with their band (`Keys.find`)."""
         plan = run.plan
         if self.source is not None:
             return Members(plan.members(self.source))
@@ -454,19 +486,21 @@ class Collection:
             return Members(self.kept(value, units) if fresh else run.kept_of(self.name))
         if fresh:
             return Members()
-        if plan.stepped(self.name):
+        if at_keys and plan.stepped(self.name):
             return Members(stepped=run.stepped_of(self.name))
         found = run.index_for(self.name)
         return Members() if found is None else Members(found[1], found[0])
 
     # ---- its value
 
-    def value(self, read, units, t, members=None, plan=None):
+    def value(self, read, units, t, members=None, plan=None, at_keys=False):
         """Its value at time t, from `read(name)`, the value of an engine name, and what the caller holds
         of its members (`Members`; of members that change in a run, with their `plan`). What the
-        caller does not hold it finds from what it reads."""
+        caller does not hold it finds from what it reads. `at_keys`: a read of a rate or of the step of
+        a way, which selects a member that changes in a run by its natural key with no band
+        (`member_at`)."""
         if self.source is not None:
-            return _dynamic_value(self, members.entries, plan, read, t, units)
+            return _dynamic_value(self, members.entries, plan, read, t, units, at_keys)
         if self.op != 'at':
             return reduced(self, read, units, None if members is None else members.entries)
         if members is not None and members.stepped is not None:
@@ -536,10 +570,16 @@ class Collection:
         return nodes.ref(fixed) if fixed else None
 
 
-def member_at(members, source, key, read, units, t, quoted, plan, keep=None, by=None, entering=None):
+def member_at(
+    members, source, key, read, units, t, quoted, plan, keep=None, by=None, entering=None, at_keys=False
+):
     """The member that a key selects (`at_or_below`) across active flows or occurrences, of those that
     a where keeps (`MemberFilter.kept`). An occurrence that enters now (`entering`) is the newest.
-    `quoted` is the read as a model writes it, for the message of a read that selects none."""
+    `quoted` is the read as a model writes it, for the message of a read that selects none. A key
+    compares with the keys of the members with their band (`key_sides`): with a field that `by` names,
+    and with their natural keys, which hold (the start of an occurrence, the creation number of a
+    flow), unless the read is `at_keys`: a rate, and the step of a way, select by the natural keys with
+    no band, as the step does."""
     if entering is not None and (keep is not None or by is not None):
         members = [*members, entering]
         entering = None
@@ -551,33 +591,46 @@ def member_at(members, source, key, read, units, t, quoted, plan, keep=None, by=
         if key is None and len(members):
             return members[-1]
         if key is not None:
-            limit = lazily(key, read, units, t)
-            if entering is not None and t <= limit:
-                return entering
+            # The natural key of an occurrence is its start, which holds (`key_node`): a key compares
+            # with it with their band, as with any key (`key_sides`).
+            limit = float(lazily(key, read, units, t))
             if isinstance(members, OccurrenceHistory):
-                place = at_or_below(members.starts, limit, hi=len(members))
+                starts = members.starts
             else:
                 # Filtering preserves start order, including creation order for equal starts.
-                place = at_or_below(members, limit, key=lambda m: known(read(f'{m[1]}.started')))
-            if place >= 0:
+                starts = [known(read(f'{m[1]}.started')) for m in members]
+            count = len(members)
+            if entering is not None:  # the newest: it starts now
+                starts, members, count = [*islice(starts, count), t], [*members, entering], count + 1
+            side = (
+                None
+                if at_keys
+                else key_sides(units, key, limit, lambda i: key_node(float(starts[i])), starts)
+            )
+            place = Keys.in_order(starts, count, limit, side)
+            if place is not None:
                 return members[place]
         raise ExpressionError(f'{quoted}: no occurrence has started at or before the requested time')
     limit = lazily(key, read, units, t)
     keys = [known(read(plan.project(m, (by,)))) if by is not None else plan.number(m[1]) for m in members]
-    side = None
     if by is not None:
         side = key_sides(units, key, float(limit), lambda i: nodes.ref(plan.project(members[i], (by,))), keys)
+    elif at_keys:
+        side = None
+    else:  # the creation number of a flow, its natural key
+        side = key_sides(units, key, float(limit), lambda i: key_node(keys[i]), keys)
     index = Keys(keys).find(limit, side)
     if index is None:
         raise ExpressionError(f'{quoted}: no member has a key at or below {digits(limit)}')
     return members[index]
 
 
-def _dynamic_value(dynamic, members, plan, value, t, units):
-    """The value of a read of members that change in a run, from these members and `value(name)`."""
+def _dynamic_value(dynamic, members, plan, value, t, units, at_keys=False):
+    """The value of a read of members that change in a run, from these members and `value(name)`
+    (`at_keys`: `member_at`)."""
     op = dynamic.op
     if op == 'at':
-        point = dynamic.member_at(members, plan, value, t, units)
+        point = dynamic.member_at(members, plan, value, t, units, at_keys)
         return known(value(plan.project(point, dynamic.steps)))
     members = dynamic.selected(members, value, units, t, plan)
     if op == 'latest':
@@ -641,6 +694,28 @@ def key_sides(units, key, x, nodes_of, keys):
     return side
 
 
+def band_entry(units, key, node, at):
+    """Where the time enters the band of a key time from below, for a keyed read by the time whose key
+    is `key`: the first float time x at which the key `at` (its node `node`) is at or below x with
+    their comparison band, as `key_sides` reads it (`Keys.find`). `at` itself where `units` has no
+    comparisons. Inside the band the read selects the entry of the key time (docs/language/numerics.md,
+    "The band rule")."""
+    if not isinstance(units, UnitRegistry):
+        return at
+    comparisons = units.comparisons
+
+    def reaches(x):
+        gap, band = comparisons.gap_band(key, node, x, at)
+        return gap >= 0 or against('eq', gap, band)
+
+    x = float(at - comparisons.band(key, node, at, at))
+    while reaches(math.nextafter(x, -math.inf)):
+        x = math.nextafter(x, -math.inf)
+    while not reaches(x):
+        x = math.nextafter(x, math.inf)
+    return x
+
+
 def selected(keyed, value, units, t, index=None, banded=True):
     """The entry that a keyed read of resolved entries selects at time t (the place of its member), or
     None below its first key: the time matters to a key that reads it. With `banded`, the keys compare
@@ -656,7 +731,8 @@ def selected(keyed, value, units, t, index=None, banded=True):
 
 
 def key_node(key):
-    """The node of the key of a resolved entry: the value of an engine name, or its row."""
+    """The node of a key: the value of an engine name, or a natural key that holds (the row of a
+    resolved entry, the creation number of a flow, the start of an occurrence), a number."""
     return nodes.ref(key) if isinstance(key, str) else nodes.const(key)
 
 

@@ -459,13 +459,17 @@ this)`, `destination` is a link of each route and `this` is the member that owns
   reads the member that the model creates later.
 - Keys compare with their comparison band, as every comparison does
   ([numerics.md](numerics.md#the-comparison-band)): a key inside the band of `x` is at or below `x`,
-  and two keys inside the band of each other are equal. A key that moves keeps its side inside the
-  band as a comparison does ([The band rule](numerics.md#the-band-rule)).
+  and two keys inside the band of each other are equal. This is so also for the natural keys: the
+  start of an occurrence and the creation number of a flow. A key that moves keeps its side inside
+  the band as a comparison does ([The band rule](numerics.md#the-band-rule)). A rate reads a keyed
+  read by the time at its key times, and by the natural keys with no band, as its step does.
 - `x` must be of the dimension of the key. The engine converts it before the comparison.
 - Above the last key, the last member applies. A lookup in an empty collection, or below the first
   key, fails when the run evaluates it.
 - `.at(x)` is a step. It does not interpolate.
-- `Reading.instances.by(hour).at(t).factor` holds the 10:00 reading at 10:40 and changes at 11:00.
+- `Reading.instances.by(hour).at(t).factor` holds the 10:00 reading at 10:40. In a formula that is
+  no rate, it changes where the time enters the band of 11:00: at 11:00 less 1.1e-8 h. In a rate,
+  it changes at 11:00.
 
 The compiler reports two cases and refuses neither:
 

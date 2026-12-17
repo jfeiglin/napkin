@@ -246,7 +246,7 @@ class Vector:
             found = self.given[name]
         else:
             try:
-                value = self.run.value_of(name)
+                value = self.run.value_of(name, at_keys=True)  # as the step reads it
             except ExpressionError as problem:
                 # A value that has none now (`since(e)` before the first start): what reads it fails
                 # where its evaluation takes it, and no sooner.
@@ -586,7 +586,7 @@ class Vector:
         plan, t, read = self.plan, evaluation.t, evaluation.value
         if kind == 'dynamic':
             dynamic = plan.collections[name]
-            return dynamic.value(read, plan.units, t, Members(self._entries[name]), plan)
+            return dynamic.value(read, plan.units, t, Members(self._entries[name]), plan, at_keys=True)
         if kind == 'stepped':
             stepped = self.run.stepped_of(name)
             return read(stepped.name_at(self.held.get(name, t)))

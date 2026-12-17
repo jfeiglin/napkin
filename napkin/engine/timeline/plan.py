@@ -55,7 +55,10 @@ a record declares the occurrences of the record in a plan of its own.
   member, of the root or of an occurrence.
 - **Keyed reads.** `.at(t)` on keys that the inputs fix is stepped (`stepped`): it selects a member
   at each key of its collection, its key times, which go on the timeline of the run, and reads that
-  member's value as it is then. Any other keyed read (a key that reads a value, which a stage may
+  member's value as it is then. A rate and the step of a way read it so, at the key times
+  (`reads_at_keys`); a formula that is no rate compares the time with the keys with their band, so
+  it selects a member from where the time enters the band of its key time, which goes on the
+  timeline where a watched condition reads it (`banded_steps`). Any other keyed read (a key that reads a value, which a stage may
   write or a flow may move, or a function of the time; keys that move) is evaluated where it is
   read, from what it reads, which its expansion follows: a set that reads it is built again when
   what it reads is written, and moves when that moves (`lookup_moves`); its rates then run on the
@@ -948,6 +951,51 @@ class Plan:
         if self.stepped(name):
             return values
         return Expanded.union([self._members_part(keyed, False), values, self.expansion(keyed.key)])
+
+    def banded_steps(self, node):
+        """The keyed reads by the time over keys that the inputs fix (`stepped`) that `node` reads
+        through formulas, reductions and keyed reads that are no rates (`is_rate`): those reads compare
+        the time with their keys with their band, so `node` reads each change where the time enters the
+        band of a key time (`Run.band_entries`). A rate reads them at their key times, as its step does,
+        so the walk does not go into a rate."""
+        found, seen = set(), set()
+        todo = sorted(nodes.names(node) - {'t'})
+        while todo:
+            name = todo.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            collection = self.collections.get(name)
+            if collection is not None:
+                if collection.indexed and self.stepped(name):
+                    found.add(name)
+                todo.extend(sorted(collection.reads(self) - seen))
+                continue
+            value = self.values.get(name)
+            if value is not None and value.kind == FORMULA and not self.is_rate(name):
+                todo.extend(sorted(nodes.names(value.node) - {'t'} - seen))
+        return frozenset(found)
+
+    def reads_at_keys(self, name, found=None):
+        """Whether the value `name` reads, through formulas, reductions and keyed reads, a keyed read that
+        the step of a way reads at its keys, with no band (`found`: its expansion, `expanded`): one by
+        the time over keys that the inputs fix (`stepped`), or one of members that change in a run by
+        their natural keys (`collections.member_at`). A rate that reads one reads it so too
+        (`Run._sides_of`, `Reader._stepping`)."""
+        found = self.expanded(name) if found is None else found
+        if found.stepped:
+            return True
+        for leaf in found.leaves:
+            collection = self.collections.get(leaf)
+            if (
+                collection is not None
+                and collection.dynamic
+                and collection.selects
+                and collection.by is None
+                and collection.key is not None
+            ):
+                return True
+        return False
 
     def chosen(self, name):
         """The engine name of the entry that a keyed read of resolved entries selects when the plan is

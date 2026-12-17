@@ -298,8 +298,9 @@ the run used there, which a read of the rate in the run also gets. Inside the ba
 reads, it gives the side that the step held, or equal where the step read the switch on its band. A
 keyed read by the time in a rate selects its entry at its key times
 ([numerics.md](language/numerics.md#the-band-rule)). A comparison that is written in a formula that
-is no rate, as a `formula(...)` value, reads its band. A formula that reads a rate gets the value of
-the rate.
+is no rate, as a `formula(...)` value, reads its band, and so does a keyed read in it: a keyed read
+by the time selects the entry of a key time from where the time enters the band of the key time. A
+formula that reads a rate gets the value of the rate.
 
 A path that names no value of the program raises `KeyError`.
 

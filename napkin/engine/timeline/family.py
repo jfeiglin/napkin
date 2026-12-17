@@ -88,14 +88,18 @@ class Columns:
             )
         collection = plan.collections.get(name)
         if collection is None or collection.dynamic:
-            return run.value_of(name)
-        members = collection.present(run)
+            return run.value_of(name, at_keys=True)
+        members = collection.present(run, at_keys=True)  # as the step reads it
         if members.stepped is not None:
             return (yield self._one(members.stepped.name_at(t), t, known, waiting))
         if collection.selects:
             return (
                 yield from self._evaluated(
-                    name, lambda read: collection.value(read, plan.units, t, members), t, known, waiting
+                    name,
+                    lambda read: collection.value(read, plan.units, t, members, at_keys=True),
+                    t,
+                    known,
+                    waiting,
                 )
             )
         # The values of the kept entries of a reduction, found together over the rows.
@@ -114,7 +118,7 @@ class Columns:
             if found is not _MISSING:
                 return found
             if not self._derived(each):
-                found = t if each == 't' else self.run.value_of(each)
+                found = t if each == 't' else self.run.value_of(each, at_keys=True)
             else:
                 found = known.read(each)
             own[each] = found

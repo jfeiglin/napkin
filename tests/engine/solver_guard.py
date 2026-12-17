@@ -62,7 +62,7 @@ class _MomentState(Run):
         self.stock_state = copy(live.stock_state)
         self.stock_state.run = self
 
-    def value(self, name, t=None, tx=None, *, observations=None):
+    def value(self, name, t=None, tx=None, *, observations=None, at_keys=False):
         part = self.plan.values.get(name)
         kind = part.kind if part is not None else None
         if kind == STATE and name in self.plan.stocks:
@@ -71,7 +71,7 @@ class _MomentState(Run):
             # Moving rates within the group are calculated by the fresh Sparse field itself.
             # Other sets supply their settled, published answers at this instant.
             return self.published[name] if kind == RESULT else self.published.get(name, 0.0)
-        return super().value(name, t, tx, observations=observations)
+        return super().value(name, t, tx, observations=observations, at_keys=at_keys)
 
 
 def _current_field(way, t):

@@ -884,7 +884,7 @@ class Former(Sharing):
         elif door == REGION:
             found = self.run.in_region(what, t, self.region)
         elif door == VALUE:
-            found = self.run.value(what, t)
+            found = self.run.value(what, t, at_keys=True)
         elif door == PRESENT:
             found = what.asked(what.present(self.run))
         else:
@@ -1158,7 +1158,7 @@ class Former(Sharing):
                 raise self._unchecked(f'{collection.quoted}: a filter or a key that reads an unknown')
             read, units = self._reader(), self.plan.units
             if collection.selects:
-                point = collection.member_at(members, self.plan, read, None, units)
+                point = collection.member_at(members, self.plan, read, None, units, at_keys=True)
                 return (yield nodes.ref(self.plan.project(point, collection.steps)))
             members = collection.selected(members, read, units, None, self.plan)
             names = [self.plan.project(point, collection.steps) for point in members]

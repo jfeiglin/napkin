@@ -39,10 +39,12 @@ pieces of each value of a run:
   at or before the time: each switch on its side, each keyed read at its entry, also through the
   formulas and the collections that the rate reads (`Reader._evaluated`), and a report's evidence trail
   follows those reads (`evaluated_name`). A rate with no such entry reads its comparisons with their
-  bands, as the step of a way that holds its values reads them, and a keyed read by the time on fixed
-  keys at its key times, as every step reads it (`Reader._stepping`). A comparison that is written in a
-  formula that is no rate reads its band. A read of a rate in the run gives the same value
-  (`Run._sides_of`).
+  bands, as the step of a way that holds its values reads them, a keyed read by the time on fixed
+  keys at its key times, and a keyed read of members that change in a run by their natural keys with
+  no band, as every step reads them (`Reader._stepping`, `Plan.reads_at_keys`). A comparison that is
+  written in a formula that is no rate reads its band, and so does a keyed read in it: a keyed read
+  by the time selects the entry of a key time from where the time enters the band of the key time. A
+  read of a rate in the run gives the same value (`Run._sides_of`).
 - **A keyed read by the time on fixed keys** is fitted, over each of its key intervals, from the
   pieces of the value of the member that it selects there; below its first key it holds
   `Unavailable`. Any other keyed read is made from the histories of what can change of what it
@@ -1461,7 +1463,7 @@ class Recorder:
                 return known(readers[read](t))
 
             members = Members(plan.members_at(dynamic.source, value, t))
-            return dynamic.value(value, plan.units, t, members, plan)
+            return dynamic.value(value, plan.units, t, members, plan, at_keys=True)
 
         reads = tuple(sorted(dynamic.reads(plan)))
         return self.formula(name, histories, end, reads, start=start, point=point)
@@ -2663,9 +2665,10 @@ class Reader:
         return found
 
     def _stepping(self, name):
-        """Whether `name` is a rate (`Plan.is_rate`) that reads a keyed read by the time over keys that
-        the inputs fix (`Plan.stepped`): the step of the rate, on any method, reads it at its key times,
-        with no band."""
+        """Whether `name` is a rate (`Plan.is_rate`) that reads a keyed read at its keys
+        (`Plan.reads_at_keys`): a keyed read by the time over keys that the inputs fix, or one of members
+        that change in a run by their natural keys. The step of the rate, on any method, reads it at its
+        keys, with no band."""
         found = self._steps.get(name)
         if found is None:
             plan = self.plan
@@ -2674,7 +2677,7 @@ class Reader:
                 value is not None
                 and value.kind == FORMULA
                 and plan.is_rate(name)
-                and bool(plan.expanded(name).stepped)
+                and plan.reads_at_keys(name)
             )
         return found
 
@@ -2737,7 +2740,7 @@ class Reader:
             except FAILURES as problem:
                 found = Unavailable(str(problem))
         elif collection is not None and collection.dynamic:
-            found = self._dynamic(name, t, read, ready)
+            found = self._dynamic(name, t, read, ready, exact=rate is not None)
         elif collection is not None:
             found = self._derived(name, t, read, ready, exact=rate is not None)
         elif value.kind == CHANGED:
@@ -2804,9 +2807,11 @@ class Reader:
         if missing:
             raise _Pending(missing)
 
-    def _dynamic(self, name, t, read, ready):
+    def _dynamic(self, name, t, read, ready, exact=False):
         """A dynamic read at a time, from the recorded values of its members: what they project and
-        the fields that say when each is a member are found first (`ready`)."""
+        the fields that say when each is a member are found first (`ready`). With `exact`, in a rate,
+        a keyed read selects its member by its natural key with no band, as the step of the rate reads
+        it (`collections.member_at`)."""
         plan = self.plan
         dynamic = plan.collections[name]
         try:
@@ -2822,7 +2827,7 @@ class Reader:
             else:
                 ready(sorted(dynamic.reads(plan)))
                 members = plan.members_at(dynamic.source, read, t)
-            return dynamic.value(read, self.units, t, Members(members), plan)
+            return dynamic.value(read, self.units, t, Members(members), plan, exact)
         except FAILURES as problem:
             return Unavailable(str(problem))
 

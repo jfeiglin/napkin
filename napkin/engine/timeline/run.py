@@ -20,8 +20,10 @@
    set starts and the flows first settle; then, at each moment, rounds of stages, the settling of the
    sets that the round touched (`ways.py`), and the conditions (`triggers.py`). Occurrences are in `occurrences.py`.
 4. **Between moments** each instance of a way runs its sets (`ways.py`). The next moment is the
-   earliest of a stage that is due, a reset timer, a key time of a keyed read by the time, the
-   horizon (`limit`) and the first contact of a watched condition or assertion; an event inside an
+   earliest of a stage that is due, a reset timer, a key time of a keyed read by the time, the entry
+   of the time into the band of a key time that a watched condition or assertion reads through
+   formulas that are no rates (`key_times`, `band_entries`), the horizon (`limit`) and the first
+   contact of a watched condition or assertion; an event inside an
    instance (a store that reaches a bound, the end of a segment) before it is committed first, and
    is itself a moment when it changes what a watched condition or another set's setting reads. A
    known moment that is due at a contact or at such an event (`moment.Clock`) is one moment with it,
@@ -47,9 +49,12 @@ Every stage and firing reads the rates and results of the last sharing at its ti
 A flow that leaves keeps its last shared rate until then. Setup precedes the first sharing. A read of
 a request or a capacity that is a formula, directly or through other formulas, gives the value that
 the step of its flow uses at that time (`_sides_of`; docs/language/numerics.md, "The band rule"): each
-switch on the side in force, also inside its band, and each keyed read by the time at its key times.
-Before the moment of its time decides its sides, that is the side of the step into the moment, which
-meets a switch where the value gets there.
+switch on the side in force, also inside its band, each keyed read by the time at its key times, and
+each keyed read of members that change in a run by their natural keys with no band. Before the moment
+of its time decides its sides, that is the side of the step into the moment, which meets a switch
+where the value gets there. A formula that is no rate reads its comparisons and its keyed reads with
+their bands, for every reader: a keyed read by the time selects the entry of a key time from where
+the time enters the band of the key time (`_evaluated`, `Keys.find`).
 
 A run that fails stops there: its record holds the failure, as the last entry of its trace, and the
 histories to the time at which it stopped, without the stage that failed. Each error that stops a
@@ -86,7 +91,7 @@ from ..failures import InternalFault, Outside, SimulationError, kind_of
 from .books import Books
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
-from .collections import Members, key_node, key_sides
+from .collections import Members, band_entry, key_node, key_sides
 from .contacts import Placements, contact_batch
 from .moment import Arrival, Clock, Defined, Moment, quantity, span
 from .occurrences import Occurrences
@@ -244,6 +249,11 @@ class Run:
         self.bare = False
         self.clock = Clock(plan)  # when something is due (`moment.Clock`)
         self._keyed = None  # {key time: the keyed reads by the time that change there}
+        # The band entries of the key times of each keyed read by the time (`band_entries`), and the
+        # times of `key_times` with the keyed reads whose band entries they hold.
+        self._entries, self._timed = {}, None
+        # Of each rate, its expansion and whether it reads a keyed read at its keys (`_sides_of`).
+        self._at_keys = {}
         self._sources = (0, {})  # (how many reads of collections the plan names, dynamic ones by source)
         # Written names and changed collections, and the stores and flows due for rebuilding.
         self.arriving = False
@@ -353,11 +363,11 @@ class Run:
             return env[node.name]  # a value that names another: no expression to compile
         return evaluate(node, _Known(env), plan.units)
 
-    def value_of(self, name):
+    def value_of(self, name, at_keys=False):
         """The value of an engine name at the start, evaluated once, after what it reads; once the
-        run has started, its value now (`value`)."""
+        run has started, its value now (`value`; `at_keys`: a read of the step of a way)."""
         if self.started:
-            return self.value(name)
+            return self.value(name, at_keys=at_keys)
         env = self.env
         if name in env:
             return env[name]
@@ -674,9 +684,10 @@ class Run:
             tx.units = units
         return tx.units
 
-    def value(self, name, t=None, tx=None, *, observations=None):
+    def value(self, name, t=None, tx=None, *, observations=None, at_keys=False):
         """The value of an engine name now, or at a time t inside the present window of the ways (see
-        the module); a stage's own writes (`tx`) first."""
+        the module); a stage's own writes (`tx`) first. `at_keys`: a read of the step of a way, which
+        reads a keyed read at its keys, as a rate does (`_derived`)."""
         t = self.now if t is None else float(t)
         plan = self.plan
         reading = self.reading
@@ -687,7 +698,9 @@ class Run:
             if isinstance(value, Unavailable):
                 raise ExpressionError(value.reason)
             if isinstance(value, Defined):
-                return walked(self._derived(name, t, tx, {}, set(), observations=observations))
+                return walked(
+                    self._derived(name, t, tx, {}, set(), observations=observations, at_keys=at_keys)
+                )
             return value
         found = plan.values.get(name)
         kind = found.kind if found is not None else None
@@ -742,7 +755,7 @@ class Run:
                     raise ExpressionError(frozen.reason)
                 return frozen
         if kind == FORMULA or name in plan.collections:
-            return walked(self._derived(name, t, tx, {}, set(), observations=observations))
+            return walked(self._derived(name, t, tx, {}, set(), observations=observations, at_keys=at_keys))
         if name in self.ways.set_of:
             return self.ways.value(name, t)
         try:
@@ -819,7 +832,9 @@ class Run:
             return walked(self._derived(name, t, None, {}, set(), region))
         return self.value(name, t)
 
-    def _derived(self, name, t, tx, known, waiting, region=None, observations=None, sided=None):
+    def _derived(
+        self, name, t, tx, known, waiting, region=None, observations=None, sided=None, at_keys=False
+    ):
         """The value of a derived value (`_is_derived`) at time t, as a computation of `fold.walked`
         (re-audit 15): what it reads is read as its evaluation asks for it (`reads.py`), and each
         derived value among those that this read has not computed yet (`known`) is computed first,
@@ -832,9 +847,12 @@ class Run:
         read by the time (`_sides_of`), is read on the sides in force (`sided`): what it reads through
         formulas, reductions and keyed reads is read on them too, apart from what the read reads with
         the comparison bands, so it has its own `known` and `waiting`. A way that reads its own rates
-        on its region (`region`, `in_region`) reads none."""
+        on its region (`region`, `in_region`) reads none. The step of a way reads what it reads at its
+        keys (`at_keys`), as a rate does: on no side, where it is no rate that reads sides."""
         if region is None and sided is None:
             sided = self._sides_of(name, t)
+            if sided is None and at_keys:
+                sided = _Sided({}, False)
             if sided is not None:
                 return (yield self._derived(name, t, tx, {}, set(), None, observations, sided))
         own = {}
@@ -904,13 +922,16 @@ class Run:
         if held is not None:
             return read(held)
         collection = plan.collections[name]
-        # A read by the time over keys that the inputs fix selects its entry at its key times, with no
-        # band (`Plan.stepped`). A stage's writes cannot change those keys, so a rate reads it so also
-        # after them, as its step does.
-        fresh = tx is not None and bool(tx.writes) and not (sided is not None and plan.stepped(name))
-        members = collection.present(self, read, units, fresh=fresh)
+        # A read by the time over keys that the inputs fix (`Plan.stepped`) selects its entry at its key
+        # times, with no band, in a rate (`sided`) and in the step of a way (`region`), as the step
+        # does; any other read compares the time with its keys with their band, as a formula that is no
+        # rate does (docs/language/numerics.md, "The band rule"). A stage's writes cannot change those
+        # keys, so each reads it so also after them.
+        fresh = tx is not None and bool(tx.writes) and not plan.stepped(name)
+        at_keys = sided is not None or region is not None
+        members = collection.present(self, read, units, fresh=fresh, at_keys=at_keys)
         self._ask(collection.asked(members, plan), tx, known)
-        return collection.value(read, units, t, members, plan)
+        return collection.value(read, units, t, members, plan, at_keys)
 
     def _ask(self, names, tx, known):
         """Raise `Pending` for the derived names among `names` that the read in progress has not
@@ -931,8 +952,9 @@ class Run:
         the moment held, which meets the switch where the value gets there (change 47): from the root on,
         the side to which it crosses. Out of the band, and for a switch that the way holds on no side, it
         reads as a formula does. What the read gives changes where a way decides (`THE_WAYS`). A rate,
-        on any method, reads a keyed read by the time at its key times, as its step does, also after
-        the writes of a stage (`_evaluated`)."""
+        on any method, reads a keyed read by the time at its key times, and a keyed read of members
+        that change in a run by their natural keys with no band, as its step does, also after the
+        writes of a stage (`Plan.reads_at_keys`, `_evaluated`)."""
         plan = self.plan
         found = plan.values.get(name)
         if found is None or found.kind != FORMULA or name in self._frozen or not plan.is_rate(name):
@@ -943,14 +965,19 @@ class Run:
             if self.reading is not None:
                 self.reading.add(THE_WAYS)
             return _Sided(sides, self.arriving and t == self.now and self.moment.phase == 'stages')
-        if plan.expanded(name).stepped:
-            # A rate that reads a keyed read by the time, on any method: on no side (`_evaluated`).
+        expanded = plan.expanded(name)
+        known = self._at_keys.get(name)
+        if known is None or known[0] is not expanded:
+            known = self._at_keys[name] = (expanded, plan.reads_at_keys(name, expanded))
+        if known[1]:
+            # A rate that reads a keyed read at its keys, on any method: on no side (`_evaluated`).
             return _Sided(sides, False)
         return None
 
     def held(self, name):
-        """The value now of a name that holds between moments (an input, a parameter of a set)."""
-        return self.value(name)
+        """The value now of a name that holds between moments (an input, a parameter of a set), as the
+        step of a way reads it (`value`, `at_keys`)."""
+        return self.value(name, at_keys=True)
 
     def initial(self, node):
         """Capture a literal directly (including an omitted capacity's no-limit value), or evaluate
@@ -1433,14 +1460,45 @@ class Run:
 
     def discrete(self):
         """The next time after now at which a stage is due, a trigger rearms or a keyed read by the
-        time changes, or the horizon."""
+        time changes, or the horizon. What the watched conditions read is found again here, after the
+        rounds of a moment (`Triggers.banded`)."""
+        self.triggers.banded(again=True)
         found = [self.plan.horizon, self.occurrences.next_due(), self.triggers.next_timer()]
         found += [at for at in self.key_times() if at > self.now]
         return min(at for at in found if at is not None)
 
     def key_times(self):
-        """The key times inside the run of the keyed reads by the time that the run reads."""
-        return sorted(self._keyed_at())
+        """The times inside the run at which a keyed read by the time that the run reads changes: its
+        key times (`_keyed_at`), where a rate and the step of a way read it, and, of each one that a
+        watched condition reads through formulas that are no rates (`Triggers.banded`), the entry of
+        the time into the band of each key time (`band_entries`), where that condition reads it change
+        (docs/language/numerics.md, "The band rule")."""
+        banded = self.triggers.banded()
+        if self._timed is None or self._timed[0] != banded:
+            times = set(self._keyed_at())
+            for name in banded:
+                times.update(self.band_entries(name))
+            self._timed = (banded, sorted(times))
+        return self._timed[1]
+
+    def band_entries(self, name):
+        """Where the time enters the band of each key of the keyed read by the time `name` over keys
+        that the inputs fix (`collections.band_entry`), inside the run, where that band lasts more than
+        the crossing tolerance: a read that is no rate selects the entry of a key from there
+        (`_evaluated`). A key whose band lasts no more changes at the key time itself, as the time
+        does."""
+        found = self._entries.get(name)
+        if found is None:
+            keyed, units = self.plan.collections[name], self.plan.units
+            index, entries = self._index(name), self.kept_of(name)
+            times = set()
+            for j, k in enumerate(entries):
+                at = float(index.keys[j])
+                entry = band_entry(units, keyed.key, key_node(keyed.keys[k]), at)
+                if 0 < entry <= self.plan.horizon and self.clock.reach(entry) < at:
+                    times.add(entry)
+            found = self._entries[name] = tuple(times)
+        return found
 
     def keyed_changes(self, t):
         """The keyed reads by the time whose value changes at time t."""
