@@ -76,7 +76,7 @@ from ...program.proofs import always
 from ..failures import UNREAD, InternalFault, SimulationError
 from ..requests import within_band
 from ..solve import FLOW, OTHER, Problem
-from .collections import selected
+from .collections import none_selected, selected
 from .family import Columns
 from .kept import holds
 from .lines import asked_of, exempt_of
@@ -99,7 +99,7 @@ from .network import (
 )
 from .plan import DEFINED, FORMULA, LATE, OPENED, RANKED
 from .reads import lazily
-from .region import Region
+from .region import UNHELD, Region
 
 
 class Affine:
@@ -1158,6 +1158,11 @@ class Former(Sharing):
                 raise self._unchecked(f'{collection.quoted}: a filter or a key that reads an unknown')
             read, units = self._reader(), self.plan.units
             if collection.selects:
+                held = self.region.keyed(name) if self.region is not None else UNHELD
+                if held is None:
+                    raise none_selected(collection, read, units, None)
+                if held is not UNHELD:
+                    return (yield nodes.ref(held))
                 point = collection.member_at(members, self.plan, read, None, units, at_keys=True)
                 return (yield nodes.ref(self.plan.project(point, collection.steps)))
             members = collection.selected(members, read, units, None, self.plan)
@@ -1172,14 +1177,13 @@ class Former(Sharing):
             self.reads_unknown(read) for read in collection.reads() - set(collection.names)
         ):
             raise self._unchecked(f'{collection.quoted}: a lookup keyed by an unknown')
-        held = self.region.keyed(name) if self.region is not None else None
-        if held is not None:
+        held = self.region.keyed(name) if self.region is not None else UNHELD
+        if held is not UNHELD and held is not None:
             return (yield nodes.ref(held))
-        entry = selected(collection, self._reader(), self.plan.units, None)
+        entry = None if held is None else selected(collection, self._reader(), self.plan.units, None)
         if entry is None:
             # As the same read of known numbers (`collections._looked_up`): the run stops with `evaluation`.
-            x = float(lazily(collection.key, self._reader(), self.plan.units))
-            raise ExpressionError(f'{collection.quoted}: no member has a key at or below {digits(x)}')
+            raise none_selected(collection, self._reader(), self.plan.units, None)
         return (yield nodes.ref(collection.names[entry]))
 
     def _reduced(self, op, names, spelled):

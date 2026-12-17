@@ -45,12 +45,15 @@ root (`Ev.entry`), else its root (docs/language/numerics.md, "The band rule"). A
 contacts at a root or a bound, each stock of a contact goes exactly on its target, and the ledger
 books the difference as the residue of the contact (docs/design/decisions.md, change 37); a stock
 with two targets keeps its level, a tie that the trace reports (`Run._place`). At a band entry the
-stock keeps its level (change 46).
+stock keeps its level (change 46). A trigger, a reset or a gate whose condition holds just after a
+moment and not at it, where a key of a keyed read leaves the band of a member's key below it, acts at
+the first float time past the moment, where the engine places that change (`Run._stops`, `_past`).
 """
 
 import dataclasses
 import hashlib
 import itertools
+import math
 from collections import Counter
 from fractions import Fraction
 from statistics import NormalDist
@@ -1418,6 +1421,11 @@ class Run:
                 self.contacts.extend((*found, expr) for found in ev.shared.contacts)
             return v, ev.shared.contacts
 
+        # A trigger, a reset or a gate whose condition holds just after the moment and not at it acts at
+        # the first float time past the moment (`_past`), where the engine places that change (the exit
+        # of a key of a keyed read from the band of a member's key below it, `Ev.keyed`;
+        # docs/language/numerics.md, "Where a change is placed").
+        after_moment = False
         for trig in self.triggers:
             scope = Scope(trig.ent, None, trig.caps)
             after, contacts = watch(trig.decl.when, scope, True, trig.armed)
@@ -1427,13 +1435,18 @@ class Run:
                 # rule"), with the contacts of its condition.
                 trig.armed = True
                 self.contacts.extend((*found, trig.decl.when) for found in contacts)
-            if not trig.armed and trig.decl.reset is not None and trig.decl.reset[0] == 'when':
-                watch(trig.decl.reset[1], scope, True)
+            after_moment = after_moment or (trig.armed and after is True)
+            reset = trig.decl.reset
+            if not trig.armed and reset is not None and reset[0] == 'when':
+                after_moment = watch(reset[1], scope, True)[0] is True or after_moment
         for occ in self._gates():
-            watch(occ.event.steps[occ.step].condition, self.scope_of(occ), True, True)
+            held = watch(occ.event.steps[occ.step].condition, self.scope_of(occ), True, True)[0]
+            after_moment = after_moment or held is True
         for a in self.model.asserts:  # an assertion on state is also checked just after each moment
             if watch(a.condition, Scope(self.ents[a.owner]) if a.owner else Scope(), False)[0] is False:
                 raise RunFailed(f'assert {a.text or show(a.condition)} fails just after t = {view.t} h')
+        if after_moment:
+            stops.append(_past(view.t) - view.t)
         return stops
 
     # --- what the evaluator asks of the run ----------------------------------------------------------
@@ -1789,6 +1802,15 @@ class Run:
             **{k: tot[k] for k in ('opening', 'write', 'residue', 'from_source', 'to_sink')},
             'balanced': held == expected,
         }
+
+
+def _past(t):
+    """The first float time past the exact time `t`: where the engine places a change just after it, as
+    the exit from a band (docs/language/numerics.md, "Where a change is placed")."""
+    found = float(t)
+    if Fraction(found) <= t:
+        found = math.nextafter(found, math.inf)
+    return Fraction(found)
 
 
 def _in_unit(x, size):

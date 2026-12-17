@@ -976,6 +976,35 @@ class Plan:
                 todo.extend(sorted(nodes.names(value.node) - {'t'} - seen))
         return frozenset(found)
 
+    def keyed_reads(self, node):
+        """The keyed reads by a key (`at`) that `node` reads through formulas, reductions and keyed reads
+        that are no rates (`is_rate`), and through the members that the reads of members that change in a
+        run have had, but those by the time over keys that the inputs fix (`stepped`, `banded_steps`):
+        `node` reads each with its band, as a formula that is no rate does, and its answer can change
+        where the key of a read enters or leaves the band of the key of a member
+        (`Triggers._keyed`). A rate reads them as its step does, so the walk does not go into a rate."""
+        found, seen = set(), set()
+        todo = sorted(nodes.names(node) - {'t'})
+        while todo:
+            name = todo.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            collection = self.collections.get(name)
+            if collection is not None:
+                if (
+                    collection.selects
+                    and collection.key is not None
+                    and not (collection.indexed and self.stepped(name))
+                ):
+                    found.add(name)
+                todo.extend(sorted(collection.reads(self) - seen))
+                continue
+            value = self.values.get(name)
+            if value is not None and value.kind == FORMULA and not self.is_rate(name):
+                todo.extend(sorted(nodes.names(value.node) - {'t'} - seen))
+        return frozenset(found)
+
     def reads_at_keys(self, name, found=None):
         """Whether the value `name` reads, through formulas, reductions and keyed reads, a keyed read that
         the step of a way reads at its keys, with no band (`found`: its expansion, `expanded`): one by

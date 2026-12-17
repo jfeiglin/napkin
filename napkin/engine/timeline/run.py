@@ -91,7 +91,7 @@ from ..failures import InternalFault, Outside, SimulationError, kind_of
 from .books import Books
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
-from .collections import Members, band_entry, key_node, key_sides
+from .collections import Members, band_entry, key_node, key_sides, none_selected
 from .contacts import Placements, contact_batch
 from .moment import Arrival, Clock, Defined, Moment, quantity, span
 from .occurrences import Occurrences
@@ -110,6 +110,7 @@ from .plan import (
 )
 from .reads import DRAWN, THE_WAYS, lazily
 from .record import HistoryFull, Recorder
+from .region import UNHELD
 from .saved import restore
 from .stocks import Stocks
 from .triggers import Triggers
@@ -252,6 +253,9 @@ class Run:
         # The band entries of the key times of each keyed read by the time (`band_entries`), and the
         # times of `key_times` with the keyed reads whose band entries they hold.
         self._entries, self._timed = {}, None
+        # The entries that a prediction of a watched condition holds for the keyed reads whose key moves
+        # between moments (`holding`): {name: the engine name of its entry, or None below its first key}.
+        self.held_entries = None
         # Of each rate, its expansion and whether it reads a keyed read at its keys (`_sides_of`).
         self._at_keys = {}
         self._sources = (0, {})  # (how many reads of collections the plan names, dynamic ones by source)
@@ -918,10 +922,15 @@ class Run:
         if value.kind == FORMULA or (region is not None and name in region.defined):
             node = value.node if region is None else region.expression(value.node)
             return read(node.name) if isinstance(node, nodes.Ref) else lazily(node, read, units, t)
-        held = region.keyed(name) if region is not None else None  # the entry of its segment
-        if held is not None:
-            return read(held)
         collection = plan.collections[name]
+        held = region.keyed(name) if region is not None else UNHELD  # the entry of its segment
+        if region is None and sided is None and self.held_entries is not None:
+            held = self.held_entries.get(name, UNHELD)  # the entry that a prediction holds
+        if held is None:
+            # Below its first key on its segment: it has no value (docs/language/values-and-types.md, "Keys").
+            raise none_selected(collection, read, units, t)
+        if held is not UNHELD:
+            return read(held)
         # A read by the time over keys that the inputs fix (`Plan.stepped`) selects its entry at its key
         # times, with no band, in a rate (`sided`) and in the step of a way (`region`), as the step
         # does; any other read compares the time with its keys with their band, as a formula that is no
@@ -1445,6 +1454,19 @@ class Run:
         (`_settle_event`), where a restore puts it (`saved.restore`), and where a flow that a
         finished occurrence forbids stops it (`Occurrences._violation`)."""
         self.now = self.accepted = t
+
+    @contextmanager
+    def holding(self, entries):
+        """A prediction of a watched condition (`Triggers._held`): each keyed read of `entries` reads the
+        entry that it gives, which it selects now, at each time that the prediction reads, as the step of
+        a way reads the entry of its segment (`_evaluated`); a rate and a way read theirs. The prediction
+        holds where the entries hold: each key of the read is a comparison of the prediction, and where
+        the key changes its answer, the run makes a moment (`Triggers._found`). None holds none."""
+        held, self.held_entries = self.held_entries, entries
+        try:
+            yield
+        finally:
+            self.held_entries = held
 
     @contextmanager
     def trial(self, t):

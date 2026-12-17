@@ -6,8 +6,9 @@ with the greatest key at or below x, of equal keys the later one).
 A keyed read whose key, keys or members' values move is read where it is read: its rates run on the
 sparse integrator, which holds the member that the read selects through a segment and ends the
 segment where it selects another, so the rate steps at that time. A key that a stage writes builds
-again the sets that read it. A watched condition on such a read has no first contact that the engine
-can certify: the run stops with a diagnostic. Sets whose settings read a moving rate of another set
+again the sets that read it. A watched condition on such a read in a formula that is no rate changes
+where its key enters or leaves the band of the key of a member (docs/language/numerics.md, "The band
+rule"): the run makes a moment there. Sets whose settings read a moving rate of another set
 integrate with it, level by level. A read of members that change in a run (the flows of an endpoint,
 where an event owns a flow) reads what its members project at each state, and a watched condition
 reads it through its members, as each reads the plain spelling.
@@ -61,6 +62,7 @@ from napkin.program.check import ProgramError
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
+from tests.comparison_bands import band
 from tests.engine.resume_parity import assert_resume_parity
 from tests.reference.from_program import run_of, value_at
 
@@ -213,8 +215,10 @@ def test_keys_that_move_select_the_member_whose_key_is_greatest_below_the_read()
     assert values(record, program, 'counter.total', [1, 4, 5, 6]) == pytest.approx([1, 4, 6, 8])
 
 
-def test_a_watched_condition_on_a_moving_keyed_read_stops_the_run_by_name():
-    """The alarm of the tier of the water has no first contact that the engine can certify."""
+def test_a_watched_condition_on_a_moving_keyed_read_changes_where_the_key_leaves_the_band_of_a_key():
+    """The alarm of the tier of the water: the water falls from 10 L at 1 L/h, and the read keeps the tier
+    of 5 L, with no alarm, until the water leaves the band of 5 L below, at 5 h plus that band (5e-9 h).
+    The trigger fires there, past it and to the crossing tolerance, one time; so does the oracle."""
     b = Builder(UNITS)
     tier = b.template('Tier', input_('level', 'L', 0), input_('alarm', BOOL, False))
     for name, level, alarm in (('low', 0, True), ('high', 5, False)):
@@ -230,8 +234,19 @@ def test_a_watched_condition_on_a_moving_keyed_read_stops_the_run_by_name():
             after(q(0, 'h'), add(this.alarms, 1)),
         ),
     )
-    record = run(b.finish(), Configuration(Request(8)))
-    assert record.failure.t == 0 and record.failure.detail('kind') == 'contact_uncertified'
+    program, configuration = b.finish(), Configuration(Request(8))
+    record = run(program, configuration)
+    assert record.failure is None
+    leaves = 5 + band(Fraction(5), configuration.numerics)
+    crossing = configuration.numerics.crossing
+    (fired,) = [entry.t for entry in record.trace if entry.kind == 'fire']
+    assert leaves < fired <= leaves + crossing, fired
+    assert values(record, program, 'tank.alarms', [8]) == [1]
+    oracle, failure = run_of(program, configuration)
+    assert failure is None
+    (exact,) = [entry.t for entry in oracle.trace if entry.kind == 'fire']
+    assert leaves < exact <= leaves + crossing
+    assert value_at(oracle, program, Key('tank', ('alarms',)), 8) == 1
 
 
 def test_a_trigger_on_any_of_moving_flags_fires_where_a_member_crosses():

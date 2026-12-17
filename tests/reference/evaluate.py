@@ -33,8 +33,10 @@ One evaluator serves four readers:
   comparisons as its step does, not with the band of the condition (change 46). A key of a keyed
   read that a watched condition reads outside a rate is read as a formula that is no rate reads it:
   the read selects a member from the entry of the key into the band of the member's key (`keyed`),
-  as a keyed read by the time does from the entry of the time into the band of a key time; a rate
-  reads it at the root, as its step does.
+  as a keyed read by the time does from the entry of the time into the band of a key time, and
+  keeps it up to the exit of the key from that band below, where its answer changes just after the
+  moment of the exit (a condition that holds there acts at the first float time past it,
+  `Run._stops`); a rate reads it at the root, as its step does.
 
 There is no absent value (decision D4). A field declared without a value fails when it is read; a
 setting of a flow or an endpoint that the model left out reads as its default (a request of zero,
@@ -814,14 +816,16 @@ class Ev:
 
     def keyed(self, x, key, operands):
         """The order of the key `x` of a keyed read and the key of a member (`sided`). A watched condition
-        that reads it outside a rate reads it as a formula that is no rate does, with the band: where
-        `x` moves toward the key, the read selects the member from where `x` enters the band of the key,
-        more than the crossing tolerance before the root (`entry`), and that is where its answer
-        changes; a rate reads it at the root, as its step does (docs/language/numerics.md, "The band
-        rule")."""
+        that reads it outside a rate reads it as a formula that is no rate does, with the band, as the
+        comparison `x >= key` (`EDGES`): where `x` moves toward the key, the read selects the member
+        from where `x` enters the band of the key, more than the crossing tolerance before the root
+        (`entry`); where `x` moves away below the key, it keeps the member to where `x` leaves the band
+        below the key. That is where its answer changes. A rate reads it at the root, as its step does
+        (docs/language/numerics.md, "The band rule")."""
         stops, contacts = len(self.shared.stops), len(self.shared.contacts)
-        s = self.sided(x, key, operands)
-        if isinstance(x, Poly) and self.shared.watched and not self.shared.rating:
+        formula = self.shared.watched and not self.shared.rating
+        s = self.sided(x, key, operands, EDGES['>='] if formula else ())
+        if isinstance(x, Poly) and formula:
             entry = self.entry('>=', x, key, operands, plain(poly(x) - poly(key)))
             if entry is not None:
                 del self.shared.stops[stops:], self.shared.contacts[contacts:]

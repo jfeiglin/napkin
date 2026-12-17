@@ -908,6 +908,10 @@ FORMS = {
     ),
     'napkin/engine/timeline/plan.py::_renamed': 'writes an expression again under other names',
     'napkin/engine/timeline/plan.py::Plan._where': 'joins the tests of a where of a where in one conjunction',
+    'napkin/engine/timeline/collections.py::resolved': (
+        'joins the tests of the wheres of a keyed read of members that change in a run, bound to a member, '
+        'in one conjunction'
+    ),
     'napkin/engine/timeline/plan.py::Plan._ends.folded': 'writes the test of a where again with its ends folded',
     'napkin/engine/timeline/stocks.py::Stocks.amount.parts': (
         'the kind of a part of an amount: a condition is a literal or a number'

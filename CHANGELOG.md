@@ -2223,6 +2223,32 @@ of the engine after the repair. Each item below names its package of work.
   resume inside the band; natural keys of occurrences and flows) fails in 101 on f9307bb, and the
   new test of `tests/reference/test_collection_keys.py` fails there in the oracle. No record of
   tests/engine, of the quick set or of the timing set changes (W27).
+- **Fixed: a keyed read by a value that moves did not meet its keys: not the first key, below which
+  it has no member, and, in a watched condition, no key.** `Tier.instances.by(threshold).at(tank.level)
+  .price × 1 L/h`, on a tank that falls through the first key, kept the price of the first key past
+  its root, and the run stopped only at the horizon, with `evaluation` (on MovingDeclared, and for a
+  read of occurrences, at the exit of the band of the first key, past its root). The same occurred for a read
+  at or above past its last key (`.at(c − x)` on reflected keys), and for a read of the members that
+  change in a run (instances, occurrences). Now each key of a keyed read whose key or the keys of its
+  members move is a switch of the rates that read it, the first key too (`region.key_surfaces`), also
+  for a read of members that change in a run, which one place gives as a read of the members that it
+  has now (`collections.resolved`). A rate meets each key at its root (change 47); past the root of
+  the first key the read has no value, and the run stops there with `evaluation`, to the crossing
+  tolerance, with each value before and none after (W2, W26). A switch that guards the read at the
+  first key keeps the run going, as before (W26). So a rate by the time over occurrences
+  (`occurrences.at(max(t − 1 h, 0 h))`) now steps from 2 to 8 L/h at the root of its key, 1001 h: the
+  record gave 2.81, 6.15 and 8.9 L/h around it, a stage read 8 L/h where the oracle reads 2 L/h, and
+  MovingDeclared stopped with a residue there. A watched condition (a trigger, a reset, a gate, an
+  assertion) that reads such a read in a formula that is no rate stopped the run with
+  `contact_uncertified`. Now its prediction compares the key of the read with the key of each member
+  with their band, and reads the entry that the read selects now up to where one of these
+  comparisons changes, a moment (`Triggers._key_atoms`, `Triggers._held`, `Run.holding`). The
+  condition changes where the key enters the band of a member's key from below, or at the first float
+  time past where the key leaves that band below (change 46; numerics.md, "Where a change is placed");
+  past the band of the first key the read has no value, and the run stops there with `evaluation`.
+  The oracle does the same (`Ev.keyed`, `run._past`).
+  `tests/engine/test_every_key_of_a_keyed_read_by_a_moving_value_is_located.py` (103 tests, on each
+  method) fails in 78 on b322eb5. Of the records of tests/engine that were there before, 28 note no entry of a guarded read past the root of its first key (their values are the same bit for bit), and 20 checkpoints count one evaluation less; one stop with `contact_uncertified` at 0 h names the actual rate of a moving set, where it named a side that is no sum (W28).
 - **Fixed: the oracle read a rate at a moment with the band of its switch.** The oracle
   (`tests/reference`) read a request, a capacity or a limit at a moment, before the moment knew how the
   stores move after it, with the band of each switch: the first look of a settling holds the stores

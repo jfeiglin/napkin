@@ -466,6 +466,15 @@ this)`, `destination` is a link of each route and `this` is the member that owns
 - `x` must be of the dimension of the key. The engine converts it before the comparison.
 - Above the last key, the last member applies. A lookup in an empty collection, or below the first
   key, fails when the run evaluates it.
+- A key that moves between moments, such as the level of a tank, meets each key of the members, the
+  first key too. A rate reads the member of each key from the root of that key on, as its step does
+  ([change 47](../design/decisions.md#change-47)). A formula that is no rate reads the member of a
+  key from where `x` enters its band from below, and keeps it until `x` leaves its band below. A
+  trigger, a reset, a gate and an assertion that read it change there, on every method. Below the
+  first key, the read has no value: the run stops with `evaluation` where a rate reads it past the
+  root of the first key, or where a formula that is no rate reads it past the band of the first key.
+  A switch that guards the read at the first key keeps the run going ([The band
+  rule](numerics.md#the-band-rule)).
 - `.at(x)` is a step. It does not interpolate.
 - `Reading.instances.by(hour).at(t).factor` holds the 10:00 reading at 10:40. In a formula that is
   no rate, it changes where the time enters the band of 11:00: at 11:00 less 1.1e-8 h. In a rate,

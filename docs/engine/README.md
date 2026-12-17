@@ -114,7 +114,10 @@ The plan (`napkin/engine/timeline/plan.py`) reads the program once for each conf
     Of equal keys, the entry created later wins. A read that is no rate compares the keys with
     their band (`Keys.find`, `key_sides`). A rate and the step of a way read a keyed read by the
     time at its key times (`Stepped`), and the natural keys of members that change in a run with no
-    band (`member_at`, `at_keys`).
+    band (`member_at`, `at_keys`). A keyed read whose key or the keys of its members move meets each
+    of its keys, the first key too, below which it has no member (`resolved`, the one place that
+    says which keys a read can cross): a way meets each at its root, and a watched condition at the
+    edges of its band ([methods.md](methods.md#branches-and-the-comparison-band)).
 - **Stocks.** A value is a stock when a flow or a `move` touches it anywhere in the program. This
   also holds in an occurrence that did not start yet. The plan finds them from the ends of the flows
   and the targets of the moves (`Plan._declare_ends`, `Plan._stock_targets`).
@@ -228,7 +231,8 @@ Between two moments each connected set runs on its method. The next moment is th
   condition or assertion reads through formulas that are no rates (`Triggers.banded`,
   `Run.band_entries`), where that band lasts more than the crossing tolerance;
 - the horizon;
-- the first contact of a watched condition or assertion;
+- the first contact of a watched condition or assertion, where a key of a keyed read that it reads,
+  whose key moves, enters or leaves the band of the key of a member too (`Triggers._key_atoms`);
 - an event of a method (a stock that reaches a bound, the end of a segment) that changes what a
   condition or another set reads.
 

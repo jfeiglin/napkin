@@ -35,7 +35,11 @@ parts:
   select it at the key times (`Stepped`), and a read that is no rate from where the time enters the
   band of a key time (`Keys.find`, `band_entry`). Any other x, and keys that change, select it where
   the read is evaluated. The keyed reads of one collection share its entries, its kept entries and,
-  where the inputs fix its keys, its index (`Plan.lookup_reads`, `Run.index_for`).
+  where the inputs fix its keys, its index (`Plan.lookup_reads`, `Run.index_for`). A read whose key
+  or keys move between moments meets each key, its first key too: one place says which keys it can
+  cross, also of members that change in a run (`resolved`), and a way and a prediction of a watched
+  condition hold the entry that it selects between them (`region.key_surfaces`), or none
+  (`none_selected`).
 - **Its reduction** (`op` in REDUCTIONS): `sum`, `count`, `any`, `all`, `min` or `max` of its kept
   entries. An empty `sum` is zero in its unit, `count` zero, `any` false and `all` true; `min` and
   `max` of an empty collection fail when they are read (D4). A sum adds in the shape of a pairwise
@@ -736,13 +740,64 @@ def key_node(key):
     return nodes.ref(key) if isinstance(key, str) else nodes.const(key)
 
 
+def resolved(keyed, plan):
+    """A keyed read as a keyed read of resolved entries (`indexed`): the one place that says which keys
+    a read can cross, each inner key and the first, below which it selects no member
+    (docs/language/values-and-types.md, "Keys"). A keyed read of resolved entries is one. A keyed read
+    by a key (`key`) of members that change in a run is one over the members that it has now
+    (`Plan.members`), in their order, with the name and the spelling of the read: of each member, the
+    test of its where bound to it (`MemberFilter`), its key (the engine name of the field that `by`
+    names, else its natural key, which holds: the start of an occurrence, the creation number of a flow)
+    and the engine name of what it projects. Its members change only at moments, where the way that
+    holds it is made again. None for any other read: a reduction, and the newest occurrence (no key)."""
+    if keyed.indexed:
+        return keyed
+    if not (keyed.dynamic and keyed.selects) or keyed.key is None:
+        return None
+    members = plan.members(keyed.source)
+    filters = []
+    keep = keyed.keep
+    while keep is not None:
+        filters.insert(0, keep)
+        keep = keep.before
+    tests, keys = [], []
+    for place, point in enumerate(members):
+        bound = [plan.member_test(each, point) for each in filters]
+        tests.append(None if not bound else bound[0] if len(bound) == 1 else nodes.boolean('and', bound))
+        if keyed.by is not None:
+            keys.append(plan.project(point, (keyed.by,)))
+        elif keyed.source[0] == 'occurrences':
+            keys.append(float(members.starts[place]))
+        else:
+            keys.append(plan.number(point[1]))
+    return Collection(
+        keyed.name,
+        'at',
+        keyed.spelled,
+        keyed.quoted,
+        tests=tuple(tests),
+        keys=tuple(keys),
+        names=tuple(plan.project(point, keyed.steps) for point in members),
+        key=keyed.key,
+    )
+
+
+def none_selected(keyed, value, units, t):
+    """The failure of a keyed read that selects no member at time t, from `value(name)`, the value of an
+    engine name: its key is below the first key, or the collection is empty (spec, "Collections, keys and
+    projections"). The run stops with `evaluation` where it reads it."""
+    if keyed.dynamic and keyed.source[0] == 'occurrences' and keyed.by is None:
+        return ExpressionError(f'{keyed.quoted}: no occurrence has started at or before the requested time')
+    x = float(lazily(keyed.key, value, units, t))
+    return ExpressionError(f'{keyed.quoted}: no member has a key at or below {digits(x)}')
+
+
 def _looked_up(keyed, value, units, t, index=None):
     """The value of a keyed read of resolved entries at time t (the time matters to a key that reads
     it)."""
     found = selected(keyed, value, units, t, index)
     if found is None:
-        x = float(lazily(keyed.key, value, units, t))
-        raise ExpressionError(f'{keyed.quoted}: no member has a key at or below {digits(x)}')
+        raise none_selected(keyed, value, units, t)
     return value(keyed.names[found])
 
 

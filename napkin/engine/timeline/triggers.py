@@ -101,8 +101,12 @@ whose way gives no form (a declared solver whose problem moves: unless it alone 
 rises or only falls, when the ends of the window decide), and a value that stays within roundoff of
 an edge for more than `PREDICTION_HALVINGS` halvings of one step. `any` and `all` of yes/no values are read
 through their members' comparisons; a sum is affine where its members are, and a count, a least or
-a greatest value of what moves is not. A keyed read whose key or members move changes by steps that
-the engine does not locate: a watched condition that reads one stops the run with a diagnostic.
+a greatest value of what moves is not. A keyed read in a formula that is no rate whose key or the key
+of a member moves changes by steps, where its key enters or leaves the band of the key of a member
+(`_keyed`): each key is a comparison of the prediction, `>=` with its band, as is each switch of its
+where, `==` (`_key_atoms`), and the prediction reads the entry that the read selects now (`_held`,
+`Run.holding`), which holds up to where such a comparison changes its answer, a moment. Past the band
+of its first key the read has no value, and the condition fails there.
 
 That time is a moment, and so is an event of a way that changes what a watched condition reads (a
 rate that jumps). The prediction holds within the window of the ways that it reads (the ends of their
@@ -385,11 +389,13 @@ from ..locate import (
     spread,
 )
 from ..numerics import DIFFERENCE_ROUNDOFF, KEPT_CONTACT, LINE_ROOT_ROUNDOFF, ROOT_TOLERANCE
+from .collections import none_selected, resolved, selected
 from .held import on_line
 from .kept import Kept, Since, consulted, holds, owners
 from .moment import Tx, in_unit, near_ties
 from .plan import DEFINED, FORMULA, LATE, MOVES, OPENED, RANKED, RATE, SCALED, boolean_formula
 from .reads import DRAWN, THE_WAYS, decided, lazily
+from .region import key_surfaces
 
 # The comparisons of `napkin/core/expr`, as functions of the difference of their sides and of the
 # tolerance of what they read.
@@ -456,12 +462,14 @@ class _Pending:
     (`_Bound`; None once they are done), a function that gives its comparisons with their bound once
     they are done, what it read (the names and the sets with their course, `Ways.noted`), and the
     count of the stamps where it was made (`Run.stamped`): a name that it read and that was stamped
-    since has a later stamp (`Triggers._as_made`)."""
+    since has a later stamp (`Triggers._as_made`), and the entries that it held of the keyed reads whose
+    key moves (`Run.holding`), which its steps hold too."""
 
-    __slots__ = ('finish', 'names', 'noted', 'stamped', 'steps')
+    __slots__ = ('finish', 'held', 'names', 'noted', 'stamped', 'steps')
 
-    def __init__(self, steps, finish, names, noted, stamped):
+    def __init__(self, steps, finish, names, noted, stamped, held):
         self.steps, self.finish, self.names, self.noted, self.stamped = steps, finish, names, noted, stamped
+        self.held = held
 
 
 class _Held:
@@ -1690,7 +1698,7 @@ class Triggers:
         reading, run.reading = run.reading, names
         try:
             with run.ways.noted(noted):
-                reduced, atoms, finish = self._found(node, strict, steps)
+                reduced, atoms, finish, held = self._found(node, strict, steps)
         finally:
             run.reading = reading
         if reading is not None:
@@ -1717,7 +1725,7 @@ class Triggers:
             None,
             run.ways.registered(),
             clipped,
-            False if clipped else _Pending(steps, finish, names, noted, run.stamped),
+            False if clipped else _Pending(steps, finish, names, noted, run.stamped, held),
         )
 
     def _as_made(self, forecast):
@@ -1746,7 +1754,7 @@ class Triggers:
         stamped, entries = run.stamped, len(run.recorder.trace)
         reading, run.reading = run.reading, names
         try:
-            with run.ways.noted(noted):
+            with run.ways.noted(noted), run.holding(pending.held):
                 for step in pending.steps:
                     step()
                 atoms = pending.finish()
@@ -1835,123 +1843,130 @@ class Triggers:
             if len(atoms) == len(moving_atoms)
             else [part for a, _, b, _ in moving_atoms for part in (a, b)]
         )
-        stepping = self._moving_lookups(*parts)
-        if stepping:
-            raise SimulationError(
-                f'the first contact of {nodes.notation(node)} cannot be certified: it reads {stepping[0]}, a '
-                'keyed read whose key or members move between moments, which changes by steps that the '
-                'engine does not locate; compare what it is keyed by with the keys, or use an inspection '
-                'schedule',
-                kind='contact_uncertified',
-            )
+        # Each key of a keyed read whose key moves is a comparison of the prediction, which reads the
+        # entry that the read selects now in its window (`_key_atoms`, `Run.holding`): its answer can
+        # change only where such a comparison changes, and the run makes a moment there.
+        keyed = self._keyed(*parts)
+        held = self._held(keyed)
+        for atom in self._key_atoms(keyed):
+            direct = self.moving_reads(atom[0], atom[2], through_rates=False)
+            if (
+                not direct or not all(run.ways.held_rate(name) for name in direct)
+            ) and atom not in moving_atoms:
+                moving_atoms.append(atom)
         found, bounds = [], []
-        for left, op, right, positive in moving_atoms:
-            moving = self.moving_reads(left, right)
-            if not moving:
-                continue
-            until = self._window(moving) if steps is None else self._kept_window(moving)
-            atom = partial(_Atom, left, op, right, positive, frozenset(moving))
-            if until <= now:
-                found.append(atom(_ENDED, until))
-                continue
-            try:
-                start = self.path_side(left, now) - self.path_side(right, now)
-                linear = strict and (
-                    self._linear(moving) and self._is_affine(left, moving) and self._is_affine(right, moving)
-                )
-                end = self.side(left, until) - self.side(right, until) if linear else None
-            except (TypeError, ValueError):
-                found.append(atom(_UNREAD, until))
-                continue  # sides that are no numbers
-            if not strict:
-                # Assertions observe the logical comparison, including at equality on entry.
-                # A change in an atom schedules a settled read of the complete assertion.
-                # It supplies no physical crossing or stock placement.
-                reach = min(until, self.plan.horizon)
-                root = choice = None
-                early = None if steps is None else _Bound(steps)
-                if reach > now:
-                    choice = self._assertion_choice(left, op, right, float(start))
-                    root = self._assertion_contact(
-                        left, op, right, moving, now, reach, float(start), choice, early
+        with run.holding(held):
+            for left, op, right, positive in moving_atoms:
+                moving = self.moving_reads(left, right)
+                if not moving:
+                    continue
+                until = self._window(moving) if steps is None else self._kept_window(moving)
+                atom = partial(_Atom, left, op, right, positive, frozenset(moving))
+                if until <= now:
+                    found.append(atom(_ENDED, until))
+                    continue
+                try:
+                    start = self.path_side(left, now) - self.path_side(right, now)
+                    linear = strict and (
+                        self._linear(moving)
+                        and self._is_affine(left, moving)
+                        and self._is_affine(right, moving)
                     )
-                if early is not None:
-                    bounds.append((len(found), partial(_asserted_bound, early)))
-                found.append(atom(_ASSERTED, until, root=root, choice=choice, early=-math.inf))
-                continue
-            if linear and start == end:
-                found.append(atom(_FLAT, until))
-                continue
-            if strict and (op in _CLOSED) != positive:
-                raise SimulationError(
-                    f'a strict threshold on a value that changes continuously: '
-                    f'{nodes.notation(left)} {_SPELLING[op]} {nodes.notation(right)} has no first instant; use an '
-                    'inclusive threshold',
-                    kind='strict_threshold',
-                )
-            # A comparison that the rounds of a moment read within its band gives no new contact until
-            # its difference leaves its band (`_banded`): its search starts where it leaves (`_leaves`),
-            # and where its answer changes there, that exit is its contact.
-            within = self._banded(left, right, now, start)
-            origin, begin, exit, band = now, start, None, None
-            # Where a search from a later origin can place a change of the comparison (`_Atom.early`):
-            # its exit from its band at each edge (`leaving`), and its root and its entry into its band.
-            early, leaving = (None, None) if steps is None else (_Bound(steps), _Bound(steps))
-            if within:
-                exit, begin, changes = self._leaves(left, op, right, moving, now, until, start, leaving)
-                origin = None if exit is None or changes else exit
-                band = exit if changes else None
-            # Of a curve, the searches of the root and of the entry start where the exit is.
-            root, exact, line, cut, sides = None, False, None, False, []
-            if linear:
-                # The root of its line, however near: a line within its band crosses it there, and
-                # leaves its band past it.
-                root, exact = self._exact_root(left, right, moving, now, sides)
-                if early is not None:
-                    steps.append(
-                        partial(
-                            self._line_bound,
-                            early,
-                            left,
-                            right,
-                            moving,
-                            now,
-                            until,
-                            float(start),
-                            float(end),
-                            root is None,
+                    end = self.side(left, until) - self.side(right, until) if linear else None
+                except (TypeError, ValueError):
+                    found.append(atom(_UNREAD, until))
+                    continue  # sides that are no numbers
+                if not strict:
+                    # Assertions observe the logical comparison, including at equality on entry.
+                    # A change in an atom schedules a settled read of the complete assertion.
+                    # It supplies no physical crossing or stock placement.
+                    reach = min(until, self.plan.horizon)
+                    root = choice = None
+                    early = None if steps is None else _Bound(steps)
+                    if reach > now:
+                        choice = self._assertion_choice(left, op, right, float(start))
+                        root = self._assertion_contact(
+                            left, op, right, moving, now, reach, float(start), choice, early
                         )
+                    if early is not None:
+                        bounds.append((len(found), partial(_asserted_bound, early)))
+                    found.append(atom(_ASSERTED, until, root=root, choice=choice, early=-math.inf))
+                    continue
+                if linear and start == end:
+                    found.append(atom(_FLAT, until))
+                    continue
+                if strict and (op in _CLOSED) != positive:
+                    raise SimulationError(
+                        f'a strict threshold on a value that changes continuously: '
+                        f'{nodes.notation(left)} {_SPELLING[op]} {nodes.notation(right)} has no first instant; use an '
+                        'inclusive threshold',
+                        kind='strict_threshold',
                     )
-                if root is None:
-                    root = Line.through(now, start, until, end).root()
-                # A search from a later origin finds the root past its own exit, where it can be.
-                line, cut = root, within and (origin is None or root <= origin)
-                if cut:
-                    root = None
-            elif origin is not None:
-                root = self._contact(
-                    left, op, right, moving, origin, until, float(begin), physical=True, early=early
+                # A comparison that the rounds of a moment read within its band gives no new contact until
+                # its difference leaves its band (`_banded`): its search starts where it leaves (`_leaves`),
+                # and where its answer changes there, that exit is its contact.
+                within = self._banded(left, right, now, start)
+                origin, begin, exit, band = now, start, None, None
+                # Where a search from a later origin can place a change of the comparison (`_Atom.early`):
+                # its exit from its band at each edge (`leaving`), and its root and its entry into its band.
+                early, leaving = (None, None) if steps is None else (_Bound(steps), _Bound(steps))
+                if within:
+                    exit, begin, changes = self._leaves(left, op, right, moving, now, until, start, leaving)
+                    origin = None if exit is None or changes else exit
+                    band = exit if changes else None
+                # Of a curve, the searches of the root and of the entry start where the exit is.
+                root, exact, line, cut, sides = None, False, None, False, []
+                if linear:
+                    # The root of its line, however near: a line within its band crosses it there, and
+                    # leaves its band past it.
+                    root, exact = self._exact_root(left, right, moving, now, sides)
+                    if early is not None:
+                        steps.append(
+                            partial(
+                                self._line_bound,
+                                early,
+                                left,
+                                right,
+                                moving,
+                                now,
+                                until,
+                                float(start),
+                                float(end),
+                                root is None,
+                            )
+                        )
+                    if root is None:
+                        root = Line.through(now, start, until, end).root()
+                    # A search from a later origin finds the root past its own exit, where it can be.
+                    line, cut = root, within and (origin is None or root <= origin)
+                    if cut:
+                        root = None
+                elif origin is not None:
+                    root = self._contact(
+                        left, op, right, moving, origin, until, float(begin), physical=True, early=early
+                    )
+                if origin is not None:
+                    read = sides[0] if exact else None
+                    band = self._entry(
+                        left, op, right, moving, origin, until, begin, root, linear, read, early
+                    )
+                if early is not None:
+                    bounds.append((len(found), partial(_bound, early, leaving, op, linear, exact, cut, line)))
+                fixed = self._observed(node, root) if root is not None and now < root <= until else root
+                kind = _LINE if linear else _CURVE
+                found.append(
+                    atom(
+                        kind,
+                        until,
+                        root=root,
+                        fixed=fixed,
+                        band=band,
+                        within=within,
+                        exit=exit,
+                        exact=exact,
+                        early=-math.inf,
+                    )
                 )
-            if origin is not None:
-                read = sides[0] if exact else None
-                band = self._entry(left, op, right, moving, origin, until, begin, root, linear, read, early)
-            if early is not None:
-                bounds.append((len(found), partial(_bound, early, leaving, op, linear, exact, cut, line)))
-            fixed = self._observed(node, root) if root is not None and now < root <= until else root
-            kind = _LINE if linear else _CURVE
-            found.append(
-                atom(
-                    kind,
-                    until,
-                    root=root,
-                    fixed=fixed,
-                    band=band,
-                    within=within,
-                    exit=exit,
-                    exact=exact,
-                    early=-math.inf,
-                )
-            )
         found = tuple(found)
 
         def finish():
@@ -1960,7 +1975,7 @@ class Triggers:
                 atoms[index] = atoms[index]._replace(**bound())
             return tuple(atoms)
 
-        return node, found, finish
+        return node, found, finish, held
 
     def _banded(self, left, right, now, start):
         """Whether the rounds of a moment read a comparison within its band, and its difference (`start`
@@ -2234,48 +2249,50 @@ class Triggers:
         band entry there). What each comparison found is read in its window up to that moment, as a
         search from now in that window finds it (see the module). A root that lies past the end of a
         window, within its clock band, is the crossing on the incoming step there (`_continued_root`),
-        read now."""
+        read now. A keyed read whose key moves reads the entry that it selects now, as the prediction
+        read it (`_held`)."""
         run = self.run
-        now, limit, horizon = run.now, run.limit, self.plan.horizon
-        earliest, window = math.inf, math.inf
-        witnesses, band_reads = [], set()
-        for atom in forecast.atoms:
-            until = min(atom.window, limit)
-            window = min(window, until)
-            kind = atom.kind
-            if until <= now or kind in (_ENDED, _UNREAD, _FLAT):
-                continue
-            if kind == _ASSERTED:
-                reach = min(until, horizon)
-                if reach > now and atom.root is not None and atom.root <= reach:
-                    earliest = min(earliest, atom.root)
-                continue
-            root, physical, continued = None, False, False
-            ahead = atom.root is not None and now < atom.root  # a root of a line can be in the past
-            if atom.band is not None and atom.band <= until:
-                # A band entry before the window of its root, or a band exit (`_entry`, `_leaves`).
-                root = atom.band
-                if run.clock.within(root, until):
-                    crossing = self._continued_root(atom.left, atom.right, atom.moving, until)
-                    if crossing is not None:
-                        root, physical, continued = crossing, True, True
-            elif ahead and atom.root <= until:
-                root, physical = atom.fixed, True
-            elif ahead and kind == _LINE and run.clock.within(atom.root, until):
-                root, physical = self._continued_root(atom.left, atom.right, atom.moving, until), True
-                continued = True
-            if continued and root is not None:
-                root = self._observed(forecast.reduced, root)
-            if root is not None and root <= earliest:
-                if root < earliest:
-                    witnesses.clear()
-                    band_reads.clear()
-                earliest = root
-                if physical:
-                    witnesses.append((atom.left, atom.right))
-                else:
-                    band_reads.update(atom.moving)
-        return earliest, window, tuple(witnesses), band_reads
+        with run.holding(self._held(self._keyed(forecast.reduced))):
+            now, limit, horizon = run.now, run.limit, self.plan.horizon
+            earliest, window = math.inf, math.inf
+            witnesses, band_reads = [], set()
+            for atom in forecast.atoms:
+                until = min(atom.window, limit)
+                window = min(window, until)
+                kind = atom.kind
+                if until <= now or kind in (_ENDED, _UNREAD, _FLAT):
+                    continue
+                if kind == _ASSERTED:
+                    reach = min(until, horizon)
+                    if reach > now and atom.root is not None and atom.root <= reach:
+                        earliest = min(earliest, atom.root)
+                    continue
+                root, physical, continued = None, False, False
+                ahead = atom.root is not None and now < atom.root  # a root of a line can be in the past
+                if atom.band is not None and atom.band <= until:
+                    # A band entry before the window of its root, or a band exit (`_entry`, `_leaves`).
+                    root = atom.band
+                    if run.clock.within(root, until):
+                        crossing = self._continued_root(atom.left, atom.right, atom.moving, until)
+                        if crossing is not None:
+                            root, physical, continued = crossing, True, True
+                elif ahead and atom.root <= until:
+                    root, physical = atom.fixed, True
+                elif ahead and kind == _LINE and run.clock.within(atom.root, until):
+                    root, physical = self._continued_root(atom.left, atom.right, atom.moving, until), True
+                    continued = True
+                if continued and root is not None:
+                    root = self._observed(forecast.reduced, root)
+                if root is not None and root <= earliest:
+                    if root < earliest:
+                        witnesses.clear()
+                        band_reads.clear()
+                    earliest = root
+                    if physical:
+                        witnesses.append((atom.left, atom.right))
+                    else:
+                        band_reads.update(atom.moving)
+            return earliest, window, tuple(witnesses), band_reads
 
     def _assertion_sides(self, left, right):
         """The sides of the band of an assertion whose two sides move (`_assertion_contact`), each
@@ -2783,6 +2800,7 @@ class Triggers:
                 followed=lambda name: name not in run.frozen,
                 number=lambda part: float(read(part, t)),
                 still=still,
+                entries=lambda keyed: self._selected(keyed, t),
             )
             return {name: weight for name, (weight, _) in form.items()}
 
@@ -2866,6 +2884,81 @@ class Triggers:
                     sides.append(('store', side is left, line, held))
                 return Line(since, value, slope).root(held), True
         return None, False
+
+    def _keyed(self, *parts):
+        """The keyed reads that the nodes read through formulas that are no rates (`Plan.keyed_reads`) whose
+        key or the key of a member moves between moments, or whose where reads what does, with the
+        comparisons of their keys and the switches of their where (`region.key_surfaces`, the one place
+        that says which keys a read can cross): {name: (the pairs (key, the key of a member), the
+        switches, the read of resolved entries)}. Found one time, until what it read changes (`kept`): a
+        caller does not change it."""
+        return self.kept.get(('keyed', parts), lambda facts: self._keyed_of(parts, facts), _names_of(parts))
+
+    def _keyed_of(self, parts, facts):
+        plan = self.plan
+        names = set()
+        for part in parts:
+            names |= plan.keyed_reads(part)
+        if not names:
+            return {}
+        return key_surfaces(
+            plan, names, lambda node: bool(self._moving_reads((node,), True, facts)), _Formulas(plan)
+        )
+
+    @staticmethod
+    def _key_atoms(keyed):
+        """The comparisons of the keys of the keyed reads `keyed` (`_keyed`), each once, in their order:
+        each key of a read against the key of each member, `>=`, which a read compares with their band
+        (docs/language/numerics.md, "The band rule"), so the answer changes where the key enters the band
+        of the member's key from below and where it leaves it below; and each switch of a where, `==`,
+        whose answer changes at each edge of its band, as a test of the where can."""
+        found = {}
+        for pairs, guards, _ in keyed.values():
+            for a, b in pairs:
+                found.setdefault((a, 'ge', b, True), None)
+            for a, b in guards:
+                found.setdefault((a, 'eq', b, True), None)
+        return tuple(found)
+
+    def _held(self, keyed):
+        """The entries that the keyed reads `keyed` (`_keyed`) select now, as a formula that is no rate
+        reads them (with their band), for a prediction to hold (`Run.holding`): {name: the engine name of
+        the entry, or None below its first key}; None where there is none. A read that cannot be read now
+        is not held: the condition fails where it reads it."""
+        if not keyed:
+            return None
+        run, plan = self.run, self.plan
+        now = run.now
+        found = {}
+        for name, (_, _, entries) in keyed.items():
+            try:
+                place = selected(entries, lambda each: run.value(each, now), plan.units, now)
+            except (SimulationError, ExpressionError, ArithmeticError):
+                continue
+            found[name] = None if place is None else entries.names[place]
+        return found
+
+    def _selected(self, keyed, t):
+        """The engine names of the entries whose form a keyed read takes in a side read at time t
+        (`_weights`, `_form`): the entry that a prediction holds (`Run.holding`), else the one that it
+        selects at t, as a formula that is no rate reads it; it fails below its first key, as the read
+        does there. None for a read of no resolved entries (`collections.resolved`)."""
+        run, plan = self.run, self.plan
+        held = run.held_entries
+        if held is not None and keyed.name in held:
+            entry = held[keyed.name]
+        else:
+            entries = resolved(keyed, plan)
+            if entries is None:
+                return None
+            value = lambda name: run.value(name, t)  # noqa: E731 (a read at t)
+            place = selected(entries, value, plan.units, t)
+            if place is None:
+                raise none_selected(entries, value, plan.units, t)
+            entry = entries.names[place]
+        if entry is None:
+            raise none_selected(keyed, lambda name: run.value(name, t), plan.units, t)
+        return [entry]
 
     def _moving_lookups(self, *parts):
         """The keyed reads that the nodes read, through formulas, that move between moments. Found
@@ -2975,6 +3068,25 @@ def _edge(edge, before, width):
     return Edge(width, 1, EXIT) if before else Edge(width, -1, ARRIVAL)
 
 
+class _Formulas:
+    """The nodes of the formulas of a plan by their names, for the switches of the where of a keyed read
+    (`integrate.surfaces_of`, `Triggers._keyed`)."""
+
+    __slots__ = ('plan',)
+
+    def __init__(self, plan):
+        self.plan = plan
+
+    def __contains__(self, name):
+        value = self.plan.values.get(name)
+        return value is not None and value.kind == FORMULA and value.node is not None
+
+    def __getitem__(self, name):
+        if name not in self:
+            raise KeyError(name)
+        return self.plan.values[name].node
+
+
 def _names_of(parts):
     """The names that the nodes `parts` name, read where a kept finding about them is made
     (`kept.Kept.get`): the finish of an occurrence that owns one drops the finding."""
@@ -2985,29 +3097,36 @@ def _affine(node, moving, plan, still=None):
     """Whether a node is affine in the moving names that it reads: whether it has a linear form
     (`_form`) through its formulas and through every entry of a sum of resolved entries (not only
     those that its where keeps now), or what each member of a read of members that change in a run
-    projects now, where no where keeps them."""
+    projects now, where no where keeps them; and through every entry that a keyed read can select
+    (`collections.resolved`), whichever a prediction holds (`Triggers._held`)."""
 
     def members(reduction):
         if reduction.dynamic and reduction.keep is None:
             return [plan.project(point, reduction.steps) for point in plan.members(reduction.source)]
         return reduction.names
 
+    def entries(keyed):
+        found = resolved(keyed, plan)
+        return None if found is None else found.names
+
     try:
-        _form(node, moving, plan, members, still=still)
+        _form(node, moving, plan, members, still=still, entries=entries)
     except forms.Nonlinear:
         return False
     return True
 
 
-def _form(node, moving, plan, members, followed=None, number=None, still=None):
+def _form(node, moving, plan, members, followed=None, number=None, still=None, entries=None):
     """The linear form of a side of a comparison in the names that move between moments and the time
     (`core/linear.py`): {name: (weight, weight)}, or `forms.Nonlinear`. What the engine settles on
     top: a part that reads nothing that moves, through formulas, the fields of rates and what the
     members of its dynamic reads project now (`Plan.reads_none_of`, as `Triggers.moving_reads` reads
     them), counts nothing; a moving name or the time counts itself; a formula or a rate counts what
     its definition counts, folded in its place (where `followed(name)`); a sum of members counts what
-    the members that `members(reduction)` names count (None for none that it can name), and a count, a
-    least or a greatest value of what moves is none. `number(part)` reads a factor or a divisor that
+    the members that `members(reduction)` names count (None for none that it can name), a keyed read
+    counts what the entries that `entries(read)` names count (each of them, as a sum of them, for whether
+    the node is affine; the entry that it selects, for its weights; None for none that it can name), and
+    a count, a least or a greatest value of what moves is none. `number(part)` reads a factor or a divisor that
     holds; without it each is a number that is not zero, which is what `_affine` asks. A test is never
     fixed here: a branch on what moves is none. `still` keeps which parts and names hold, for this
     call or for the calls of one moment with these moving names (what a part reads changes only at a
@@ -3032,7 +3151,12 @@ def _form(node, moving, plan, members, followed=None, number=None, still=None):
             return {name: (1.0, 1.0)}
         reduction = plan.collections.get(name)
         if reduction is not None:
-            summed = members(reduction) if reduction.op == 'sum' else None
+            if reduction.op == 'sum':
+                summed = members(reduction)
+            elif reduction.selects and entries is not None:
+                summed = entries(reduction)
+            else:
+                summed = None
             if summed is None:
                 raise forms.Nonlinear(name)
             return _summed(summed)

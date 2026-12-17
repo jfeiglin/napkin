@@ -18,7 +18,9 @@ Sets that integrate together are levels: the settings of a level read the rates 
 before it give, and since the sets share no store, local sharing settles them level by level at each
 time and state (the stores of the levels before a flow are in the pattern of what it reads). A keyed
 read of the settings whose key or members move holds the member that it selects through a segment,
-which ends where the read selects another, found to within the crossing tolerance.
+which ends where the read selects another, found to within the crossing tolerance, or none below its
+first key: a rate that reads none has no value, and the run stops at the root of that key
+(`region.key_surfaces`, `Run._evaluated`).
 
 SciPy's Radau integrates it step by step, with the sparse pattern of its Jacobian: the stores that the
 settings of a flow read, joined across each coupled part. The flags of the bounds hold through a
@@ -102,7 +104,7 @@ from ..surfaces import (
     stepping,
 )
 from ..surfaces import text as switch_text
-from .collections import Members, combined, selected
+from .collections import Members, combined, none_selected, selected
 from .contacts import put_bounds
 from .lines import asked_of, exempt_of
 from .network import IN, OUT, SIDES, Asked, Instant, network_of
@@ -236,6 +238,9 @@ class Vector:
         self._node_names = {}  # a node -> its names (`_names`), with the time
         self._made = {}  # (names, installed nodes, held entries) -> their schedule
         self._entries = {}  # a reduction -> its kept entries
+        # A keyed read that the instance holds (`held`) as a read of resolved entries, whose places `held`
+        # gives (`collections.resolved`, `Sparse._entries_of`); else the plan's read.
+        self.resolved = {}
         self._met = set()  # the names whose kinds a compile has found, with what they read
         units = self.plan.units
         self.registry = units if isinstance(units, UnitRegistry) else UnitSystem(units)
@@ -502,8 +507,8 @@ class Vector:
             if found is None:
                 found = self._node_reads[node] = tuple(sorted(self._names_of(node) - {'t'}))
             return found
-        if kind == 'lookup' and name in self.held:
-            entry, keyed = self.held[name], self.plan.collections[name]
+        if kind in ('lookup', 'dynamic') and name in self.held:
+            entry, keyed = self.held[name], self.resolved.get(name) or self.plan.collections[name]
             return [keyed.names[entry]] if entry is not None else sorted(nodes.names(keyed.key) - {'t'})
         if kind in ('reduction', 'dynamic', 'stepped'):
             return self._reads(name)
@@ -584,20 +589,18 @@ class Vector:
         """A dynamic read, a keyed read by the time or a keyed lookup, whose reads an evaluation
         finds as it runs (`_Evaluation.value`)."""
         plan, t, read = self.plan, evaluation.t, evaluation.value
-        if kind == 'dynamic':
-            dynamic = plan.collections[name]
-            return dynamic.value(read, plan.units, t, Members(self._entries[name]), plan, at_keys=True)
         if kind == 'stepped':
             stepped = self.run.stepped_of(name)
             return read(stepped.name_at(self.held.get(name, t)))
         keyed = plan.collections[name]
         if name in self.held:
-            # The entry that the instance holds through its segment.
+            # The entry that the instance holds through its segment; none below the first key.
             entry = self.held[name]
             if entry is None:
-                x = float(lazily(keyed.key, read, plan.units, t))
-                raise ExpressionError(f'{keyed.quoted}: no member has a key at or below {digits(x)}')
-            return read(keyed.names[entry])
+                raise none_selected(keyed, read, plan.units, t)
+            return read((self.resolved.get(name) or keyed).names[entry])
+        if kind == 'dynamic':
+            return keyed.value(read, plan.units, t, Members(self._entries[name]), plan, at_keys=True)
         # Of keys that the inputs fix, the index that the run holds (`Run.index_for`).
         found = self.run.index_for(name)
         members = None if found is None else Members(found[1], found[0])
@@ -1075,12 +1078,13 @@ class Sparse(MovingTransfers, Way):
         self.kept_stores = list(range(len(stores)))
         self.kept_flows = list(range(len(self.recorded)))
         self.brief, self.brief_from = 0, None  # the steps in a row shorter than a moment (`_count`)
-        self.switching = [(name, self._selector(plan.collections[name])) for name in structure.switching]
         # The switching surfaces of the settings (`integrate.surfaces_of`): a segment takes a side of
         # each, or rests on one, from the state at its start (`_classify`), ends where one changes side
         # (`_turns`) or where its rest ends (`_rest_ends`), and a moment at the end of a step finds the
         # ones that it reached there (`switched_at`). A surface's sides are read through their names.
         self.region = Region(structure.surfaces, dict(structure.lookups))
+        vector.resolved = {name: self.region.entries(name) for name in self.region.lookups}
+        self.switching = [(name, self._selector(self._entries_of(name))) for name in structure.switching]
         self.jumps = structure.jumps
         self.surfaces = self.region.surfaces
         self.deciding = dict(structure.deciding)
@@ -1137,14 +1141,6 @@ class Sparse(MovingTransfers, Way):
             if level > 0:
                 mine |= {k for k in range(len(place)) if levels[int(self.net.store_sets[k])] < level}
             reads.append(sorted(mine))
-        switching = tuple(
-            name
-            for name in sorted(plan.expansion_of(names).leaves)
-            if name in plan.collections
-            and plan.collections[name].indexed
-            and not plan.stepped(name)
-            and plan.lookup_moves(name, place)
-        )
 
         def nodes_of(settings):
             return [
@@ -1155,6 +1151,17 @@ class Sparse(MovingTransfers, Way):
 
         surfaces = integrate.surfaces_of(nodes_of([*names, *defined]), formulas, moves)
         lookups = key_surfaces(plan, plan.expansion_of(names).leaves, moves, formulas)
+        # The keyed reads that move, whose entries a segment holds (`select`): of resolved entries, and of
+        # members that change in a run whose keys the segment crosses (`key_surfaces`).
+        switching = tuple(
+            name
+            for name in sorted(plan.expansion_of(names).leaves)
+            if name in plan.collections
+            and (
+                (plan.collections[name].indexed and not plan.stepped(name) and plan.lookup_moves(name, place))
+                or (name in lookups and plan.collections[name].dynamic)
+            )
+        )
         region = Region(surfaces, lookups)
         keyed = (pair for name in region.lookups for pair in region.lookup_surfaces(name))
         jumps = stepping(nodes_of([*names, *defined]), formulas, keyed)
@@ -1197,7 +1204,7 @@ class Sparse(MovingTransfers, Way):
         key), from what its key, its members' keys and their tests read. The read moves, so its keys
         take their sorted order, and the entry changes at the root of a key (`collections.selected`)."""
         plan = self.plan
-        index = self.run.index_for(keyed.name)
+        index = self.run.index_for(keyed.name) if keyed is plan.collections[keyed.name] else None
 
         def select(t, y):
             trial = self._probe(t, y)
@@ -1866,13 +1873,15 @@ class Sparse(MovingTransfers, Way):
         keeps its accepted coordinate, including any remainder inside the bound's band."""
         return t, self.faces.trial(y)
 
-    def _side(self, t, y, steady=None):
+    def _side(self, t, y, steady=None, eager=True):
         """A function: the value of a side of a switch (a node of `surfaces`), or of its derivative, at
         time t and state y. A large part of a derivative is read by its name (`surfaces.Parts`): its
         value at t and y, the first time that one is asked for. `steady` (`_Steady`, `_steady_sides`)
-        holds the values of the sides that do not move in a step."""
+        holds the values of the sides that do not move in a step. With `eager`, the sides that the rates
+        read are read together at the start (`_sides_of`); else each name as it is asked for."""
         trial = self._probe(t, y)
-        found = dict(zip(self.sided, self._sides_of(t, y, trial.rates, steady))) if self._sides_of else {}
+        sides = self._sides_of if eager else None
+        found = dict(zip(self.sided, sides(t, y, trial.rates, steady))) if sides else {}
         units, parts = self.plan.units, self.parts.nodes
 
         def read(name):
@@ -1890,13 +1899,30 @@ class Sparse(MovingTransfers, Way):
         return lambda node: float(lazily(self.region.expression(node), read, units, t))
 
     def choose(self, signs):
-        """Install the same branches in the vector field and in its switch operands."""
+        """Install the same branches in the vector field and in its switch operands, and the entries that
+        the keyed reads select on them (`_select_rows`). The keys of a read read none of its entries:
+        where the entries that the branches before held leave a side that the rates read with no value
+        (none, below a first key), the keys are read name by name (`_side`)."""
         self.vector.choose(signs)
         self.region.set(signs, {})
         if signs and self.region.lookups:
-            rows = self.region.selected_rows(self.run, signs, self._side(self.t, self.y))
-            for name, row in rows.items():
-                self.selection[name] = self.plan.collections[name].names.index(row)
+            try:
+                operand = self._side(self.t, self.y)
+            except failures.UNREAD:
+                operand = self._side(self.t, self.y, eager=False)
+            self._select_rows(self.region.selected_rows(self.run, signs, operand))
+
+    def _select_rows(self, rows):
+        """The entries that the keyed reads of the region select (`Region.selected_rows`,
+        `Region.rank_members`), held in `selection` by their places: None where one selects none, below
+        its first key, where the value of the read fails (`Vector.other`)."""
+        for name, row in rows.items():
+            self.selection[name] = None if row is None else self.region.entries(name).names.index(row)
+
+    def _entries_of(self, name):
+        """The keyed read `name` that the instance holds, as a read of resolved entries: the region's
+        (`Region.entries`), else the plan's."""
+        return self.region.entries(name) if name in self.region.lookups else self.plan.collections[name]
 
     def _branch_rates(self, t, y):
         """An unresolved or held face cannot choose an outgoing branch from its booked roundoff."""
@@ -2465,7 +2491,7 @@ class Sparse(MovingTransfers, Way):
                 except ExpressionError:
                     rows[name] = None
             elif held is not None:
-                rows[name] = self.plan.collections[name].names[held]
+                rows[name] = self._entries_of(name).names[held]
         return rows
 
     def _rank(self):
@@ -2484,8 +2510,7 @@ class Sparse(MovingTransfers, Way):
             self.contacted,
         )
         self.signs.update(ranks)
-        for name, row in rows.items():
-            self.selection[name] = self.plan.collections[name].names.index(row)
+        self._select_rows(rows)
         self.rank_switches = {
             pair: {flow for name in names for flow in self.lookup_flows.get(name, ())}
             for pair, names in self.region.rank_owners.items()
@@ -2509,7 +2534,7 @@ class Sparse(MovingTransfers, Way):
                 if kind == 'stepped':
                     pending.append(self.run.stepped_of(key).name_at(self.selection[key]))
                 elif self.selection[key] is not None:
-                    pending.append(self.plan.collections[key].names[self.selection[key]])
+                    pending.append(self._entries_of(key).names[self.selection[key]])
             elif kind != 'constant':
                 return False
         return True

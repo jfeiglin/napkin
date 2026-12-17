@@ -110,10 +110,10 @@ def machine(text, *breakpoints):
 @pytest.fixture
 def found(monkeypatch):
     """What the runs that follow found: 'answers' counts each finding of an answer by what was asked
-    ('moving', 'lookups' or 'affine', then the names that the question reads); 'predictions' holds
+    ('moving', 'keyed' or 'affine', then the names that the question reads); 'predictions' holds
     the time of each round of predictions, and 'retired' the time of each set that left."""
     answers, predictions, retired = Counter(), [], []
-    moving, lookups, affine = Triggers._moving_reads, Triggers._lookups_of, triggers_module._affine
+    moving, keyed, affine = Triggers._moving_reads, Triggers._keyed_of, triggers_module._affine
     predict_all, retire = Triggers.predict_all, Ways.retire
 
     def names(parts):
@@ -123,9 +123,9 @@ def found(monkeypatch):
         answers['moving', names(parts), through_rates] += 1
         return moving(self, parts, through_rates, *args, **kwargs)
 
-    def counted_lookups(self, parts, *args, **kwargs):
-        answers['lookups', names(parts)] += 1
-        return lookups(self, parts, *args, **kwargs)
+    def counted_keyed(self, parts, *args, **kwargs):
+        answers['keyed', names(parts)] += 1
+        return keyed(self, parts, *args, **kwargs)
 
     def counted_affine(node, moving_names, *args, **kwargs):
         answers['affine', names([node]), tuple(sorted(moving_names))] += 1
@@ -140,7 +140,7 @@ def found(monkeypatch):
         return retire(self, ids, t)
 
     monkeypatch.setattr(Triggers, '_moving_reads', counted_moving)
-    monkeypatch.setattr(Triggers, '_lookups_of', counted_lookups)
+    monkeypatch.setattr(Triggers, '_keyed_of', counted_keyed)
     monkeypatch.setattr(triggers_module, '_affine', counted_affine)
     monkeypatch.setattr(Triggers, 'predict_all', counted_predictions)
     monkeypatch.setattr(Ways, 'retire', counted_retire)
@@ -158,7 +158,7 @@ def test_moments_with_no_change_of_structure_find_each_answer_one_time(found):
     # The run predicts at each moment that a moment follows, and not at the horizon (F2).
     assert found['predictions'] == [0, 1, 2, 3, 4, 5]
     assert found['retired'] == [2]  # the set of `a` and `b` left, and was made again with its names
-    assert {kind for kind, *_ in found['answers']} == {'moving', 'lookups', 'affine'}
+    assert {kind for kind, *_ in found['answers']} == {'moving', 'keyed', 'affine'}
     assert set(found['answers'].values()) == {1}
 
 
@@ -169,7 +169,7 @@ def test_a_start_of_an_occurrence_finds_again_what_consulted_its_event(found):
     answers = found['answers']
     batches = 'yard|count(this.batch.occurrences)'
     assert _of(answers, 'moving', batches) == [2, 2]  # through the rates and not, before and after
-    assert _of(answers, 'lookups', batches) == [2]
+    assert _of(answers, 'keyed', batches) == [2]
     again = {key for key, count in answers.items() if count > 1}
     assert all(batches in key[1] for key in again)
     assert _of(answers, 'moving', 'yard.b') == [1, 1] and _of(answers, 'moving', 'yard.c') == [1, 1]
@@ -192,7 +192,7 @@ def test_a_definition_that_a_commit_gives_finds_again_what_the_predictions_that_
     assert record.failure is None
     answers = found['answers']
     assert _of(answers, 'moving', 'yard.shown') == [2, 2]
-    assert _of(answers, 'lookups', 'yard.shown') == [2]
+    assert _of(answers, 'keyed', 'yard.shown') == [2]
     assert _of(answers, 'moving', 'yard.b') == [1, 1] and _of(answers, 'moving', 'yard.c') == [1, 1]
     assert _of(answers, 'moving', 'yard|count(this.batch.occurrences)') == [1, 1]
 

@@ -281,7 +281,7 @@ another set integrate together, level by level.
   inside the segment do not show notes. Component does the same.
 - SciPy's Radau integrates it, with the sparse pattern of its Jacobian.
 - The flags of the bounds hold through a segment. A segment ends where a stock reaches a bound, where
-  a stock leaves a bound, or where a keyed read selects another member.
+  a stock leaves a bound, or where a keyed read selects another member, or none below its first key.
 - A moment or an event inside the band of a switch that the step through its time held on a side
   leaves that side to the segment that starts there where the step continues the motion of the
   switch, also where the moment builds the set again, and the switch changes at its root
@@ -544,6 +544,23 @@ One step never mixes two branches:
   keys (the start of an occurrence, the creation number of a flow) with no band
   (`collections.member_at`, `at_keys`); a formula that is no rate reads both with their band
   ([numerics.md](../language/numerics.md#the-band-rule)).
+- Each key of a keyed read whose key or the key of a member moves is a switch of the rates that read
+  it, the first key too, below which the read selects no member and has no value
+  (`region.key_surfaces`). One place says which keys a read can cross, also of a read of the members
+  that change in a run, as a read of the members that it has now (`collections.resolved`). A segment
+  holds the entry that the read selects, or none (`Region._winners`, `Sparse._select_rows`): a rate
+  that reads none fails, so the step meets the first key at its root, and the run stops there with
+  `evaluation` ([change 47](../design/decisions.md#change-47)). A key that the segment holds on no
+  side (the first key at its root, whose side below has no value: `MovingTransfers._cases`) takes
+  the side to which it moves (`Region.rank_members`, `surfaces.departing`), and holds it as it holds
+  a rank, so that a moment or a set made again inside the band of the key keeps it
+  (`MovingTransfers.held_sides`). A switch that guards the read at the first key takes its other
+  side there, as a branch that has no value past its switch does (above). MovingDeclared holds the
+  entries on its region the same way (`Former._named`). A prediction of a watched condition that
+  reads such a read in a formula that is no rate compares the key of the read with the key of each
+  member, `>=`, and each switch of its where, `==`, with their bands (`Triggers._keyed`,
+  `Triggers._key_atoms`), and reads the entry that the read selects now up to where one of them
+  changes its answer (`Triggers._held`, `Run.holding`): there the run makes a moment.
 - A switch whose rates do not step (of `min`, `max`, `clip` or `abs`) has one rate on its two sides at
   a contact, anywhere in its band: the segment takes the side to which that rate moves the state
   (`surfaces.leaving`), and where it moves to neither side, it starts on the threshold and the root at

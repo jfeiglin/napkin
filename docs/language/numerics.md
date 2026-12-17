@@ -366,6 +366,11 @@ and every method:
   with no switch stops the run just after the root. A value at rest inside the band below 1000 L
   counts as on the threshold, so `x >= 1000 L` holds there, and the square root reads the actual
   value of `x`: the run stops there by name ([methods.md](../engine/methods.md#sparse)).
+- A keyed read in a rate whose key moves is the same at its first key: below the first key it has no
+  value ([Keys](values-and-types.md#collections-keys-and-projections)). The step meets each key of
+  the read at its root, the first key too, and the run stops at the root of the first key with the
+  kind `evaluation`, with each value before the root and none after it. A switch that guards the
+  read at the first key keeps the run going.
 - Where the moment stops the difference, or turns it, the step starts on the band, and the two sides
   are equal inside it. For example, a stage can set the net rate of a stock that a switch compares
   to zero, or a stage can stop a stock inside its own band of a bound, which then counts as on the
@@ -408,6 +413,13 @@ and every method:
   changes at the key time itself, as one on the time does (below). A rate reads the same keyed read
   at its key times, and by its natural keys with no band, as its step does (above). Where a rate and
   a formula that is no rate read the same keyed read, each reads it by what it is.
+- A keyed read in a formula that is no rate whose key moves between moments, such as the level of a
+  tank, selects the member of a key from where its key enters the band of that key from below, and
+  keeps the member until its key leaves that band below. Each reader of the formula reads it so, and
+  a trigger's condition, a reset, a gate and an assertion on it change there, on every method. Where
+  a condition becomes true where the key leaves a band, the change is at the first float time past
+  the band ([Where a change is placed](#where-a-change-is-placed)). Past the band of the first key,
+  the read has no value: a watched condition on it stops the run there with `evaluation`.
 
 A trigger's condition changes where the difference of its sides enters or leaves its band: `x >= 5 L`
 holds from `5 L` less the band. A trigger with no reset is ready again where the engine reads its
