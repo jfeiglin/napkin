@@ -2244,6 +2244,18 @@ of the engine after the repair. Each item below names its package of work.
   reset, a gate or an assertion reads reads its own comparisons as its step does, and the comparison of
   the condition keeps its band (change 46) (`Ev.cell`). The engine does not change, and no record
   changes. (W29)
+- **Checked: the record of a rate next to a point where its slope has no bound.** The actual rate of a
+  flow at a power below 1 of a gap that goes to zero (`1 L/h * sqrt((tank.level - 1000 L) / 1 L)` behind
+  its switch and with none, and `** 0.5` and `** 0.25` behind it, on a falling and a rising tank, with a
+  stage half a band before the root and with none) holds the accuracy that the docs give at 1 to 1000
+  half bands before the root, on each method. On the integration loop (Sparse, Component), a flow's
+  piece over a step is the cubic through the rates at the step's start and its three nodes, so it
+  misses the rate between the nodes by the step's interpolation error (change 34): 2 to 8 percent of
+  the rate next to the root, 1.7e-5 to 2.2e-3 L/h. A moving declared solver fits its answers to the
+  precision of an answer, 1e-7 of their size over the segment: the 4e-4 of the rate at 3 half bands
+  before the root that the builder of W26 found is 5e-7 L/h, inside 3.16e-6 L/h. A closed form holds no
+  such rate, and Lines, the family and Declared stop the run with `method_cannot_hold` where a
+  configuration names them. No answer of the engine changes. (W30)
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
