@@ -455,6 +455,8 @@ directly or through a formula.
 - A flow that joins reads zero until the re-share. A flow that leaves keeps its share until the
   re-share.
 - A stage after `after 0 h:` reads the new share of the round before it.
+- A request or a capacity that is a formula is not shared. A stage reads the value that the step of
+  its flow uses at that time ([numerics.md](numerics.md#the-band-rule)).
 
 For example, a tank can deliver 6 L/h. A clinic asks for 4 L/h and a garden for 2 L/h. At 2 h a
 stage raises the request of the garden to 6 L/h and reads the rate of the clinic: 4 L/h. A stage

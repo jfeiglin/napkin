@@ -107,7 +107,7 @@ def test_the_trace_of_a_recorder_changes_at_the_methods_that_keep_its_totals():
 
 def test_each_door_of_the_trace_keeps_the_totals():
     """`entry` counts the entry, `take_back` takes each entry back, and the other three make or copy
-    the three tables."""
+    the four tables (the sides of each rate too, `Recorder.note_sides`)."""
     recorder = next(
         node for node in ast.walk(_tree(RECORD)) if isinstance(node, ast.ClassDef) and node.name == 'Recorder'
     )
@@ -119,7 +119,7 @@ def test_each_door_of_the_trace_keeps_the_totals():
     assert '_count' in names('entry')
     assert '_discount' in names('take_back')
     for method in ('__init__', 'load_trace', 'projection'):
-        assert {'_moved', '_started', '_answers'} <= names(method), method
+        assert {'_moved', '_started', '_answers', '_sides'} <= names(method), method
 
 
 def test_the_books_and_the_index_of_the_histories_read_no_trace():

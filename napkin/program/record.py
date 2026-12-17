@@ -23,7 +23,10 @@ manifest of what it holds (R-A4a-07, R-A4a-08).
   start and a finish, of the step for a commit, of the trigger for a firing, of the statement for
   a move, of the solver for a solve, the site for a draw, and for an edit and a pause the stage or
   the statement before which a breakpoint stopped the run (`napkin/program/checkpoint.py`); an edit
-  has the details `breakpoint`, `target`, `old` and `new`.
+  has the details `breakpoint`, `target`, `old` and `new`. A `side` entry gives a rate (its part)
+  and, from its time, the sides of its switches (`sides`) and the entries of its keyed reads (`rows`)
+  that the step of a way that moves holds; the reader reads the rate on them (docs/engine/README.md,
+  "The record").
 - **A near-tie** (change 10) is the detail `near` of an entry that was decided within tolerance of
   its boundary: one (origin, comparison, difference, tolerance) for each comparison of a trigger, a
   guard, an `if`, the guard of a case, a gate or a split of who is served whose sides differed by no
@@ -101,6 +104,9 @@ KINDS = (
     'rate_unresolved',  # A committed step whose explicit-time input could not be bounded.
     'rest',  # A segment that rests on a switch, with its alpha (docs/design/decisions.md, change 38).
     'repel',  # A segment that leaves a switch whose two sides move the state away, by the side rule.
+    # The sides of the switches and the entries of the keyed reads that a moving step reads in a rate,
+    # from the time where they change (docs/engine/README.md, "The record").
+    'side',
 )
 
 

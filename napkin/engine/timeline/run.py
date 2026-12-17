@@ -44,7 +44,12 @@ A draw executes when an expression of a stage, an entry, a delay or a firing rea
 
 Every stage and firing reads the rates and results of the last sharing at its time (docs/design/decisions.md, change
 27). This includes a flow from SOURCE to SINK. A flow that joins reads zero until the next sharing.
-A flow that leaves keeps its last shared rate until then. Setup precedes the first sharing.
+A flow that leaves keeps its last shared rate until then. Setup precedes the first sharing. A read of
+a request or a capacity that is a formula, directly or through other formulas, gives the value that
+the step of its flow uses at that time (`_sides_of`; docs/language/numerics.md, "The band rule"): each
+switch on the side in force, also inside its band, and each keyed read by the time at its key times.
+Before the moment of its time decides its sides, that is the side of the step into the moment, which
+meets a switch where the value gets there.
 
 A run that fails stops there: its record holds the failure, as the last entry of its trace, and the
 histories to the time at which it stopped, without the stage that failed. Each error that stops a
@@ -69,7 +74,7 @@ from copy import copy
 from types import MappingProxyType
 
 from ...core import expr as nodes
-from ...core.comparisons import Comparisons, band_width, collapsed_interval
+from ...core.comparisons import Comparisons, against, band_width, collapsed_interval
 from ...core.errors import ExpressionError, digits
 from ...core.fold import walked
 from ...expressions import evaluate
@@ -128,6 +133,75 @@ def _literal(node, units):
     ):
         return units.normalize(node.args[0].value, node.args[1].value)
     return None
+
+
+class _Sided:
+    """A read of a rate on the sides of the step in force (`Run._sides_of`): {the texts of a switch
+    (`way.switch_texts`): the side that the step holds on it}, and whether the read comes before the
+    moment of its time decides its sides (`arriving`). The read is that of a formula on comparisons that
+    read those sides (`units`, `_OnSides`)."""
+
+    __slots__ = ('_units', 'arriving', 'sides')
+
+    def __init__(self, sides, arriving):
+        self.sides, self.arriving = sides, arriving
+        self._units = None  # (the units of a read, those units on the sides)
+
+    def side(self, left, right, gap):
+        """The side in force of the comparison of `left` and `right` whose gap is `gap`, inside its band:
+        the side that the step holds, or the other side for the two operands in the other order; else 0.
+        Before the moment decides (`arriving`), the value that the step into the moment moved meets the
+        switch where it gets there (docs/design/decisions.md, change 47): from its root on, the side to
+        which it crosses."""
+        texts = (nodes.text(left), nodes.text(right))
+        found = self.sides.get(texts)
+        if found is None:
+            found = self.sides.get(texts[::-1])
+            if found is None:
+                return 0
+            found = -found
+        return -found if self.arriving and gap * found <= 0 else found
+
+    def units(self, units):
+        """`units` with comparisons that read the sides in force (`_OnSides`); with no side, `units`."""
+        if not self.sides:
+            return units
+        if self._units is None or self._units[0] is not units:
+            made = copy(units)
+            made.comparisons = _OnSides(units.comparisons, self)
+            self._units = units, made
+        return self._units[1]
+
+
+class _OnSides:
+    """The comparisons of a read of a rate on the sides in force (`_Sided`): an ordered comparison, a key
+    of a keyed read and the order of two keys whose two values are inside its band read the side in
+    force, where the step holds one; each other comparison reads as `comparisons` read it. `==` and `!=`
+    read the band: their answer is the same on the two sides."""
+
+    def __init__(self, comparisons, sided):
+        self._comparisons, self._sided = comparisons, sided
+
+    def __getattr__(self, name):
+        return getattr(self._comparisons, name)
+
+    def gap_band(self, left, right, a, b, gap=None):
+        found = self._comparisons.gap_band(left, right, a, b, gap)
+        if against('eq', *found):
+            side = self._sided.side(left, right, found[0])
+            if side:
+                return float(side), 0.0
+        return found
+
+    def ordered(self, op, left, right, a, b):
+        if (
+            op in ('eq', 'ne')
+            or isinstance(a, (str, bool))
+            or isinstance(b, (str, bool))
+            or not (math.isfinite(a) and math.isfinite(b))
+        ):
+            return self._comparisons.ordered(op, left, right, a, b)
+        return against(op, *self.gap_band(left, right, a, b))
 
 
 class Run:
@@ -745,14 +819,24 @@ class Run:
             return walked(self._derived(name, t, None, {}, set(), region))
         return self.value(name, t)
 
-    def _derived(self, name, t, tx, known, waiting, region=None, observations=None):
+    def _derived(self, name, t, tx, known, waiting, region=None, observations=None, sided=None):
         """The value of a derived value (`_is_derived`) at time t, as a computation of `fold.walked`
         (re-audit 15): what it reads is read as its evaluation asks for it (`reads.py`), and each
         derived value among those that this read has not computed yet (`known`) is computed first,
         on the driver's stack, after which it is evaluated again with the reads that it made kept.
         A reduction, and a dynamic read of every member, asks for all its derived entries at once.
         `known` keeps each derived value of one read of the present, or the error that it raised,
-        which a read of it raises again; a value that waits for itself (`waiting`) reads itself."""
+        which a read of it raises again; a value that waits for itself (`waiting`) reads itself.
+
+        A rate that a way that moves reads on the sides of its switches, and a rate that reads a keyed
+        read by the time (`_sides_of`), is read on the sides in force (`sided`): what it reads through
+        formulas, reductions and keyed reads is read on them too, apart from what the read reads with
+        the comparison bands, so it has its own `known` and `waiting`. A way that reads its own rates
+        on its region (`region`, `in_region`) reads none."""
+        if region is None and sided is None:
+            sided = self._sides_of(name, t)
+            if sided is not None:
+                return (yield self._derived(name, t, tx, {}, set(), None, observations, sided))
         own = {}
 
         def read(each):
@@ -781,7 +865,7 @@ class Run:
         waiting.add(name)
         while True:
             try:
-                found = self._evaluated(name, t, tx, take, known, region)
+                found = self._evaluated(name, t, tx, take, known, region, sided)
             except Pending as pending:
                 for each in pending.names:
                     if each in known:
@@ -791,7 +875,9 @@ class Run:
                             f'{each}: a value that reads itself at t = {digits(t)} h', kind='reads_itself'
                         ) from None
                     try:
-                        known[each] = yield self._derived(each, t, tx, known, waiting, region, observations)
+                        known[each] = yield self._derived(
+                            each, t, tx, known, waiting, region, observations, sided
+                        )
                     except Exception as problem:  # raised where the evaluation reads it, as a call raises
                         if isinstance(problem, InternalFault):  # a fault of the engine leaves now
                             raise
@@ -800,14 +886,17 @@ class Run:
             waiting.discard(name)
             return found
 
-    def _evaluated(self, name, t, tx, read, known, region):
-        """One evaluation of a derived value from `read` (`_derived`); a reduction or a dynamic read
-        of every member first asks for those of its entries that this read has not computed."""
+    def _evaluated(self, name, t, tx, read, known, region, sided=None):
+        """One evaluation of a derived value from `read` (`_derived`), on the sides in force of a rate
+        (`sided`); a reduction or a dynamic read of every member first asks for those of its entries
+        that this read has not computed."""
         plan = self.plan
         if tx is None or not tx.defined:
             units, value = plan.units, plan.values[name]
         else:
             units, value = self.units_for(tx), self.definition(name, tx)
+        if sided is not None:
+            units = sided.units(units)
         if value.kind == FORMULA or (region is not None and name in region.defined):
             node = value.node if region is None else region.expression(value.node)
             return read(node.name) if isinstance(node, nodes.Ref) else lazily(node, read, units, t)
@@ -815,7 +904,11 @@ class Run:
         if held is not None:
             return read(held)
         collection = plan.collections[name]
-        members = collection.present(self, read, units, fresh=tx is not None and bool(tx.writes))
+        # A read by the time over keys that the inputs fix selects its entry at its key times, with no
+        # band (`Plan.stepped`). A stage's writes cannot change those keys, so a rate reads it so also
+        # after them, as its step does.
+        fresh = tx is not None and bool(tx.writes) and not (sided is not None and plan.stepped(name))
+        members = collection.present(self, read, units, fresh=fresh)
         self._ask(collection.asked(members, plan), tx, known)
         return collection.value(read, units, t, members, plan)
 
@@ -826,6 +919,34 @@ class Run:
         missing = [name for name in dict.fromkeys(names) if name not in known and self._is_derived(name, tx)]
         if missing:
             raise Pending(*missing)
+
+    def _sides_of(self, name, t):
+        """The sides that the step in force at time t reads in the rate `name`, for a read of the run
+        (`_Sided`), or None: a request or a capacity that a way that moves reads on the sides of its
+        switches (`Ways.rater`, `Way.rated`) gives at each time the value that the step of the way uses
+        then, as the record does (docs/language/numerics.md, "The band rule"). Inside the band of a
+        switch, it reads the side that the way holds (`MovingTransfers.held_switches`): the side of its
+        segment between moments; at a moment, after the moment decides its sides (its settling), the
+        side that it decided; in the opening stages of a moment, before that, the side that the step into
+        the moment held, which meets the switch where the value gets there (change 47): from the root on,
+        the side to which it crosses. Out of the band, and for a switch that the way holds on no side, it
+        reads as a formula does. What the read gives changes where a way decides (`THE_WAYS`). A rate,
+        on any method, reads a keyed read by the time at its key times, as its step does, also after
+        the writes of a stage (`_evaluated`)."""
+        plan = self.plan
+        found = plan.values.get(name)
+        if found is None or found.kind != FORMULA or name in self._frozen or not plan.is_rate(name):
+            return None
+        way = self.ways.rater(name)
+        sides = {} if way is None else way.held_switches()
+        if sides:
+            if self.reading is not None:
+                self.reading.add(THE_WAYS)
+            return _Sided(sides, self.arriving and t == self.now and self.moment.phase == 'stages')
+        if plan.expanded(name).stepped:
+            # A rate that reads a keyed read by the time, on any method: on no side (`_evaluated`).
+            return _Sided(sides, False)
+        return None
 
     def held(self, name):
         """The value now of a name that holds between moments (an input, a parameter of a set)."""

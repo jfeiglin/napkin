@@ -116,6 +116,11 @@ carry. The actual rate says what it carries.
 
 - A request and a capacity take a number or a formula. A number captures the rate once. A formula
   follows the values that it reads, also a stock that moves between moments.
+- A read of a request or a capacity that is a formula gets the value that the step of the flow uses
+  at that time: a stage, a guard, a formula that reads it, `read` and `report` get the same value.
+  Inside the band of a switch that it reads, that is the side that the step holds. A value that moves
+  meets the switch where it gets there ([numerics.md](numerics.md#the-band-rule),
+  [change 47](../design/decisions.md#change-47)).
 - `capacity = 0 L/h` closes a flow. `request = 0 L/h` withdraws its claim.
 - To open or close a flow during the run, a stage assigns its request or its capacity
   ([events.md](events.md#assign-a-value)).

@@ -190,17 +190,22 @@ def fired():
 
 
 REST = 'plant.water against 2 L'
+# The request of the plant, whose switch a decision holds below the level from the start and on it
+# (its band) from where the plant rests there: the trace notes each change (`side`).
+FILL = 'plant.fill.request'
 
 
 def _rest_ticks(*rows):
     """The trace of a run of `ticked`: (time, round, kind, part) of each entry."""
     return [
         (0.0, 0, 'start', 'plant.tick'),
+        (0.0, 0, 'side', FILL),
         (0.5, 1, 'commit', 'plant.tick.step[0]'),
         (0.5, 2, 'commit', 'plant.tick.step[1]'),
         (1.0, 1, 'contact', 'plant.fill'),
         (1.0, 1, 'commit', 'plant.tick.step[2]'),
         (1.0, 1, 'rest', REST),
+        (1.0, 1, 'side', FILL),
         (1.0, 2, 'commit', 'plant.tick.step[3]'),
         (1.5, 1, 'commit', 'plant.tick.step[4]'),
         (1.5, 2, 'commit', 'plant.tick.step[5]'),
@@ -213,10 +218,16 @@ def _rest_ticks(*rows):
 # (`met_by_its_event`, at 1 h in the others); a plant that stays decides at the door of the first
 # settling, after the stages of the first round and before its conditions.
 DECIDED = {
-    met_by_its_event: [(0.75, 1, 'rest', 'plant.water against 1.5 L')],
+    met_by_its_event: [
+        (0.0, 0, 'side', FILL),
+        (0.75, 1, 'rest', 'plant.water against 1.5 L'),
+        (0.75, 1, 'side', FILL),
+    ],
     met_beside_a_solver: [
+        (0.0, 0, 'side', FILL),
         (0.0, 0, 'solve', 'provider.share'),
         (0.75, 1, 'rest', 'plant.water against 1.5 L'),
+        (0.75, 1, 'side', FILL),
         (1.2500000001311586, 1, 'solve', 'provider.share'),
     ],
     ticked: _rest_ticks(
@@ -245,10 +256,12 @@ DECIDED = {
     ),
     fired: [
         (0.0, 0, 'start', 'plant.tick'),
+        (0.0, 0, 'side', FILL),
         (0.5, 1, 'commit', 'plant.tick.step[0]'),
         (1.0, 1, 'contact', 'plant.fill'),
         (1.0, 1, 'commit', 'plant.tick.step[1]'),
         (1.0, 1, 'rest', REST),
+        (1.0, 1, 'side', FILL),
         (1.5, 1, 'commit', 'plant.tick.step[2]'),
         (2.111110995, 1, 'commit', 'plant.tick.step[3]'),
         (2.111110995, 1, 'finish', 'plant.tick'),

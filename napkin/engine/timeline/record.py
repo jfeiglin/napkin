@@ -29,6 +29,20 @@ pieces of each value of a run:
   recorder fits such a value during the run only where a source-to-sink rate reads it (`_fitted`,
   the values that `needed` finds for those rates), as the rate follows its formula; the record
   publishes the rate, not the values that it reads. Such a fit follows the rules below.
+- **A request or a capacity written as a formula** is a rate: its reader gives at each time the value
+  that the step in force there used. A way that moves (`way.MovingTransfers`: Sparse, Component and
+  MovingDeclared) holds the sides of its switches and the entries of its moving keyed reads through a
+  segment, also inside the band of a switch (docs/language/numerics.md, "The band rule"). At each
+  decision where those that a rate reads change, it notes them in an entry `side` of the trace
+  (`MovingTransfers.note_rates`, `Recorder.note_sides`); where no way that moves reads the rate any
+  longer, an entry with none (`Recorder.close_sides`). The reader reads the rate on the last such entry
+  at or before the time: each switch on its side, each keyed read at its entry, also through the
+  formulas and the collections that the rate reads (`Reader._evaluated`), and a report's evidence trail
+  follows those reads (`evaluated_name`). A rate with no such entry reads its comparisons with their
+  bands, as the step of a way that holds its values reads them, and a keyed read by the time on fixed
+  keys at its key times, as every step reads it (`Reader._stepping`). A comparison that is written in a
+  formula that is no rate reads its band. A read of a rate in the run gives the same value
+  (`Run._sides_of`).
 - **A keyed read by the time on fixed keys** is fitted, over each of its key intervals, from the
   pieces of the value of the member that it selects there; below its first key it holds
   `Unavailable`. Any other keyed read is made from the histories of what can change of what it
@@ -88,10 +102,10 @@ reported"); a capacity that the program leaves out is `Unavailable`, as the flow
 own (`absent`); any other path is a KeyError that says why. Its `Reader` evaluates a formula, a reduction, a keyed
 read and a dynamic read at each time that it is asked from the recorded values of what it reads (a
 formula of a finished occurrence reads its frozen piece; an elapsed clock reads the time of the
-last committed change), depth first with no recursion, and keeps what each
-evaluation read, which a report's evidence trail follows. It never reads a fitted curve of such a
-value: a fit is checked at a few points of each piece only, so it could lose a kink between two of
-them, or a yes/no that changes and changes back. Its plan declares the occurrences that this record's
+last committed change; a rate reads the sides that its step held, from the trace), depth first with
+no recursion, and keeps what each evaluation read, which a report's evidence trail follows. It never
+reads a fitted curve of such a value: a fit is checked at a few points of each piece only, so it
+could lose a kink between two of them, or a yes/no that changes and changes back. Its plan declares the occurrences that this record's
 trace starts, from their starts, as a restore declares those of a checkpoint (`RunPlan.declare_occurrence`),
 under the numerical and comparison settings of its manifest, so a value that it fits
 (`Reader.history`) has the tolerances of the run, as the recorder's fit of a formula has. A record has
@@ -138,7 +152,7 @@ from ...program.record import (
     Unavailable,
     charged,
 )
-from ..continuous.integrate import corners, switch_layers
+from ..continuous.integrate import branch_expression, branch_keys, corners, switch_layers
 from ..continuous.scipy_adapter import C
 from ..failures import InternalFault, NoValue, SimulationError
 from ..locate import CROSSING, OUTSIDE, crossing_time, first_change
@@ -163,6 +177,7 @@ from .plan import (
     name_of,
 )
 from .reads import Reads, lazily
+from .way import switch_texts
 
 # What evaluating a formula can raise: it then holds `Unavailable` with the reason. A value that the
 # record does not hold then is its own signal (`NoValue`); no other LookupError is one.
@@ -647,9 +662,11 @@ class Recorder:
         self.trace = []
         # What the recorder keeps of the trace as it changes (`_count`, `take_back`, `load_trace`), so
         # that no read scans it: a stock -> (the total of the amounts of its moves, that before its
-        # last move), an occurrence -> the number of its starts, and a solver (the part and the owner of
-        # its entries) -> (the branch inputs of its last answer, those of the answer before it).
-        self._moved, self._started, self._answers = {}, {}, {}
+        # last move), an occurrence -> the number of its starts, a solver (the part and the owner of
+        # its entries) -> (the branch inputs of its last answer, those of the answer before it), and a
+        # rate -> (the sides and the entries of its last entry 'side', those of the entry before it)
+        # (`note_sides`).
+        self._moved, self._started, self._answers, self._sides = {}, {}, {}, {}
         self.formulas = set()  # the formulas whose pieces the run gives (the family's settings)
         self.run = None  # the run, which knows the entries that each collection keeps
         self.round = 0  # the round of the moment where the run is
@@ -697,14 +714,17 @@ class Recorder:
     # own (`load_trace`), and a projection copies it (`projection`).
 
     def _count(self, entry):
-        """An entry joins the trace: its start, the amount of its move at each of its two ends, or the
-        branch inputs of an answer of a solver (`ANSWERS`). The total of a stock is the sum of its
-        amounts in the order of the trace, from zero."""
+        """An entry joins the trace: its start, the amount of its move at each of its two ends, the
+        branch inputs of an answer of a solver (`ANSWERS`), or the sides of a rate (`note_sides`). The
+        total of a stock is the sum of its amounts in the order of the trace, from zero."""
         if entry.kind == 'start':
             self._started[entry.owner] = self._started.get(entry.owner, 0) + 1
         elif entry.kind in ANSWERS:
             solver = entry.part, entry.owner
             self._answers[solver] = (entry.detail('reads'), self._answers.get(solver))
+        elif entry.kind == 'side':
+            held = entry.detail('sides'), entry.detail('rows')
+            self._sides[entry.part] = (held, self._sides.get(entry.part))
         elif entry.kind == 'move':
             ends = entry.detail('source'), entry.detail('destination')
             if ends[0] != ends[1]:
@@ -728,6 +748,12 @@ class Recorder:
                 del self._answers[solver]
             else:
                 self._answers[solver] = before
+        elif entry.kind == 'side':
+            before = self._sides[entry.part][1]
+            if before is None:
+                del self._sides[entry.part]
+            else:
+                self._sides[entry.part] = before
         elif entry.kind == 'move':
             ends = entry.detail('source'), entry.detail('destination')
             if ends[0] != ends[1]:
@@ -748,7 +774,7 @@ class Recorder:
     def load_trace(self, entries):
         """The trace of a checkpoint is the trace of the run (`saved.py`)."""
         self.trace = list(entries)
-        self._moved, self._started, self._answers = {}, {}, {}
+        self._moved, self._started, self._answers, self._sides = {}, {}, {}, {}
         for entry in self.trace:
             self._count(entry)
 
@@ -769,6 +795,26 @@ class Recorder:
         it holds none (`DeclaredWay._trace_answer`)."""
         found = self._answers.get((part, owner))
         return None if found is None else found[0]
+
+    def note_sides(self, t, rate, sides, rows):
+        """A way that moves reads the rate `rate` on `sides` ((the texts of a switch of the rate, the
+        side that the way holds: -1, 0 for its band, or 1), ...) and `rows` ((a keyed read of the rate,
+        the engine name of the entry that the way holds), ...) from time t: an entry 'side' of the trace
+        where these are not those of the last entry 'side' of the rate; none where they are, or where
+        the rate has no such entry and they are empty (`MovingTransfers.note_rates`). A reader reads the
+        rate on them from t (`Reader`)."""
+        found = self._sides.get(rate)
+        if (sides, rows) != (((), ()) if found is None else found[0]):
+            self.entry(t, 'side', rate, sides=sides, rows=rows)
+
+    def close_sides(self, t, held):
+        """From time t no way that moves reads the rates that `held` leaves out on sides (a set of a
+        moment left, or a way that holds its values builds it again: `Ways.restart_at_moment`): an entry
+        'side' with no side and no entry for each of those whose last entry 'side' has some, in the order
+        of their names, so that a reader reads their switches with their bands from t."""
+        for rate in sorted(self._sides):
+            if rate not in held and self._sides[rate][0] != ((), ()):
+                self.entry(t, 'side', rate, sides=(), rows=())
 
     def failure(self, t, message, **details):
         """The entry of the failure that stopped a run at time t."""
@@ -795,7 +841,7 @@ class Recorder:
         view.pieces = dict(self.pieces)
         view.trace = list(self.trace)
         view._moved, view._started = dict(self._moved), dict(self._started)
-        view._answers = dict(self._answers)
+        view._answers, view._sides = dict(self._answers), dict(self._sides)
         return view
 
     def external(self, store, t, amount, start):
@@ -2142,6 +2188,21 @@ def stock_ledgers(program, record):
             yield ledger
 
 
+def evaluated_name(name):
+    """The engine name of an evaluation of a reader (`Reader.read`, `Reader.reads`): the name itself,
+    or the name of (a name, the rate on whose sides it was read), which a rate reads through a formula
+    or a collection on the sides of its step (`Reader._evaluated`)."""
+    return name[0] if isinstance(name, tuple) else name
+
+
+def _note(entry):
+    """The sides and the entries of an entry 'side' of a trace (`Recorder.note_sides`): ({the texts of a
+    switch: its side}, {a keyed read: the engine name of its entry}), or None for an entry with none."""
+    sides = {tuple(texts): int(side) for texts, side in entry.detail('sides') or ()}
+    rows = dict(entry.detail('rows') or ())
+    return (sides, rows) if sides or rows else None
+
+
 class _Pending(Exception):
     """Reads that an evaluation of the reader asks for before the reader has their values: the reader
     finds those values first and evaluates again, so a long chain of formulas needs no recursion."""
@@ -2192,13 +2253,23 @@ class Reader:
         # When each occurrence started, from the trace, which every record holds whole.
         self.starts = {}
         self.found = {}  # (engine name, time) -> its value, or the `NoValue` of a value that has none
-        self.read = {}  # (engine name, time) -> the engine names that its evaluation read, in order
+        # (engine name, time) -> the engine names that its evaluation read, in order; a name is (a name,
+        # a rate) for a read on the sides of the step of the rate (`evaluated_name`).
+        self.read = {}
         # Each argument freezes what its expression actually read in the caller's transaction.
         # Use its unique parameter name as the identity of that evaluation, just as an
         # occurrence's id identifies a frozen evaluation at its finish.
         self.captures, self.replaced, self.finish_positions = {}, {}, {}
+        # The sides and the entries that the steps of a way that moves read in each rate, from the time
+        # of each entry 'side' of the trace (`Recorder.note_sides`): a rate -> (the times, the notes),
+        # in the order of the trace; a note is None where no such step reads the rate on sides (`_note`).
+        self.notes = {}
         for position, entry in enumerate(record.trace):
-            if entry.kind == 'finish':
+            if entry.kind == 'side':
+                times, notes = self.notes.setdefault(entry.part, ([], []))
+                times.append(float(entry.t))
+                notes.append(_note(entry))
+            elif entry.kind == 'finish':
                 self.finish_positions[entry.owner] = (entry.t, position)
                 for name, reads in entry.detail('reads') or ():
                     self.read[name, entry.owner] = reads
@@ -2221,6 +2292,8 @@ class Reader:
         self.kept = {}
         self._fits, self._listed = {}, None  # `history`
         self._always = {}  # the id of a node -> what every evaluation of it reads (`proofs.always`)
+        self._sided = {}  # the ids of a node and of sides -> (the node, the node on those sides) (`_on_sides`)
+        self._steps = {}  # an engine name -> whether it is a rate that reads a read by the time (`_stepping`)
         self._checked = {}  # a key that names a value -> its `Declaration` (`checked`)
 
     # ---- what a caller asks -------------------------------------------------------------------------
@@ -2322,7 +2395,10 @@ class Reader:
         return at, len(self.record.trace)
 
     def evidence_pair(self, name, at):
-        """Identify a live evaluation by time or a frozen evaluation by its finishing occurrence."""
+        """Identify a live evaluation by time or a frozen evaluation by its finishing occurrence. A read
+        on the sides of a rate ((a name, the rate), `_evaluated`) is a live evaluation."""
+        if isinstance(name, tuple):
+            return name, at
         if isinstance(at, str) and (name, at) in self.read:
             return name, at
         if name in self.captures:
@@ -2339,7 +2415,9 @@ class Reader:
     def reads(self, name, t):
         """The engine names that the evaluation of an engine name at a time read, after `at` found its
         value: what its formula asked for, the members and the entries that a collection read; none
-        for a value read from its history."""
+        for a value read from its history. A rate that read a formula or a collection on the sides of
+        its step names that read (a name, the rate) (`evaluated_name`), whose own reads this gives
+        too."""
         return self.read.get(self.evidence_pair(name, t), ())
 
     def evaluates(self, name):
@@ -2387,8 +2465,9 @@ class Reader:
         """The pieces of a value that the reader works out, fitted as the recorder fits a formula
         (`Recorder.formula`), with the absolute tolerance and the crossing tolerance of the run
         (`Manifest.numerics`), to the values that the reader gives: from its start (an occurrence's
-        start, else 0 h) to the end of the record, cut at the record's check times and at the pieces of
-        the histories that it reads; at the corners of a min, a max, a clip or an abs, found first;
+        start, else 0 h) to the end of the record, cut at the record's check times, at the pieces of the
+        histories that it reads and at the entries `side` of the rates that it reads (`notes`); at the
+        corners of a min, a max, a clip or an abs, found first;
         a yes/no and a text at each change. The reader takes the samples with its memory and its
         evidence set aside, so they enter neither (`_sampling`)."""
         with self._sampling():
@@ -2412,6 +2491,8 @@ class Reader:
         start, end = (self.starts[owner] if owner is not None else 0.0), float(self.record.end)
         cuts = {start, end, *(float(t) for t in self.record.manifest.check_times if start < t < end)}
         for other in needed(self.plan, [name], self.definitions):
+            # A rate that the steps of a way that moves read on sides changes where those change (`notes`).
+            cuts.update(at for at in self.notes.get(other, ((),))[0] if start < at < end)
             if other == name or other not in self.plan.values or self.evaluates(other):
                 continue
             try:
@@ -2518,7 +2599,8 @@ class Reader:
                 waiting.add(top)
                 for other in pending.names:
                     if other in waiting:
-                        raise SimulationError(f'{other} reads itself', kind='reads_itself') from None
+                        cycle = other[0] if isinstance(other, tuple) else other
+                        raise SimulationError(f'{cycle} reads itself', kind='reads_itself') from None
                 stack.extend(pending.names)
                 continue
             except NoValue as problem:
@@ -2557,22 +2639,107 @@ class Reader:
         place = bisect_right([at for at, _ in found], t) - 1
         return found[max(place, 0)][1]
 
-    def _evaluate(self, name, t):
+    def _evaluate(self, key, t):
         """The value of one engine name at a time, once what it reads is known; `_Pending` names a read
-        that is not (see `at`). It keeps the names that the evaluation read (`reads`)."""
+        that is not (see `at`). It keeps the names that the evaluation read (`reads`). A rate that the
+        steps of a way that moves read on the sides of its switches and on the entries of its keyed reads
+        (`notes`) has the value that the step in force at t used: its formula on those sides and entries
+        (`_evaluated`), and what it reads through formulas and collections on them too, each under the
+        key (its engine name, the rate), which is the name of that read in what the evaluation read
+        (`evaluated_name`). So is a rate that reads a keyed read by the time over keys that the inputs
+        fix, on any method (`_stepping`): its step reads that read at its key times, with no band. Where
+        that value is the one that the comparison bands give, the evaluation keeps what the bands read;
+        else it keeps what both read."""
+        if isinstance(key, tuple):
+            found, asked = self._evaluated(*key, t)
+        else:
+            found, asked = self._evaluated(key, None, t)
+            if asked is not None and (self._note(key, t) is not None or self._stepping(key)):
+                sided, also = self._evaluated(key, key, t)
+                if not _same(sided, found):
+                    found, asked = sided, [*asked, *also]
+        if asked is not None:
+            self.read[key, t] = tuple(dict.fromkeys(asked))
+        return found
+
+    def _stepping(self, name):
+        """Whether `name` is a rate (`Plan.is_rate`) that reads a keyed read by the time over keys that
+        the inputs fix (`Plan.stepped`): the step of the rate, on any method, reads it at its key times,
+        with no band."""
+        found = self._steps.get(name)
+        if found is None:
+            plan = self.plan
+            value = plan.values.get(name)
+            found = self._steps[name] = (
+                value is not None
+                and value.kind == FORMULA
+                and plan.is_rate(name)
+                and bool(plan.expanded(name).stepped)
+            )
+        return found
+
+    def _note(self, rate, t):
+        """The sides and the entries that the step in force at time t read in the rate `rate` (the last
+        entry 'side' of the rate at or before t, `Recorder.note_sides`): ({the texts of a switch: its side},
+        {a keyed read: the engine name of its entry}), or None where no step of a way that moves read
+        the rate on sides then."""
+        found = self.notes.get(rate)
+        if found is None:
+            return None
+        place = bisect_right(found[0], t) - 1
+        return found[1][place] if place >= 0 else None
+
+    def _on_sides(self, node, sides):
+        """A node with each switch that `sides` names on its side (`integrate.branch_expression`), as a
+        step that holds those sides evaluates it: found once for each node and sides."""
+        found = self._sided.get((id(node), id(sides)))
+        if found is None or found[0] is not node:
+            signs = {
+                pair: sides[texts] for pair in branch_keys(node) if (texts := switch_texts(pair)) in sides
+            }
+            found = (node, sides, branch_expression(node, signs) if signs else node)
+            self._sided[id(node), id(sides)] = found
+        return found[2]
+
+    def _evaluated(self, name, rate, t):
+        """The value of the engine name `name` at time t and the names that its evaluation read (None for
+        a value read from its history), with the comparison bands, or, with `rate`, on the sides and the
+        entries that the step in force at t read in that rate (`_note`): what it reads through a formula
+        or a collection is read on them too, under the key (its engine name, `rate`)."""
         value = self._definition(name, t)
+        note = None if rate is None else self._note(rate, t)
         asked = []
 
+        def keyed(other):
+            if (
+                rate is not None
+                and other in self.plan.values
+                and (other in self.plan.collections or self._definition(other, t).kind == FORMULA)
+            ):
+                return other, rate
+            return other
+
         def read(other):
+            other = keyed(other)
             asked.append(other)
             return self._known(other, t)
 
+        def ready(names):
+            self._ready([keyed(other) for other in names], t)
+
         owner = self.plan.occurrence_of(name)
         collection = self.plan.collections.get(name)
-        if collection is not None and collection.dynamic:
-            found = self._dynamic(name, t, read)
+        held = None if note is None or collection is None else note[1].get(name)
+        if held is not None:
+            # The entry that the step held: a keyed read gives its value (`Region.keyed`).
+            try:
+                found = read(held)
+            except FAILURES as problem:
+                found = Unavailable(str(problem))
+        elif collection is not None and collection.dynamic:
+            found = self._dynamic(name, t, read, ready)
         elif collection is not None:
-            found = self._derived(name, t, read)
+            found = self._derived(name, t, read, ready, exact=rate is not None)
         elif value.kind == CHANGED:
             found = self._changed(name, t, read)
         elif value.kind != FORMULA or (owner is not None and read(f'{owner}.active') is False):
@@ -2580,22 +2747,22 @@ class Reader:
             if not history.pieces or t < history.pieces[0].t:
                 # No value yet, which `History.at` would give as a plain LookupError.
                 raise NoValue(f'{history.key} has no value at {t} h')
-            return history.at(t)
+            return history.at(t), None
         else:
             # What the formula reads is read where its evaluation asks for it (`reads.py`): a read
             # that has no value then makes the formula unavailable, with its reason. What every
             # evaluation of it reads is found first, together.
-            sure = self._always.get(id(value.node))
+            node = value.node if note is None else self._on_sides(value.node, note[0])
+            sure = self._always.get(id(node))
             if sure is None:
-                sure = self._always[id(value.node)] = always(value.node)
-            self._ready(sure, t)
+                sure = self._always[id(node)] = always(node)
+            ready(sure)
             try:
-                found = lazily(value.node, read, self.units, t)
+                found = lazily(node, read, self.units, t)
                 found = bool(found) if value.boolean else found if isinstance(found, str) else float(found)
             except FAILURES as problem:
                 found = Unavailable(str(problem))
-        self.read[name, t] = tuple(dict.fromkeys(asked))
-        return found
+        return found, asked
 
     def _stored(self, value):
         """The history that the record keeps of a value, or `NoValue`."""
@@ -2637,9 +2804,9 @@ class Reader:
         if missing:
             raise _Pending(missing)
 
-    def _dynamic(self, name, t, read):
+    def _dynamic(self, name, t, read, ready):
         """A dynamic read at a time, from the recorded values of its members: what they project and
-        the fields that say when each is a member are found first."""
+        the fields that say when each is a member are found first (`ready`)."""
         plan = self.plan
         dynamic = plan.collections[name]
         try:
@@ -2649,27 +2816,29 @@ class Reader:
                 # visible members, including the latest start as evidence of their membership.
                 if dynamic.op != 'at' or dynamic.by is not None or dynamic.keep is not None:
                     projected = (plan.project(m, dynamic.steps) for m in members if dynamic.steps)
-                    self._ready((*dynamic.controls(members, plan), *projected), t)
+                    ready((*dynamic.controls(members, plan), *projected))
                 if members and not dynamic.steps:
                     read(f'{members[-1][1]}.started')
             else:
-                self._ready(sorted(dynamic.reads(plan)), t)
+                ready(sorted(dynamic.reads(plan)))
                 members = plan.members_at(dynamic.source, read, t)
             return dynamic.value(read, self.units, t, Members(members), plan)
         except FAILURES as problem:
             return Unavailable(str(problem))
 
-    def _derived(self, name, t, read):
+    def _derived(self, name, t, read, ready, exact=False):
         """A reduction or a keyed read at a time, from the recorded values of what it reads. Which
         entries it keeps is read from the predicate at the requested time. An immutable selection
         can be reused, crediting the same tested fields at each reading. What it reads
         for sure is found first: the tests, then the kept entries of a reduction,
-        or the keys of a keyed read and its key; a keyed read reads only the entry that it selects."""
+        or the keys of a keyed read and its key; a keyed read reads only the entry that it selects. With
+        `exact`, in a rate, a read by the time over keys that the inputs fix selects it at its key
+        times (`Plan.stepped`)."""
         plan = self.plan
         derived = plan.collections[name]
         try:
             if name not in self.kept:
-                self._ready([each for test in derived.tests if test is not None for each in always(test)], t)
+                ready([each for test in derived.tests if test is not None for each in always(test)])
                 tested = []
 
                 def selector(other):
@@ -2681,15 +2850,22 @@ class Reader:
                     self.kept[name] = entries, tuple(dict.fromkeys(tested))
             else:
                 entries, tested = self.kept[name]
-                self._ready(tested, t)
+                ready(tested)
                 for other in tested:
                     read(other)
             members = Members(entries)
-            if derived.selects:
+            if derived.selects and exact and plan.stepped(name):
+                # A read by the time over keys that the inputs fix, in a rate, selects its entry at its
+                # key times, with no band, as the step of the rate reads it (`Run.stepped_of`) and as
+                # the history of the read holds it (`Recorder._lookup`).
+                ready([derived.keys[k] for k in entries if isinstance(derived.keys[k], str)])
+                index, _ = derived.index(read, self.units, entries)
+                members = Members(entries, index, derived.stepped(entries, index))
+            elif derived.selects:
                 keys = [derived.keys[k] for k in entries if isinstance(derived.keys[k], str)]
-                self._ready([*keys, *sorted(always(derived.key))], t)
+                ready([*keys, *sorted(always(derived.key))])
             else:
-                self._ready(derived.asked(members), t)
+                ready(derived.asked(members))
             return derived.value(read, self.units, t, members)
         except FAILURES as problem:
             return Unavailable(str(problem))

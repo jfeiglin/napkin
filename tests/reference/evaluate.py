@@ -2,8 +2,14 @@
 
 One evaluator serves four readers:
 
-- a stage, a guard or an initializer reads plain values at the present instant;
-- a report reads the same way from a recorded frame;
+- a stage, a guard or an initializer reads plain values at the present instant; a request or a capacity
+  of a flow, a leg or an endpoint, a rate, reads each ordered comparison, key of a keyed read and order
+  of two keys within its band on the side in force (`Run.in_force`, `sided`), also through the formulas
+  and the keyed reads that it reads: the value that the step of the flow uses then;
+- a report reads the same way from a recorded frame; a request or a capacity of a flow, a leg or an
+  endpoint, a rate, reads each ordered comparison, key of a keyed read and order of two keys that the
+  step of the frame read on the side that it read (`View.sides`, `sided`), also through the formulas
+  and the keyed reads that it reads: the value that the step used, also within the band;
 - the assembly of a solve reads its own unknowns as symbols (`Lin`), so that a constraint or an
   objective comes out as rows;
 - the search for the next moment reads `t`, each moving store and each moving rate as a polynomial
@@ -302,6 +308,10 @@ class View:
         self.held_drifts = set()  # held stocks that book a physical net below the release threshold
         self.levels = {}  # Cell -> Poly, the level of a moving store after this moment
         self.rates = {}  # var -> Poly, a rate after this moment
+        # The side that the step from this moment read in each ordered comparison of a rate, key of a
+        # keyed read and order of two keys (`Ev.sided`), by its key (`Ev.contact_key`): a rate that a
+        # report reads from the frame reads them (`Ev.cell`).
+        self.sides = {}
 
     def copy(self):
         """A copy that later changes of this view leave as it is: a frame of the record."""
@@ -313,6 +323,7 @@ class View:
         v.made = list(self.made)
         v.levels, v.rates = dict(self.levels), dict(self.rates)
         v.held_drifts = self.held_drifts.copy()
+        v.sides = dict(self.sides)
         return v
 
 
@@ -331,6 +342,24 @@ def label(x):
             return f'{label(x[1])}.{x[2]}'
         return label(x[1]) + {'rate': '.actual_rate', 'frac': '.served_fraction', 'cell': ''}[x[0]]
     return getattr(x, 'label', None) or repr(x)
+
+
+def _rate_setting(c):
+    """Whether a cell is a rate: the request or the capacity of a flow, a leg or an endpoint."""
+    return c.name in ('request', 'capacity') and isinstance(c.owner, (FlowRT, LegRT, End))
+
+
+@dataclass
+class InForce:
+    """The sides of the comparisons of the rates in force at the present (`Run.in_force`), by the key of
+    each comparison (`Ev.contact_key`), and whether a value that the step into the moment moved meets a
+    comparison where it gets there (`arriving`: the opening stages of a moment, before its settling)."""
+
+    sides: dict
+    arriving: bool
+
+    def get(self, key):
+        return self.sides.get(key)
 
 
 class Ev:
@@ -365,6 +394,8 @@ class Ev:
             defer=defer,
             in_formula=0,
             probing_faces=False,
+            reading=None,  # the sides of the step of a frame that a report reads (`View.sides`)
+            rate_sides=None,  # those sides, in the evaluation of a rate that the report reads
             owner=owner,  # the firing of a trigger that executes this evaluation, if any (R-A2-17)
         )
 
@@ -441,12 +472,21 @@ class Ev:
                 raise Diagnostic(f'the formula {label(c)} reads itself')
             self.shared.busy.append(c)
             self.shared.in_formula += 1
+            sides = self.shared.rate_sides
+            if sides is None and _rate_setting(c):
+                if self.shared.reading is not None:
+                    # A rate that a report reads: the value that the step of the frame used (`sided`).
+                    self.shared.rate_sides = self.shared.reading
+                elif self.mode == 'instant' and self.unknowns is None and self.view is self.run.view:
+                    # A rate that the run reads at the present: the value that its step uses (`sided`).
+                    self.shared.rate_sides = self.run.in_force()
             try:
                 evaluator = self.formula_scopes[c] = self.fork(v.scope)
                 return evaluator.val(v.expr)
             finally:
                 self.shared.busy.pop()
                 self.shared.in_formula -= 1
+                self.shared.rate_sides = sides
         if self.shared.contact_reads is not None and c in self.run.stores:
             self.shared.contact_reads.add(c)
         if self.mode == 'germ' and c in self.view.levels:
@@ -715,7 +755,22 @@ class Ev:
         """The order of `x` and `y` (`order`; `edges`: of a watched condition). In a rate, with the side
         that the step before held (`kept_side`), which the next moment keeps where the difference goes on
         moving (`Run.kept_sides`): a comparison of numbers, a key of a keyed read and the order of two
-        keys."""
+        keys. A rate that a report reads from a frame reads the side that the step of the frame read
+        (`View.sides`); one that the run reads at the present reads, inside the band, the side in force
+        (`Run.in_force`)."""
+        held = self.shared.rate_sides
+        if held is not None:
+            found = held.get(self.contact_key(operands))
+            if not isinstance(held, InForce):
+                # A rate that a report reads from a frame: the side that the step of the frame read, where
+                # it read one; else the comparison band, as in a formula.
+                if found is not None:
+                    return found
+            elif found and abs(x - y) <= self.band(*operands, x, y):
+                # A rate that the run reads at the present, inside the band: the side in force, or, before
+                # the moment decides, the side to which the value that the step into it moved crosses,
+                # from the root on (`Run.in_force`).
+                return -found if held.arriving and (x - y) * found <= 0 else found
         sided = self.mode == 'germ' and not self.shared.watched
         key = self.contact_key(operands) if sided else None
         kept = self.kept_side(key, x, y, operands) if sided else 0

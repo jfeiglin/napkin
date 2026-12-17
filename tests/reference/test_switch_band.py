@@ -79,6 +79,31 @@ def test_a_moment_inside_the_band_keeps_the_side_that_the_switch_holds(op, start
     assert value_at(run, model.program, TOTAL, 1001) == (1000 if before else 1001 - 1000)
 
 
+@pytest.mark.parametrize(
+    'op, start, ends, before',
+    [
+        ('<=', 0, 'SOURCE -> this.level', True),
+        ('>', 0, 'SOURCE -> this.level', False),
+        ('<', 2000, 'this.level -> SINK', False),
+        ('>=', 2000, 'this.level -> SINK', True),
+    ],
+    ids=['le-rising', 'gt-rising', 'lt-falling', 'ge-falling'],
+)
+def test_a_report_reads_a_request_on_the_side_that_its_step_read(op, start, ends, before):
+    """A request is a rate: a report reads it as the step of its frame used it, also inside the band of its
+    switch (docs/engine/README.md, "The record"). A tenth of a band before the root, the step holds the
+    side from which the tank comes; a tenth of a band past it, the side to which it crossed. So the request
+    is the actual rate there, where the comparison band reads the two sides as equal."""
+    half = band(1000, Configuration(Request(1)).numerics) / 2
+    stage = Decimal(1000) + Decimal(half.numerator) / Decimal(half.denominator)
+    model = compile_text(CROSSED.format(op=op, start=start, ends=ends, stage=stage), UNITS)
+    run, failure = run_of(model.program, model.configuration)
+    assert failure is None, failure
+    for at, held in ((1000 - half / 5, before), (1000 + half / 5, not before)):
+        request = value_at(run, model.program, Key('box', ('add', 'request')), at)
+        assert request == value_at(run, model.program, Key('box', ('add', 'actual_rate')), at) == int(held)
+
+
 MOTION = """scenario "A moment that changes the motion of a switch inside its band"
     horizon 1001 h
 tank:

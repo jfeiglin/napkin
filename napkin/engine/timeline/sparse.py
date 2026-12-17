@@ -110,7 +110,7 @@ from .plan import FORMULA, SPARSE
 from .reads import Held, lazily
 from .record import collocated, fitted
 from .region import Region, key_surfaces
-from .way import MovingTransfers, Way, switch_texts
+from .way import MovingTransfers, Way, rate_switches, switch_texts
 
 
 def _opening(row):
@@ -140,7 +140,8 @@ class _Structure:
     move (`switching`), the switching surfaces of the settings (`surfaces`) and of their keyed reads
     (`lookups`), the switches at which a rate steps (`jumps`), the flows that each switch decides
     (`deciding`) and that read each keyed read (`lookup_flows`, None with no keyed read), the layers
-    of the switches (`switch_layers`) and the names that their sides read (`sided`). An instance
+    of the switches (`switch_layers`), the names that their sides read (`sided`) and the settings that
+    read a switch or a keyed read on the sides of a segment (`rated`, `way.rate_switches`). An instance
     reads these and changes none: the flows of `deciding` and of `lookup_flows` are tuples, and an
     instance takes a copy of `deciding` and of `lookups`, which it can add to. `slopes` keeps the
     rate of change of each switch that an instance asked for (`slope`), and `parts` the large parts
@@ -157,6 +158,7 @@ class _Structure:
     lookup_flows: dict | None
     switch_layers: object
     sided: list
+    rated: tuple
     slopes: dict = field(compare=False)
     parts: Parts = field(compare=False)
 
@@ -1171,6 +1173,9 @@ class Sparse(MovingTransfers, Way):
             lookup_flows = {name: tuple(flows) for name, flows in lookup_flows.items()}
         deciding = {pair: tuple(flows) for pair, flows in deciding.items()}
         sided = {name for a, b in region.surfaces for name in (*nodes.names(a), *nodes.names(b))}
+        # The keyed reads whose entries a segment holds (`select`, `_rank`): by the time, that move, and
+        # whose keys the switches order.
+        held = {*self.stepped, *switching, *region.lookups}
         return _Structure(
             reads,
             timeless,
@@ -1182,6 +1187,7 @@ class Sparse(MovingTransfers, Way):
             lookup_flows,
             integrate.switch_layers(region.surfaces, formulas),
             sorted(sided - {'t'}),
+            rate_switches(plan, names, held),
             {},
             Parts(plan.units.comparisons.literal_value),
         )
@@ -1999,15 +2005,6 @@ class Sparse(MovingTransfers, Way):
         """An event of a step names a store by its row."""
         return row
 
-    def _traced(self):
-        """Whether a decision here gives the trace its entries (`rest`, `repel`, and `settle` of its
-        sharing). Not at a horizon that is no other moment (`Run.bare`): the run ends there, so no
-        segment starts there, and a run that goes on has no moment there and no decision in its trace
-        there. The way decides there all the same (`Ways.decide`), for the conditions that the moment
-        reads after the horizon, at the first time that the run tells apart from it (`drift`)."""
-        run = self.run
-        return not (run.bare and self.t == run.plan.horizon)
-
     def _trace(self, pair, kind, **details):
         """The entry of the trace of a switch that the segment rests on (`rest`) or leaves by the side rule
         (`repel`), with the flows that read it: once at its time."""
@@ -2432,9 +2429,30 @@ class Sparse(MovingTransfers, Way):
             for pair, kind, details in self.noted:
                 self._trace(pair, kind, **details)
             self._noted_sharing(notes)
+        self.note_rates(self.t, self.signs, self._held_rows())
         if self.outputs is not None:
             self.held_rates = {name for name in self.recorded if self._holds(name)}
             self.selected = True
+
+    @property
+    def rated(self):
+        """The settings that read a switch or a keyed read on the sides of a segment (`_Structure`)."""
+        return self.structure.rated
+
+    def _held_rows(self):
+        """The entry that each keyed read of the settings holds through the segment (`selection`), by its
+        engine name: of a keyed read by the time, the entry at the time that it holds; None below the
+        first key."""
+        rows = {}
+        for name, held in self.selection.items():
+            if name in self.stepped:
+                try:
+                    rows[name] = self.run.stepped_of(name).name_at(held)
+                except ExpressionError:
+                    rows[name] = None
+            elif held is not None:
+                rows[name] = self.plan.collections[name].names[held]
+        return rows
 
     def _rank(self):
         """The rows of the moving keyed reads on the sides of the segment, and the key comparisons that

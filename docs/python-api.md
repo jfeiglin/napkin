@@ -289,6 +289,14 @@ These values are `Unavailable`:
 - a value that the record does not hold;
 - a value of an occurrence before its start.
 
+A request or a capacity that is a formula is a rate: at each time it gives the value that the step of
+the run used there, which a read of the rate in the run also gets. Inside the band of a switch that it
+reads, it gives the side that the step held, or equal where the step read the switch on its band. A
+keyed read by the time in a rate selects its entry at its key times
+([numerics.md](language/numerics.md#the-band-rule)). A comparison that is written in a formula that
+is no rate, as a `formula(...)` value, reads its band. A formula that reads a rate gets the value of
+the rate.
+
 A path that names no value of the program raises `KeyError`.
 
 A record has one reader (`napkin.engine.timeline.record.Reader.of`), which the first read of the
@@ -322,7 +330,8 @@ napkin.Lag(shortest, longest)
 titles and the evidence. `lags` maps a path to its `Lag`. `options` names the options of the run,
 whose settings the evidence trails cite. The trails cost more time than the values: with
 `trails=False`, the report builds no trail, and each `trail` and the `records` are None. A time
-outside the run raises `ValueError`.
+outside the run raises `ValueError`. A rate reads as [`read`](#read) gives it: inside the band of a
+switch, its trail cites what its step read on its sides and what the comparison band read.
 
 `Lag(shortest, longest)` is a uniform lag of a report, in hours. The value at a time t is the mean of
 its history from t − `longest` to t − `shortest`. Equal ends are a fixed delay. A lag is valid only

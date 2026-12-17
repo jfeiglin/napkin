@@ -2102,6 +2102,40 @@ of the engine after the repair. Each item below names its package of work.
   tests that have other names now. None changes by a kept side or by the band of keys.
   The reservoir of `test_threshold_contacts.py` counts its 80 h at risk, as before. The owner chose
   the root for a value that still moves inside its band (change 47). (W23).
+- **Fixed: a rate read a switch with its band, where the step held a side.** A request or a capacity
+  that is a formula is a rate. Inside the band of a switch at which it steps (a comparison, a
+  membership, a key of a keyed read, the order of two keys), a way that moves holds the side from which
+  the value comes up to the root, and the side to which it crossed from the root on, as long as the
+  motion goes on (change 47). The record and each read of the rate in the run evaluated the formula
+  with the comparison band, so they read the two sides as equal there. So for up to 1e-6 h on each side
+  of a root, `read`, `report`, a stage, a guard and a formula that reads the rate gave a request that
+  was not the rate of the flow: `1 L/h if tank.level > 1000 L else 0 L/h` read 0 L/h past the root,
+  where the flow took 1 L/h, and a stage half a band past the root of `<=` wrote 1 L/h where the flow
+  ran at 0 L/h. A rate that reads a keyed read by the time read, inside the band before a key time, the
+  entry of the key in the record (and in a stage after a write of the stage), where every method steps
+  at the key time: on Family, Lines and Declared the record gave 2 L/h for up to 1e-6 h before
+  1000 h, where the stock rose at 1 L/h. Each way that moves (Sparse, Component and MovingDeclared) now
+  notes, at each decision where they change, the sides of the switches and the entries of the keyed
+  reads that its step holds in each such rate, in a new trace entry `side` (`MovingTransfers.note_rates`,
+  `Recorder.note_sides`); where no way that moves reads the rate any longer, an empty entry ends them
+  (`Recorder.close_sides`). The reader reads the rate on the last such entry, also through the formulas
+  and the keyed reads that it reads (`Reader._evaluated`), and cuts a fit of it at the entries; a
+  report's evidence trail follows what the rate read on those sides (`record.evaluated_name`). The run
+  reads a rate at the one place where it evaluates a formula (`Run._derived`, `Run._sides_of`): on the
+  sides that its way holds now, and in the opening stages of a moment, before the moment decides, on
+  those of the step into the moment, which meets the switch where the value gets there ("full on
+  arrival"). A rate reads a keyed read by the time at its key times on every method, in the record
+  (`Reader._stepping`) and in the run, also after a write of a stage. A comparison that is written in a
+  formula that is no rate, a guard, a trigger's condition or an assertion keeps its band (change 46). The
+  oracle does the same. `tests/engine/test_the_record_of_a_rate_gives_what_its_step_used.py` (802 tests)
+  fails in 774 on the base; `tests/engine/test_a_read_of_a_rate_gives_the_side_in_force.py` (232 tests:
+  stages before, inside and past the band, before and after the decision of a moment, a stage that
+  stops the value or changes it inside the band, a resume inside the band, a moving declared solver, and
+  on each of the six methods the record, a read and the slope of the stock agree) fails in 198 on 9d3914f;
+  `tests/reference/test_switch_band.py` has 4 new tests of the oracle. The records change only by their
+  new `side` entries: without them, each record and checkpoint of tests/engine and of the quick set is
+  the same bit for bit, and the second commit changes no record of them. Of the reads of tests/engine,
+  only those of the new tests and two of `test_moving_reads.py` change (W24).
 - Three scenario tests follow change 47 (W23). They expected the residue of one band in a queue that
   the work still drains where it enters its band: in `heat_wave_blackout`,
   `test_follow_up_waits_for_real_clearance_of_the_first_work_order` (`rework_done` 1 h and 2 h less

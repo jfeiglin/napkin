@@ -953,8 +953,8 @@ class Moment:
         that the settling builds reads it decided; a set that the settling builds decides where it
         starts. At a horizon that is no other moment (`Run.bare`) the ways decide too, as the
         conditions of the moment read them there, but no segment starts there and a decision gives the
-        trace no entry (`Sparse._traced`). Then each set that published no answers at this time
-        publishes them (`Ways.sample`): in a moment that an event makes, after its first settling,
+        trace no entry (`MovingTransfers._traced`). Then each set that published no answers at this
+        time publishes them (`Ways.sample`): in a moment that an event makes, after its first settling,
         before a condition or a stage reads them."""
         run, ways = self.run, self.run.ways
         self.phase = 'settle'

@@ -2882,6 +2882,18 @@ class Plan:
                 if end.capacity is not None:
                     yield end.capacity
 
+    def is_rate(self, name):
+        """Whether the engine name `name` is a rate: the request or the capacity of a connection (of a
+        flow, a pipe, a route or a leg, `setting_ends`) or of an endpoint (`connection_settings`)."""
+        if self.setting_ends(name):
+            return True
+        value = self.values.get(name)
+        steps = () if value is None or value.key is None else value.key.steps
+        if len(steps) < 2 or steps[-1] not in ('request', 'capacity') or steps[-2] not in SIDES:
+            return False
+        end = self.ends.get((name.rsplit('.', 2)[0], steps[-2]))
+        return end is not None and name in (end.request, end.capacity)
+
     def settled(self, end):
         """Whether an endpoint has a capacity or a request that is not left out, or one that a run can
         give it: a statement that sets its request or its capacity (an edit changes stored values

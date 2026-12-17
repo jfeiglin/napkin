@@ -140,21 +140,25 @@ class Keys:
         comparison band of the keys decides (`greatest`, `key_sides`): `side(i, j)` is the side of the
         key of entry i, or of x where i is None, against the key of entry j: 1, 0 inside their band,
         or -1. The band can change the entry only where the next key in the sorted order is inside the
-        band of x, or the key found is inside the band of the key before it; else the sorted order
-        finds it."""
+        band of x, or the key found is inside the band of the key before it (or, on the sides in force,
+        `_near`, is equal to x or reads below the key before it); else the sorted order finds it."""
         place = at_or_below(self.sorted, x)
-        if side is not None and self._near(place, side):
+        if side is not None and self._near(x, place, side):
             return greatest(range(len(self.keys)), lambda j: side(None, j) >= 0, side)
         return None if place < 0 else int(self.order[place])
 
-    def _near(self, place, side):
-        """Whether the band of the keys can change the entry that the sorted order finds at `place`
+    def _near(self, x, place, side):
+        """Whether the band of the keys can change the entry that the sorted order finds for x at `place`
         (`find`). Eligibility grows with the key, so the next key in the sorted order is the first that
-        can be inside the band of x."""
+        can be inside the band of x. A read of a rate on the sides in force (`Run._sides_of`) can read a
+        key equal to x as above it, and two keys in the sorted order as in the other order: the band
+        decides those too."""
         following = place + 1
         if following < len(self.sorted) and side(None, int(self.order[following])) >= 0:
             return True
-        return place >= 1 and side(int(self.order[place]), int(self.order[place - 1])) == 0
+        if place >= 0 and self.sorted[place] == x and side(None, int(self.order[place])) < 0:
+            return True
+        return place >= 1 and side(int(self.order[place]), int(self.order[place - 1])) <= 0
 
     def times(self):
         """The distinct keys, in order: the times at which a lookup by the time changes."""

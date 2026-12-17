@@ -23,7 +23,6 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.core.comparisons import against, band_width
 from napkin.engine import read, run
 from napkin.engine.timeline import Plan, Run, dumps, loads, methods_for, resume
 from napkin.engine.timeline.record import Reader
@@ -109,27 +108,18 @@ def test_a_rate_keyed_by_a_moving_store_steps_where_the_store_crosses_a_key(anch
     assert values(record, program, 'tank.cost', times) == pytest.approx([3, 6, 8, 12, 13, 15])
     rates = values(record, program, 'tank.charge.actual_rate', [1.5, 2, 2.5, 5, 5.5])
     assert rates == pytest.approx([3, 2, 2, 1, 1])
-    # A point lookup uses the key at the reported level, with the comparison band of the keys
-    # (docs/language/values-and-types.md, the keys of `by`): a level inside the band of a key is at or
-    # above it. In the exact trajectory, the descending stock is still on the higher key when sharing
-    # has installed the lower rate.
+    # The request is a rate: the record gives the entry that the step held (docs/engine/README.md, "The
+    # record"). Where the falling stock meets a key, the step from there holds the lower entry, as the
+    # stock goes on falling: the request is the actual rate, also where the level is inside the band of
+    # the key (docs/language/numerics.md, "The band rule").
     oracle, error = run_of(program, Configuration(Request(8)))
     assert error is None
-    for name, expected in [('water', [8, 5]), ('charge.request', [3, 2]), ('charge.actual_rate', [2, 1])]:
+    for name, expected in [('water', [8, 5]), ('charge.request', [2, 1]), ('charge.actual_rate', [2, 1])]:
         key = Key('tank', tuple(name.split('.')))
         assert [value_at(oracle, program, key, at) for at in (2, 5)] == expected
-    levels = values(record, program, 'tank.water', [2, 5])
-    requests = values(record, program, 'tank.charge.request', [2, 5])
+    assert values(record, program, 'tank.charge.request', [2, 5]) == [2, 1]
     if anchored:
-        assert levels == [8, 5]
-        assert requests == [3, 2]
-    else:
-        factor = float(record.manifest.numerics.comparison_factor)
-
-        def reaches(level, key):  # the floor of the level is one litre, its declared unit
-            return against('ge', level - key, band_width(factor, 1.0, level, key))
-
-        assert requests == [3 if reaches(level, 8) else 2 if reaches(level, 5) else 1 for level in levels]
+        assert values(record, program, 'tank.water', [2, 5]) == [8, 5]
 
 
 def test_a_key_that_a_stage_writes_changes_the_rates_that_read_it():

@@ -171,6 +171,18 @@ class Ways:
             self.note(found)
         return self.sets[found][1]
 
+    def rater(self, name):
+        """The instance of a way that moves whose steps read the setting `name` on the sides of its
+        switches (`Way.rated`), or None: a request or a capacity of one of its flows, of a leg of one of
+        them (`flow.leg.request`), or of an endpoint at one of its stores (`store.inflow.capacity`). A
+        read of the run reads such a rate on those sides (`Run.value`)."""
+        for owner in (name.rsplit('.', 1)[0], name.rsplit('.', 2)[0]):
+            key = self.set_of.get(owner)
+            instance = None if key is None else self.sets[key][1]
+            if instance is not None and any(rate == name for rate, _, _ in instance.rated):
+                return instance
+        return None
+
     def course(self, key):
         """The course of the set `key` in its instance (`Way.course_of`), or None where no instance
         holds it: what a prediction keeps of each set that it read, and compares (`Triggers`)."""
@@ -603,6 +615,12 @@ class Ways:
             self.build(made, values, t)
         else:
             self.left = {}  # no set that left is made again: their problems go (`left_problem`)
+        if affected or made or left:
+            # A rate that no way that moves reads on its sides now reads its switches with their bands
+            # (`Recorder.close_sides`).
+            run.recorder.close_sides(
+                t, {rate for instance in self.instances for rate, _, _ in instance.rated}
+            )
         run.bound_at = {}
         return stay
 

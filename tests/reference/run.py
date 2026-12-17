@@ -72,6 +72,7 @@ from .evaluate import (
     Failed,
     FlowRT,
     FormulaV,
+    InForce,
     KeptSide,
     LegRT,
     NeedsSettle,
@@ -220,6 +221,8 @@ class Run:
         # The side that each ordered comparison of a rate holds into the next moment, and the reads of
         # this moment (`Ev.kept_side`, `_advance`).
         self.kept_sides, self.sides_read = {}, {}
+        # The time of the last settling: from there, the sides that it read are in force (`in_force`).
+        self.settled_at = None
         # Each store that the step before this moment moved toward one of its bounds inside the band of
         # that bound, free: (the time at which the step ends, its level there, the bound, 'lo' or 'hi')
         # (`approaching`, `_advance`).
@@ -744,6 +747,17 @@ class Run:
         if failure is not None:
             raise failure[1]
 
+    def in_force(self):
+        """The sides of the comparisons of the rates in force now, for a read of a rate at the present
+        (`InForce`, `Ev.sided`): where a settling of this moment read them, those (`sides_read`); else
+        those that the step into this moment read (the last frame, `View.sides`), which a value that
+        the step moved meets where it gets there: in the opening stages of the moment, from the root of
+        a comparison on, the side to which it crosses (docs/design/decisions.md, change 47)."""
+        if self.settled_at == self.view.t:
+            return InForce({key: side for key, (side, _, _) in self.sides_read.items() if side}, False)
+        sides = self.frames[-1].sides if self.frames else {}
+        return InForce({key: side for key, side in sides.items() if side}, self.phase == 'stages')
+
     def _approaches(self, nxt, tau):
         """The stores that the step to `nxt`, `tau` after the moment, moves toward one of their bounds
         inside the band of that bound (`on_stock_target`), off it, free, at a rate above the comparison
@@ -847,6 +861,8 @@ class Run:
                 break
         self.phase = 'between'
         self.stops = self._stops()
+        # The frame keeps the side that the step from here read in each comparison of a rate (`View.sides`).
+        self.view.sides = {key: side for key, (side, _, _) in self.sides_read.items()}
         self.frames.append(self.view.copy())
 
     def _frozen_transfer(self, tau):
@@ -919,6 +935,7 @@ class Run:
     def _settle_and_check(self):
         self.phase = 'settle'
         network.settle(self)
+        self.settled_at = self.view.t
         self._finish_delays()
         self.phase = 'conditions'
         self._conditions()
@@ -1705,6 +1722,7 @@ class Run:
 
     def _read(self, expr, frame, owner, unit):
         ev = Ev(self, frame, Scope(self.ents[owner]) if owner else Scope())
+        ev.shared.reading = frame.sides  # a rate reads the sides that the step of the frame read
         v = ev.val(lit(expr))
         size = Fraction(1) if unit is None else scale_of(unit)
         if isinstance(v, Coll):  # a projection: each member's value, read on the same frame

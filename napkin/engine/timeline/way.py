@@ -18,14 +18,40 @@ from ..continuous.scipy_adapter import step_solution
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
 from ..failures import UNREAD, InternalFault, SimulationError, budget_spent
 from ..surfaces import case, motion, on_switch
+from .plan import FORMULA
 from .rate_scope import clock_rates, rate_node
 from .reads import Held
 
 
 def switch_texts(pair):
     """The texts of the two sides of a switch: its name in the plain data of a step or a segment that a
-    moment keeps (`Sparse.kept`, `MovingDeclared.kept`)."""
+    moment keeps (`Sparse.kept`, `MovingDeclared.kept`), and in an entry 'side' of the trace
+    (`MovingTransfers.note_rates`)."""
     return nodes.text(pair[0]), nodes.text(pair[1])
+
+
+def rate_switches(plan, names, held):
+    """Of the settings `names` of a way that moves (the engine names of its requests and capacities),
+    those that a reader evaluates (a formula, `record.Reader`) and that read a switch or a keyed read
+    of `held`, whose entries the way holds through a segment: each with the switches of its formula and
+    of the formulas, the reductions and the entries of the keyed reads that it reads
+    (`integrate.branch_keys`), and those keyed reads, in their order (`MovingTransfers.note_rates`). It
+    reads the plan and no value."""
+    found = []
+    for name in dict.fromkeys(names):
+        value = plan.values.get(name)
+        if value is None or value.kind != FORMULA or value.node is None:
+            continue
+        expanded = plan.expansion_of([name])
+        pairs = {}
+        for other in (name, *sorted(expanded.formulas)):
+            node = getattr(plan.values.get(other), 'node', None)
+            if node is not None:
+                pairs.update(dict.fromkeys(integrate.branch_keys(node)))
+        keyed = tuple(sorted((expanded.leaves | expanded.stepped) & held))
+        if pairs or keyed:
+            found.append((name, tuple(pairs), keyed))
+    return tuple(found)
 
 
 class Way(ABC):
@@ -54,6 +80,11 @@ class Way(ABC):
     @abstractmethod
     def begin(self):
         """Start at the time from which the instance runs: its first rates, lines or segment."""
+
+    # The rates that the way reads on the sides of its switches and on the entries of its keyed reads
+    # that it holds, with those switches and keyed reads (`rate_switches`): none for a way that holds its
+    # values, which reads each switch with its band.
+    rated = ()
 
     @abstractmethod
     def retire(self, key):
@@ -582,6 +613,12 @@ class MovingTransfers(Way):
         """The side of each switch that the step or the segment of the way holds (`held_sides`)."""
         return self.region.signs
 
+    def held_switches(self):
+        """The side of each switch that the step or the segment of the way holds on a side
+        (`_segment_signs`), by the texts of its two sides (`switch_texts`): those that a read of the run
+        reads in a rate of the way inside their bands (`Run.value`). A read: it keeps nothing."""
+        return {switch_texts(pair): int(sign) for pair, sign in self._segment_signs().items() if sign}
+
     def _trial_reads(self):
         """A context for reads at a trial state (`held_sides`), after which the way is as it was."""
         return nullcontext()
@@ -812,6 +849,29 @@ class MovingTransfers(Way):
                 signs[pair] = cased(pair, found, minus, plus)
             choose(signs)
         return signs
+
+    def note_rates(self, t, signs, rows):
+        """The rates that the way reads on its sides (`rated`) read, in the segment from time t, the
+        sides of their switches that it holds (`signs`) and the entries of their keyed reads that it
+        holds (`rows`: {a keyed read: the engine name of its entry}): the trace notes each rate whose
+        sides or entries change there (`Recorder.note_sides`), so that a reader gives the value that the
+        step used (`record.Reader`). A switch that the segment does not read (no side) reads its band.
+        Not at a horizon that is no other moment (`_traced`)."""
+        if not self._traced():
+            return
+        for rate, pairs, keyed in self.rated:
+            sides = tuple((switch_texts(pair), int(signs[pair])) for pair in pairs if pair in signs)
+            entries = tuple((name, rows[name]) for name in keyed if rows.get(name) is not None)
+            self.recorder.note_sides(t, rate, sides, entries)
+
+    def _traced(self):
+        """Whether a decision here gives the trace its entries (`rest`, `repel`, `side`, and `settle` of
+        its sharing). Not at a horizon that is no other moment (`Run.bare`): the run ends there, so no
+        segment starts there, and a run that goes on has no moment there and no decision in its trace
+        there. The way decides there all the same (`Ways.decide`), for the conditions that the moment
+        reads after the horizon, at the first time that the run tells apart from it (`drift`)."""
+        run = self.run
+        return not (run.bare and self.t == run.plan.horizon)
 
     def _kept(self, t, state, signs, kept, choose):
         """The switches of `kept` ({a switch: the direction in which its gap moved at the end of the steps

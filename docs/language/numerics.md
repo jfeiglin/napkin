@@ -39,7 +39,8 @@ max(rtol, atol_factor) × max(scale, |a|, |b|)
   not.
 - The same band applies in every evaluator. These are a formula, a guard, a trigger, a gate, a
   reset and an assertion. They are also the ends of a membership test and the reference interpreter
-  of the tests.
+  of the tests. A step between moments reads a switch in a rate by [The band rule](#the-band-rule),
+  and the record of the rate and each read of the rate in the run give what the step read.
 
 This model compares values of zero with small literals, and two literals with each other. A run
 gives the readings in the table below the model.
@@ -364,6 +365,28 @@ and every method:
   ([methods.md](../engine/methods.md#branches-and-the-comparison-band)).
 - A step that holds an equality changes at the first exit from the band. When it starts out of the
   band, the edge on that side is one band beyond its start.
+- A rate gives at each time the value that the step in force uses. A rate is a request or a capacity
+  of a flow, a leg or an end that is a formula. Each read of a rate gets that value: a stage, its
+  guard, a formula that reads the rate (directly or through other formulas), the record, `read` and
+  `report`. The rate reads each switch on the side that the step holds, also inside the band, and
+  each keyed read at the entry that the step holds. A keyed read by the time selects its entry at
+  its key times. Where the step reads a switch on its band, the rate reads it equal. So a request
+  reads what the step asks, also inside the band, between moments, at a moment and after a resume.
+- At a moment, the stages of the first round read before the moment decides its sides. They read
+  the side of the step into the moment. That step meets the switch where the value gets there
+  ([change 47](../design/decisions.md#change-47)): before the root, the side from which the value
+  comes, and from the root on, the side to which it crosses. A read after the decision (a later
+  round, the step after `after 0 h:`, and a trigger's condition) gets the side that the moment
+  decided. That is the side of the step after the moment: where the moment stops or turns the value
+  inside the band, or a stage changes the value there, the two sides are equal.
+- The actual rate of a flow is no such rate: a stage reads the result of the last sharing
+  ([change 27](../design/decisions.md#change-27)). So at a root, and at a key time of a keyed read by
+  the time, a stage of the first round reads the actual rate of the step into the moment and the
+  request of the side to which the value crosses.
+- A comparison that is written in a formula that is no rate, in a guard, in a trigger's condition or
+  in an assertion reads its band: inside the band, the two sides are equal
+  ([change 46](../design/decisions.md#change-46)). A read of a rate in that comparison gets the value
+  of the rate, as above.
 
 A trigger's condition changes where the difference of its sides enters or leaves its band: `x >= 5 L`
 holds from `5 L` less the band. A trigger with no reset is ready again where the engine reads its

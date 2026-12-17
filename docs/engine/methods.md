@@ -537,8 +537,8 @@ One step never mixes two branches:
   set decides once for each start state; the step that starts from a decision of a settling pays for
   its evaluations (`Sparse._pay_decision`). A set without stores decides again at each step, as its
   producers can move. At a horizon that is no other moment, where the run ends and a run that goes
-  on has no moment, the decision gives the trace no entry (`Sparse._traced`). The time of each entry
-  of the trace is a float (`Recorder.entry`).
+  on has no moment, the decision gives the trace no entry (`MovingTransfers._traced`). The time of
+  each entry of the trace is a float (`Recorder.entry`).
 - Between switches, each formula keeps the branch that its segment departed on
   (`integrate.branch_expression`). A held zero makes the strict comparisons false and the inclusive
   comparisons true through the whole segment, also at the trial states of the solver.

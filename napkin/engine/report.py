@@ -77,7 +77,7 @@ from ..program.record import Key, Unavailable
 from .failures import NoValue
 from .numerics import LAG_GAUSS_POINTS
 from .timeline.plan import FORMULA, name_of
-from .timeline.record import Reader, declaration, declared, in_unit, key_of
+from .timeline.record import Reader, declaration, declared, evaluated_name, in_unit, key_of
 
 # Gauss-Legendre points and weights on [-1, 1]: n points integrate a polynomial of degree 2n - 1 exactly,
 # so they integrate a piece of a fit exactly (`LAG_GAUSS_POINTS`).
@@ -442,7 +442,9 @@ class _Consultations:
 
     Number each read after its dependencies. A chain or an unshared subtree occupies one
     consecutive range. Shared dependencies may add other ranges. Matching a proof edge
-    then tests only the occurrences and times of the names that edge could mean.
+    then tests only the occurrences and times of the names that edge could mean, by their
+    engine names: a rate that read a formula on the sides of its step names that read with
+    the rate (`evaluated_name`).
     """
 
     def __init__(self, reader, roots):
@@ -472,7 +474,7 @@ class _Consultations:
                 spans.append((numbers[child], numbers[child]))
             self.below[pair] = _merged_ranges(spans)
             number = numbers[pair] = len(numbers)
-            self.names.setdefault(pair[0], []).append((number, pair))
+            self.names.setdefault(evaluated_name(pair[0]), []).append((number, pair))
 
     def span(self, roots):
         return _merged_ranges(span for root in roots for span in self.below[root])
@@ -606,7 +608,7 @@ class _Trail:
             elif inner:
                 if consulted.below is None:
                     read = self.read(inner)
-                    names = {name for name, _ in read}
+                    names = {evaluated_name(name) for name, _ in read}
                 else:
                     spans = consulted.span(inner)
                     names = consulted.names
@@ -617,7 +619,7 @@ class _Trail:
                         pending.append((other, certain and bool(written), written, as_of))
                         continue
                     hits = (
-                        {pair for pair in read if pair[0] in candidates}
+                        {pair for pair in read if evaluated_name(pair[0]) in candidates}
                         if consulted.below is None
                         else consulted.hits(candidates, spans)
                     )
@@ -662,7 +664,7 @@ class _Trail:
             return frozenset()
         found = []
         for name, at in evaluations:
-            history = self.definers.get(name)
+            history = self.definers.get(evaluated_name(name))
             if history is None:
                 continue
             through = self.reader.evidence_position(at)
@@ -750,7 +752,7 @@ class _Trail:
                         self.reader.at(name, t)
                     except NoValue:
                         continue
-                    found |= {name} | {other for other, _ in self.read({(name, t)})}
+                    found |= {name} | {evaluated_name(other) for other, _ in self.read({(name, t)})}
         return found
 
     def _held_times(self, name, start):

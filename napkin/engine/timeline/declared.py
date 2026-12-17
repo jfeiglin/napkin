@@ -95,7 +95,7 @@ from .plan import DECLARED, FORMULA, MOVING_DECLARED, RATE
 from .reads import lazily
 from .record import fitted
 from .region import Region, key_surfaces
-from .way import MovingTransfers, Way, switch_texts
+from .way import MovingTransfers, Way, rate_switches, switch_texts
 
 # What a probe of a switch meets where the state cannot read it, or where a side has no answer.
 _UNREAD = (*failures.UNREAD, SimulationError)
@@ -634,7 +634,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     saved = 'low high region.signs region.rows kept'
     derived = (
         'region switch_layers switch_origins jumps held_problem still_rows atol step_atol rtol cap_turns '
-        'prefix snapped trial armed following'
+        'prefix snapped trial armed following rated'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -725,6 +725,9 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             # (`Former._reader`): a rate that it follows moves inside a step.
             self.former.region = self.region
         self.switch_origins = integrate.flow_switches(settings.items(), formulas, moving)
+        # The settings that read a switch or a keyed read on the sides of a segment (`note_rates`).
+        names = [name for flow in self.flows for name in self.plan.settings_of(self.plan.flows[flow])]
+        self.rated = rate_switches(self.plan, names, set(lookups))
 
     def restored(self):
         """The region installs its saved branches and keyed rows again, and the former reads them."""
@@ -828,6 +831,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                 contacted,
             )
             region.set(region.signs | ranks, rows)
+        self.note_rates(t, region.signs, region.rows)
 
     def _held_flags(self):
         return self.low, self.high

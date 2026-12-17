@@ -165,8 +165,11 @@ the setup. More than `max_rounds` rounds at one time stop the run with the name 
 **Rates read as the round began** ([change 27](../design/decisions.md#change-27)). A stage or a
 firing reads the rates and the solver results of the last re-share, also through a formula. The
 writes of a round reach the rates only at the re-share after its stages. A flow that joins reads zero
-until then. A flow that leaves keeps its last rate until then. The setup has no rate to read. In this
-package, a stage at 2 h raises the garden's request and reads the clinic's rate:
+until then. A flow that leaves keeps its last rate until then. The setup has no rate to read. A
+request or a capacity that is a formula is not shared: a read of it in the run gives the value that
+the step of its flow uses then, as the record does (`Run._sides_of`;
+[numerics.md](../language/numerics.md#the-band-rule)). In this package, a stage at 2 h raises the
+garden's request and reads the clinic's rate:
 
 ```json
 {"L": {"kind": "volume", "dimensions": {"volume": 1}, "scale": 1}}
@@ -298,9 +301,9 @@ decision is a fault of the engine (`InternalFault`). So the place of a decision 
 the trace does not change with what the run reads or where it stops. At a horizon that is no other
 moment (`Run.bare`), the settling decides too, because the conditions of the moment read the ways an
 instant after the horizon. But the run ends there, so no segment starts there, and a run that goes
-on has no moment there: that decision gives the trace no entry (`Sparse._traced`). In a moment that
-an event makes, a set whose answers a read of the moment gives publishes them after the first
-settling (`Ways.sample`), where it decided, before a condition or a stage reads them.
+on has no moment there: that decision gives the trace no entry (`MovingTransfers._traced`). In a
+moment that an event makes, a set whose answers a read of the moment gives publishes them after the
+first settling (`Ways.sample`), where it decided, before a condition or a stage reads them.
 
 Every surface that a step reads changes by one rule, and one locator finds where
 (`napkin/engine/locate.py`, `first_change`): a stock against its bound, a switch in a rate, a
@@ -395,7 +398,12 @@ A run gives one record (`napkin/program/record.py`). It holds:
   two sides: each rate is α times its rate on the lower side plus 1 − α times its rate on the upper
   side ([change 38](../design/decisions.md#change-38)). A `repel` entry gives a switch whose two sides
   move the state away from it, with σ− and σ+: the run goes on on the side that the comparison takes
-  at equality.
+  at equality. A `side` entry gives a request or a capacity of a flow, a leg or an end that a way that
+  moves reads as a formula: the side of each switch that its step holds (−1, 0 for the band, or 1),
+  and the entry of each keyed read that its step holds, by its engine name. The way writes one at a
+  decision where these change (`MovingTransfers.note_rates`, `Recorder.note_sides`). Where no way
+  that moves reads the rate any longer, a `side` entry with none ends them (`Recorder.close_sides`, at
+  `Ways.restart_at_moment`).
 - **Near-ties.** The detail `near` of an entry gives, for each comparison that decided within its
   band: the origin, the comparison, the difference and the tolerance. A `contact` entry gives a switch
   or a bound that joined a scheduled moment, with its located time and its signed difference in hours.
@@ -438,17 +446,25 @@ keeps its original coefficients and fit length when the stop falls inside its in
 time, in the declared unit of the path. A value comes only from what the record holds. Any other
 value is `Unavailable` with the reason: a time before 0 h or after the stop, a value that the record
 does not hold. The reader calculates a formula, a reduction, a keyed read, a dynamic read and the
-time of a change at each time, from the recorded values of what it reads. A record has one reader
-(`Reader.of`), which its first read makes with its plan, and every later `read`, `report` and
-`Reader.history` of the record shares it.
+time of a change at each time, from the recorded values of what it reads. A request or a capacity
+that is a formula is a rate: it reads the last `side` entry of its rate at or before the time, each
+switch on the side that the step held and each keyed read at the entry that the step held, also
+through the formulas and the collections that it reads (`Reader._evaluated`). So it gives the value
+that the step in force used, also inside the band of a switch
+([numerics.md](../language/numerics.md#the-band-rule)). A rate with no such entry, as one of a way
+that holds its values, reads each comparison with its band, which is the side of its step there, and
+each keyed read by the time at its key times, as its step does (`Reader._stepping`). A comparison
+that is written in a formula that is no rate reads its band. A record has one reader (`Reader.of`),
+which its first read makes with its plan, and every later `read`, `report` and `Reader.history` of
+the record shares it.
 
 `Reader.history(key)` gives the pieces of any value that the manifest names. For a value that the
 record keeps, it gives that history. For a value that the reader calculates, it fits one curve from
 the reader's own values, with the tolerances of the run (`atol_factor` and `crossing` of the
 manifest's `numerics`), as the recorder fits a formula. It cuts the curve at the check times of the
-manifest, at the piece starts of the kept values that it reads, at the corners of a `min` or a `max`,
-and at each change of a yes/no value. A check of the fit allows the error that the rounding of what
-the value reads gives there. Where the fit still misses after the cuts that the record allows, the
+manifest, at the piece starts of the kept values that it reads, at the `side` entries of the rates
+that it reads, at the corners of a `min` or a `max`, and at each change of a yes/no value. A check of
+the fit allows the error that the rounding of what the value reads gives there. Where the fit still misses after the cuts that the record allows, the
 value keeps the pieces before the piece that missed, and is `Unavailable` from there to the end of
 its stretch. A report reads these pieces for its lag windows and for the
 times that a value holds. `Reader.keys()` gives every value that the manifest names, in the order of
@@ -470,7 +486,9 @@ each part cites. It tells whether this run exercised each part. A part is exerci
 - a solver solved
 - a value was read.
 
-A part whose use the record cannot show has no answer (`exercised` is `None`).
+A part whose use the record cannot show has no answer (`exercised` is `None`). A rate that the
+reader reads on the sides of its step reaches what it read on those sides, also through its formulas
+and its keyed reads, and what the comparison bands read there (`Reader.reads`, `evaluated_name`).
 
 **A reporting lag** (`napkin.Lag(shortest, longest)`, in hours) shows the mean of the history of a
 value from `longest` to `shortest` hours before each time. Equal ends make a fixed delay. A lag:
