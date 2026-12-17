@@ -19,10 +19,13 @@ WORK = (
 # numerical settings. Its clocks compare times in h: `since(x) >= D` holds from D (1 - 1e-9) after x,
 # where 1e-9 D is longer than the crossing tolerance (`clock`). Its work stocks have the scale
 # 1000 work_h, so a stage of work ends where its stock enters the band of 0, 1e-6 work_h, 1e-6 / pace h
-# before the stock is empty (`change`). A stock keeps its level at the entry of its band (`keeps`). The
-# delays of stages (`after D`) have no band. The stocks move on lines, and a comparison of the time, or
-# of one stock on its line with what holds, has its change from the line in exact arithmetic: each
-# time below is exact, to the rounding of the times (`TIME`).
+# before the stock is empty (`change`). The event that ends the stage stops that work there, so the
+# stock keeps its level at the entry of its band (`keeps`): a stock at rest inside its band counts as on
+# its bound (docs/design/decisions.md, change 29, rule 3). A stock that the team still works on where it
+# enters its band meets 0 at its root (change 47), and keeps nothing. The delays of stages (`after D`)
+# have no band. The stocks move on lines, and a comparison of the time, or of one stock on its line
+# with what holds, has its change from the line in exact arithmetic: each time below is exact, to the
+# rounding of the times (`TIME`).
 NUMERICS = Numerics()
 
 
@@ -42,7 +45,9 @@ def ready(pace, *stages):
 
 def keeps(rate, at, scale=1000, added=0):
     """The level of a stock with the scale `scale` that entered the band of 0 at `rate` before the time
-    `at`, with `added` since: the band, to the rate times the rounding of the time of the entry."""
+    `at`, where a stage stopped its motion, with `added` since: the band, to the rate times the rounding
+    of the time of the entry. Inside its band and at rest, the stock counts as on its bound and keeps
+    that level (docs/design/decisions.md, change 29, rule 3)."""
     return pytest.approx(float(band(0, NUMERICS, scale) + added), abs=rate * ROUNDING * math.ulp(float(at)))
 
 
@@ -76,7 +81,9 @@ def test_named_runs_keep_qualification_work_and_shipping_lead(run, pace, stages,
     assert all(sum(parts) == pytest.approx(total) for parts in zip(*work.values(), strict=True))
     assert work[WORK[0]][0] == 504
     # At the release the ordinary work keeps its band, and so does the reconciliation work of a
-    # persistent run. The product work stays in the reserve.
+    # persistent run: the event that ends each stage (`ready_without_changes` or `ordinary_work_done`,
+    # then `work_ready`) sets a state in which the team does no more of that work, so its queue stops
+    # where it enters its band (change 29, rule 3). The product work stays in the reserve.
     i = hours.index(at)
     assert work[WORK[0]][i] == keeps(pace, release)
     assert work[WORK[1]][i] == (keeps(pace, release) if len(stages) == 2 else 0)
@@ -186,12 +193,20 @@ def test_product_check_posts_the_hold_and_the_reconciliation_work_in_one_stage()
     ]
     obs = readings(r, keys, at)
     assert obs['deliveries.state'] == ('ARRIVING', 'HELD', 'HELD', 'HELD', 'ARRIVING')
-    # The reconciliation work keeps its band from the end of each of its stages.
-    assert list(obs[WORK[1]]) == [keeps(1, at[-1], added=work) for work in (0, 24, 23, 0, 0)]
+    # The reconciliation work keeps its band where `work_ready` stops the team, before the release
+    # (change 29, rule 3), and the hold moves the 24 work_h of the product work into it: 24 work_h and
+    # the band at the hold, 23 work_h and the band 1 h later. `reconciled_against_product` waits for the
+    # records service too, which is back 168 h after the release. So where the queue enters its band,
+    # 24 h after the hold, the team works on, and the queue meets 0 at its root, 1e-6 h later
+    # (change 47). It is empty from then on: at the reconciliation and at the arrival.
+    stopped = [keeps(1, at[-1], added=work) for work in (0, 24, 23)]
+    assert list(obs[WORK[1]]) == [*stopped, 0, 0]
     assert obs[WORK[2]][:2] == pytest.approx([24, 0])
     assert obs['resuscitation_reserve.held'][:2] == pytest.approx([0, 6.25])
-    # The reserve for other care ran empty at 360 h less its band (scale 9000 L: 9e-6 L at 25 L/h), and
-    # it keeps that level: the hold sets it aside.
+    # The reserve for other care ran empty at 360 h less its band (scale 9000 L: 9e-6 L at 25 L/h).
+    # The stage of `runs_out` stops its use there, and from the first arrival the deliveries give what
+    # it uses: it rests inside its band and keeps that level (change 29, rule 3). The hold sets it
+    # aside.
     assert list(obs['other_care_reserve.held'][:2]) == [0, keeps(25, found, scale=9000)]
     assert obs['resuscitation_reserve.stock'][0] - obs['resuscitation_reserve.stock'][1] == pytest.approx(
         6.25
@@ -235,7 +250,8 @@ def test_holding_an_empty_reserve_uses_its_accepted_balance():
     )
     assert readings(r, ['release_systems.credentials'], [hold])['release_systems.credentials'] == ('RESET',)
     at_hold = readings(r, ['other_care_reserve.held', 'resuscitation_reserve.held'], [hold])
-    # The empty reserve for other care keeps its band (scale 9000 L), where it ran empty at 25 L/h.
+    # The empty reserve for other care keeps its band (scale 9000 L), where it ran empty at 25 L/h: the
+    # stage of `runs_out` stopped its use there, and it rests inside its band (change 29, rule 3).
     assert list(at_hold['other_care_reserve.held']) == [keeps(25, hold, scale=9000)]
     assert at_hold['resuscitation_reserve.held'] == pytest.approx([6.25])
 

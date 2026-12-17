@@ -20,8 +20,9 @@ def without_fluid(t):
     """The hours up to `t` in which the resuscitation patients go without fluid, by the band rule
     (docs/language/numerics.md) with the default settings. Their reserve, 3 days of 600 L/day (1800 L),
     falls at 5 L/h, the need less the outside supply. It runs out where it enters the band of 0 (scale
-    9000 L: 9e-6 L), 9e-6 L / (5 L/h) = 1.8e-6 h before 1800 L / (5 L/h) = 360 h, and keeps that level
-    (`change`). Fluid comes back 24 h after the release restarts (a comparison of the time, `clock`:
+    9000 L: 9e-6 L), 9e-6 L / (5 L/h) = 1.8e-6 h before 1800 L / (5 L/h) = 360 h (`change`). The stage
+    of `runs_out` stops its fall there, so it keeps that level (docs/design/decisions.md, change 29,
+    rule 3). Fluid comes back 24 h after the release restarts (a comparison of the time, `clock`:
     2.4e-8 h before). The release restarts where the queue of 504 work_h of ordinary work, done at
     1 work_h/h, enters the band of 0 (scale 1000 work_h: 1e-6 work_h), 1e-6 h before 504 h: the fluid
     comes back at 504 h + 24 h less 1e-6 h and 2.4e-8 h."""

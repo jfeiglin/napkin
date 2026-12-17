@@ -10,7 +10,7 @@ import napkin
 from napkin.engine import edits_for
 from napkin.engine.sampling import SamplingSettings, sampled
 from scenarios.heat_wave_blackout.tests.support import FOLDER, model, readings
-from tests.comparison_bands import ROUNDING, TIME, band, change, clock
+from tests.comparison_bands import ROUNDING, TIME, change, clock
 
 
 def simulate(name, horizon, inputs, *, seed=None):
@@ -100,16 +100,17 @@ def test_follow_up_waits_for_real_clearance_of_the_first_work_order():
     values = readings(
         record, ['crews.rework_done', 'crews.rework_left', 'incident.paused'], [2, 7, 8, 10, 12]
     )
-    # The queue keeps its level where it enters its band (docs/design/decisions.md, change 46) and,
-    # inside the band of its bound, counts as on the bound, so the crews stop: the first task leaves the
-    # band in the queue. The second report adds its 1 h to it at 10 h less 1e-7 h, and the crews redo
-    # 1 h from 11 h less 1e-7 h, to the band again before 12 h. So the crews did 2 h less the band, and
-    # the queue keeps the band. The level at the entry is a float of the time of the entry, to
-    # `ROUNDING` units in the last place of a time.
-    kept = float(band(0, numerics, scale=100))
+    # The queue keeps its level where it enters its band (docs/design/decisions.md, change 46). That
+    # moment only starts the next report: it changes nothing about the motion of the queue, so the crews
+    # go on, and the queue meets its bound 0 h at its root (change 47), at 8 h, where the task ends. It
+    # keeps no band. The second report adds its 1 h to the empty queue at 10 h less 1e-7 h, and the crews
+    # redo 1 h from 11 h less 1e-7 h, to its root at 12 h less 1e-7 h in the same way. So at 8 h the
+    # crews did the 1 h of the first report, and at 12 h the 2 h of the two reports, and the queue is
+    # empty. A task carries the difference of the floats of its two times, to `ROUNDING` units in the
+    # last place of a time.
     exactly = {'rel': 0, 'abs': ROUNDING * math.ulp(12)}
-    assert values['crews.rework_done'] == pytest.approx([0, 0, 1 - kept, 1 - kept, 2 - kept], **exactly)
-    assert values['crews.rework_left'] == pytest.approx([1, 1, kept, 1 + kept, kept], **exactly)
+    assert values['crews.rework_done'] == pytest.approx([0, 0, 1, 1, 2], **exactly)
+    assert values['crews.rework_left'] == pytest.approx([1, 1, 0, 1, 0], **exactly)
     assert values['incident.paused'] == (False, False, False, True, False)
 
 

@@ -1954,9 +1954,11 @@ of the engine after the repair. Each item below names its package of work.
 - The tests of the examples and the scenarios, and their pages, follow the band rule of W18. 46
   tests of the everyday tier failed from W18 on. Each read an exact time or an exact zero that the
   band moves: `t >= 72 h` holds from 71.999999928 h, and a stage of work ends where its queue enters
-  the band of 0 and keeps that band, 1e-6 work_h. The tests now take each time and each level from
-  the rule, with the documented settings (`tests/comparison_bands.py`: `band`, `change`, `clock`,
-  and `changes_between`, which moves there from `tests/engine/band_timing.py`), and keep exact each
+  the band of 0 and keeps that band, 1e-6 work_h, where the event that ends the stage stops the work
+  (since change 47, a queue that the work still drains there meets 0 at its root: W25). The tests now
+  take each time and each level from the rule, with the documented settings
+  (`tests/comparison_bands.py`: `band`, `change`, `clock`, and `changes_between`, which moves there
+  from `tests/engine/band_timing.py`), and keep exact each
   order, count and balance that the band does not touch. The band breaks one tie: in
   `examples/incident_response_tempo`, `recovery_linked` with 2 h of work admits three attempts, not
   two, because its third attempt arrives at 9 h less 2.4e-8 h, before containment holds at 9 h less
@@ -2022,7 +2024,9 @@ of the engine after the repair. Each item below names its package of work.
 - The deep tests (`-m deep`) follow the band rule of W18. 29 deep tests failed from W18 on: each
   passes at 05bdea4 and at 6d20490, and fails at b91c468. 17 read an exact time or an exact zero
   that the band moves: a clock holds f × D before D (`since(x) >= 24 h` from 24 h less 2.4e-8 h),
-  and a queue or a reserve ends where it enters the band of 0 and keeps that band. One reads a sum
+  and a queue or a reserve ends where it enters the band of 0 and keeps that band (since change 47,
+  only where a stage stops it there; a queue that the work still drains meets 0 at its root: W25,
+  for `clearance_inspections` of `heat_wave_blackout`). One reads a sum
   of floats that change 37 closes with a residue: `crews.rework_done` is 2.9999999999999964 h in
   `fixed_inspections` of `heat_wave_blackout`, and the residue of the queue, -3.55e-15 h, balances
   the books. 11 compare the run with a reference that did not have the band. The tests now take
@@ -2098,6 +2102,24 @@ of the engine after the repair. Each item below names its package of work.
   tests that have other names now. None changes by a kept side or by the band of keys.
   The reservoir of `test_threshold_contacts.py` counts its 80 h at risk, as before. The owner chose
   the root for a value that still moves inside its band (change 47). (W23).
+- Three scenario tests follow change 47 (W23). They expected the residue of one band in a queue that
+  the work still drains where it enters its band: in `heat_wave_blackout`,
+  `test_follow_up_waits_for_real_clearance_of_the_first_work_order` (`rework_done` 1 h and 2 h less
+  1e-7 h) and the case `clearance_inspections` of
+  `test_named_exercises_account_for_interruption_work_in_the_time_of_service_return` (`rework_left`
+  1e-7 h), and in `iv_fluid_shortage`,
+  `test_product_check_posts_the_hold_and_the_reconciliation_work_in_one_stage` (`to_reconcile`
+  1e-6 work_h). In each, the moment where the queue enters its band does not stop the work: the gate
+  of a follow-up report only starts the next report, and `reconciled_against_product` also waits for
+  the records service. So the queue meets 0 at its root, as change 47 says, and the tests now expect
+  exactly 0 and exactly the work of the reports. The other residues of these tests and of
+  `test_recovery_arithmetic.py` stay: in each, the event that ends a stage of work, or at which a
+  reserve runs out, stops the motion inside the band, and the stock counts as on its bound (change 29,
+  rule 3). Their comments now say so. Where the deliveries are empty, the arithmetic of a reserve now
+  gives a stock above its band down to 0, not down to its band (no case reaches the difference), and it
+  asserts that the records service is back before the product work ends. The MIGRATION page of
+  `heat_wave_blackout`, and the items and the rows of W21 and W22, say that a queue keeps the band
+  only where its stage stops the work. No answer of the engine changes (W25).
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

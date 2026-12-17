@@ -1,6 +1,5 @@
 """Publication choices, and the civilian outputs of the featured responses against the package's oracle."""
 
-import math
 from dataclasses import replace
 from fractions import Fraction
 
@@ -10,7 +9,7 @@ import napkin
 from napkin.engine.study import edits_for
 from scenarios.heat_wave_blackout.tests.outage import Blackout, Ledger, interruption_costs
 from scenarios.heat_wave_blackout.tests.support import model, oracle_values, readings, study
-from tests.comparison_bands import ROUNDING, band, clock
+from tests.comparison_bands import clock
 from tools.publish.brief import brief_of
 
 # The oracle's closed forms are exact to rounding and its quadratures reach 1e-12, and the engine's
@@ -244,14 +243,16 @@ def test_named_exercises_account_for_interruption_work_in_the_time_of_service_re
     assert done + left - residue == accepted
     if name == 'clearance_inspections':
         # A follow-up report waits until `rework_left <= 0 h` holds: where the queue enters the band of
-        # 0 h (scale 100 h: 1e-7 h). The queue keeps its level there (change 46) and, inside the band of
-        # its bound, counts as on the bound, so the crews stop: the last report leaves the band in the
-        # queue, to the rounding of the time of the entry at 1 h/h (`ROUNDING` units in the last place
-        # of a time before the service returns). No contact puts the queue on its bound.
+        # 0 h (scale 100 h: 1e-7 h), 1e-7 h before it is empty at 1 h/h. The queue keeps its level there
+        # (change 46). That moment only starts the next report: it changes nothing about the motion of
+        # the queue, so the crews go on, and the queue meets its bound 0 h at its root (change 47), at the
+        # stage that ends the task, and goes on it there, as in the other runs below. The two tasks start
+        # 2 h after their reports, at 28 h less 2.6e-8 h and at 35 h less 1.26e-7 h (the second report
+        # comes 4 h after the first entry into the band), and each ends 1 h later in the same binade of
+        # floats ([16 h, 32 h) and [32 h, 64 h)): the flow carries exactly 1 h of each. So the crews redo
+        # the 2 h of the two reports, the queue is empty, and the contacts leave no residue.
         assert residue == 0
-        assert left == pytest.approx(
-            float(band(0, numerics, scale=100)), rel=0, abs=ROUNDING * math.ulp(restored_at)
-        )
+        assert left == 0
     else:
         # A report holds the work for its duration, and the crews then redo its work, from the end of
         # the hold to a stage that long after. The first report comes where `t >= first_report` holds

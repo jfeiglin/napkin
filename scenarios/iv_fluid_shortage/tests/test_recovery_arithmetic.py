@@ -131,10 +131,12 @@ OUTCOMES = (
 # settings. A comparison of the time (`since(x) >= D`, `t >= D`) holds from D (1 - 1e-9) after x, where
 # 1e-9 D is longer than the crossing tolerance, else from D after x (`clock`). A queue of work (scale
 # 1000 work_h) ends its stage where it enters the band of 0, 1e-6 work_h, 1e-6 / pace h before it is
-# empty, and a reserve (scale 9000 L) runs out where it enters the band of 0, 9e-6 L (`change`): each
-# keeps that level. The delay of a stage (`after D`) has no band, and a stock arrives at its bound at its
-# root. The stocks move on lines, so each of these times is exact, to the rounding of the times of a
-# record (`TIME`).
+# empty, and a reserve (scale 9000 L) runs out where it enters the band of 0, 9e-6 L (`change`). The
+# event there stops the motion: the team does no more of that work, and the reserve gives no more than
+# what comes in. So each keeps that level: a stock at rest inside its band counts as on its bound
+# (docs/design/decisions.md, change 29, rule 3). The delay of a stage (`after D`) has no band, and a
+# stock that a step still moves toward its bound arrives at it at its root (change 47). The stocks move
+# on lines, so each of these times is exact, to the rounding of the times of a record (`TIME`).
 NUMERICS = Numerics()
 WORK = 1000
 RESERVE = 9000
@@ -170,10 +172,10 @@ def events(x):
     arrive after the lead.
 
     Each delay but the sample delay (the delay of a stage) is a comparison of the time since its start
-    (`clock`). Each stage of work ends where its queue enters the band of 0 (`change`), and the queue keeps
-    that level: so the product work, which joins the queue that the records task left in its band, ends
-    its size over the pace after the hold. A stage is (the time at which its work joins the queue, its
-    start, its work, its end)."""
+    (`clock`). Each stage of work ends where its queue enters the band of 0 (`change`), and the event
+    there stops the team, so the queue keeps that level (change 29, rule 3): so the product work, which
+    joins the queue that the records task left in its band, ends its size over the pace after the hold.
+    A stage is (the time at which its work joins the queue, its start, its work, its end)."""
     pace, lead = Fraction(x['release_team.pace']), Fraction(x['deliveries.lead_time'])
     procurement = clock(x['hospitals.start_delay'], NUMERICS)
     containment = clock(x['manufacturer.containment_time'], NUMERICS)
@@ -197,11 +199,17 @@ def events(x):
             sampled = restart + Fraction(x['records.sample_delay'])
             found = clock(x['manufacturer.time_to_find'], NUMERICS, origin=sampled)
             product = Fraction(x['release_team.product_work'])
-            # The queue holds the band that the records task left, if one came.
+            # The queue holds the band that the records task left, if one came: `work_ready` stopped the
+            # team where the queue entered its band (change 29, rule 3).
             kept = band(0, NUMERICS, WORK) if len(stages) > 1 else 0
             stages.append(
                 (found, found, product, change(0, -pace, NUMERICS, found, kept + product, scale=WORK))
             )
+            # `reconciled_against_product` ends the product work where its queue enters the band, and
+            # stops the team there, only once the records service is back. In each case the service is
+            # back by then, so the queue keeps the band. Where it came later, the team would work on, and
+            # the queue would meet 0 at its root (change 47): this arithmetic does not have that case.
+            assert restored <= stages[-1][3]
             reconciled = max(stages[-1][3], restored)
             times |= {
                 'manufacturer.discrepancy_confirmed': found,
@@ -218,8 +226,9 @@ def events(x):
 def without_release(stock, drain, hours):
     """A reserve without released fluid for some hours: the stock it has left and the need that goes
     unmet. Its stock falls at `drain`, its need less the outside supply that comes in, until it runs out
-    where it enters the band of 0 (`change`); it keeps that level, and from then on that much of its need
-    goes unmet."""
+    where it enters the band of 0 (`change`). The stage of `runs_out` stops the fall there: the reserve
+    gives no more than what comes in. So it keeps that level (change 29, rule 3), and from then on that
+    much of its need goes unmet."""
     empty = max(0.0, float(change(0, -drain, NUMERICS, start=stock, scale=RESERVE)))
     return stock - drain * min(hours, empty), drain * max(0.0, hours - empty)
 
@@ -230,9 +239,10 @@ def reserve(x, times, need, drain, t):
     the deliveries, which the model asserts is the need) meets its need, and its stock holds. A confirmed
     discrepancy sets aside the released fluid that it received, as far as its stock goes; it is then
     without released fluid until the replacements arrive. Where released fluid is due and the deliveries
-    are empty (`drawn`), the reserve gives its need from its stock, down to its band: a stock within that
-    band counts as on its bound, 0, and gives nothing. No need goes unmet then, as the use of the reserve
-    asks for the need."""
+    are empty (`drawn`), the reserve gives its need from its stock. A stock above its band gives it down
+    to 0, which it meets at its root (change 47). A stock at rest inside its band, where `runs_out`
+    stopped it, counts as on its bound, 0, and gives nothing (change 29, rule 3). No need goes unmet
+    then, as the use of the reserve asks for the need."""
     first = times.get('deliveries.first_arrival', math.inf)
     stock, unmet = without_release(x['hospitals.days_on_hand'] * need, drain, min(t, first))
     held = 0.0
@@ -243,7 +253,7 @@ def reserve(x, times, need, drain, t):
         stock, more = without_release(stock - held, drain, again - hold)
         unmet += more
     dry = need * (released(times, t) - drawn(x, times, t))
-    given = min(dry, max(0.0, stock - float(band(0, NUMERICS, RESERVE))))
+    given = min(dry, stock) if stock > float(band(0, NUMERICS, RESERVE)) else 0.0
     return stock - given, held, unmet, dry - given
 
 
@@ -289,7 +299,8 @@ def work(x, stages, t):
     """The release team's accounts at `t`, in work hours. The team does its stages (`events`) in their
     order at its pace: the ordinary work from the start, then an additional records task, which moves from
     the reserve at procurement, and the product work, which moves from the reserve at a confirmed
-    discrepancy. Each stage ends with the band of 0 in its queue."""
+    discrepancy. Each stage ends with the band of 0 in its queue, where the event that ends it stops the
+    team (`events`)."""
     pace = x['release_team.pace']
     additional = x['records.initial_review'] == 'ADDITIONAL'
     product = (
