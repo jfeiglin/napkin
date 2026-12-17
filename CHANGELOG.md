@@ -1674,7 +1674,11 @@ of the engine after the repair. Each item below names its package of work.
   tolerance but by a documented rule. 60 of the 15969 records of tests/engine change: 29 lose the
   empty moment, 22 gain a moment where a line leaves its band and its answer changes (the trace is
   the same), and 9 read a band exit one float time later, past the window of the moment. The quick
-  set is the same bit for bit (W17).
+  set is the same bit for bit. Of the timing set, one case changes, washington_dc: the first moment
+  after a fire at 195.1433821990084 h is one float time later (2.84e-14 h), at `Clock.apart` of the
+  edge of that fire's window. After it the trace is the same bit for bit (2,057 entries), and 39 of
+  2,339 histories cut their smooth pieces at other ends of the solver's steps, which start one float
+  later: the same number of pieces, values within 0.00138 of values near 2e5 (7e-9 relative) (W17).
 
 - **A change of one set of an instance of the ways keeps the predictions on the other sets.** One
   instance of the ways can hold the lines of several sets: the family and the lines run the sets of
@@ -2135,7 +2139,9 @@ of the engine after the repair. Each item below names its package of work.
   `tests/reference/test_switch_band.py` has 4 new tests of the oracle. The records change only by their
   new `side` entries: without them, each record and checkpoint of tests/engine and of the quick set is
   the same bit for bit, and the second commit changes no record of them. Of the reads of tests/engine,
-  only those of the new tests and two of `test_moving_reads.py` change (W24).
+  only those of the new tests and two of `test_moving_reads.py` change. Each case of the timing set
+  gains the `side` entries of its trace (3 to 1,638 a case), and each value is the same bit for bit
+  (W24).
 - Three scenario tests follow change 47 (W23). They expected the residue of one band in a queue that
   the work still drains where it enters its band: in `heat_wave_blackout`,
   `test_follow_up_waits_for_real_clearance_of_the_first_work_order` (`rework_done` 1 h and 2 h less
