@@ -35,13 +35,14 @@ import math
 import numpy as np
 
 from ...core import arrays
+from ...core import expr as nodes
 from ...core.errors import ExpressionError, digits
 from ...core.fold import walked
 from .. import sharing
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
 from ..failures import InternalFault, SimulationError
-from ..requests import requests, within_band
+from ..requests import capacities, requests, within_band
 from .contacts import put_bounds
 from .held import HeldLines, HeldState, due_through
 from .plan import FAMILY, FORMULA, Pending
@@ -326,8 +327,25 @@ class Family(HeldLines):
         asked = np.array(self.columns.at(self.requests, t), dtype=float)
         self.wanted = asked.copy()
         if self.capped:
-            capacities = np.array(self.columns.at(self.capacities, t), dtype=float)
-            asked[self.capped] = np.minimum(asked[self.capped], capacities)
+            # A capacity below zero inside the band of `capacity >= 0` counts as zero (change 50); a
+            # free pipe keeps any capacity.
+            capped = np.array(self.capped, dtype=np.int64)
+            free = (self.source[capped] < 0) & (self.sink[capped] < 0)
+            found = capacities(
+                self.columns.at(self.capacities, t),
+                within=within_band(
+                    self.plan.units.comparisons, [nodes.ref(name) for name in self.capacities]
+                ),
+                exempt=free,
+            )
+            bad = (found < 0) & ~free
+            if bad.any():
+                j = int(np.flatnonzero(bad)[0])
+                raise SimulationError(
+                    f'{self.flows[int(capped[j])]}: a capacity that is {digits(found[j])} at {digits(t)} h',
+                    kind='bad_setting',
+                )
+            asked[self.capped] = np.minimum(asked[self.capped], found)
         if not np.all(np.isfinite(asked)):
             bad = [self.flows[k] for k in np.flatnonzero(~np.isfinite(asked))]
             raise SimulationError(f'Nonfinite flow rates at {digits(t)} h: {bad}', kind='bad_setting')

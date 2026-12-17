@@ -17,6 +17,7 @@ the entry says what replaced it.
 | Change 47 | The ruling of the owner on a question of package W23 of [the repair of the engine](../progress.md) | 2026-12-16 |
 | Change 48 | The ruling of the owner on a question of package W31 of [the repair of the engine](../progress.md) | 2026-12-17 |
 | Change 49 | The ruling of the owner on a question of package W37 of [the repair of the engine](../progress.md) | 2026-12-17 |
+| Change 50 | The ruling of the owner on a question of package W38 of [the repair of the engine](../progress.md) | 2026-12-17 |
 
 Each change from 36 names the package of work that applies it, in
 [the repair of the engine](../progress.md). Until that package merges, the code follows the earlier
@@ -1572,3 +1573,35 @@ interpreter did not test the ends.
 domain and a membership. A clip whose ends move and cross, such as `clip(1500 L, 1000 L, tank.level)`
 on a tank that falls through 1000 L at 1000 h, stopped the run at 1000 h, its root. The ends are
 reversed only from 1000 h + 10⁻⁶ h, where the run now stops.
+
+### Change 50
+
+**A capacity below zero stops the run where it breaches.** The owner, 2026-12-17, on a question of
+package W38 of [the repair of the engine](../progress.md). Package W38 applies it. It is the rule of
+[change 48](#change-48), for a capacity.
+
+- A capacity below zero by more than its band stops the run with the kind `bad_setting` at the first
+  time at which it is so, within the crossing tolerance. The band is that of the comparison
+  `capacity >= 0` (rule 4 of [change 29](#change-29)): the comparison factor times the larger of the
+  floor of the capacity and its size. A capacity inside its band counts as zero.
+- That time is the same on every method. A step that crosses it ends there, and the run stops there.
+- This holds for each capacity whose sign the engine tests: of a flow (the interval `[0, capacity]`
+  of its rate), of a route (the interval `[-capacity, capacity]`), of a leg, and of an endpoint
+  (`inflow.capacity`, `outflow.capacity`), with a stage that sets it or a formula that gives it, and
+  on a flow that a declared solver names. A free pipe keeps the capacity that it has
+  ([known issues](../known-issues.md)).
+- The reference interpreter (`tests/reference`) follows it, where it covers the capacity. It stops
+  at the exact time at which the capacity leaves its band below zero.
+
+**What it replaces.** Before package W38, a capacity below zero by any amount stopped the run, with
+no band.
+
+**Why.** A capacity is a hard bound of a rate: the bound of an interval of
+[numerics.md](../language/numerics.md#intervals-and-bounds), whose ends have a band. A request had
+that band from change 48, and a capacity did not. `(5 L - tank.level) / 1 h` as a capacity, on a
+tank of scale 1000 L that rises from 0 L at 1 L/h, is below zero by more than its band of
+10⁻⁶ L/h only from 5 h + 10⁻⁶ h. Before package W38, the run stopped at 5.000000000000001 h, the
+first time that the engine found the capacity below zero, and at 5 h on a route that a declared
+solver names. Now each method that holds the program stops at 5 h + 10⁻⁶ h, within the crossing
+tolerance. A stage that sets a capacity to -0.9 × 10⁻⁹ L/h, inside its band, stopped the run. Now
+the flow is closed and the run goes on.

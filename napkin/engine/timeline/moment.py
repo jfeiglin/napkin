@@ -1052,7 +1052,10 @@ def split_ties(run, store, side):
         return ()
     limits = []
     if end.capacity is not None:
-        limits.append((float(run.value(end.capacity)), end.capacity, f'the capacity of {store}.{side}'))
+        # A capacity below zero that the run reads counts as zero: one below zero by more than its band
+        # stopped the run (change 50).
+        capacity = max(float(run.value(end.capacity)), 0.0)
+        limits.append((capacity, end.capacity, f'the capacity of {store}.{side}'))
     lower, upper = run.bounds[store]
     bound, direction = (lower, -1) if side == 'outflow' else (upper, 1)
     level = float(run.value(store))
@@ -1094,7 +1097,9 @@ def _claim(run, connection):
         request = max(-request if connection.role == BACKWARD else request, 0.0)
     if request <= 0:
         return 0.0
-    return request if connection.capacity is None else min(request, float(run.value(connection.capacity)))
+    if connection.capacity is None:
+        return request
+    return min(request, max(float(run.value(connection.capacity)), 0.0))  # its band of zero (change 50)
 
 
 def _listed(names):

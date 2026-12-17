@@ -742,6 +742,12 @@ example, `(5 L - tank.level) / 1 h` on a tank that rises from 0 L at 1 L/h stops
 10⁻⁹ h, where the request leaves its band of 10⁻⁹ L/h: not at the start of the step that crosses that
 time, and not at the next moment.
 
+A capacity below zero by more than its band (the band of the comparison `capacity >= 0`) stops the
+run in the same way, with the kind `bad_setting`, and a capacity inside its band counts as zero
+([change 50](../design/decisions.md#change-50)). This holds for the capacity of a flow, of a route,
+of a leg and of an endpoint. For example, the same formula as the capacity of a flow, on a tank of
+scale 1000 L, stops the run at 5 h and 10⁻⁶ h, where the capacity leaves its band of 10⁻⁶ L/h.
+
 The failure entry gives the words of the failure (`detail('message')`) and its kind
 (`detail('kind')`): the name of the rule that stopped the run. A contact that misses its targets
 (`contact_residue`) also gives what it found (`placements`), a frozen occurrence the flows that

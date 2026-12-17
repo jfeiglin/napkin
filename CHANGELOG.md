@@ -2360,6 +2360,18 @@ of the engine after the repair. Each item below names its package of work.
   that falls through 1000 L at 1000 h stopped a pipe at 1000 h, the root, and a stage that read the clip
   half a band past the root stopped the run there. Now each run stops at 1000 h + 1e-6 h, and the stage
   reads 1000 L - 2.5e-7 L, the midpoint. The reference interpreter follows. (W37)
+- **Changed: a capacity below zero has the band of a request (change 50).** A capacity below zero by
+  any amount stopped the run with `bad_setting`, at the first float at which the engine found it below
+  zero. Now a capacity below zero inside the band of `capacity >= 0` counts as zero, and one below zero
+  by more stops the run with `bad_setting` at the first time at which it is so, within the crossing
+  tolerance, on every method, as a request does (change 48): the capacity of a flow, of a route, of a
+  leg and of an endpoint, set by a stage or given by a formula, also on a flow that a declared solver
+  names. `(5 L - tank.level) / 1 h` as a capacity, on a tank of scale 1000 L that rises from 0 L at
+  1 L/h, stopped the run at 5.000000000000001 h (5 h on a route of a declared solver); now each method
+  stops at 5 h + 1e-6 h. A stage that sets a capacity to -0.9e-9 L/h, inside its band of 1e-9 L/h,
+  stopped the run; now the flow is closed and the run goes on. A free pipe keeps any capacity, as
+  before. The reference interpreter follows, and now also stops for an endpoint capacity below zero.
+  flows-and-solvers.md and "When a run stops" in the README say this. (W38)
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

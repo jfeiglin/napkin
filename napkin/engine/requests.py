@@ -23,6 +23,14 @@ counts as zero there too.
 
 The leg of a route (its signed request gives its direction) and a free pipe (a direct flow from a
 source to a sink) keep a request below zero: they are `exempt`.
+
+A capacity follows the same rule (change 50): one below zero inside the band of the comparison
+`capacity >= 0` counts as zero (`capacities`), and one below zero by more than that band stops the run
+by name (`bad_setting`), where its reader tests it. A method reads its capacities at each state that it
+evaluates, trial states too, so a step that crosses that time ends there (`loop.accept_step`), and the
+run stops at the first time at which the capacity is so, within the crossing tolerance. This holds for
+the capacity of a flow ([0, capacity]), of a route ([-capacity, capacity]), of a leg and of an endpoint.
+A free pipe keeps any capacity: its rate is the least of its request and its capacity.
 """
 
 from __future__ import annotations
@@ -91,3 +99,16 @@ def _authored(k, within, authored):
     except UNREAD:
         return False
     return value == value and within(k, value)
+
+
+def capacities(values, *, within, exempt=None):
+    """The capacities `values` by the rule of their sign (see the module): a new array in which each
+    capacity below zero inside the band of `capacity >= 0` (`within(k, value)`) counts as zero, except
+    those of `exempt` (a boolean array, or None), which keep their values. One below zero by more than
+    its band keeps its value, and its reader stops the run there, as for a value that is not a
+    number."""
+    found = np.array(values, dtype=float)
+    for k in np.flatnonzero(found < 0).tolist():
+        if (exempt is None or not exempt[k]) and within(k, float(found[k])):
+            found[k] = 0.0
+    return found

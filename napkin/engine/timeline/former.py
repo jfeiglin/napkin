@@ -74,7 +74,7 @@ from ...core.errors import ExpressionError, digits
 from ...core.fold import PARTS
 from ...program.proofs import always
 from ..failures import UNREAD, InternalFault, SimulationError
-from ..requests import breach, within_band
+from ..requests import breach, capacities, within_band
 from ..solve import FLOW, OTHER, Problem
 from .collections import none_selected, selected
 from .family import Columns
@@ -674,7 +674,14 @@ class Former(Sharing):
         capped = [k for k, c in enumerate(self.connections) if c.capacity is not None]
         capacity = np.full(len(self.connections), math.inf)
         if capped:
-            capacity[capped] = self._settings([self.connections[k].capacity for k in capped], t)
+            # A capacity below zero inside the band of `capacity >= 0` counts as zero, and one below it
+            # by more stops the run (change 50): the hard bounds [0, capacity] of a flow, and
+            # [-capacity, capacity] of a route, are then one point.
+            names = [self.connections[k].capacity for k in capped]
+            capacity[capped] = capacities(
+                self._settings(names, t),
+                within=within_band(self.plan.units.comparisons, [nodes.ref(name) for name in names]),
+            )
         bad = np.isnan(capacity) | (capacity < 0)
         if bad.any():
             k = int(np.flatnonzero(bad)[0])
@@ -858,6 +865,9 @@ class Former(Sharing):
         requests, caps = values[: len(names)], iter(values[len(names) :])
         for (where, end), wanted in zip(names, requests):
             cap = next(caps) if end.capacity is not None else None
+            if cap is not None and cap < 0:  # the band of `capacity >= 0` (change 50)
+                within = within_band(self.plan.units.comparisons, [nodes.ref(end.capacity)])
+                cap = float(capacities([cap], within=within)[0])
             if not math.isfinite(wanted) or wanted < 0 or (cap is not None and (math.isnan(cap) or cap < 0)):
                 raise SimulationError(
                     f'{end.store}.{end.side}: a request or a capacity that is {digits(wanted)}, {cap} at {digits(t)} h',

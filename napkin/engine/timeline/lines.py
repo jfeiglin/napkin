@@ -49,7 +49,7 @@ from .. import sharing
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
 from ..failures import SimulationError
-from ..requests import requests, within_band
+from ..requests import capacities, requests, within_band
 from ..surfaces import held_net
 from .contacts import continued_lines, put_lines
 from .family import Columns
@@ -221,13 +221,22 @@ class Lines(HeldLines):
         raw = np.array(columns.at(self.requests, t), dtype=float)
         request = asked_of(self.net, raw, t, accepted=True, within=within)
         capacity = np.full(len(self.rate), math.inf)
+        # A capacity below zero inside the band of `capacity >= 0` counts as zero (change 50).
+        comparisons = self.plan.units.comparisons
         if self.capped:
-            capacity[self.capped] = columns.at(self.capacities, t)
+            capacity[self.capped] = capacities(
+                columns.at(self.capacities, t),
+                within=within_band(comparisons, [nodes.ref(name) for name in self.capacities]),
+                exempt=self.net.free_pipe[self.capped],
+            )
         end_request, end_capacity = np.zeros((2, count)), np.full((2, count), math.inf)
         if self.end_settings:
             found = columns.at([name for *_, name in self.end_settings], t).tolist()
-            for (side, s, which, _), number in zip(self.end_settings, found):
-                (end_request if which == 'request' else end_capacity)[side, s] = number
+            for (side, s, which, name), number in zip(self.end_settings, found):
+                setting = number
+                if which == 'capacity' and number < 0:
+                    setting = capacities([number], within=within_band(comparisons, [nodes.ref(name)]))[0]
+                (end_request if which == 'request' else end_capacity)[side, s] = setting
         for what, numbers, finite in (
             ('capacity', capacity, False),
             ('outflow or inflow request', end_request, True),
