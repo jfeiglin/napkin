@@ -31,7 +31,11 @@ checks the complete assertion on the settled state. An assertion makes no stock 
 (docs/design/decisions.md, change 29). This applies to stored and moving values alike. A boolean
 formula is read through its expression, so its comparisons are read the same way, and so is a
 membership `x in [lo, hi]` (the program's `within`): it is evaluated, so that a reversed interval
-fails the run by name where it is read, then read as its chain `lo <= x <= hi`. `and` and `or`
+fails the run by name where it is read, then read as its chain `lo <= x <= hi`. Between moments, the
+prediction also reads its ends as a comparison `lo <= hi` with their band: its answer changes where the
+interval is reversed (docs/language/numerics.md, "Intervals and bounds"), which is a moment, and the read
+of the condition there stops the run, at the first time at which the condition has no value
+(docs/engine/README.md, "When a run stops"). `and` and `or`
 read their terms left to right up to the one that decides, a conditional its selected side, and a
 side its names as its evaluation asks for them (`reads.py`): a read with no value on a side that is
 not taken (`since(e)` before the first start) fails nothing, and a comparison on such a side has no
@@ -1635,7 +1639,8 @@ class Triggers:
 
     def _atoms(self, node):
         """The comparisons of a condition, through its boolean formulas, each with its polarity
-        (whether `not` turns it over), found with no recursion (`fold.walked`)."""
+        (whether `not` turns it over), found with no recursion (`fold.walked`). A membership gives its
+        chain and the comparison of its two ends, where its interval is reversed."""
         return walked(self._atoms_of(node, True))
 
     def _atoms_of(self, node, positive):
@@ -1657,7 +1662,13 @@ class Triggers:
             return (yield self._atoms_of(node.operand, not positive))
         membership = nodes.membership(node)
         if membership is not None:
-            return (yield self._atoms_of(membership[0], positive))  # its chain `lo <= x <= hi`
+            # Its chain `lo <= x <= hi`, and its ends, `lo <= hi` with their band, whose answer changes
+            # where the interval is reversed and the membership has no value: a moment there reads it,
+            # and fails (docs/language/numerics.md, "Intervals and bounds"). Its polarity is its own:
+            # `not` turns over the answer of the membership, not where it has a value.
+            chain, low, high = membership
+            atoms = yield self._atoms_of(chain, positive)
+            return [*atoms, (low, 'le', high, True)]
         if isinstance(node, nodes.Compare):
             return [
                 (left, op, right, positive)

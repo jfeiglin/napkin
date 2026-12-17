@@ -410,6 +410,11 @@ The captures run in written order, before the start. The reset reads them.
 | `when C`, `until C`, `reset when C`, on a value that changes at moments | At each committed change, and at the start |
 | The same lines, on a value that changes between moments | At the first contact with the boundary, also between scheduled times |
 
+A condition that has no value from a time between moments stops the run with the kind `evaluation`
+at the first such time, within the crossing tolerance, as a rate does
+([When a run stops](../engine/README.md#when-a-run-stops)). An example is a membership whose ends
+move, at the time from which its interval is reversed ([numerics.md](numerics.md#intervals-and-bounds)).
+
 A trigger fires when its condition first becomes true. A tank at 11 L that drains at 1 L/h reaches
 `this.water <= 10 L` at 1 h, and the trigger fires then. The same holds for a condition that reads
 a rate that a solver publishes.

@@ -2338,6 +2338,17 @@ of the engine after the repair. Each item below names its package of work.
   no longer reads its ends as a strict threshold: before, the oracle refused such a model at 0 h with
   "a strict threshold on a value that changes continuously". The engine does not change, and no record
   changes. (W34)
+- **Fixed: a watched condition whose membership became reversed between moments stopped the run only
+  at its next read.** A trigger, a gate (`until`), a reset or an assertion that reads a membership
+  whose ends move, as `1500 L in [1000 L, tank.level]` on a tank that falls through 1000 L at 1000 h,
+  has no value from the time at which its interval is reversed beyond the band of its ends,
+  1000 h + 1e-6 h. The run read the condition again only at its next moment, the horizon at 1001 h,
+  where the interval was reversed by 1 L, and stopped there with `evaluation`. Now the prediction of a
+  watched condition reads the ends of each membership as one more comparison, `lo <= hi` with their
+  band, whose answer changes where the interval is reversed. The run makes a moment there, and the read
+  of the condition there stops the run with `evaluation`, within the crossing tolerance of the first
+  time at which the condition has no value, as a rate does. events.md now says this and points to
+  "When a run stops" in the README. (W35)
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
