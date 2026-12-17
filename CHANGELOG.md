@@ -2223,6 +2223,27 @@ of the engine after the repair. Each item below names its package of work.
   resume inside the band; natural keys of occurrences and flows) fails in 101 on f9307bb, and the
   new test of `tests/reference/test_collection_keys.py` fails there in the oracle. No record of
   tests/engine, of the quick set or of the timing set changes (W27).
+- **Fixed: the oracle read a rate at a moment with the band of its switch.** The oracle
+  (`tests/reference`) read a request, a capacity or a limit at a moment, before the moment knew how the
+  stores move after it, with the band of each switch: the first look of a settling holds the stores
+  still, so a comparison inside its band had no motion, and its two sides read as equal. `(tank.level -
+  1000 L) / 1 h if tank.level >= 1000 L else 0 L/h` on a tank that falls through 1000 L, with a stage a
+  tenth, a fifth or a half of a band past the root, then asked a rate below zero, and the oracle stopped
+  with "box.add: a request below zero", where the engine gives the `else` side, 0 L/h, and the box
+  499999.9999999997 L (exact 500000 L). So did the mirror (a tank that rises through 1000 L, `<=`), and a
+  moment that a trigger or a key time of a keyed read by the time puts past the root. An assertion that
+  reads the request (`assert box.add.request >= 0 L/h`) stopped the oracle the same way with no stage,
+  and a trigger whose condition reads a request behind `>` gave "a strict threshold on a value that
+  changes continuously": the oracle read the rate's own comparisons with the rules of the condition.
+  Now a look that reads the stores held still reads each switch of a rate inside its band on the side
+  in force (`Ev.sided`, `Run.in_force`): before the moment decides, the side of the step into it, which
+  a value that the step moved meets at its root (change 47). The settling then reads the switch again
+  with the motion, and where nothing moves after the moment, it reads an answer that rests on the side
+  in force again with the stores at rest, so that the band rule decides it (`Run.carried`,
+  `Run.assumed`, `network._moving`, `network._trajectories`). A rate that a trigger, a
+  reset, a gate or an assertion reads reads its own comparisons as its step does, and the comparison of
+  the condition keeps its band (change 46) (`Ev.cell`). The engine does not change, and no record
+  changes. (W29)
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

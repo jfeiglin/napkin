@@ -223,6 +223,12 @@ class Run:
         self.kept_sides, self.sides_read = {}, {}
         # The time of the last settling: from there, the sides that it read are in force (`in_force`).
         self.settled_at = None
+        # Whether the view holds the motion of the stores after this moment (`network._trajectories`).
+        # Before that, a look of the moment reads the stores held still, and a rate reads each switch
+        # inside its band on the side in force (`Ev.sided`). `assumed`: whether an answer of this
+        # settling rests on such a read, which the settling reads again where nothing moves
+        # (`network._moving`).
+        self.carried, self.assumed = False, False
         # Each store that the step before this moment moved toward one of its bounds inside the band of
         # that bound, free: (the time at which the step ends, its level there, the bound, 'lo' or 'hi')
         # (`approaching`, `_advance`).
@@ -744,6 +750,7 @@ class Run:
                 self.kept_sides[key] = KeptSide(nxt, d(tau), side, direction)
         self.sides_read = {}
         view.t, view.levels, view.rates = nxt, {}, {}
+        self.carried = False
         if failure is not None:
             raise failure[1]
 
@@ -751,12 +758,13 @@ class Run:
         """The sides of the comparisons of the rates in force now, for a read of a rate at the present
         (`InForce`, `Ev.sided`): where a settling of this moment read them, those (`sides_read`); else
         those that the step into this moment read (the last frame, `View.sides`), which a value that
-        the step moved meets where it gets there: in the opening stages of the moment, from the root of
+        the step moved meets where it gets there: before the moment decides its sides (its opening
+        stages, and the first look of its settling, which reads the stores held still), from the root of
         a comparison on, the side to which it crosses (docs/design/decisions.md, change 47)."""
         if self.settled_at == self.view.t:
             return InForce({key: side for key, (side, _, _) in self.sides_read.items() if side}, False)
         sides = self.frames[-1].sides if self.frames else {}
-        return InForce({key: side for key, side in sides.items() if side}, self.phase == 'stages')
+        return InForce({key: side for key, side in sides.items() if side}, True)
 
     def _approaches(self, nxt, tau):
         """The stores that the step to `nxt`, `tau` after the moment, moves toward one of their bounds

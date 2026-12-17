@@ -197,7 +197,7 @@ def settle(run):
     run.component_of = {v: c for c in comps for v in c.vars}
     run.solved_cells = {v[1] for c in comps for v in c.vars if v[0] == 'cell'}
     previous, run.view.results = run.view.results, {}
-    run.settling = True
+    run.settling, run.assumed = True, False
     try:
         for comp in comps:
             if not comp.done:
@@ -216,9 +216,11 @@ def _moving(run, comps):
     moves: `s <= 2 L` while s rises from 2 L), differs from the one that it was solved with, with the
     stores moving, until no problem changes. Where the answers move the stores back across their
     switches, the rates switch back and forth and local sharing has no answer that holds just after
-    the moment."""
+    the moment. An answer that read a switch inside its band on the side in force, with the stores
+    held still (`Run.assumed`, `Ev.sided`), is read again with the stores at rest where nothing moves
+    after the moment, so that the band rule decides it: that read is one pass more."""
     view = run.view
-    for _ in range(len(comps) + 1):
+    for _ in range(len(comps) + 1 + run.assumed):
         try:
             changed, _, _, _ = _trajectories(run, settling=True)
             for comp in changed:
@@ -228,6 +230,7 @@ def _moving(run, comps):
                     solve(run, comp)
         finally:
             view.levels, view.rates = {}, {}
+            run.carried = False
         if not changed:
             return
     raise NotCovered(
@@ -920,8 +923,8 @@ def _rises(comp, f, request):
 def _carried(run, follow=None):
     """The motion after this moment of the published rates. Give the level of each moving store,
     the rate of each flow that follows a moving request, the transfers for the ledger, and those
-    requests. The first look reads requests with stores held still. Later looks use the supplied
-    polynomials."""
+    requests. The first look reads requests with stores held still, and a rate reads each switch
+    inside its band on the side in force (`Ev.sided`). Later looks use the supplied polynomials."""
     view = run.view
     if follow is None:
         follow = {}
@@ -996,12 +999,21 @@ def _trajectories(run, *, settling):
     The problems immediately after a contact depend on these same trajectories as the
     contact search. A first pass can see the clock's rate but still hold a store-driven
     or downstream rate constant. Only the converged pass can choose an outgoing branch.
+    The first look reads the stores held still, and a switch of a rate inside its band
+    on the side in force (`Run.carried`, `Ev.sided`): it gives the motion of the answers
+    and decides none. Where nothing moves after it, the settling stands, unless an answer
+    rests on a read on the side in force (`Run.assumed`): the later looks then read it
+    again with the stores at rest. Else they read the switch with the motion.
     """
     view = run.view
     view.levels, view.rates = {}, {}
+    run.carried, assumed = False, run.assumed
     view.levels, view.rates, moving, follow = _carried(run)
-    if settling and not (view.levels or view.rates):
+    # The view holds the motion after the moment from here, and a rate reads it (`Ev.sided`).
+    run.carried, run.assumed = True, assumed
+    if settling and not (view.levels or view.rates or run.assumed):
         return [], moving, [], []
+    run.assumed = False  # each answer is read again below, with the motion or with the stores at rest
     for depth in range(len(view.live) + 1):
         changed, stops, contacts, again = [], [], [], {}
         run.sides_read = {}  # the sides of this pass alone (`Ev.kept_side`)

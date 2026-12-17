@@ -20,16 +20,21 @@ One evaluator serves four readers:
   side within its band where the difference goes on moving in the direction in which it moved at the
   end of that step, and its answer changes at its root (`kept_side`): the side from which the state
   comes, then the side to which it crossed. Where the moment stops the difference or turns it, the
-  step starts on the band, where the two operands are equal. For a
-  comparison of a watched condition (a trigger, a reset, a gate or an assertion), it is the entry of
-  the difference into its band where that changes the answer, more than the crossing tolerance
-  before the root (`entry`); within its band, at its root too where the difference moves to a side
-  on which the answer is another, it answers as within the band up to the exit from the band on that
-  side, where its answer changes just after the moment of the exit. A key of a keyed read that a
-  watched condition reads outside a rate is read as a formula that is no rate reads it: the read
-  selects a member from the entry of the key into the band of the member's key (`keyed`), as a
-  keyed read by the time does from the entry of the time into the band of a key time; a rate reads
-  it at the root, as its step does.
+  step starts on the band, where the two operands are equal. A look of a moment that reads the
+  stores held still, before it knows how they move after the moment (the first look of a settling,
+  `Run.carried`), reads such a comparison of a rate within its band on the side in force, as a read
+  at the present does (`Run.in_force`). Where the stores move after the moment, the settling reads
+  it again with the motion; where nothing moves, that read stands. For a comparison of a watched
+  condition (a trigger, a reset, a gate or an assertion), it is the entry of the difference into its
+  band where that changes the answer, more than the crossing tolerance before the root (`entry`);
+  within its band, at its root too where the difference moves to a side on which the answer is
+  another, it answers as within the band up to the exit from the band on that side, where its answer
+  changes just after the moment of the exit. A rate that the condition reads reads its own
+  comparisons as its step does, not with the band of the condition (change 46). A key of a keyed
+  read that a watched condition reads outside a rate is read as a formula that is no rate reads it:
+  the read selects a member from the entry of the key into the band of the member's key (`keyed`),
+  as a keyed read by the time does from the entry of the time into the band of a key time; a rate
+  reads it at the root, as its step does.
 
 There is no absent value (decision D4). A field declared without a value fails when it is read; a
 setting of a flow or an endpoint that the model left out reads as its default (a request of zero,
@@ -479,7 +484,7 @@ class Ev:
             self.shared.in_formula += 1
             rate = _rate_setting(c)
             self.shared.rating += rate
-            sides = self.shared.rate_sides
+            sides, watched = self.shared.rate_sides, (self.shared.watched, self.shared.strict)
             if sides is None and rate:
                 if self.shared.reading is not None:
                     # A rate that a report reads: the value that the step of the frame used (`sided`).
@@ -487,6 +492,11 @@ class Ev:
                 elif self.mode == 'instant' and self.unknowns is None and self.view is self.run.view:
                     # A rate that the run reads at the present: the value that its step uses (`sided`).
                     self.shared.rate_sides = self.run.in_force()
+                elif self.mode == 'germ':
+                    # A rate that a watched condition reads after the moment (a trigger, a reset, a gate
+                    # or an assertion): the value that its step uses, so its own comparisons read as the
+                    # step reads them (`sided`), not with the band of the condition (change 46).
+                    self.shared.watched = self.shared.strict = False
             try:
                 evaluator = self.formula_scopes[c] = self.fork(v.scope)
                 return evaluator.val(v.expr)
@@ -495,6 +505,7 @@ class Ev:
                 self.shared.in_formula -= 1
                 self.shared.rating -= rate
                 self.shared.rate_sides = sides
+                self.shared.watched, self.shared.strict = watched
         if self.shared.contact_reads is not None and c in self.run.stores:
             self.shared.contact_reads.add(c)
         if self.mode == 'germ' and c in self.view.levels:
@@ -765,8 +776,22 @@ class Ev:
         moving (`Run.kept_sides`): a comparison of numbers, a key of a keyed read and the order of two
         keys. A rate that a report reads from a frame reads the side that the step of the frame read
         (`View.sides`); one that the run reads at the present reads, inside the band, the side in force
-        (`Run.in_force`)."""
+        (`Run.in_force`). So does a rate that a look of a moment reads before it knows how the stores
+        move after the moment (`Run.carried`), where the stores are held still: what it compares does
+        not move there, and the side in force is the side that the step uses until the moment decides
+        (`network.settle`)."""
         held = self.shared.rate_sides
+        if (
+            held is None
+            and self.mode == 'germ'
+            and not self.shared.watched
+            and not self.run.carried
+            and not isinstance(x, Poly)
+            and not isinstance(y, Poly)
+        ):
+            held = self.run.in_force()
+            if held.get(self.contact_key(operands)) and abs(x - y) <= self.band(*operands, x, y):
+                self.run.assumed = True  # an answer rests on the side in force (`network._moving`)
         if held is not None:
             found = held.get(self.contact_key(operands))
             if not isinstance(held, InForce):
