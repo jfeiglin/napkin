@@ -87,7 +87,7 @@ from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
 from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, OUTSIDE, Line, first_change, rule
 from ..numerics import FIT_LEAST_TOLERANCE, FIT_RATE_TOLERANCE, REQUEST_MOST, SUM_ROUNDOFF, bound_band
-from ..requests import breach, capacities, within_band
+from ..requests import breach, within_band, zero_or_more
 from ..surfaces import (
     REPEL,
     REST,
@@ -864,7 +864,7 @@ class Sparse(MovingTransfers, Way):
         'sets keys set_levels key alive solver step_cap _history_end _history_rows _drift '
         'plan run recorder stores place net recorded flows leg_rows capture stepped capped end_settings '
         'following vector outputs decided decision_cost unpaid cap_turns setting_names settings '
-        'size request_nodes exempt setting_ranges capacity_within uncapacities below constant_requests identifiable levels lower upper faces atol '
+        'size request_nodes exempt setting_ranges setting_within unbanded below constant_requests identifiable levels lower upper faces atol '
         'incidence traffic reads timeless key_times through_stores held_levels '
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
@@ -975,19 +975,20 @@ class Sparse(MovingTransfers, Way):
         self.below = False
         # The range of each other setting (`_asked`), out of which it stops the run, as nan does: a
         # capacity is zero or more (any value on a free pipe), the request of an end is finite and zero
-        # or more, and its capacity zero or more. A capacity below zero inside the band of
-        # `capacity >= 0` counts as zero (`engine.requests.capacities`; change 50): the node of each
-        # setting, for its band, and the settings that are no such capacity.
+        # or more, and its capacity zero or more. A capacity or the request of an end below zero inside
+        # the band of `capacity >= 0` or `request >= 0` counts as zero (`engine.requests.zero_or_more`;
+        # changes 48 and 50): the node of each setting, for its band, and the capacities of free pipes,
+        # which keep any value.
         free = self.net.free_pipe[np.array(self.capped, dtype=np.intp)]
         of_ends = np.array([which == 'request' for _, _, which in self.end_settings], dtype=bool)
         self.setting_ranges = (
             np.r_[np.where(free, -math.inf, 0.0), np.zeros(len(of_ends))],
             np.r_[np.full(len(free), math.inf), np.where(of_ends, REQUEST_MOST, math.inf)],
         )
-        self.capacity_within = within_band(
+        self.setting_within = within_band(
             plan.units.comparisons, [nodes.ref(name) for name in names[len(connections) :]]
         )
-        self.uncapacities = np.r_[free, of_ends].astype(bool)
+        self.unbanded = np.r_[free, np.zeros(len(of_ends), dtype=bool)]
         if self.stores:
             self.amounts.clock_legs(self.net.connections, place, plan, run.env)
         self.constant_requests = self.held_settings(plan, names) or (
@@ -1301,11 +1302,12 @@ class Sparse(MovingTransfers, Way):
         if self.vector.nodes and np.any(found[size:] < 0):
             # A smooth continuation of max(0, x) can be negative outside the current
             # segment. Local sharing has a zero floor on service. Keep its floor there
-            # only when the authored setting is valid at the trial state.
+            # only when the authored setting is valid at the trial state: zero or more, or inside
+            # the band of zero by the rule of its sign (`engine.requests.zero_or_more`).
             with self._authored():
                 trial = _Evaluation(self.vector, t, y, rates)
                 for k in np.flatnonzero(found[size:] < 0) + size:
-                    if trial.value(self.setting_names[k]) >= 0:
+                    if self.setting_within(k - size, float(trial.value(self.setting_names[k]))):
                         found[k] = 0.0
         within = authored = None
         if np.any((found[:size] < 0) & ~self.exempt):
@@ -1315,7 +1317,7 @@ class Sparse(MovingTransfers, Way):
                 self.below = True
         request = asked_of(self.net, found[:size], t, accepted=accepted, within=within, authored=authored)
         if np.any(found[size:] < 0):
-            found[size:] = capacities(found[size:], within=self.capacity_within, exempt=self.uncapacities)
+            found[size:] = zero_or_more(found[size:], within=self.setting_within, exempt=self.unbanded)
         low, high = self.setting_ranges
         if not ((low <= found[size:]) & (found[size:] <= high)).all():
             raise SimulationError(

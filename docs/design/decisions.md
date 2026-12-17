@@ -1509,7 +1509,8 @@ package W31 of [the repair of the engine](../progress.md). Package W31 applies i
 - This holds for each request below zero: with a switch or with none, while a switch of its set
   rests ([change 38](#change-38)), and on a flow that a declared solver names. Up to the change of a
   switch, the request is that of the side that the step holds
-  ([numerics.md](../language/numerics.md#the-band-rule)).
+  ([numerics.md](../language/numerics.md#the-band-rule)). The request of an endpoint
+  (`inflow.request`, `outflow.request`) is a request, and it follows the same rule (package W39).
 - The reference interpreter (`tests/reference`) follows it. It stops at the exact time at which the
   request leaves its band below zero.
 

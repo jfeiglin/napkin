@@ -596,15 +596,16 @@ def _signed(ev, f, request, moving):
     return max(request, Fraction(0))
 
 
-def _capacity(ev, cell, cap, what):
-    """The capacity `cap` of the cell `cell` by the rule of its sign (docs/design/decisions.md, change
-    50), as a request has (`_signed`): zero where it is below zero inside the band of the comparison
-    `capacity >= 0` (its floor, the size of its unit, or its size: change 29), and a failure where it is
-    below zero by more than that band. None for no capacity."""
-    if cap is None or cap >= 0:
-        return cap
-    if -cap > ev.band(cell, Fraction(0), cap, Fraction(0)):
-        raise RunFailed(f'{what}: a capacity below zero')
+def _zero_or_more(ev, cell, number, what):
+    """The setting `number` of the cell `cell`, a capacity or the request of an endpoint, by the rule of
+    its sign (docs/design/decisions.md, changes 48 and 50), as the request of a flow has (`_signed`):
+    zero where it is below zero inside the band of the comparison `setting >= 0` (its floor, the size
+    of its unit, or its size: change 29), and a failure where it is below zero by more than that band.
+    None for no setting."""
+    if number is None or number >= 0:
+        return number
+    if -number > ev.band(cell, Fraction(0), number, Fraction(0)):
+        raise RunFailed(f'{what}: a {cell.name} below zero')
     return Fraction(0)
 
 
@@ -656,7 +657,7 @@ def assemble(run, comp, ev, follow=None):
             parts = []
             for one in f.legs.values():
                 r = setting(fe, one, 'request') or Fraction(0)
-                cap = _capacity(fe, Cell(one, 'capacity'), setting(fe, one, 'capacity'), one.label)
+                cap = _zero_or_more(fe, Cell(one, 'capacity'), setting(fe, one, 'capacity'), one.label)
                 if r < 0:
                     raise RunFailed(f'{one.label}: a request below zero')
                 leg_request[one] = r
@@ -674,7 +675,7 @@ def assemble(run, comp, ev, follow=None):
             flow_targets['frac', f] = (Fraction(1 if asks else 0), Fraction(1))
         else:
             x = Lin.var(('rate', f))
-            cap = _capacity(fe, Cell(f, 'capacity'), setting(fe, f, 'capacity'), f.label)
+            cap = _zero_or_more(fe, Cell(f, 'capacity'), setting(fe, f, 'capacity'), f.label)
             req = setting(fe, f, 'request', f if f.kind == 'directed' else None) or Fraction(0)
             if cap == 0:
                 shut.update(connections(f))
@@ -721,7 +722,9 @@ def assemble(run, comp, ev, follow=None):
         owner_ev = ev.fork(run.scope_of(cell.owner))
         for side in ('outflow', 'inflow'):
             end = End(cell, side)
-            cap = _capacity(owner_ev, Cell(end, 'capacity'), setting(owner_ev, end, 'capacity'), label(end))
+            cap = _zero_or_more(
+                owner_ev, Cell(end, 'capacity'), setting(owner_ev, end, 'capacity'), label(end)
+            )
             if cap == 0:
                 shut.update(c for c, _ in sides[side])
     for cell, sides in at_store.items():
@@ -755,8 +758,11 @@ def assemble(run, comp, ev, follow=None):
             total = sum((term(c, f) for c, f in here), Lin())
             if (cell, 'lo') in comp.faces or (cell, 'hi') in comp.faces:
                 traffic.setdefault(cell, []).append(total)
-            cap = _capacity(owner_ev, Cell(end, 'capacity'), setting(owner_ev, end, 'capacity'), label(end))
-            req = setting(owner_ev, end, 'request') or Fraction(0)
+            cap = _zero_or_more(
+                owner_ev, Cell(end, 'capacity'), setting(owner_ev, end, 'capacity'), label(end)
+            )
+            req = _zero_or_more(owner_ev, Cell(end, 'request'), setting(owner_ev, end, 'request'), label(end))
+            req = req or Fraction(0)
             if cap is not None:
                 rows.append(relation(total, '<=', cap))
             if req > 0:

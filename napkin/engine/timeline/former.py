@@ -74,7 +74,7 @@ from ...core.errors import ExpressionError, digits
 from ...core.fold import PARTS
 from ...program.proofs import always
 from ..failures import UNREAD, InternalFault, SimulationError
-from ..requests import breach, capacities, within_band
+from ..requests import breach, within_band, zero_or_more
 from ..solve import FLOW, OTHER, Problem
 from .collections import none_selected, selected
 from .family import Columns
@@ -678,7 +678,7 @@ class Former(Sharing):
             # by more stops the run (change 50): the hard bounds [0, capacity] of a flow, and
             # [-capacity, capacity] of a route, are then one point.
             names = [self.connections[k].capacity for k in capped]
-            capacity[capped] = capacities(
+            capacity[capped] = zero_or_more(
                 self._settings(names, t),
                 within=within_band(self.plan.units.comparisons, [nodes.ref(name) for name in names]),
             )
@@ -857,20 +857,22 @@ class Former(Sharing):
                 names.append(((SIDES.index(side), place[store]), end))
         if not names:
             return found
-        values = self._settings(
-            [end.request for _, end in names]
-            + [end.capacity for _, end in names if end.capacity is not None],
-            t,
+        settings = [end.request for _, end in names]
+        settings += [end.capacity for _, end in names if end.capacity is not None]
+        # A request or a capacity below zero inside the band of `request >= 0` or `capacity >= 0` counts
+        # as zero, and one below it by more stops the run (changes 48 and 50).
+        values = zero_or_more(
+            self._settings(settings, t),
+            within=within_band(self.plan.units.comparisons, [nodes.ref(name) for name in settings]),
         ).tolist()
         requests, caps = values[: len(names)], iter(values[len(names) :])
         for (where, end), wanted in zip(names, requests):
             cap = next(caps) if end.capacity is not None else None
-            if cap is not None and cap < 0:  # the band of `capacity >= 0` (change 50)
-                within = within_band(self.plan.units.comparisons, [nodes.ref(end.capacity)])
-                cap = float(capacities([cap], within=within)[0])
             if not math.isfinite(wanted) or wanted < 0 or (cap is not None and (math.isnan(cap) or cap < 0)):
+                limit = 'no capacity' if cap is None else f'the capacity {digits(cap)}'
                 raise SimulationError(
-                    f'{end.store}.{end.side}: a request or a capacity that is {digits(wanted)}, {cap} at {digits(t)} h',
+                    f'{end.store}.{end.side}: the request {digits(wanted)} and {limit} at {digits(t)} h: '
+                    'a request and a capacity must be finite and not below zero by more than their band',
                     kind='bad_setting',
                 )
             found[where] = (wanted, cap)

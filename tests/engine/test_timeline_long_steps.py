@@ -245,10 +245,12 @@ def test_a_flow_whose_rate_goes_below_zero_inside_a_long_step_stops_the_run():
 
 @pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
 def test_a_capacity_that_goes_below_zero_inside_a_long_step_stops_the_run_where_it_does(method):
-    """The capacity of the fill of a cell is `1 - t / 400 h` an hour, below its request: it is below
-    zero from 400 h on, and a capacity below zero stops the run. Inside its steps of tens of hours the
-    solver tries states past that time. A trial state never stops a run (`loop.accept_step`): the
-    step is made again, shorter, and the run stops at 400 h, to the crossing tolerance, where the
+    """The capacity of the fill of a cell is `1 - t / 400 h` an hour, below its request: it is zero at
+    400 h, and a capacity below zero by more than its band stops the run (docs/design/decisions.md,
+    change 50). Its band is 1e-9 times its floor, 0.0025 /h from its term `t / 400 h`, so it leaves the
+    band at 400 h + 1e-9 h; inside the band it counts as zero. Inside its steps of tens of hours the
+    solver tries states past that time. A trial state never stops a run (`loop.accept_step`): the step
+    is made again, shorter, and the run stops at 400 h + 1e-9 h, to the crossing tolerance, where the
     level is the integral of the capacity, `t - t² / 800 h` = 200."""
     capacity = formula(q(1, '1/h') * (1 - t / q(400, 'h')))
     parts = (

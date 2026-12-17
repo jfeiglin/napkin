@@ -42,7 +42,7 @@ from .. import sharing
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
 from ..failures import InternalFault, SimulationError
-from ..requests import capacities, requests, within_band
+from ..requests import requests, within_band, zero_or_more
 from .contacts import put_bounds
 from .held import HeldLines, HeldState, due_through
 from .plan import FAMILY, FORMULA, Pending
@@ -331,7 +331,7 @@ class Family(HeldLines):
             # free pipe keeps any capacity.
             capped = np.array(self.capped, dtype=np.int64)
             free = (self.source[capped] < 0) & (self.sink[capped] < 0)
-            found = capacities(
+            found = zero_or_more(
                 self.columns.at(self.capacities, t),
                 within=within_band(
                     self.plan.units.comparisons, [nodes.ref(name) for name in self.capacities]

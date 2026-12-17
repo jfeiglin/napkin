@@ -2372,6 +2372,17 @@ of the engine after the repair. Each item below names its package of work.
   stopped the run; now the flow is closed and the run goes on. A free pipe keeps any capacity, as
   before. The reference interpreter follows, and now also stops for an endpoint capacity below zero.
   flows-and-solvers.md and "When a run stops" in the README say this. (W38)
+- **Changed: the request of an endpoint has the band of a request (change 48).** An `inflow.request` or
+  `outflow.request` below zero by any amount stopped the run with `bad_setting`, at the first float at
+  which the engine found it below zero, and the reference interpreter took it as no claim and went on.
+  Now one below zero inside the band of `request >= 0` counts as zero, and one below zero by more stops
+  the run with `bad_setting` at the first time at which it is so, within the crossing tolerance, on
+  every method that holds it, also where a declared solver names the flows of the endpoint. The
+  reference interpreter follows. `(5 L - tank.level) / 1 h` as the request of an endpoint, on a tank of
+  scale 1000 L that rises from 0 L at 1 L/h, stopped the run at 5.000000000000001 h; now it stops at
+  5 h + 1e-6 h. A stage that sets the request of an endpoint to -0.9e-9 L/h, inside its band of
+  1e-9 L/h, stopped the run; now the endpoint asks nothing and the run goes on. Change 48,
+  flows-and-solvers.md and "When a run stops" in the README say this. (W39)
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
