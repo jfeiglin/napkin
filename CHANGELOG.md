@@ -2323,6 +2323,21 @@ of the engine after the repair. Each item below names its package of work.
   ends there, and the run stops there with `bad_setting`. The oracle applies the band of the request,
   counts a request inside it as zero, and stops at the exact breach of a moving request. Each of these
   runs now stops at the breach, to the crossing tolerance, on every method and in the oracle. (W31)
+- **Fixed: the oracle read a range whose ends move as reversed at the root.** The oracle
+  (`tests/reference`) tested the ends of a membership `x in [lo, hi]` with the comparison of a rate,
+  `lo > hi`. Where the ends move and meet, that comparison gives the sign of their difference at
+  once, at the root, with no band. So the rate `1 L/h * (2 if 1500 L in [1000 L, tank.level] else 1)`
+  on a tank that falls through 1000 L at 1000 h stopped the oracle at 1000 h with "the interval of a
+  membership test is reversed", and so did the mirror (`500 L in [tank.level, 1000 L]` on a rising
+  tank). The engine stops at 1000.000001 h, where the interval is reversed by more than the band of
+  its ends, as numerics.md ("Intervals and bounds") says. Now the oracle finds the first time from
+  which the lower end is above the upper end by more than every part of their band (`Ev.reversed_from`).
+  At that time, or just after the moment, the run fails by name; a later time is a stop. It stops at
+  1000 h + 1e-6 h on the falling tank, and at 1000 h / (1 - 1e-9) on the rising tank, and the engine
+  stops within 1.2e-13 h of each. A membership that a trigger, a gate, a reset or an assertion reads
+  no longer reads its ends as a strict threshold: before, the oracle refused such a model at 0 h with
+  "a strict threshold on a value that changes continuously". The engine does not change, and no record
+  changes. (W34)
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

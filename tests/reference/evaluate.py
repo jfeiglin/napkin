@@ -1342,19 +1342,34 @@ class Ev:
 
     def _within(self, x, lo, hi):
         """`x in [lo, hi]`, a membership (spec, "Units, comparisons and layout"): x and each end are
-        read once, and an interval that is reversed when it is read fails the run by name, as reversed
-        bounds are an error. Ends that move are compared just after the moment, and the first time at
-        which they can cross is a stop, as for any comparison."""
+        read once. An interval is reversed only where its lower end is above its upper end by more
+        than their band (docs/language/numerics.md, "Intervals and bounds"). One that is reversed when
+        it is read, or just after, fails the run by name, and the first time from which ends that move
+        are reversed is a stop. Fixed ends that are inverted inside their band give an unknown of a
+        solve one point, their midpoint (ends that move between two moments are no coefficient of a
+        solve that the oracle covers, `same_kind`)."""
         v, low, high = self.val(x), self.val(lo), self.val(hi)
         # Ends that are unknowns of a solve are relations, which no interval orders.
         if isinstance(low, (Fraction, Poly, int)) and isinstance(high, (Fraction, Poly, int)):
-            moving = isinstance(low, Poly) or isinstance(high, Poly)
-            gap = plain(poly(low) - poly(high)) if moving else low - high
-            if self.compare('>', low, high, (lo, hi)):
+            start = self.reversed_from(low, high, (lo, hi))
+            if start == 0:
                 raise RunFailed(f'{REVERSED}: {show(E("within", x, lo, hi))} reads [{low}, {high}]')
+            if start is not None:
+                self.shared.stops.append(start)
+            gap = plain(poly(low) - poly(high))
             if isinstance(v, Lin) and isinstance(gap, (int, Fraction)) and gap > 0:
                 return relation(v, '==', (low + high) / 2)
         return self.between(v, low, high, x, lo, hi)
+
+    def reversed_from(self, low, high, operands):
+        """The first time from which the interval [low, high] is reversed: where its lower end is above
+        its upper end by more than every part of their band, `factor * max(floor, |low|, |high|)`
+        (docs/language/numerics.md, "Intervals and bounds"). 0 means now or just after; None, never on
+        the motion of the ends."""
+        a, b = poly(low), poly(high)
+        factor = max(self.run.config.rtol, self.run.config.atol_factor)
+        bounds = (self.band(*operands, 0, 0), a * factor, -a * factor, b * factor, -b * factor)
+        return first_positive_together(a - b - bound for bound in bounds)
 
     def between(self, v, low, high, x, lo, hi):
         first = self.compare('>=', v, low, (x, lo))

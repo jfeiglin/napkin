@@ -28,7 +28,9 @@ The stage of `MODEL` comes half a band before the root, a fifth of a band past i
 by arithmetic, at 40 digits. A keyed read of one tier from 1000 L has no member, and so no value, below
 that key, and a membership in a range from 1000 L to the level has no value where that range is
 reversed, as the square root has none past its root: the oracle reads them, and the tests of these
-rates compare the engine with the oracle."""
+rates compare the engine with the oracle. The range is reversed only where its lower end is above its
+upper end by more than their band (docs/language/numerics.md, "Intervals and bounds"): with no switch,
+the run stops one band past the root, not at it."""
 
 import math
 from dataclasses import replace
@@ -67,6 +69,7 @@ from napkin.program.build import (
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key, Unavailable
+from tests.comparison_bands import setting
 from tests.engine.test_a_moment_keeps_the_side_of_a_switch import (
     FALLING,
     HALF,
@@ -300,6 +303,49 @@ def test_a_rational_branch_with_no_value_past_its_switch_changes_at_the_root_as_
     assert answer == RATIONAL[name][3] + look + WRITES[write][2] * (ROOT - look)
     assert abs(Fraction(found) - answer) <= ROUNDOFF, (found, float(answer))
     assert list(rates(record, program, FROM)) == [0.0] * len(FROM)
+
+
+# ---- a range whose ends cross, with no switch, against the oracle ----------------------------------------
+
+# The memberships of `RATIONAL` with no switch, and the time at which their range is reversed: its lower
+# end is above its upper end by more than their band (docs/language/numerics.md, "Intervals and bounds").
+# The band is the comparison factor times the larger of the floor of the level (1 L) and the size of the
+# two ends. The falling tank is at 2000 L - t, so [1000 L, tank.level] is reversed by t - 1000 L, and its
+# band is 1000 L times the factor: it is reversed from 1000 h + that band. The rising tank is at t, so
+# [tank.level, 1000 L] is reversed by t - 1000 L, and its band is t times the factor: it is reversed from
+# 1000 h / (1 - the factor). At the root, the two ends are equal, and the range holds 1000 L.
+FACTOR = setting(Configuration(Request(1)).numerics.comparison_factor)
+CROSSED = {
+    'falling': ('1 L/h * (2 if 1500 L in [1000 L, tank.level] else 1)', FALLING, ROOT + FACTOR * ROOT),
+    'rising': ('1 L/h * (2 if 500 L in [tank.level, 1000 L] else 1)', RISING, ROOT / (1 - FACTOR)),
+}
+
+
+def crossed(direction, stage, method):
+    """`model` with the rate of `CROSSED`, and the stage that writes the mark."""
+    rate, moves, _ = CROSSED[direction]
+    return model(rate, moves, stage, 'none', method)
+
+
+@pytest.mark.parametrize('method', [None, SPARSE], ids=['default', 'sparse'])
+@pytest.mark.parametrize('stage', ['before-the-root', 'no-stage'])
+@pytest.mark.parametrize('direction', CROSSED)
+def test_a_range_whose_ends_cross_is_reversed_one_band_past_the_root_on_the_engine_and_the_oracle(
+    direction, stage, method
+):
+    """The range is not reversed at the root, nor inside its band past the root. The oracle stops at the
+    exact time from which it is reversed, and the engine stops there to within the crossing tolerance,
+    with the kind `evaluation`; the record ends at the stop."""
+    program, configuration = crossed(direction, stage, method)
+    reversed_from = CROSSED[direction][2]
+    oracle, failure = run_of(program, configuration)
+    assert failure is not None
+    assert oracle.view.t == reversed_from
+    record = run(program, configuration)
+    stopped = record.failure
+    assert stopped is not None and stopped.detail('kind') == 'evaluation'
+    assert abs(Fraction(stopped.t) - reversed_from) <= CROSSING
+    assert record.end == stopped.t
 
 
 # ---- a declared solver whose limit has no value past its switch ------------------------------------------
