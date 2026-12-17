@@ -575,6 +575,27 @@ def _held(cell, which, comp):
     return (cell, which) in comp.faces and (cell, which) not in comp.released
 
 
+def _signed(ev, f, request, moving):
+    """The request of the directed flow `f` by the rule of its sign (docs/design/decisions.md, change 48):
+    zero where it is below zero inside the band of the comparison `request >= 0` (its floor, the size
+    of its unit, or its size: change 29), and a failure where it is below zero by more than that band.
+    `moving`, the request just after the instant as a polynomial (mode 'germ'), fails where it leaves
+    the band below zero just after the instant. Its first time after the instant at which it leaves the
+    band below zero, its breach, is a stop of the motion (`motion`): the run stops there, not at a later
+    moment. A request that counts as zero, below zero in the band, has a stop where it is zero again,
+    from where the flow follows it. A request that the flow follows (`_carried`) has none at its zero:
+    up to its breach, the rate follows it below zero by no more than the band, and a moment at a
+    root of a switch inside its band would read that switch again."""
+    edge = ev.band(Cell(f, 'request'), Fraction(0), Fraction(0), Fraction(0))
+    gap = None if moving is None else moving + Poly([edge])
+    if request < -edge or (gap is not None and gap.c[0] == 0 and gap.sign_after() < 0):
+        raise RunFailed(f'{f.label}: a request below zero')
+    if moving is not None:
+        zero = moving.first_root() if request < 0 else None
+        ev.shared.stops.extend(at for at in (zero, gap.first_root()) if at is not None)
+    return max(request, Fraction(0))
+
+
 def assemble(run, comp, ev, follow=None):
     """The problem of one component at this instant.
 
@@ -648,8 +669,7 @@ def assemble(run, comp, ev, follow=None):
             if cap == 0:
                 shut.update(connections(f))
             if f.kind == 'directed':
-                if req < 0:
-                    raise RunFailed(f'{f.label}: a request below zero')
+                req = _signed(fe, f, req, follow.get(f) if follow is not None else None)
                 rows.append(relation(x, '>=', 0))
                 if cap is not None:
                     rows.append(relation(x, '<=', cap))

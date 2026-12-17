@@ -1,13 +1,20 @@
 """The sign of a request: the one rule by which every method of the timeline reads what a flow asks
-(docs/audit/README.md, 3.1 and 7.3, repair 3).
+(docs/audit/README.md, 3.1 and 7.3, repair 3; docs/design/decisions.md, change 48).
 
-A flow asks a rate of zero or more. A method tests what its flows ask at each state that it accepts:
-the start of a segment, a moment, and the end of each step of its solver. There, a request below zero
-by more than its comparison band stops the run by name (`bad_setting`), and a request in that band
-counts as zero. The band is that of the comparison `request >= 0` in the program (change 29: a failure
-needs a material breach): the band of the node of the request against zero. A held branch
+A flow asks a rate of zero or more. A request below zero by more than its comparison band stops the run
+by name (`bad_setting`) at the first time at which it is so, to within the crossing tolerance, as a
+formula with no value stops it with the kind `evaluation` (change 48). That time is a property of the
+program, the same on every method. A request in that band counts as zero. The band is that of the
+comparison `request >= 0` in the program (change 29: a failure needs a material breach): the band of
+the node of the request against zero (`within_band`).
+
+A method tests what its flows ask at each state that it accepts: the start of a segment, a moment, and
+the end of each step of its solver (`requests`). Where a step of its solver had a request below zero
+at a trial state, a watch of the step finds the first time on it at which a request breaches, with the
+branches that the segment holds (`breach`; `Sparse._breaches`, `MovingDeclared._breaches`): the step
+ends there, and the test at the start of the next segment stops the run there. A held branch
 (`integrate.branch_expression`) can continue below zero past its switch, where the request that the
-program writes is zero or more: that request decides (`authored`).
+program writes is zero or more: at a state that the method accepts, that request decides (`authored`).
 
 A trial state of a solver (a stage, a probe of its Jacobian) never stops a run. There, a request below
 zero counts as zero, on Component too: `ComponentWay` reads its requests as Sparse does. Local sharing
@@ -49,14 +56,30 @@ def requests(values, at, names, *, accepted, within=None, exempt=None, authored=
     below = found < 0
     if exempt is not None:
         below &= ~exempt
-    for k in np.flatnonzero(below).tolist():
-        if accepted and not within(k, found[k]) and not _authored(k, within, authored):
-            raise SimulationError(
-                f'Negative flow rates: {names[k]} asks {float(found[k])!r} at {float(at)!r} h',
-                kind='bad_setting',
-            )
-        found[k] = 0.0
+    k = breach(found, within=within, exempt=exempt, authored=authored) if accepted else None
+    if k is not None:
+        raise SimulationError(
+            f'Negative flow rates: {names[k]} asks {float(found[k])!r} at {float(at)!r} h', kind='bad_setting'
+        )
+    found[below] = 0.0
     return found
+
+
+def breach(values, *, within, exempt=None, authored=None):
+    """The place of the first request of `values` that stops the run at a state that the method accepts
+    (`requests`): below zero by more than its band, where the request that the program writes is too;
+    or None."""
+    below = np.asarray(values) < 0
+    if exempt is not None:
+        below &= ~exempt
+    return next(
+        (
+            k
+            for k in np.flatnonzero(below).tolist()
+            if not within(k, values[k]) and not _authored(k, within, authored)
+        ),
+        None,
+    )
 
 
 def _authored(k, within, authored):

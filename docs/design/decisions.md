@@ -15,6 +15,7 @@ the entry says what replaced it.
 | Change 45 | Package S2 of [the repair of the engine](../progress.md): merge 5 of the audit | 2026-12-04 |
 | Change 46 | The ruling of the owner on a question of package W18 of [the repair of the engine](../progress.md) | 2026-12-10 |
 | Change 47 | The ruling of the owner on a question of package W23 of [the repair of the engine](../progress.md) | 2026-12-16 |
+| Change 48 | The ruling of the owner on a question of package W31 of [the repair of the engine](../progress.md) | 2026-12-17 |
 
 Each change from 36 names the package of work that applies it, in
 [the repair of the engine](../progress.md). Until that package merges, the code follows the earlier
@@ -1489,3 +1490,51 @@ its root. The engine took one or the other by whether a moment inside the band b
 so a stage that wrote a value that the set reads, even the value that was there, changed the answer
 by up to 2e-6 L in the probe of package W22. The owner chose the root, which [change 38](#change-38)
 already gives for a switch (a stock falling from 20 L "reaches 10 L at 5 h").
+
+### Change 48
+
+**A request below zero stops the run where it breaches.** The owner, 2026-12-17, on a question of
+package W31 of [the repair of the engine](../progress.md). Package W31 applies it.
+
+- A request below zero by more than its band stops the run with the kind `bad_setting` at the first
+  time at which it is so, within the crossing tolerance. The band is that of the comparison
+  `request >= 0` (rule 4 of [change 29](#change-29)): the comparison factor times the larger of the
+  floor of the request and its size. A request inside its band counts as zero.
+- That time is a property of the program. It is the same on every method, and it does not depend on
+  the steps of a solver: a step that crosses it ends there, and the run stops there. A formula with no
+  value stops the run in the same way, with the kind `evaluation`
+  ([the engine](../engine/README.md#when-a-run-stops)).
+- This holds for each request below zero: with a switch or with none, while a switch of its set
+  rests ([change 38](#change-38)), and on a flow that a declared solver names. Up to the change of a
+  switch, the request is that of the side that the step holds
+  ([numerics.md](../language/numerics.md#the-band-rule)).
+- The reference interpreter (`tests/reference`) follows it. It stops at the exact time at which the
+  request leaves its band below zero.
+
+**What it replaces.** Repair 3 of [the audit](../audit/README.md#31-a-stock-that-approaches-its-goal-stops-the-run)
+said: "Record a failure at the time of the last accepted step". For a request below zero, the time is
+now the time of the breach. A trial state still never stops a run.
+
+**Why.** The time of the last accepted step is a property of the steps of a solver, not of the
+program. Also, a test at the end of each step does not see a request that breaches inside the step,
+where the request that the program writes no longer asks below zero at the end of the step (past the
+exit of a switch from its band). Before package W31:
+
+- `(5 L - tank.level) / 1 h`, on a tank that rises from 0 L at 1 L/h, breaches at 5 h + 10⁻⁹ h. The
+  engine stopped at 4.999985552686882 h, the start of the step that crossed it. The reference
+  interpreter stopped at 10 h, the horizon, its next moment. Now each method stops at
+  5.000000005360247 h, and the reference interpreter at 5 h + 10⁻⁹ h.
+- A tank falls at 1 L/h, and the box asks `(tank.level - 1000 L) / 1 h` while
+  `tank.level >= 1000 L`. A stage at 500 h puts the tank 0.1, 0.2, 0.5 or 0.9 of a band (10⁻⁶ L)
+  above 1000 L. The switch then holds up to the exit of the level from its band, and the request
+  breaches 10⁻⁹ h past its root, inside the band. Of these four cases and the four of the mirror (a
+  tank that rises, `<=`), the engine completed seven and stopped at 500 h, the time of the stage, in
+  the eighth. The reference interpreter stopped at the exit from the band. Now each stops at the
+  breach.
+- The same request on a flow that a declared solver holds at 3 L/h at most stopped at 1.1111 h, the
+  start of a step whose end, at 10.00000001 h, had the request below zero. Now it stops at
+  5.000000007450581 h.
+- The relay of the audit (section 4.5 of [the audit](../audit/README.md)) rests on its switch at 10 L
+  from 4 h, with a spill that asks `(15 L - clock.level) / 20 h`. The request breaches at 15 h +
+  10⁻⁹ h. The run stopped at 4 h, the start of the step of the rest. Now it stops at
+  15.00000000745058 h.

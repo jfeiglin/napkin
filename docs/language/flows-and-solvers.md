@@ -125,7 +125,9 @@ carry. The actual rate says what it carries.
 - To open or close a flow during the run, a stage assigns its request or its capacity
   ([events.md](events.md#assign-a-value)).
 - A request and a capacity must be finite, of the right dimension, and not below zero. A negative
-  rate of a directed flow stops the run.
+  rate of a directed flow stops the run. A request that a formula gives stops the run at the first
+  time at which it is below zero by more than its band, the band of `request >= 0`
+  ([change 48](../design/decisions.md#change-48)). Inside that band, it counts as zero.
 - A formula of a request or a capacity that has no value at a time that the run reaches stops the
   run with the kind `evaluation`, such as the square root of a value below zero. A branch that has no
   value past its switch does not: the run meets the switch at its root and goes on with the other

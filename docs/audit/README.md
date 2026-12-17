@@ -308,6 +308,11 @@ form: an answer exists at rest on a surface, and the engine can only be on one s
 Give a comparison a third state that a segment can hold: at rest in its band, where both branches
 give one rate. Record a failure at the time of the last accepted step, never at 0 h.
 
+**Superseded in part.** [Change 48](../design/decisions.md#change-48) replaces "Record a failure at the
+time of the last accepted step" for a request below zero: the run stops at the first time at which
+the request is below zero by more than its band, within the crossing tolerance. The text above stays
+as the audit wrote it.
+
 ### 3.2 Sparse gives a wrong answer and reports no failure
 
 **What happens.** A condition of a rate changes inside one step of the solver, and Sparse does not

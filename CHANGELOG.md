@@ -2307,6 +2307,22 @@ of the engine after the repair. Each item below names its package of work.
   larger of its own scale and its size at the start of the fit; as for each value that the record
   fits, a check also allows 1e-12 of the size of the answer and the error of the spacing of a float
   time. The test of W30 cites that line. No engine code changes. (W33)
+- **Changed: a request below zero stops the run where it breaches (change 48).** A request below zero
+  by more than its band (the band of `request >= 0`) stopped the run at the start of the step whose
+  end saw it, a time of the steps of the solver and not of the program: `(5 L - tank.level) / 1 h` on a
+  tank that rises from 0 L at 1 L/h, which breaches at 5 h + 1e-9 h, stopped at 4.999985552686882 h,
+  and the oracle at 10 h, the horizon. Where the request that the program writes was no longer below
+  zero at the end of the step, nothing stopped the run: `(tank.level - 1000 L) / 1 h if tank.level >=
+  1000 L else 0 L/h`, with a stage that puts the tank a tenth, a fifth, a half or nine tenths of a band
+  before the root, completed in seven of the eight cases (falling and rising) and stopped at 500 h, the
+  stage, in the eighth, while the oracle stopped at the exit of the level from the band. A declared
+  solver's flow stopped at 1.1111 h for a breach at 5 h, and a spill beside a relay that rests on its
+  switch at 4 h for a breach at 15 h. Now each step of a solver (Sparse, Component, a rest, and
+  MovingDeclared) has a watch: where a trial state had a request below zero, it reads the requests that
+  the segment holds along the step and locates the first breach to the crossing tolerance; the step
+  ends there, and the run stops there with `bad_setting`. The oracle applies the band of the request,
+  counts a request inside it as zero, and stops at the exact breach of a moving request. Each of these
+  runs now stops at the breach, to the crossing tolerance, on every method and in the oracle. (W31)
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

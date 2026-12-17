@@ -734,6 +734,14 @@ search that reads formulas at times ahead of the run (the change of a switch, a 
 up to the first time at which a formula has no value, and ends the step there or before
 ([methods.md](methods.md#branches-and-the-comparison-band)).
 
+A request below zero by more than its band (the band of the comparison `request >= 0`) stops the run
+in the same way, with the kind `bad_setting`: at the first time at which it is so, within the crossing
+tolerance, on every method ([change 48](../design/decisions.md#change-48)). A step of the solver that
+crosses that time ends there, and the run stops there. A request inside its band counts as zero. For
+example, `(5 L - tank.level) / 1 h` on a tank that rises from 0 L at 1 L/h stops the run at 5 h and
+10⁻⁹ h, where the request leaves its band of 10⁻⁹ L/h: not at the start of the step that crosses that
+time, and not at the next moment.
+
 The failure entry gives the words of the failure (`detail('message')`) and its kind
 (`detail('kind')`): the name of the rule that stopped the run. A contact that misses its targets
 (`contact_residue`) also gives what it found (`placements`), a frozen occurrence the flows that

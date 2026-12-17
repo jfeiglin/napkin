@@ -87,7 +87,7 @@ from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
 from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, OUTSIDE, Line, first_change, rule
 from ..numerics import FIT_LEAST_TOLERANCE, FIT_RATE_TOLERANCE, REQUEST_MOST, SUM_ROUNDOFF, bound_band
-from ..requests import within_band
+from ..requests import breach, within_band
 from ..surfaces import (
     REPEL,
     REST,
@@ -1290,7 +1290,7 @@ class Sparse(MovingTransfers, Way):
         """What the connections and the endpoints ask, from the values of their settings. Each request
         follows the rule of its sign (`engine.requests`): tested at a state that the set accepts, and
         zero where it is below zero at a trial state, which `below` notes for the test of the accepted
-        state at the end of the step (`_test_requests`)."""
+        state at the end of the step (`_test_requests`) and for the watch of the step (`_breaches`)."""
         count, size = len(self.stores), len(self.net.source)
         if self.vector.nodes and np.any(found[size:] < 0):
             # A smooth continuation of max(0, x) can be negative outside the current
@@ -3067,7 +3067,15 @@ class Sparse(MovingTransfers, Way):
         with self.run.trial(solver.t):
             self.pending, self.contacts = loop.accept_step(
                 solver,
-                (self._faces, self._keys, self._releases, self._switches, self._rest_ends, self._kinks),
+                (
+                    self._faces,
+                    self._keys,
+                    self._releases,
+                    self._switches,
+                    self._rest_ends,
+                    self._kinks,
+                    self._breaches,
+                ),
                 guard=self.guard_for(self.region.signs),
                 counter=self,
                 crossing=self.plan.numerics.crossing,
@@ -3134,6 +3142,57 @@ class Sparse(MovingTransfers, Way):
             if located:
                 yield min(located, key=itemgetter(0))
                 return
+
+    def _breaches(self, solution, start, end, y):
+        """The first time on the step at which a request is below zero by more than its band (the rule of
+        its sign, `engine.requests`), where an evaluation of the step found a request below zero
+        (`below`): read at each time of `loop.reads` and located between two reads to the crossing
+        tolerance (`locate.first_change`). The reads are observations: they charge no evaluation. Each
+        read is of the request that the segment holds: up to the first change of a switch or a key on
+        the step, which ends the step first (`loop.accept_step`), that is the request in force. Where no
+        change comes first, the step ends at that time, and the next segment, which starts there, stops
+        the run there with the kind `bad_setting` (`_test_requests`; docs/design/decisions.md, change
+        48). On a rest, each read is that of the test at the end of a step (`_test_requests`)."""
+        if not self.below:
+            return
+        within = within_band(self.plan.units.comparisons, self.request_nodes)
+        found = {}
+
+        def breached(t):
+            """The place of the first request that stops the run at time t (`requests.breach`), or None."""
+            if t not in found:
+                try:
+                    with self._reading_rates():
+                        values = self._requests_at(*self._held(t, solution(t)))
+                    found[t] = breach(values, within=within, exempt=self.exempt)
+                except loop.FAILED:
+                    found[t] = None  # a read that fails, as an evaluation of the step can, finds none
+            return found[t]
+
+        def kept(t):
+            return 1.0 if breached(t) is None else -1.0
+
+        if breached(start) is not None:
+            return  # the test of the state that the step starts from stands
+        crossing = self.plan.numerics.crossing
+        for before, after in pairwise(loop.reads(start, end, self.run.cap)):
+            if breached(after) is not None:
+                at = first_change(
+                    kept, before, after, place=CROSSING, crossing=crossing, accepted=(1.0, -1.0)
+                )
+                at = after if at is None or breached(at) is None else at
+                yield at, self.net.connections[breached(at)], 'request'
+                return
+
+    def _requests_at(self, t, y):
+        """The requests of the connections at time t and state y, as their settings give them, before
+        the rule of their sign (`asked`)."""
+        if not self.levels:
+            return self.settings(t, y)[: len(self.net.source)]
+        found, rates = self._prefix(t, y)
+        at, settings, _ = self.levels[-1]
+        found[at] = settings(t, y, rates)
+        return found[: len(self.net.source)]
 
     def _kinks(self, solution, start, end, y):
         """The first kink of the sharing on the step (`loop.KINK`): a time at which the sharing changes

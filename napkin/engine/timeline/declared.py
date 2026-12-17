@@ -67,6 +67,7 @@ from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
 from ..continuous.transfers import HeldAmounts, MovingAmounts
 from ..failures import InternalFault, SimulationError
+from ..locate import CROSSING, first_change
 from ..numerics import HIGHS_FEASIBILITY
 from ..solve import INFEASIBLE, SolveFailure
 from ..surfaces import (
@@ -617,7 +618,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     A request below zero at a trial state counts as zero, and stops nothing; the loop tests the
     requests at the state that it accepts (`_test_requests`), by the rule of their sign
-    (`engine.requests`).
+    (`engine.requests`), and a watch of each step ends it at the first time at which a request is below
+    zero by more than its band (`_breaches`), where the next segment stops the run.
 
     A problem that reads a rate or a result of another set that moves between moments follows that
     set (`following`, `ways.Ways.integration`): a segment ends by the end of the next step of each way
@@ -1125,7 +1127,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                     with self.run.trial(float(solver.t)):
                         step, events = loop.accept_step(
                             solver,
-                            (self._bounds, self._releases, self._switches, self._turns),
+                            (self._bounds, self._releases, self._switches, self._turns, self._breaches),
                             guard=guard,
                             counter=self,
                             crossing=numerics.crossing,
@@ -1166,6 +1168,49 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     # The watches of a step (`loop.accept_step`): each gives (time, owner, kind) on the dense solution of
     # the step.
+
+    def _breaches(self, solution, start, end, y):
+        """The first time on the step at which a request is below zero by more than its band (the rule of
+        its sign, `engine.requests`), where a trial state of the step had a request below zero
+        (`Former.below`): read at each time of `loop.reads` and located between two reads to the
+        crossing tolerance (`locate.first_change`), as `Sparse._breaches` does. Each read is of the
+        request that the segment holds (`Former.breach`), at the state that the problem reads there
+        (`_held`), and is an observation: it charges no evaluation. A switch that changes before it ends
+        the step first. Else the step ends at that time, and so does the segment: the next segment,
+        which starts there, stops the run there with the kind `bad_setting` (`_test_requests`;
+        docs/design/decisions.md, change 48)."""
+        former = self.former
+        if not former.below:
+            return
+        found = {}
+
+        def breached(t):
+            """The place of the first request that stops the run at time t, or None."""
+            if t not in found:
+                trial = self.trial
+                try:
+                    self.trial = self._held(solution(t))
+                    found[t] = former.breach(t)
+                except loop.FAILED:
+                    found[t] = None  # a read that fails, as an evaluation of the step can, finds none
+                finally:
+                    self.trial = trial
+            return found[t]
+
+        def kept(t):
+            return 1.0 if breached(t) is None else -1.0
+
+        if breached(start) is not None:
+            return  # the test of the state that the step starts from stands
+        crossing = self.plan.numerics.crossing
+        for before, after in pairwise(loop.reads(start, end, self.run.cap)):
+            if breached(after) is not None:
+                at = first_change(
+                    kept, before, after, place=CROSSING, crossing=crossing, accepted=(1.0, -1.0)
+                )
+                at = after if at is None or breached(at) is None else at
+                yield at, former.connections[breached(at)].name, 'request'
+                return
 
     def _bounds(self, solution, start, end, y):
         """The stores that reach a bound, and the held stores that leave the band of theirs (`armed`)."""
@@ -1352,7 +1397,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         """The physical switches and bounds in the pending segment."""
         if self.pending is not None:
             for at, name, kind in self.pending.due(through):
-                if kind in ('release', 'band exit'):
+                if kind in ('release', 'band exit', 'request'):
                     continue
                 if kind != 'switch':
                     yield at, name, kind

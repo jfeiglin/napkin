@@ -209,8 +209,11 @@ def test_a_flow_whose_rate_goes_below_zero_inside_a_long_step_stops_the_run():
     """The drain of a cell has the rate `p y (0.4 - r t)`: it is below zero from `0.4 / r` hours on,
     and a flow cannot ask a rate below zero. With `r` of 0.0003 an hour that time is after the 30
     days of the run: the run ends, and the level is `y0 exp(-p (0.4 t - r t² / 2))`. With `r` of
-    0.001 an hour the time is 400 h, in the middle of a step of tens of hours: the run stops in the
-    segment that holds it, and its record names the flow."""
+    0.001 an hour the time is 400 h, in the middle of a step of tens of hours: the run stops where the
+    request leaves its band below zero, to the crossing tolerance (docs/design/decisions.md, change 48),
+    and its record names the flow. The floor of the request is `p` (the literal factor times the scales
+    of 1 of the level and of `other`), so its band is 1e-9 p, and the request falls at `p r y(400 h)`
+    an hour there: it breaches 1e-9 / (r y(400 h)) = 2.2e-6 h after 400 h."""
     pace, hours = 0.001, 30 * DAY
     parts = (
         input_('rise', '1/h', 0.0003),
@@ -235,7 +238,9 @@ def test_a_flow_whose_rate_goes_below_zero_inside_a_long_step_stops_the_run():
     record = run(below, configured(hours))
     assert record.failure.detail('kind') == 'bad_setting'
     assert 'cells[1].drain' in record.failure.detail('message')
-    assert record.failure.t <= 0.4 / 0.001
+    level = 0.5 * math.exp(-pace * (0.4 * 400 - 0.001 * 400 * 400 / 2))
+    breach = 400 + Numerics().comparison_factor / (0.001 * level)
+    assert abs(record.failure.t - breach) <= Numerics().crossing
 
 
 @pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])

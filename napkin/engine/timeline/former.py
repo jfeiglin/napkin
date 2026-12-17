@@ -74,7 +74,7 @@ from ...core.errors import ExpressionError, digits
 from ...core.fold import PARTS
 from ...program.proofs import always
 from ..failures import UNREAD, InternalFault, SimulationError
-from ..requests import within_band
+from ..requests import breach, within_band
 from ..solve import FLOW, OTHER, Problem
 from .collections import none_selected, selected
 from .family import Columns
@@ -930,6 +930,18 @@ class Former(Sharing):
             else:
                 self.below = True
         return asked_of(self.net, raw, t, accepted=self.accepted, within=within, authored=authored)
+
+    def breach(self, t):
+        """The place of the first request at time t, with the branches that the segment holds, that is
+        below zero by more than its band (`requests.breach`), or None: a read for a watch of a step
+        (`MovingDeclared._breaches`), which changes nothing that the problem holds."""
+        before, self.t = self.t, t
+        try:
+            raw = np.array(self._settings([c.request for c in self.connections], t), float)
+        finally:
+            self.t = before
+        of = [nodes.ref(c.request) for c in self.connections]
+        return breach(raw, within=within_band(self.plan.units.comparisons, of), exempt=self.exempt)
 
     def _settings(self, names, t):
         if self.region is None:
