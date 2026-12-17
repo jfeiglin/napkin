@@ -19,8 +19,10 @@ half bands before the root, against the exact rate at 40 digits:
   change 34). The bound is that error: the cubic through the exact rate at the step's start and nodes,
   and the rounding of the level that the rate reads, which its slope magnifies.
 - A moving declared solver (MovingDeclared) fits its answers over each segment, within the tolerance
-  of its fit (docs/engine/methods.md, "MovingDeclared"): the precision of an answer, `HIGHS_FEASIBILITY`
-  relative to the magnitude of its terms (docs/engine/solver.md), here the largest answer of the run.
+  of its fit (docs/engine/methods.md, "MovingDeclared": "The tolerance of the fit of an answer ... is
+  the larger of two values"): `HIGHS_FEASIBILITY` times the larger of the own scale of the answer
+  (1 L/h) and its size at the start of the fit, which is at most the largest answer of the run, the
+  rate at 0 h; the tolerance of the record for the actual rate is smaller.
 - Lines and the family hold rates that do not move, and Declared a problem that reads nothing that
   moves (docs/engine/methods.md): a configuration that names one of them for this set stops the run at
   its start with the kind `method_cannot_hold`.
@@ -216,8 +218,9 @@ def solved(name, direction, stage):
 @pytest.mark.parametrize('name', RATES)
 @pytest.mark.parametrize('direction', ['falling', 'rising'])
 def test_a_rate_of_a_moving_solver_holds_the_precision_of_its_answer(direction, name, stage):
-    """The recorded answer at each time is the exact rate to within `HIGHS_FEASIBILITY` of the largest
-    answer of the run, the rate at 0 h, 1000 ** p L/h."""
+    """The recorded answer at each time is the exact rate to within the tolerance of the fit
+    (docs/engine/methods.md, "MovingDeclared"): `HIGHS_FEASIBILITY` times the larger of the own scale of
+    the rate, 1 L/h, and its size at the start of the fit, at most the rate at 0 h, 1000 ** p L/h."""
     power, guarded = RATES[name]
     program, configuration = solved(name, direction, stage)
     machine = Run(Plan.of(program, configuration))

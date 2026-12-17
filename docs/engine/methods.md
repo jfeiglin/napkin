@@ -406,7 +406,14 @@ state of a step, by the solver of the set. The engine does not trace these trial
 - A segment also ends where a request that is a line on the clock meets a hard limit that is a line
   on the clock (`MovingTransfers.capacity_turns`): the answers have a kink there, and the record fits
   the answers of each segment, so no piece spans it. A kink of the answers at another time is inside
-  a piece, within the tolerance of its fit.
+  a piece, within the tolerance of its fit. The tolerance of the fit of an answer (the actual rate of
+  a flow or a result of the solver) is the larger of two values: the tolerance of the record for that
+  value (`atol_factor` times its own scale), and `HIGHS_FEASIBILITY` (1e-7, the precision of an answer
+  of the solve library) times the larger of its own scale and its size at the start of the fit
+  (`MovingDeclared._pieces`). With the default `atol_factor` (1e-10), the second is the larger. The
+  record checks each answer against it between the points of each piece (`record.fitted`). As for
+  each value that the record fits, the check also allows `FIT_RELATIVE` (1e-12) times the largest size
+  of the answer in the piece, and the error that the spacing of a float time gives.
 - The rules of the loop hold: where an evaluation fails at a trial state, the loop makes the step
   shorter, and a step not longer than the crossing tolerance goes on a line ([Sparse](#sparse)); the
   step cap reads the field inside a long step; the stall rule and the progress rule stop

@@ -2300,6 +2300,13 @@ of the engine after the repair. Each item below names its package of work.
   no value past the root (in a pipe, and in a moving declared solver), the exit of a pipe from the band
   of its capacity, and a pipe that asks the price of a keyed read past its first key (W28), which now
   stops at the root of the key as the oracle does. (W32)
+- **Docs: the tolerance of the fit of the answers of a moving declared solver.** methods.md
+  ("MovingDeclared") said that a kink of the answers inside a segment is "within the tolerance of its
+  fit", with no number. It now gives the rule that the code holds: the larger of the tolerance of the
+  record for the answer (`atol_factor` times its own scale) and `HIGHS_FEASIBILITY` (1e-7) times the
+  larger of its own scale and its size at the start of the fit; as for each value that the record
+  fits, a check also allows 1e-12 of the size of the answer and the error of the spacing of a float
+  time. The test of W30 cites that line. No engine code changes. (W33)
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).
