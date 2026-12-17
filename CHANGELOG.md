@@ -2349,6 +2349,17 @@ of the engine after the repair. Each item below names its package of work.
   of the condition there stops the run with `evaluation`, within the crossing tolerance of the first
   time at which the condition has no value, as a rate does. events.md now says this and points to
   "When a run stops" in the README. (W35)
+- **Changed: the ends of a clip are an interval (change 49).** `clip(x, lo, hi)` with `lo` above `hi`
+  failed by any amount, with no band, and the compiler did not test fixed ends. Now the ends are an
+  interval of numerics.md "Intervals and bounds". Ends inverted by less than their band give their
+  midpoint, whatever `x` is, where they are at rest: at a moment, in a stage, in a read at the present.
+  Ends reversed past their band are an error of the compiler (`range`) when they are fixed, and stop the
+  run with `evaluation` at the first time at which they are reversed, within the crossing tolerance,
+  when only the run knows them. A step that moves the ends reads the clip on the sides of `x` that it
+  holds, also inside their band, as it reads each switch. `clip(1500 L, 1000 L, tank.level)` on a tank
+  that falls through 1000 L at 1000 h stopped a pipe at 1000 h, the root, and a stage that read the clip
+  half a band past the root stopped the run there. Now each run stops at 1000 h + 1e-6 h, and the stage
+  reads 1000 L - 2.5e-7 L, the midpoint. The reference interpreter follows. (W37)
 
 **Breakpoints, checkpoints and edits** replace the player machinery
 ([docs/language/events.md](docs/language/events.md)).

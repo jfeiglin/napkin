@@ -276,9 +276,14 @@ def walked(node, env):
             return float(number)  # its sign stays, as in a product with a positive scale
         return real(float(Fraction(repr(float(number))) * SCALES[unit]))
     if name == 'clip':
+        # The interval [low, high], read once: ends reversed past their band are an error, and ends
+        # inverted inside it give their midpoint.
         value, low, high = args
+        _, lo, hi = node.args
+        if _ordered('gt', lo, hi, low, high, env):
+            raise ValueError('reversed')
         if low > high:
-            raise ValueError('bounds')
+            return real(high + (low - high) / 2)
         return real(min(max(value, low), high))
     if name == 'within':
         # The closed interval [low, high], read once; a reversed one is an error.

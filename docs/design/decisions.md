@@ -16,6 +16,7 @@ the entry says what replaced it.
 | Change 46 | The ruling of the owner on a question of package W18 of [the repair of the engine](../progress.md) | 2026-12-10 |
 | Change 47 | The ruling of the owner on a question of package W23 of [the repair of the engine](../progress.md) | 2026-12-16 |
 | Change 48 | The ruling of the owner on a question of package W31 of [the repair of the engine](../progress.md) | 2026-12-17 |
+| Change 49 | The ruling of the owner on a question of package W37 of [the repair of the engine](../progress.md) | 2026-12-17 |
 
 Each change from 36 names the package of work that applies it, in
 [the repair of the engine](../progress.md). Until that package merges, the code follows the earlier
@@ -1538,3 +1539,36 @@ exit of a switch from its band). Before package W31:
   from 4 h, with a spill that asks `(15 L - clock.level) / 20 h`. The request breaches at 15 h +
   10⁻⁹ h. The run stopped at 4 h, the start of the step of the rest. Now it stops at
   15.00000000745058 h.
+
+### Change 49
+
+**The ends of a clip are an interval.** The owner, 2026-12-17, on a question of package W37 of
+[the repair of the engine](../progress.md). Package W37 applies it.
+
+- The ends `[lo, hi]` of `clip(x, lo, hi)` are an interval of
+  [numerics.md](../language/numerics.md#intervals-and-bounds): it is reversed only where `lo` is
+  above `hi` by more than their band, the comparison factor times the larger of their floor and
+  their sizes.
+- Ends inverted by less than their band give one point, the midpoint of `lo` and `hi`, whatever `x`
+  is.
+- Reversed ends that are fixed when the model compiles are an error of the compiler (`range`).
+  Reversed ends that only the run knows stop the run with the kind `evaluation` at the first time
+  at which they are reversed, within the crossing tolerance, as a membership does
+  ([the engine](../engine/README.md#when-a-run-stops)).
+- The reference interpreter (`tests/reference`) follows it.
+
+The midpoint applies where the ends are at rest inside their band: at a moment, in a stage and in a
+read at the present. Inside a step that moves the ends, they are not at rest ([change 47](#change-47)).
+So a rate reads the clip on the sides of `x` that its step holds, as it reads each switch
+([numerics.md](../language/numerics.md#the-band-rule)), also inside the band of inverted ends, where
+that gives one of the two ends, not their midpoint. The two differ by less than half the band. The
+run stops at the exit of the ends from their band.
+
+**What it replaces.** Before package W37, a clip whose lower end was above its upper end by any
+amount stopped the run, with no band, and the compiler did not test fixed ends. The reference
+interpreter did not test the ends.
+
+**Why.** numerics.md gave a band to the ends of every other interval of the language: a range, a
+domain and a membership. A clip whose ends move and cross, such as `clip(1500 L, 1000 L, tank.level)`
+on a tank that falls through 1000 L at 1000 h, stopped the run at 1000 h, its root. The ends are
+reversed only from 1000 h + 10⁻⁶ h, where the run now stops.

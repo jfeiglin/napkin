@@ -246,6 +246,9 @@ def branch_expression(source, signs):
                         value = nodes.call('min', [value, changed[high]])
                     elif upper_sign > 0:
                         value = changed[high]
+                    # Inside the band of inverted ends, the step keeps the pieces that it holds: the
+                    # midpoint is for ends at rest (docs/design/decisions.md, change 49). Past the band,
+                    # the clip itself fails by name.
                     return nodes.if_else(nodes.compare(['le'], [changed[low], changed[high]]), value, node)
             within = nodes.membership(node)
             if within is not None:

@@ -1946,6 +1946,10 @@ class Resolver:
             reference = next((arg for arg in args if arg.type != PLAIN), args[0])
             for k, arg in enumerate(args):
                 _, args[k] = self.alike(reference, arg, node, node.function)
+            if node.function == 'clip':
+                # The ends of a clip are an interval: ends fixed when the model compiles are checked
+                # here, and the run checks the others each time it evaluates the clip.
+                self.interval(args[1], args[2], 'the interval of this clip', node, tuple(node.args[1:]))
             return Apply('call', tuple(args), reference.type, node.function)
         if node.function == 'abs':
             return Apply('call', tuple(args), args[0].type, 'abs')
@@ -2801,7 +2805,7 @@ class Resolver:
 
     def interval(self, lower, upper, what, node, written=(None, None), floor=None):
         """Refuse a closed interval whose two ends are fixed when the model compiles and reversed,
-        compared in their own units within the default comparison band: a range, a domain or the interval of a test, so that
+        compared in their own units within the default comparison band: a range, a domain, the interval of a test or the ends of a clip, so that
         [6 h, 1 day] runs from 6 h to 24 h, [0.1 day, 2.4 h] holds one value and [5 h, 1 h] is an
         error wherever it stands (spec: reversed bounds are an error). An end that only a run knows
         is not compared here. `what` names the interval (`the range of x`); `written` are the ends as

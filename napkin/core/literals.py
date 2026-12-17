@@ -163,7 +163,8 @@ def _root(number):
 
 
 def _clip(value, low, high):
-    """`clip` exactly; None for bounds in the wrong order, which fail where a run reads them."""
+    """`clip` exactly; None for bounds in the wrong order, which a run reads with their band: inside it,
+    their midpoint, and past it a failure (`evaluation._clip`)."""
     return None if low > high else min(max(value, low), high)
 
 

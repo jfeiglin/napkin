@@ -263,6 +263,7 @@ ITEM = '<item>'  # the bare name of the member that the test of a `where` is abo
 # The failure of a membership whose interval is reversed when it is read, by the words that every
 # evaluator of a program gives it.
 REVERSED = 'the interval of a membership test is reversed'
+REVERSED_CLIP = 'the interval of a clip is reversed'
 
 
 # The side of its band (1 above, -1 below) from which a difference that enters the band changes the
@@ -1501,15 +1502,39 @@ class Ev:
             x = self.num(args[0])
             return x if self.sign(x, (args[0], E('const', Fraction(0)))) >= 0 else -x
         if name == 'clip':
-            x, lo, hi = (self.num(a) for a in args)
-            return (
-                lo
-                if self.sign(x - lo, args[:2]) < 0
-                else hi
-                if self.sign(x - hi, (args[0], args[2])) > 0
-                else x
-            )
+            return self.clip(*args)
         raise RunFailed(f'the function {name} is not known')
+
+    def clip(self, x, lo, hi):
+        """`clip(x, lo, hi)`: x held inside the interval [lo, hi] (docs/language/values-and-types.md),
+        as `min(max(x, lo), hi)`. Its ends are an interval (docs/language/numerics.md, "Intervals and
+        bounds"), read as a membership reads its ends (`_within`): ends reversed when they are read, or
+        just after, fail the run by name, and the first time from which ends that move are reversed is
+        a stop. Ends inverted inside their band give their midpoint where they are read at rest: in a
+        formula that is no rate. A rate reads what its step uses (change 49): `min(max(x, lo), hi)` on
+        the sides of x that the step holds, also inside the band of inverted ends. That is lo where the
+        step holds x below both ends, and hi where it holds x below lo alone
+        (`napkin/engine/continuous/integrate.py`), which changes where lo passes hi: a stop."""
+        value, low, high = (self.num(a) for a in (x, lo, hi))
+        ends = isinstance(low, (Fraction, Poly, int)) and isinstance(high, (Fraction, Poly, int))
+        rate = self.shared.rating > 0
+        if ends:
+            start = self.reversed_from(low, high, (lo, hi))
+            if start == 0:
+                raise RunFailed(
+                    f'{REVERSED_CLIP}: {show(E("fn", "clip", [x, lo, hi]))} reads [{low}, {high}]'
+                )
+            if start is not None:
+                self.shared.stops.append(start)
+            if not rate and self.sign(low - high) > 0:
+                return plain((low + high) * Fraction(1, 2))
+        if self.sign(value - low, (x, lo)) < 0:
+            if rate and ends and self.sign(low - high) > 0:
+                if self.mode == 'germ' and isinstance(plain(value - high), Poly):
+                    return high if self.sign(value - high, (x, hi)) > 0 else low
+                return high
+            return low
+        return high if self.sign(value - high, (x, hi)) > 0 else value
 
     def extreme(self, name, args):
         """`min` or `max` over scalars and the members of collections."""

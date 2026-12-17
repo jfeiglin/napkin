@@ -439,12 +439,26 @@ def _extreme(reduce):
 
 
 def _clip(run, node, chosen):
+    """`clip(x, lo, hi)` for each instance: x held inside the interval [lo, hi], whose ends are compared
+    with their band (docs/language/numerics.md, "Intervals and bounds"). Ends inverted by more than
+    their band in any instance fail the call; ends inverted inside it give their midpoint."""
     value, low, high = yield from _numbers(node.args, chosen)
-    if np.any(np.asarray(low) > np.asarray(high)):
-        raise ExpressionError('clip lower bound exceeds upper bound')
+    _, lo, hi = node.args
+    inverted = np.asarray(low) > np.asarray(high)
+    if np.any(inverted):
+        reversed_ = run.ordered('gt', lo, hi, low, high, chosen)
+        if np.any(reversed_):
+            k = int(np.flatnonzero(np.broadcast_to(reversed_, (run.size(chosen),)))[0])
+            ends = [float(np.broadcast_to(end, (run.size(chosen),))[k]) for end in (low, high)]
+            raise ExpressionError(f'clip lower bound exceeds upper bound: [{ends[0]!r}, {ends[1]!r}]')
     if not any(isinstance(arg, np.ndarray) for arg in (value, low, high)):
+        if low > high:
+            return _checked(high + (low - high) / 2)
         return _checked(min(max(value, low), high))
-    return _checked(np.minimum(np.maximum(value, low), high))
+    clipped = np.minimum(np.maximum(value, low), high)
+    if np.any(inverted):
+        clipped = np.where(inverted, high + (np.asarray(low) - np.asarray(high)) / 2, clipped)
+    return _checked(clipped)
 
 
 def _within(run, node, chosen):

@@ -79,9 +79,14 @@ def _power(left, right):
     return float(left) ** right
 
 
-def _clip(value, low, high):
+def _clip(comparisons, operands, value, low, high):
+    """`clip(value, low, high)`: the value held inside the interval [low, high], whose ends `operands`
+    are compared with their band (docs/language/numerics.md, "Intervals and bounds"). Ends inverted by
+    more than their band fail by name; ends inverted inside it admit one point, their midpoint."""
     if low > high:
-        raise ExpressionError('clip lower bound exceeds upper bound')
+        if comparisons.ordered('gt', *operands, low, high):
+            raise ExpressionError(f'clip lower bound exceeds upper bound: [{low!r}, {high!r}]')
+        return high + (low - high) / 2
     return min(max(value, low), high)
 
 
@@ -182,9 +187,9 @@ class _Writer:
     - Each other reader of a value could hide it (a comparison, a membership, a test, `not`, `and`,
       `or`, `min`, `max`, `clip`, a divisor, a power, `exp`, `expm1`, `erf`, a quantity): it reads the
       value checked (`sure`). So do an assignment and an output of a program.
-    - `min`, `max` and `clip` give one of their checked values; `exp`, `expm1` and `erf` of a finite
-      value are finite or raise; a comparison, a membership, `not`, `and` and `or` give a yes/no.
-      Their results need no check.
+    - `min`, `max` and `clip` give one of their checked values, or `clip` the midpoint of two finite
+      ends inside their band; `exp`, `expm1` and `erf` of a finite value are finite or raise; a
+      comparison, a membership, `not`, `and` and `or` give a yes/no. Their results need no check.
     """
 
     def __init__(self, read, constants, units, fold, lean=False, operands=None):
@@ -382,6 +387,22 @@ def _membership(writer, node):
     return f'_within(R.comparisons, _operands[{offset}], {parts})', UNKNOWN
 
 
+def _clipped(writer, node):
+    """`clip(x, lo, hi)`: its ends are compared with their band (`_clip`), so it reads the operands of its
+    ends, as a membership does. A known clip whose ends are reversed stays code, so it fails where a
+    run reaches it."""
+    written = [writer.code(part) for part in node.args]
+    values = [value for _, value in written]
+    if writer.units is not None and all(value is not UNKNOWN for value in values):
+        result = _known(_clip, writer.units.comparisons, node.args[1:], *values)
+        if result is not UNKNOWN:
+            return _literal(result)
+    offset = len(writer.operands)
+    writer.operands.append(node.args[1:])
+    parts = ', '.join(writer.sure(source) for source, _ in written)
+    return writer.given(f'_clip(R.comparisons, _operands[{offset}], {parts})'), UNKNOWN
+
+
 def _lazy(conjunction):
     """The handler of `and` (`conjunction`) or of `or`. A known term decides the value only when no
     term that runs comes before it, because a term that runs can fail."""
@@ -550,12 +571,8 @@ TABLE = ops.handlers(
         ),
         'any': _listed(_terms('or')),
         'all': _listed(_terms('and')),
-        # `_clip` gives one of its three checked values.
-        'clip': _call(
-            lambda args: f'_clip({args[0]}, {args[1]}, {args[2]})',
-            lambda writer, values: _known(_clip, *values),
-            HIDES_ONE,
-        ),
+        # `_clip` gives one of its three checked values, or the midpoint of its two ends.
+        'clip': _clipped,
         # `_within` reads its three checked values once each and gives a yes/no; a reversed interval
         # that the program knows when it is made stays code, so it fails where a run reaches it.
         'within': _membership,

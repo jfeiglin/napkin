@@ -309,7 +309,7 @@ The operators bind from the loosest to the tightest:
 | Function | What it gives |
 | --- | --- |
 | `min(a, b, ...)`, `max(a, b, ...)` | The smallest or the largest argument, or of a projection |
-| `clip(x, lo, hi)` | `x` held inside `[lo, hi]` |
+| `clip(x, lo, hi)` | `x` held inside the interval `[lo, hi]` ([numerics.md](numerics.md#intervals-and-bounds)) |
 | `abs(x)` | The magnitude of `x` |
 | `sqrt(x)` | The square root of `x`, with half the powers of its dimension |
 | `exp`, `expm1`, `ln`, `log1p`, `erf` | The function of a plain number |

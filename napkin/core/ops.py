@@ -281,7 +281,7 @@ OPERATIONS = {
             'clip',
             3,
             'same',
-            'The lower bound is not above the upper bound.',
+            'The lower bound is not above the upper bound by more than their band.',
             'corner',
             _clip_partials,
             ('+', '+', '+'),

@@ -134,6 +134,10 @@ through a float. `0.1 day` is exactly 2.4 h, and `48 people/day` is exactly 2 pe
   its ends, it stops the run by name.
 - The interval `[x, x]` holds the values that compare equal to `x`.
 - Hard bounds that are inverted by less than their band admit one point, their midpoint.
+- The ends of `clip(x, lo, hi)` are an interval, whose ends inverted by less than their band give their
+  midpoint where they are at rest, at a moment, in a stage or in a read at the present, while a step
+  that moves them reads the clip on the sides of `x` that it holds, as each switch
+  ([The band rule](#the-band-rule), [change 49](../design/decisions.md#change-49)).
 - A stock inside its own band of a bound counts as on the bound, for sharing, comparisons and
   triggers. The residual on its books stays. A stock that a step still moves toward its bound is the
   exception: it meets the bound at its root, also across a moment that does not stop or turn its
