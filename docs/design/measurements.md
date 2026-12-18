@@ -431,3 +431,50 @@ the run. Z3 measured both at `fd64e77`, on the commits of one run of each of thr
 
 A snapshot takes 60 to 360 times as long as a savepoint. On `prototype_5y`, a run of about 9 s, the
 snapshots add about 2.7 s.
+
+## The review of 2026-12-09: where the time goes, before and after
+
+The review sampled the stack of the engine while it ran each case, and counted the share of the
+samples inside each of five regions. The regions overlap: a sample counts once for each region on its
+stack. The base is `05bdea4`; the repaired engine is `f0c193d`, the end of the plan of the review
+([the ledger](../progress.md#the-review-of-2026-12-09)). One run of each case, on a machine of four
+cores; the shares, not the seconds, are the measurement, because the thread that samples slows the run.
+
+| Case | Predict conditions | Read conditions in rounds | Make solver steps | Field evaluations | Build sets |
+| --- | --- | --- | --- | --- | --- |
+| washington_dc | 53 → 23 | 19 → 14 | 8 → 10 | 8 → 10 | 14 → 16 |
+| juneau | 71 → 24 | 9 → 5 | 20 → 18 | 4 → 4 | 11 → 10 |
+| heat_wave | 77 → 26 | 1 → 1 | 33 → 29 | 1 → 2 | 11 → 10 |
+| cyber_wartime | 3 → 2 | 9 → 7 | 7 → 6 | 0 → 0 | 15 → 14 |
+| prototype, 0.5 years | 0 → 0 | 0 → 0 | 37 → 38 | 10 → 10 | 33 → 26 |
+| prototype, 1 year | 0 → 0 | 0 → 0 | 38 → 40 | 9 → 9 | 31 → 25 |
+| prototype, 5 years | 0 → 0 | 0 → 0 | 39 → 38 | 10 → 10 | 28 → 26 |
+| synthetic guards, size 40 | 59 → 40 | 21 → 19 | 0 → 0 | 0 → 0 | 4 → 5 |
+| synthetic events, size 40 | 11 → 22 | 22 → 26 | 0 → 0 | 0 → 0 | 25 → 24 |
+| synthetic formulas, size 40 | 0 → 0 | 0 → 0 | 57 → 63 | 0 → 0 | 0 → 0 |
+
+- **The regions** are functions by their names: predict conditions is `Triggers.predict_all` and
+  `Triggers.predict`; read conditions in rounds is `Triggers.conditions` and `Triggers.check`; make
+  solver steps is `step` of a moving method and the solvers of `scipy.integrate`; field evaluations
+  is `rates` of the engine; build sets is `Ways.build`.
+- **At the base, a prediction made the next step of a way** (I5). The repaired engine makes it in
+  `Run.ahead`, so a share of the predictions at the base is the work of a step.
+- **The script** starts a thread that reads the stack of the main thread every half millisecond.
+
+The paired benchmark (`python -B -m tools.bench.paired`) gives the seconds of a cold run of each case
+of the timing set at `f0c193d` over those at the base, the median of three pairs, each sample in a
+process of its own:
+
+| Case | Ratio | The ratios of the pairs |
+| --- | --- | --- |
+| washington_dc | 0.59 | 0.62, 0.59, 0.59 |
+| prototype, 1 year | 0.83 | 0.93, 0.78, 0.83 |
+| prototype, 5 years | 0.89 | 0.90, 0.89, 0.82 |
+| cyber_wartime | 0.95 | 1.18, 0.73, 0.95 |
+| juneau | 0.95 | 0.93, 1.00, 0.95 |
+| heat_wave | 0.99 | 0.99, 0.99, 1.15 |
+| prototype, 0.5 years | 1.13 | 0.81, 1.13, 1.17 |
+
+The prototype at 0.5 years is a case of 1.3 s: its 10 pairs, these 3 and 7 more (whose median is
+1.07), go from 0.81 to 1.27. Its CPU time is that of the base: 8 cold runs of each build, one after the
+other, take a median of 2.32 s and 2.30 s, and the least of 5 warm runs is 1.34 s and 1.39 s.
