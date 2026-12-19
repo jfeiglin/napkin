@@ -88,7 +88,7 @@ from ..core.evaluation import checked_value
 from ..core.fold import PARTS, walked
 from ..core.units import UnitSystem, rational
 from . import parts as p
-from .check import FIXED_PROPERTIES, Found, Scope, defines, resolved, statements
+from .check import FIXED_PROPERTIES, Found, Scope, defines, resolved, statement_expressions
 from .reach import _Reach, reach
 from .record import Key
 from .refs import (
@@ -791,7 +791,7 @@ class Proofs:
     def _statements(self, body, at, stage, event, found, setup=False):
         """The writers, the definitions and the starts of the statements of a stage. The setup writes
         at time 0, before any read of the run, so only its definitions and starts count."""
-        for statement, _ in statements(body):
+        for statement, _ in self.paths.statements.of(body):
             if defines(statement) and statement.target.steps[-1:] in (('request',), ('capacity',)):
                 # Keep the assigned setting distinct from the other setting of the same connection.
                 for point, _ in walked(self._points(statement.target, at, _Selection([]))):
@@ -1387,8 +1387,8 @@ class Proofs:
         elif part.kind == 'stage' and part in index.stages:
             step, at = index.stages[part]
             expression(step.guard, at)
-            for statement, branch in statements(step.body):
-                for expr in _statement_exprs(statement):
+            for statement, branch in self.paths.statements.of(step.body):
+                for expr in statement_expressions(statement):
                     expression(expr, at, branch)
                 if isinstance(statement, p.Move):  # a move fits its stores, or fails whole
                     for end in (statement.source, statement.destination):
@@ -1550,18 +1550,3 @@ def _reached(program, configuration, states):
         if state in found.domains:
             found.add(state, values, reason)
     return found.run()
-
-
-def _statement_exprs(statement):
-    """The expressions that a statement reads."""
-    if isinstance(statement, p.Assign):
-        return (statement.value,)
-    if isinstance(statement, p.Move):
-        return (statement.amount,)
-    if isinstance(statement, p.Start):
-        return statement.args
-    if isinstance(statement, p.If):
-        return (statement.test,)
-    if isinstance(statement, p.Switch):
-        return (statement.selector, *(case.guard for case in statement.cases if case.guard is not None))
-    return ()

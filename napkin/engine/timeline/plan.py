@@ -168,8 +168,7 @@ from ...core.union_find import UnionFind
 from ...core.units import rational
 from ...expressions import UnitSystem, evaluate
 from ...program import parts as p
-from ...program.check import Found, Scope, resolved, statement_bodies
-from ...program.check import statements as program_statements
+from ...program.check import Found, Scope, resolved, statement_expressions
 from ...program.config import METHODS, ConfigurationError, Quantity
 from ...program.record import Key, occurrence_owner
 from ...program.refs import (
@@ -721,7 +720,7 @@ class Plan:
         # (a collection that reads no `this`, steps) -> entries and their projected values
         # (`_keyed`); (ids of those) -> what they read that can change (`_members_part`)
         self._shared, self._members = {}, {}
-        self._statements = dict(_program_statements(program))  # by their origin (`definitions_of`)
+        self._statements = {s.origin: s for s, _ in self.paths.statements.scoped}  # `definitions_of`
         # (the id of an expression or a path of a statement or a step, the owner of its scope) -> (its
         # node over engine names, or what the path names; the expression or the path), bound once
         # (`bind`): at the end of the plan for the setup and the triggers, at its declaration for an
@@ -731,7 +730,7 @@ class Plan:
         # to that member, and the where (`member_test`).
         self._member_tests = {}
         self._refuse_parts()
-        self._occurrence_settings = _occurrence_settings(program)
+        self._occurrence_settings = _occurrence_settings(self.paths)
         self.events = {}  # (member id, event name) -> (template, row, member, Event)
         self.occurrences = {}  # (member id, event name) -> points indexed by start time
         self.frames = {}  # occurrence id -> its scope (template, row, member, Frame)
@@ -836,11 +835,10 @@ class Plan:
     def _refuse_parts(self):
         """The assignment of a collection in a stage, which the language does not have: a
         collection's members are links to them, fixed for the run."""
-        program = self.program
-        for origin, statement in _program_statements(program):
+        for statement, _ in self.paths.statements.scoped:
             if isinstance(statement, p.Assign) and isinstance(statement.value, Path):
                 raise Outside(
-                    f'{origin}: an assignment of a collection in a stage: a collection holds links to '
+                    f'{statement.origin}: an assignment of a collection in a stage: a collection holds links to '
                     'its members, and links are fixed for the run (spec: "A link is set by its '
                     'initializer, by a table or by a `change`, and no stage assigns one")'
                 )
@@ -1414,12 +1412,13 @@ class Plan:
                 for member in found.owner.members:
                     self.stocks.add(name_of(Key(member.id, (found.part.name,))))
 
-        for statements, context in statement_bodies(self.program):
-            scopes = by_template.get(context.template.name, ()) if context.template is not None else (None,)
-            for statement in _statements(statements):
-                if isinstance(statement, p.Move):
-                    for path in (statement.source, statement.destination):
-                        target(path, context, scopes, statement.origin)
+        for statement, context in self.paths.statements.scoped:
+            if isinstance(statement, p.Move):
+                scopes = (
+                    by_template.get(context.template.name, ()) if context.template is not None else (None,)
+                )
+                for path in (statement.source, statement.destination):
+                    target(path, context, scopes, statement.origin)
 
         for template in self.program.templates:
             scopes = by_template.get(template.name, ())
@@ -1443,7 +1442,7 @@ class Plan:
         one that does not resolve here or names no endpoint, is resolved when it runs,
         as before."""
         starts = (Local,) if local else (This, Named, Root, Instances)
-        for path, side, origin, sets in _named_ends(part):
+        for path, side, origin, sets in _named_ends(part, self.paths.statements.of(part)):
             if not isinstance(path.start, starts):
                 continue
             for scope in scopes:
@@ -1467,7 +1466,7 @@ class Plan:
         holds as `{"float": "inf"}`) until a stage writes another. A read of it before then gives no
         limit."""
         starts = (Local,) if local else (This, Named, Root, Instances)
-        for path, origin in _set_capacities(part):
+        for path, origin in _set_capacities(self.paths.statements.of(part)):
             if not isinstance(path.start, starts):
                 continue
             for scope in scopes:
@@ -1955,38 +1954,27 @@ class Plan:
         them (`moment.py`): the target of an assignment, then its value; the amount of a move, then its
         ends; the event of a start, then its arguments; the test of an `if`, then its bodies; the guards
         of a switch, its selector, then its bodies."""
-        for statement in statements:
+        for statement, _ in self.paths.statements.of(statements):
             origin = statement.origin
-            if isinstance(statement, p.Assign):
-                self._bind_point(statement.target, scope, origin)
-                value = statement.value
-                if isinstance(value, p.Priority):
-                    for item in value.items:
-                        self._bind_point(item, scope, origin)
-                elif isinstance(value, Formula):
-                    self._node_once(value.expr, scope, origin)
-                elif isinstance(value, Expr):
-                    self._node_once(value, scope, origin)
-            elif isinstance(statement, p.Move):
-                self._node_once(statement.amount, scope, origin)
-                self._bind_point(statement.source, scope, origin)
-                self._bind_point(statement.destination, scope, origin)
-            elif isinstance(statement, p.Start):
-                self._point_once(statement.event, scope, origin)
-                for expression in statement.args:
-                    self._node_once(expression, scope, origin)
-            elif isinstance(statement, p.If):
-                self._node_once(statement.test, scope, origin)
-                self._bind(statement.then, scope)
-                self._bind(statement.orelse, scope)
-            elif isinstance(statement, p.Switch):
+            if isinstance(statement, p.Switch):
+                # Bind guards first with their own origins, unlike the source-order read inventory.
                 for case in statement.cases:
                     if case.guard is not None:
                         self._node_once(case.guard, scope, case.origin)
                 self._node_once(statement.selector, scope, origin)
-                for case in statement.cases:
-                    self._bind(case.body, scope)
-                self._bind(statement.orelse, scope)
+                continue
+            if isinstance(statement, p.Assign):
+                self._bind_point(statement.target, scope, origin)
+                if isinstance(statement.value, p.Priority):
+                    for item in statement.value.items:
+                        self._bind_point(item, scope, origin)
+            elif isinstance(statement, p.Start):
+                self._point_once(statement.event, scope, origin)
+            for expression in statement_expressions(statement):
+                self._node_once(expression, scope, origin)
+            if isinstance(statement, p.Move):
+                self._bind_point(statement.source, scope, origin)
+                self._bind_point(statement.destination, scope, origin)
 
     def _bind_point(self, path, scope, origin):
         """Bind a path that a statement writes or names (`moment.Moment.statement_point`): through a
@@ -3941,89 +3929,61 @@ def _type_of(value_type):
 # ---- what a program holds, for the refusals ---------------------------------------------------------
 
 
-def _statements(body):
-    """Each statement of a body, and of the bodies inside it."""
-    for statement, _ in program_statements(body):
-        yield statement
-
-
-def _program_statements(program):
-    """(origin, statement) of each statement of the setup, of the stages and of the triggers."""
-    for body, _ in statement_bodies(program):
-        for statement in _statements(body):
-            yield statement.origin, statement
-
-
-def _occurrence_settings(program):
+def _occurrence_settings(paths):
     """Settings written through occurrence references. Declare a slot before installing the
     owner's flows. Each executing statement chooses which instance to write."""
-    found, paths = {}, resolved(program)
-    for body, scope in statement_bodies(program):
-        for statement in _statements(body):
-            if not isinstance(statement, p.Assign):
-                continue
-            path = statement.target
-            if len(path.steps) < 2 or path.steps[-1] not in ('capacity', 'request', 'allocation'):
-                continue
-            owner = paths.found(Path(path.start, path.steps[:-1]), scope)
-            if owner is None or not isinstance(owner.owner, p.Event):
-                continue
-            if owner.kind == 'flow' and path.steps[-1] == 'capacity' and owner.part is not None:
-                field = (owner.part.name,) if owner.of is None else (owner.of.part.name, owner.part.name)
-            elif owner.kind == 'endpoint':
-                field = (owner.part.name, owner.name)
-            else:
-                continue
-            slots = found.setdefault(id(owner.owner), [])
-            setting = (field, path.steps[-1])
-            if setting not in slots:
-                slots.append(setting)
+    found = {}
+    for statement, scope in paths.statements.scoped:
+        if not isinstance(statement, p.Assign):
+            continue
+        path = statement.target
+        if len(path.steps) < 2 or path.steps[-1] not in ('capacity', 'request', 'allocation'):
+            continue
+        owner = paths.found(Path(path.start, path.steps[:-1]), scope)
+        if owner is None or not isinstance(owner.owner, p.Event):
+            continue
+        if owner.kind == 'flow' and path.steps[-1] == 'capacity' and owner.part is not None:
+            field = (owner.part.name,) if owner.of is None else (owner.of.part.name, owner.part.name)
+        elif owner.kind == 'endpoint':
+            field = (owner.part.name, owner.name)
+        else:
+            continue
+        slots = found.setdefault(id(owner.owner), [])
+        setting = (field, path.steps[-1])
+        if setting not in slots:
+            slots.append(setting)
     return found
 
 
-def _set_capacities(part):
-    """(the path to a flow or a leg, the origin) of each assignment of `part` (the setup's
-    statements, or an event's stages and triggers) to a capacity of it, not of an endpoint."""
-    bodies = [part] if not isinstance(part, p.Event) else []
-    if isinstance(part, p.Event):
-        bodies += [step.body for step in part.steps if not isinstance(step, p.Until)]
-        bodies += [trigger.body for trigger in part.triggers]
-    for body in bodies:
-        for statement in _statements(body):
-            target = statement.target if isinstance(statement, p.Assign) else None
-            if (
-                target is not None
-                and target.steps[-1:] == ('capacity',)
-                and not set(target.steps) & set(SIDES)
-            ):
+def _set_capacities(statements):
+    """Assignments to the capacity of a flow or leg, not of an endpoint."""
+    for statement, _ in statements:
+        if isinstance(statement, p.Assign):
+            target = statement.target
+            if target.steps[-1:] == ('capacity',) and set(SIDES).isdisjoint(target.steps):
                 yield Path(target.start, target.steps[:-1]), statement.origin
 
 
-def _named_ends(part):
+def _named_ends(part, statements):
     """(the path to a store, the side, the origin) of each path that names an endpoint
     (`store.outflow` or `store.inflow` and what follows) in `part`: the setup's statements, or an
     event's stages, waits and triggers, with their delays, guards, conditions and captures."""
-    found, bodies = [], []
+    found = []
     if isinstance(part, p.Event):
         for step in part.steps:
             if isinstance(step, p.Until):
                 found.append((step.origin, step.test))
                 continue
             found += [(step.origin, x) for x in (step.delay, step.guard) if x is not None]
-            bodies.append(step.body)
         for trigger in part.triggers:
             found += [(trigger.origin, trigger.test), *((trigger.origin, c.init) for c in trigger.captures)]
             found += [(trigger.origin, trigger.reset.expr)] if trigger.reset is not None else []
-            bodies.append(trigger.body)
-    else:
-        bodies.append(part)
     targets = set()  # the ids of the paths that an assignment writes
-    for body in bodies:
-        for statement in _statements(body):
-            if isinstance(statement, p.Assign):
-                found.append((statement.origin, statement.target))
-                targets.add(id(statement.target))
-            found += [(statement.origin, x) for x in _statement_expressions(statement)]
+    for statement, _ in statements:
+        if isinstance(statement, p.Assign):
+            found.append((statement.origin, statement.target))
+            targets.add(id(statement.target))
+        found.extend((statement.origin, x) for x in statement_expressions(statement))
     for origin, item in found:
         if isinstance(item, Path):
             paths = [item]
@@ -4040,21 +4000,3 @@ def _named_ends(part):
                     )
                     yield Path(path.start, path.steps[:k]), step, origin, sets
                     break
-
-
-def _statement_expressions(statement):
-    """The expressions of one statement, without those of the bodies inside it."""
-    if isinstance(statement, p.Assign):
-        value = statement.value
-        if isinstance(value, Formula):
-            return [value.expr]
-        return [value] if isinstance(value, Expr) else []
-    if isinstance(statement, p.Move):
-        return [statement.amount]
-    if isinstance(statement, p.Start):
-        return list(statement.args)
-    if isinstance(statement, p.If):
-        return [statement.test]
-    if isinstance(statement, p.Switch):
-        return [statement.selector, *(case.guard for case in statement.cases if case.guard is not None)]
-    return []

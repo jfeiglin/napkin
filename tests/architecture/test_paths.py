@@ -139,3 +139,34 @@ def test_the_scan_finds_a_refusal_of_what_the_check_holds():
         [(1, 'InternalFault')],
         [],
     ]
+
+
+def _branch_walks(module):
+    """Functions that distinguish both forms of branching. Binding only needs to recognize a
+    switch, whose guards bind before its selector and have their own origins."""
+    for function in ast.walk(module):
+        if isinstance(function, ast.FunctionDef):
+            forms = {n.attr for n in ast.walk(function) if isinstance(n, ast.Attribute)}
+            forms.update(n.id for n in ast.walk(function) if isinstance(n, ast.Name))
+            if {'If', 'Switch'} <= forms:
+                yield function.name
+
+
+@pytest.mark.parametrize('module', (*READERS, READERS[0].with_name('checkpoints.py')), ids=lambda m: m.name)
+def test_static_readers_share_the_checkers_statement_walk(module):
+    assert not list(_branch_walks(tree(module)))
+
+
+def test_the_scan_finds_an_independent_statement_walk_but_allows_switch_binding():
+    source = """
+def walk(s):
+    if isinstance(s, p.If):
+        yield from walk(s.then)
+    elif isinstance(s, Switch):
+        yield from walk(s.orelse)
+
+def bind(s):
+    if isinstance(s, p.Switch):
+        bind_guards(s.cases)
+"""
+    assert list(_branch_walks(ast.parse(source))) == ['walk']

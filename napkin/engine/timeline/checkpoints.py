@@ -72,7 +72,7 @@ from ...program.config import Configuration
 from ...program.record import Entry, Key, Record
 from ..digest import engine_digest
 from .moment import quantity, span
-from .plan import BUILTINS, STARTS, STATE, _statements, name_of
+from .plan import BUILTINS, STARTS, STATE, name_of
 from .record import HistoryFull, declared
 from .saved import at_stop, save
 
@@ -93,20 +93,16 @@ class Stopped(Exception):
         self.stop = stop
 
 
-def _locations(program):
+def _locations(plan):
     """(the origins of the events and the stages, the origins of the statements of the stages and the
     setup, the origins of the statements of the triggers' bodies)."""
     stages, statements, firings = set(), set(), set()
-    statements.update(statement.origin for statement in _statements(program.setup))
-    for template in program.templates:
+    for statement, scope in plan.paths.statements.scoped:
+        (firings if scope.trigger is not None else statements).add(statement.origin)
+    for template in plan.program.templates:
         for event in template.events:
             stages.add(event.origin)
-            for step in event.steps:
-                if isinstance(step, p.After):
-                    stages.add(step.origin)
-                    statements.update(statement.origin for statement in _statements(step.body))
-            for trigger in event.triggers:
-                firings.update(statement.origin for statement in _statements(trigger.body))
+            stages.update(step.origin for step in event.steps if isinstance(step, p.After))
     return stages, statements, firings
 
 
@@ -118,7 +114,7 @@ class Breaks:
         self.run = run
         self.breakpoints = tuple(breakpoints)
         self.stages, self.statements = {}, {}
-        stages, statements, firings = _locations(run.plan.program)
+        stages, statements, firings = _locations(run.plan)
         for breakpoint in self.breakpoints:
             if not isinstance(breakpoint, Breakpoint):
                 raise CheckpointError(f'{breakpoint!r} is no breakpoint')

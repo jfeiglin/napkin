@@ -193,29 +193,63 @@ class Scope:
     item: Found | None = None
 
 
-def statement_bodies(program):
-    """The setup, stage and trigger bodies with their declaration scopes."""
-    yield program.setup, Scope()
-    for template in program.templates:
-        for event in template.events:
-            for step in event.steps:
-                if isinstance(step, p.After):
-                    yield step.body, Scope(template, event)
-            for trigger in event.triggers:
-                yield trigger.body, Scope(template, trigger=trigger)
+class _Statements:
+    """Statements in source order, with their declaration scope (`scoped`) or branch flag (`of`).
+    A trigger belongs to its event but has its own scope, distinct from an occurrence's."""
+
+    def __init__(self, program):
+        self.scoped, self._parts = [], {}
+        self._add(program.setup, Scope())
+        for template in program.templates:
+            for event in template.events:
+                whole = self._parts[id(event)] = []
+                for step in event.steps:
+                    if isinstance(step, p.After):
+                        whole.extend(self._add(step.body, Scope(template, event)))
+                for trigger in event.triggers:
+                    whole.extend(self._add(trigger.body, Scope(template, trigger=trigger)))
+
+    def _add(self, body, scope):
+        rows = self._parts[id(body)] = tuple(_statements(body))
+        self.scoped.extend((statement, scope) for statement, _ in rows)
+        return rows
+
+    def of(self, part):
+        """Each statement and whether it is inside a branch, for one body or a whole event."""
+        return self._parts[id(part)]
 
 
-def statements(body, branch=False):
+def _statements(body, branch=False):
     """Each statement of a body, with whether it is inside a branch."""
     for statement in body:
         yield statement, branch
         if isinstance(statement, p.If):
-            yield from statements(statement.then, True)
-            yield from statements(statement.orelse, True)
+            yield from _statements(statement.then, True)
+            yield from _statements(statement.orelse, True)
         elif isinstance(statement, p.Switch):
             for case in statement.cases:
-                yield from statements(case.body, True)
-            yield from statements(statement.orelse, True)
+                yield from _statements(case.body, True)
+            yield from _statements(statement.orelse, True)
+
+
+def statement_expressions(statement):
+    """Only the expressions read directly by a statement, in source order. Assignment targets,
+    move endpoints and the event of a start are paths with their own rules."""
+    if isinstance(statement, p.Assign):
+        value = statement.value
+        if isinstance(value, Formula):
+            yield value.expr
+        elif isinstance(value, Expr):
+            yield value
+    elif isinstance(statement, p.Move):
+        yield statement.amount
+    elif isinstance(statement, p.Start):
+        yield from statement.args
+    elif isinstance(statement, p.If):
+        yield statement.test
+    elif isinstance(statement, p.Switch):
+        yield statement.selector
+        yield from (case.guard for case in statement.cases if case.guard is not None)
 
 
 def defines(statement):
@@ -933,14 +967,13 @@ class Paths:
         self._resolved = {}
 
     @cached_property
+    def statements(self):
+        return _Statements(self.program)
+
+    @cached_property
     def definitions(self):
         """Every possible definition in its declaration scope, including every branch."""
-        return tuple(
-            (statement, scope)
-            for body, scope in statement_bodies(self.program)
-            for statement, _ in statements(body)
-            if defines(statement)
-        )
+        return tuple((statement, scope) for statement, scope in self.statements.scoped if defines(statement))
 
     def of(self, path, scope):
         """A path resolved in a scope (`Resolved`), found once."""

@@ -1002,3 +1002,44 @@ def test_a_path_is_fixed_when_it_names_what_is_fixed_by_what_is_fixed():
     for path, scope, names_fixed, fixed in cases:
         resolved = paths.of(path, scope)
         assert (checker.fixed(resolved.found), resolved.fixed) == (names_fixed, fixed), path
+
+
+def test_statements_share_one_order_with_their_scopes_branches_and_expression_reads():
+    b = Builder(UNITS)
+    mode = b.enum('Mode', 'HOLD', 'POUR')
+    update = assign(this.level, formula(this.water))
+    pour = move(q(1, 'L'), this.water, this.spare)
+    choice = switch(this.mode, case(mode.HOLD, update, when=this.on), case(mode.POUR, pour))
+    body = after(q(1, 'h'), builders.if_(this.on, [choice]))
+    trigger = when(this.on, start(this.run, local.seen), captures=(value('seen', 'L', this.water),))
+    tank = b.entity(
+        'tank',
+        value('water', 'L', 8, lower=0),
+        value('spare', 'L', 0, lower=0),
+        value('level', 'L', formula(q(0, 'L'))),
+        value('mode', mode, mode.POUR),
+        value('on', BOOL, True),
+        event('run', param('seen', 'L'), body, trigger),
+    )
+    b.setup(start(tank.run, tank.water))
+    program = b.finish()
+    paths = checker.resolved(program)
+    template = program.template('tank')
+    run = template.events[0]
+    (trigger,) = run.triggers
+    rows = paths.statements.of(run)
+    assert [branch for _, branch in rows] == [False, True, True, True, False]
+    branch, choice, update, pour, fire = (s for s, _ in rows)
+    assert [scope for _, scope in paths.statements.scoped] == [
+        Scope(),
+        *([Scope(template, run)] * 4),
+        Scope(template, trigger=trigger),
+    ]
+    assert paths.definitions == ((update, Scope(template, run)),)
+    assert [tuple(checker.statement_expressions(s)) for s, _ in rows] == [
+        (branch.test,),
+        (choice.selector, choice.cases[0].guard),
+        (update.value.expr,),
+        (pour.amount,),
+        fire.args,
+    ]
