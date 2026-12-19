@@ -142,14 +142,35 @@ def test_the_scan_finds_a_refusal_of_what_the_check_holds():
 
 
 def _branch_walks(module):
-    """Functions that distinguish both forms of branching. Binding only needs to recognize a
-    switch, whose guards bind before its selector and have their own origins."""
+    """Catch a read of either branch body, even if a walker omits the other kind entirely.
+    A path's then(...) extends a path. A switch's case guards bind separately from its bodies."""
     for function in ast.walk(module):
-        if isinstance(function, ast.FunctionDef):
-            forms = {n.attr for n in ast.walk(function) if isinstance(n, ast.Attribute)}
-            forms.update(n.id for n in ast.walk(function) if isinstance(n, ast.Name))
-            if {'If', 'Switch'} <= forms:
-                yield function.name
+        if not isinstance(function, ast.FunctionDef):
+            continue
+        called = {n.func for n in ast.walk(function) if isinstance(n, ast.Call)}
+        attributes = [n for n in ast.walk(function) if isinstance(n, ast.Attribute)]
+        forms = {n.attr for n in attributes} | {n.id for n in ast.walk(function) if isinstance(n, ast.Name)}
+        cases = {
+            loop.target.id
+            for loop in ast.walk(function)
+            if isinstance(loop, (ast.For, ast.comprehension))
+            and isinstance(loop.target, ast.Name)
+            and any(isinstance(n, ast.Attribute) and n.attr == 'cases' for n in ast.walk(loop.iter))
+        }
+        bodies = [n.value for n in attributes if n.attr == 'body']
+        if (
+            any(n.attr == 'then' and n not in called for n in attributes)
+            or (forms & {'If', 'Switch'}
+            and forms & {'orelse', 'body'})
+            or any(isinstance(n, ast.Name) and n.id in cases for n in bodies)
+            or any(
+                isinstance(n, ast.Subscript)
+                and isinstance(n.value, ast.Attribute)
+                and n.value.attr == 'cases'
+                for n in bodies
+            )
+        ):
+            yield function.name
 
 
 @pytest.mark.parametrize('module', (*READERS, READERS[0].with_name('checkpoints.py')), ids=lambda m: m.name)
@@ -170,3 +191,16 @@ def bind(s):
         bind_guards(s.cases)
 """
     assert list(_branch_walks(ast.parse(source))) == ['walk']
+
+
+@pytest.mark.parametrize(
+    'broken',
+    [
+        'if isinstance(s, p.If): yield from walk(s.then)',
+        'if isinstance(s, p.Switch): yield from walk(s.orelse)',
+        'for arm in s.cases: yield from walk(arm.body)',
+        'yield from walk(s.cases[0].body)',
+    ],
+)
+def test_a_walk_of_only_one_kind_of_branch_is_still_a_second_walk(broken):
+    assert list(_branch_walks(ast.parse(f'def walk(s):\n    {broken}'))) == ['walk']

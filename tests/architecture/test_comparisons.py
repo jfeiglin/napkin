@@ -2,6 +2,7 @@
 
 import ast
 from pathlib import Path
+from types import CodeType
 
 from napkin.core import ops
 from napkin.core.comparisons import Comparisons
@@ -54,16 +55,21 @@ def test_the_scan_finds_a_reader_a_writer_and_a_direct_clear():
 
 
 def _exponent_rules(source):
-    """An evaluator repeating the power bound or its diagnostic."""
-    return [
-        ast.unparse(node)
-        for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.Constant) and node.value in (ops.EXPONENT_LIMIT, ops.EXPONENT_ERROR)
-    ]
+    """Look at folded constants inside each function without executing any of the source."""
+    pending = [compile(source, '<power rules>', 'exec')]
+    found = []
+    while pending:
+        for value in pending.pop().co_consts:
+            if isinstance(value, CodeType):
+                pending.append(value)
+            elif value in (ops.EXPONENT_LIMIT, ops.EXPONENT_ERROR):
+                found.append(value)
+    return found
 
 
 def test_the_core_power_domain_lives_in_the_operation_contract():
-    assert _exponent_rules('if abs(power) > 1024: raise ValueError') == ['1024']
+    for bound in ('1024', '2 ** 10', '1 << 10'):
+        assert _exponent_rules(f'def check(power):\n    return abs(power) > {bound}') == [1024]
     assert _exponent_rules("raise ValueError('Exponent exceeds supported magnitude 1024')")
     assert not _exponent_rules('if ops.exponent_too_large(power): raise ValueError(ops.EXPONENT_ERROR)')
     assert [

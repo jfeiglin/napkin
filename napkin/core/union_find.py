@@ -1,5 +1,7 @@
 """Connected sets for the checker and engine. Each caller decides which edges to join."""
 
+from operator import index
+
 
 class UnionFind:
     """With no argument, discover members in order of first use. An iterable fixes the members
@@ -9,10 +11,15 @@ class UnionFind:
 
     def __init__(self, members=None):
         self._grow = members is None
-        if isinstance(members, int):
-            self._parent = list(range(members))
+        if self._grow:
+            self._parent = {}
+            return
+        try:
+            size = index(members)
+        except TypeError:
+            self._parent = {member: member for member in members}
         else:
-            self._parent = {} if self._grow else {member: member for member in members}
+            self._parent = list(range(size))
 
     def __iter__(self):
         parent = self._parent

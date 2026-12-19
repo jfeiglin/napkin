@@ -198,25 +198,27 @@ class _Statements:
     A trigger belongs to its event but has its own scope, distinct from an occurrence's."""
 
     def __init__(self, program):
-        self.scoped, self._parts = [], {}
-        self._add(program.setup, Scope())
+        self.scoped = [(statement, Scope()) for statement, _ in _statements(program.setup)]
         for template in program.templates:
             for event in template.events:
-                whole = self._parts[id(event)] = []
-                for step in event.steps:
-                    if isinstance(step, p.After):
-                        whole.extend(self._add(step.body, Scope(template, event)))
-                for trigger in event.triggers:
-                    whole.extend(self._add(trigger.body, Scope(template, trigger=trigger)))
+                for body, trigger in self._bodies(event):
+                    scope = Scope(template, event) if trigger is None else Scope(template, trigger=trigger)
+                    self.scoped.extend((statement, scope) for statement, _ in _statements(body))
 
-    def _add(self, body, scope):
-        rows = self._parts[id(body)] = tuple(_statements(body))
-        self.scoped.extend((statement, scope) for statement, _ in rows)
-        return rows
+    @staticmethod
+    def _bodies(event):
+        for step in event.steps:
+            if isinstance(step, p.After):
+                yield step.body, None
+        for trigger in event.triggers:
+            yield trigger.body, trigger
 
     def of(self, part):
-        """Each statement and whether it is inside a branch, for one body or a whole event."""
-        return self._parts[id(part)]
+        """The branch flag is relative to the given body or event, including any nested body.
+        Walk the statements directly without hashing their expression trees."""
+        if isinstance(part, p.Event):
+            return tuple(row for body, _ in self._bodies(part) for row in _statements(body))
+        return tuple(_statements(part))
 
 
 def _statements(body, branch=False):

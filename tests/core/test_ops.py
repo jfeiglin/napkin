@@ -333,7 +333,8 @@ def test_the_unit_and_the_interval_of_a_sum_are_those_of_its_chain():
 
 
 @pytest.mark.parametrize('sign', [1, -1])
-def test_the_power_domain_in_units_exact_arithmetic_and_both_evaluators(sign):
+@pytest.mark.parametrize('limit', [1024, 7])
+def test_the_power_domain_in_units_exact_arithmetic_and_both_evaluators(sign, limit, monkeypatch):
     from fractions import Fraction
 
     import numpy as np
@@ -341,12 +342,16 @@ def test_the_power_domain_in_units_exact_arithmetic_and_both_evaluators(sign):
     from napkin.core import arrays
     from napkin.core.literals import EXACT
 
-    edge, outside = 1024 * sign, 1025 * sign
+    # A change in the contract must reach every consumer, including the exact arithmetic.
+    message = f'Exponent exceeds supported magnitude {limit}'
+    if limit != 1024:
+        monkeypatch.setattr(ops, 'EXPONENT_LIMIT', limit)
+        monkeypatch.setattr(ops, 'EXPONENT_ERROR', message)
+    edge, outside = limit * sign, (limit + 1) * sign
     one = expr.const(1)
     valid = expr.binary('pow', one, expr.const(edge))
     invalid = expr.binary('pow', one, expr.const(outside))
     column = expr.binary('pow', one, expr.ref('x'))
-    message = 'Exponent exceeds supported magnitude 1024'
     assert EXACT['pow'](Fraction(1), Fraction(edge)) == 1
     assert EXACT['pow'](Fraction(1), Fraction(outside)) is None
     assert units.unit_of(valid, {}, UNITS)[0] == units.NUMBER

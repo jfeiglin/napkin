@@ -218,7 +218,39 @@ def _calls(function, names):
     return found
 
 
-def unguarded(functions, reads, changing, undone=frozenset(), scratch=frozenset()):
+def _initializers(trees, owners):
+    """Accept a private helper only if *every* reference is a direct self call in the
+    initialization chain. Any other use, including an escaped bound method or a lookup by
+    name, may run after construction. Scan other classes and modules for those uses too."""
+    uses = {}
+    for tree in trees:
+        direct = {
+            statement.value.func: method.name
+            for cls in tree.body
+            if isinstance(cls, ast.ClassDef) and cls.name in owners
+            for method in cls.body
+            if isinstance(method, ast.FunctionDef)
+            for statement in method.body
+            if isinstance(statement, ast.Expr)
+            and isinstance(statement.value, ast.Call)
+            and isinstance(statement.value.func, ast.Attribute)
+            and isinstance(statement.value.func.value, ast.Name)
+            and statement.value.func.value.id == 'self'
+        }
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr.startswith('_'):
+                uses.setdefault(node.attr, set()).add(direct.get(node))
+            elif (
+                isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith('_')
+            ):
+                uses.setdefault(node.value, set()).add(None)
+    initial = {'__init__'}
+    while more := {name for name, callers in uses.items() if callers <= initial} - initial:
+        initial.update(more)
+    return initial - {'__init__'}
+
+
+def unguarded(functions, reads, changing, undone=frozenset(), scratch=frozenset(), initial=frozenset()):
     """{name: the writes} of each function of `functions` ({name: (class name, node)}) that writes the
     state of `reads` and neither grows the course nor is excused (see the module): `undone` names
     the functions that put back what they change, `scratch` the attributes that an evaluation keeps
@@ -252,7 +284,7 @@ def unguarded(functions, reads, changing, undone=frozenset(), scratch=frozenset(
         grows |= {key for key in functions if calls[key] & grows}
         changed = len(grows) != before
     constructors = {key for key in functions if key.partition('.')[0] == '__init__'}
-    excused = grows | constructors | (functions.keys() & undone)
+    excused = grows | (functions.keys() & undone)
     callers = {}
     for key, called in calls.items():
         for name in called:
@@ -268,7 +300,7 @@ def unguarded(functions, reads, changing, undone=frozenset(), scratch=frozenset(
         changed = len(excused) != before
     found = {}
     for key, (owner, node) in functions.items():
-        if key in excused:
+        if key in excused or key in constructors or key in initial:
             continue
         writes = [
             (line, attribute, what)
@@ -282,13 +314,15 @@ def unguarded(functions, reads, changing, undone=frozenset(), scratch=frozenset(
 
 def test_each_function_that_changes_what_a_read_of_an_instance_gives_grows_its_course():
     changing = _changing_methods()
+    owners = {base.__name__ for cls in WAYS.values() for base in cls.__mro__[:-1]}
+    initial = _initializers((ast.parse(path.read_text()) for path in (ROOT / 'napkin').rglob('*.py')), owners)
     found = {}
     for method, cls in sorted(WAYS.items()):
         undone = {name for name, (methods, _) in UNDONE.items() if method in methods}
         scratch = {name for name, (methods, _) in SCRATCH.items() if method in methods}
         found.update(
             (f'{method}: {name}', writes)
-            for name, writes in unguarded(_functions(cls), READS, changing, undone, scratch).items()
+            for name, writes in unguarded(_functions(cls), READS, changing, undone, scratch, initial).items()
         )
     assert found == {}
 
@@ -340,9 +374,11 @@ class Held:
 
 
 def test_the_scan_finds_a_function_that_changes_a_read_and_keeps_the_course():
-    (node,) = ast.parse(SCAN).body
+    tree = ast.parse(SCAN)
+    initial = _initializers([tree], {'Held'})
+    (node,) = tree.body
     functions = {child.name: ('Held', child) for child in node.body}
-    found = unguarded(functions, ('level_at', 'peek'), frozenset({'start'}))
+    found = unguarded(functions, ('level_at', 'peek'), frozenset({'start'}), initial=initial)
     # Only the constructor calls `_initial`, but `moved` also runs during an update.
     # `bumped` grows the course, `_shift` is called only by it, and `booked` writes what no read reads.
     assert {name: [what for _, _, what in writes] for name, writes in found.items()} == {
@@ -352,7 +388,30 @@ def test_the_scan_finds_a_function_that_changes_a_read_and_keeps_the_course():
     assert unguarded(functions, ('level_at', 'peek'), frozenset({'start'}), scratch={'offset'}) == {
         'Held.queued': found['Held.queued']
     }
-    assert unguarded(functions, ('level_at', 'peek'), frozenset({'start'}), undone={'queued', 'moved'}) == {}
+    assert (
+        unguarded(
+            functions, ('level_at', 'peek'), frozenset({'start'}), initial=initial, undone={'queued', 'moved'}
+        )
+        == {}
+    )
+
+
+@pytest.mark.parametrize(
+    'use',
+    [
+        'def update(held): held._initial()',
+        'def update(held): getattr(held, "_initial")()',
+        '    def reset(self): self._initial()',
+        '    def later(self): return self._initial',
+        '    def reset(self): other = self; other._initial()',
+        '    def prepare(self): return lambda: self._initial()',
+    ],
+)
+def test_construction_does_not_excuse_a_write_reachable_by_a_live_instance(use):
+    trees = [ast.parse(SCAN + use)] if use.startswith(' ') else [ast.parse(SCAN), ast.parse(use)]
+    functions = {child.name: ('Held', child) for child in trees[0].body[0].body}
+    found = unguarded(functions, ('level_at',), frozenset(), initial=_initializers(trees, {'Held'}))
+    assert 'Held._initial' in found
 
 
 def test_a_table_that_a_method_keeps_of_what_it_found_is_no_change():

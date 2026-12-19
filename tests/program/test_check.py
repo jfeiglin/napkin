@@ -1043,3 +1043,34 @@ def test_statements_share_one_order_with_their_scopes_branches_and_expression_re
         (pour.amount,),
         fire.args,
     ]
+
+
+def test_statement_inventory_accepts_copies_and_walks_nested_defaults_as_bodies():
+    b = Builder(UNITS)
+    mode = b.enum('Mode', 'OFF', 'ON')
+    fallback = builders.if_(this.on, [assign(this.count, 1)], [assign(this.count, 2)])
+    choice = switch(this.mode, case(mode.OFF, assign(this.count, 3)), orelse=[fallback])
+    b.entity(
+        'meter',
+        value('mode', mode, mode.ON),
+        value('on', BOOL, True),
+        value('count', '', 0),
+        event('choose', after(q(1, 'h'), choice)),
+    )
+    program = b.finish()
+    rows = checker.resolved(program).statements
+    (event_,) = program.template('meter').events
+    body = event_.steps[0].body
+    (choice,) = body
+    (fallback,) = choice.orelse
+    expected = (
+        (choice, False),
+        (choice.cases[0].body[0], True),
+        (fallback, True),
+        (fallback.then[0], True),
+        (fallback.orelse[0], True),
+    )
+    assert rows.of(replace(event_)) == rows.of(tuple(list(body))) == expected
+    assert rows.of(choice.orelse) == ((fallback, False), *expected[3:])
+    assert rows.of(fallback.orelse) == ((fallback.orelse[0], False),)
+    assert rows.of(()) == ()

@@ -1,5 +1,6 @@
 """The connected sets of the program checker and the run."""
 
+import numpy as np
 import pytest
 
 from napkin.core.union_find import UnionFind
@@ -47,3 +48,10 @@ def test_excluding_a_representative_keeps_the_group_and_the_order_of_its_other_m
     sets.join(3, 0)
     assert sets.groups(exclude={0, 4}) == [[1, 3], [2, 5]]
     assert sets.groups() == [[0, 1, 3], [2, 5], [4]]
+
+
+def test_numpy_sizes_use_dense_indices_and_numpy_members_keep_their_names():
+    sets = UnionFind(np.int64(3))
+    sets.join(2, 0)
+    assert sets.groups() == [[0, 2], [1]]
+    assert UnionFind(np.array([5, 3])).groups() == [[5], [3]]
