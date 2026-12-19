@@ -48,6 +48,45 @@ def test_a_number_that_a_choice_gives_scales_a_quantity_by_its_largest_size():
     assert policy.floor(by_zero, expr.const(0)) == 0.5  # a division by zero adds nothing
 
 
+def test_the_choices_of_a_list_are_combined_without_expanding_all_rows(monkeypatch):
+    """Many two-valued entries, with an interior value that can determine the final divisor."""
+    product = comparisons.product
+
+    def pairs(*args):
+        assert len(args) <= 2
+        return product(*args)
+
+    monkeypatch.setattr(comparisons, 'product', pairs)
+    choices = [expr.if_else(expr.ref(f'p{i}'), expr.const(1), expr.const(2)) for i in range(32)]
+    policy = Comparisons(None)
+    assert set(policy._sides(expr.call('max', [*choices, expr.const(1.5)]))) == {1.5, 2}
+    assert set(policy._sides(expr.call('min', [*choices, expr.const(1.5)]))) == {1, 1.5}
+    assert set(policy._sides(expr.call('sum', choices))) == set(range(32, 65))
+
+
+def test_a_fixed_argument_keeps_its_value_through_a_named_root_and_a_power():
+    policy = Comparisons(None, named=lambda name: Binding(1, expr.const(4)))
+    root = expr.call('sqrt', [expr.ref('four')])
+    power = expr.binary('pow', expr.ref('four'), expr.const(0.5))
+    assert policy._sides(root) == policy._sides(power) == (2,)
+
+
+def test_a_choice_remains_a_possible_divisor_in_the_core_and_its_independent_walk():
+    from napkin.core import evaluation
+    from tests.core.reference import UNITS, walked
+
+    choice = expr.const(17)
+    for i in range(16, 0, -1):
+        test = expr.compare(['eq'], [expr.ref('which'), expr.const(i)])
+        choice = expr.if_else(test, expr.const(i), choice)
+    divisor = expr.binary('sub', choice, expr.const(8.125))
+    ratio = expr.binary('div', expr.ref('x'), divisor)
+    near = expr.compare(['eq'], [ratio, expr.const(5e-9)])
+    values = {'which': 8, 'x': 0}
+    assert walked(near, values)
+    assert evaluation.value(near, values, UNITS)
+
+
 def test_deep_inline_operations_and_named_scale_definitions_use_an_explicit_stack():
     depth = sys.getrecursionlimit() + 20
     leaf = expr.ref('leaf')

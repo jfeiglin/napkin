@@ -197,60 +197,65 @@ def _sum_scales(unit, args, subtract):
     return _Scale(unit, max(map(_magnitude, terms.values()), default=0.0), terms)
 
 
-# The most values of a number that no quantity supplies that a floor follows through a selection: past
-# it, the smallest, the largest and the one nearest zero but zero stand for them all.
-SIDES = 16
-
-# How the values of a number that no quantity supplies follow from those of its arguments: through
-# arithmetic. Each other operation gives a value that a floor does not follow (a test, a function of a
-# plain number), as one that the run gives; a conditional selects among its sides (`_union`).
-_SIDE_OPERATIONS = ops.handlers(
-    'the values of a number that no quantity supplies',
-    {
-        'neg': operator.neg,
-        'pos': operator.pos,
-        'add': operator.add,
-        'sub': operator.sub,
-        'mul': operator.mul,
-        'div': operator.truediv,
-        'pow': operator.pow,
-        'min': lambda *values: min(values),
-        'max': lambda *values: max(values),
-        'sum': lambda *values: sum(values),
-        'clip': lambda value, low, high: min(max(value, low), high),
-        'abs': abs,
-    },
-    unsupported=[
-        name
-        for name, operation in ops.OPERATIONS.items()
-        if operation.units not in ('number', 'same', 'product', 'quotient', 'power')
-    ],
-)
-
-
-def _kept(values):
-    """The values of a selection, each once; past `SIDES`, the three that its floors read."""
-    values = tuple(dict.fromkeys(values))
-    if len(values) <= SIDES:
-        return values
-    nonzero = [value for value in values if value]
-    return tuple(dict.fromkeys((min(values), max(values), *([min(nonzero, key=abs)] if nonzero else ()))))
-
-
 def _combined(operation, found):
     """The values of an operation on numbers that each can take some values (`found`), or None."""
     if any(values is None for values in found):
         return None
-    results = []
+    results = {}
     for chosen in product(*found):
         try:
             result = operation(*chosen)
+            if result is not None and not isinstance(result, complex) and math.isfinite(result):
+                results[result] = None
         except (ArithmeticError, ValueError, TypeError):
             continue  # a side whose value is undefined adds nothing
-        if isinstance(result, complex) or not math.isfinite(result):
-            continue
-        results.append(result)
-    return _kept(results)
+    return tuple(results)
+
+
+def _arithmetic_sides(op, found, factor):
+    """A later offset can make any candidate the smallest divisor. Keep each distinct value until
+    the operation that needs its size, without multiplying out all combinations of a list."""
+    from .evaluation import RUNTIME
+    from .literals import EXACT
+
+    if any(values is None for values in found):
+        return None
+    if not all(found):
+        return ()
+    name = op.name
+    if name == 'pos':
+        return found[0]
+    if name in ('min', 'max'):
+        # A value can be the minimum exactly when every argument can reach at least that value.
+        # The maximum has the opposite test.
+        bound = min(map(max, found)) if name == 'min' else max(map(min, found))
+        keep = operator.le if name == 'min' else operator.ge
+        return tuple(dict.fromkeys(v for values in found for v in values if keep(v, bound)))
+    if name == 'sum':
+        total = found[0]
+        for values in found[1:]:
+            total = _combined(EXACT['add'], (total, values))
+        return total
+    if name == 'clip':
+
+        def clipped(x, low, high):
+            if low <= high:
+                return EXACT[name](x, low, high)
+            point = collapsed_interval(factor, 0, low, high)
+            return None if point is None else point[0]
+
+        return _combined(clipped, found)
+    if op.units in ('root', 'power', 'plain'):
+
+        def real(*values):
+            if all(isinstance(v, Fraction) for v in values):
+                exact = EXACT[name](*values)
+                if exact is not None:
+                    return exact
+            return RUNTIME['_power' if name == 'pow' else name](*map(float, values))
+
+        return _combined(real, found)
+    return _combined(EXACT[name], found)
 
 
 class Binding(NamedTuple):
@@ -450,16 +455,18 @@ class Comparisons:
     def _side_rule(self, node):
         """(the nodes that the values of a number come from, how its values follow from theirs)."""
         from .evaluation import value
+        from .units import finite_number
 
         if not expr.names(node):
             try:
-                found = value(node, {}, self.units)
+                found = self.literal_value(node)
+                if found is None:
+                    found = value(node, {}, self.units)
             except (ArithmeticError, ValueError, TypeError, LookupError, ExpressionError):
                 found = None
             if isinstance(found, bool):
                 found = float(found)
-            number = isinstance(found, (int, float, Decimal, Fraction))
-            return (), lambda _: (found,) if number and math.isfinite(found) else None
+            return (), lambda _: (found,) if finite_number(found) else None
         if isinstance(node, expr.Ref):
             source = self._binding(node.name).floor
             if isinstance(source, expr.Node):
@@ -470,11 +477,11 @@ class Comparisons:
         if isinstance(node, expr.IfElse):
             return (node.body, node.orelse), _union
         if isinstance(node, expr.Call) and node.function == 'q':
-            conversion = self.units.parse_unit(node.args[1].value).scale
+            conversion = self.units.exact_scale(node.args[1].value)
             return node.args[:1], lambda found: _combined(lambda v: v * conversion, found)
-        operation = _SIDE_OPERATIONS.get(ops.operation_of(node))
-        if operation is not None:
-            return node.children, lambda found: _combined(operation, found)
+        op = ops.OPERATIONS.get(ops.operation_of(node))
+        if op and op.units in ('number', 'same', 'product', 'quotient', 'power', 'root', 'plain'):
+            return node.children, lambda found: _arithmetic_sides(op, found, self.factor)
         return (), lambda _: None
 
     def _operation(self, node, args):
@@ -543,7 +550,7 @@ class Comparisons:
         """A power: the floor of each exponent that the program gives, the largest where it selects
         among them; an exponent that the run gives leaves the floor as it is."""
         values = self._sides(node.right)
-        if values is None or values == (1,) or values == (1.0,):
+        if not values or values == (1,):
             return first
         sizes = []
         for exponent in values:
@@ -688,7 +695,7 @@ def _union(found):
     """The values of a selection: each value of each of its sides, or None where the run gives one."""
     if any(values is None for values in found):
         return None
-    return _kept(value for values in found for value in values)
+    return tuple(dict.fromkeys(value for values in found for value in values))
 
 
 def _scale_operands(node):

@@ -52,8 +52,6 @@ def real(value):
     return value
 
 
-# The most values of a number that no quantity supplies that a floor follows (`comparisons.SIDES`).
-SIDES = 16
 SIDE_OPERATIONS = {**ARITHMETIC, 'pow': operator.pow}
 CALL_SIDES = {
     'min': lambda *v: min(v),
@@ -62,14 +60,6 @@ CALL_SIDES = {
     'clip': lambda x, low, high: min(max(x, low), high),
     'abs': abs,
 }
-
-
-def _kept(values):
-    values = tuple(dict.fromkeys(values))
-    if len(values) <= SIDES:
-        return values
-    nonzero = [value for value in values if value]
-    return tuple(dict.fromkeys((min(values), max(values), *([min(nonzero, key=abs)] if nonzero else ()))))
 
 
 def _sides(node):
@@ -99,7 +89,12 @@ def _sides(node):
     if any(values is None for values in found):
         return None
     if rule is None:
-        return _kept(value for values in found for value in values)
+        return tuple(dict.fromkeys(value for values in found for value in values))
+    if isinstance(node, expr.Call) and node.function in ('sum', 'min', 'max'):
+        values = found[0]
+        for more in found[1:]:
+            values = tuple(dict.fromkeys(rule(x, y) for x in values for y in more))
+        return values
     results = []
     for chosen in itertools.product(*found):
         try:
@@ -109,7 +104,7 @@ def _sides(node):
         if isinstance(result, complex) or not math.isfinite(result):
             continue
         results.append(result)
-    return _kept(results)
+    return tuple(dict.fromkeys(results))
 
 
 def _largest(values):

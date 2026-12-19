@@ -220,11 +220,12 @@ class Coll:
     Projection changes the value and retains the owner of the key. Rekeying makes the current
     member the owner, whose field supplies the comparison scale and whose creation breaks ties."""
 
-    __slots__ = ('items', 'key_field')
+    __slots__ = ('items', 'key_field', 'source')
 
     def __init__(self, items, key_field=None):
         self.items = tuple(items)
         self.key_field = key_field
+        self.source = None
 
 
 @dataclass
@@ -271,10 +272,6 @@ REVERSED_CLIP = 'the interval of a clip is reversed'
 # (docs/language/numerics.md, "The band rule").
 EDGES = {'>=': (-1,), '<': (-1,), '<=': (1,), '>': (1,), '==': (-1, 1), '!=': (-1, 1)}
 
-# The most values of a number that no quantity supplies that a floor follows through a selection: past
-# it, the smallest, the largest and the one nearest zero but zero stand for them all.
-SIDES = 16
-
 
 def _difference(x, y):
     """The difference of two operands, as a polynomial in the time since the moment where one moves."""
@@ -287,12 +284,8 @@ def _rate(p, tau):
 
 
 def kept(values):
-    """The values of a selection, each once; past `SIDES`, the three that its floors read."""
-    values = tuple(dict.fromkeys(values))
-    if len(values) <= SIDES:
-        return values
-    nonzero = [value for value in values if value]
-    return tuple(dict.fromkeys((min(values), max(values), *([min(nonzero, key=abs)] if nonzero else ()))))
+    """Every distinct value of a selection, including possible divisors after an offset."""
+    return tuple(dict.fromkeys(values))
 
 
 def largest(values):
@@ -427,6 +420,9 @@ class Ev:
     def val(self, e):
         """The value of an expression."""
         target = self.ref(e)
+        if isinstance(target, Coll) and e._k in ('where', 'call', 'attr'):
+            # A named view keeps the source of its possible members, including excluded rows.
+            target.source = e, self.scope
         if e._k in ('name', 'attr') or isinstance(target, Coll):
             self.operands[id(e)] = target
         return self.deref(target)
@@ -922,6 +918,8 @@ class Ev:
         if member is None and kind in ('attr', 'call'):
             selection = self.selection(expression)
             if selection is not None:
+                if len(selection) == 1 and isinstance(selection[0], Cell | Res):
+                    return self.operand(selection[0])  # the same quantity, including cancellation
                 return self.selected(expression, selection)
         if member is not None or kind in ('attr', 'name'):
             ref = member
@@ -1060,15 +1058,16 @@ class Ev:
         if kind == 'const':
             value = args[0]
             return (value,) if isinstance(value, (int, Fraction)) and not isinstance(value, bool) else None
+        choices = args[1:] if kind == 'if' else self.selection(expression)
+        if choices is not None:
+            found = [self.sides(arm) for arm in choices]
+            return None if None in found else kept(value for values in found for value in values)
         if kind in ('name', 'attr'):
             try:
                 target = self.ref(expression)
             except RunFailed:
                 return None
             return self.sides(target) if isinstance(target, Cell) else None
-        if kind == 'if':
-            found = [self.sides(arm) for arm in args[1:]]
-            return None if None in found else kept(value for values in found for value in values)
         if kind == 'neg':
             found = self.sides(args[0])
             return None if found is None else kept(-value for value in found)
@@ -1091,9 +1090,16 @@ class Ev:
             if args[0] == 'abs':
                 return kept(abs(value) for value in found[0])
             if args[0] == 'clip':
-                return kept(min(max(x, low), high) for x, low, high in itertools.product(*found))
+                return kept(
+                    min(max(x, low), high) if low <= high else (low + high) / 2
+                    for x, low, high in itertools.product(*found)
+                    if low <= high or low - high <= self.band(*args[1][1:], low, high)
+                )
             pick = min if args[0] == 'min' else max
-            return kept(pick(chosen) for chosen in itertools.product(*found))
+            results = found[0]
+            for values in found[1:]:
+                results = kept(pick(x, y) for x in results for y in values)
+            return results
         return None
 
     def definitions(self, cell):
@@ -1102,14 +1108,11 @@ class Ev:
         return self.run.definitions_of(cell)
 
     def selection(self, expression):
-        """The members that a keyed read (`c.at(k).x`, `c.at(k)`) can select, whatever its key: of a
-        collection that grows during the run, every member that the program can make. None for any
-        other read."""
+        """The members that a keyed read (`c.at(k).x`, `c.at(k)`) can select. A literal creation
+        number can name just one member under the configured band. A collection that grows during
+        the run counts every member that the program can make. None for any other read."""
         steps = []
-        while expression._k == 'attr' and expression._a[0]._k != 'call':
-            steps.append(expression._a[1])
-            expression = expression._a[0]
-        if expression._k == 'attr':
+        while expression._k == 'attr':
             steps.append(expression._a[1])
             expression = expression._a[0]
         if expression._k != 'call' or expression._a[1] != 'at':
@@ -1117,8 +1120,15 @@ class Ev:
         found = self.collection(expression._a[0])
         if found is None:
             return None
+        collection, changing = found
+        (key,) = expression._a[2]
+        items = collection.items
+        if not changing and collection.key_field is None and key._k == 'const':
+            selected = self.keyed_member(collection, key, self.num(key))
+            if selected is not None:  # a missing lookup fails only if the run reads it
+                items = (selected,)
         members = []
-        for _, _, value in found[0].items:
+        for _, _, value in items:
             member = value
             for step in reversed(steps):
                 member = self.attr(member, step)
@@ -1141,12 +1151,16 @@ class Ev:
         are every member that the program can make: any occurrence of its event (`Run.any_occurrence`),
         or each flow that can meet its endpoint (`Run.flows_ever`). None for what is no collection."""
         kind, args = expression._k, expression._a
-        if kind == 'where':
+        if kind == 'where' or (kind == 'call' and args[1] in ('where', 'by')):
             found = self.collection(args[0])
-            return None if found is None else (found[0], True)
-        if kind == 'call' and args[1] in ('where', 'by'):
-            found = self.collection(args[0])
-            return None if found is None else (found[0], found[1] or args[1] == 'where')
+            if found is None:
+                return None
+            if kind == 'where' and args[1]._k == 'const':
+                return found if args[1]._a[0] else (Coll(()), found[1])
+            if kind == 'call' and args[1] == 'by':
+                # A field key cannot be narrowed by a literal creation number.
+                return Coll(found[0].items, args[2][0]._a[0]), found[1]
+            return found[0], True
         if kind == 'attr':
             if args[1] == 'occurrences':
                 bound = self.ref(args[0])
@@ -1169,6 +1183,11 @@ class Ev:
             found = self.ref(expression)
         except RunFailed:
             return None
+        if isinstance(found, Cell):  # a named collection
+            found = self.view.cells.get(found)
+            if isinstance(found, Coll) and found.source is not None:
+                source, scope = found.source
+                return self.fork(scope).collection(source)
         return (found, False) if isinstance(found, Coll) else None
 
     def band(self, a, b, x, y):
@@ -1461,24 +1480,29 @@ class Ev:
             return Coll(keyed, field)
         if method == 'at':
             x = self.num(args[0])
-            found = None
-            for item in c.items:  # the greatest key at or below x; of equal keys the later-created member
-                key = self.attr(item[1], c.key_field) if c.key_field else item[0]
-                if self.keyed(x, item[0], (args[0], key)) < 0:
-                    continue
-                if found is None:
-                    found = item
-                    continue
-                previous = self.attr(found[1], c.key_field) if c.key_field else found[0]
-                order = self.sided(item[0], found[0], (key, previous))
-                if order > 0 or (order == 0 and item[1].number > found[1].number):
-                    found = item
+            found = self.keyed_member(c, args[0], x)
             if found is None:
                 at = x(0) if isinstance(x, Poly) else x
                 empty = ' (the collection is empty)' if not c.items else ''
                 raise RunFailed(f'{show(base)}.at({show(args[0])}): no member at or below {at}{empty}')
             return found[2]
         raise RunFailed(f'{show(base)}.{method}(...) is not a method of a collection')
+
+    def keyed_member(self, c, selector, x):
+        """The greatest key at or below x, with ties going to the later-created member."""
+        found = None
+        for item in c.items:
+            key = self.attr(item[1], c.key_field) if c.key_field else item[0]
+            if self.keyed(x, item[0], (selector, key)) < 0:
+                continue
+            if found is None:
+                found = item
+                continue
+            previous = self.attr(found[1], c.key_field) if c.key_field else found[0]
+            order = self.sided(item[0], found[0], (key, previous))
+            if order > 0 or (order == 0 and item[1].number > found[1].number):
+                found = item
+        return found
 
     # --- functions ---------------------------------------------------------------------------------
 

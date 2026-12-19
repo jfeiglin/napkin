@@ -5,6 +5,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
+from napkin.model.compile import compile_text
 from napkin.program.build import (
     BOOL,
     Builder,
@@ -38,6 +39,122 @@ def values(program, configuration, names, reader):
     record = run(program, configuration)
     assert record.failure is None
     return [v.values[0] for v in read(record, program, keys, [1])]
+
+
+@pytest.mark.parametrize('reader', ['engine', 'reference'])
+@pytest.mark.parametrize(('rtol', 'near'), [(1e-9, True), (1e-11, False)])
+def test_a_literal_creation_number_preserves_the_selected_quantity(reader, rtol, near):
+    """A fixed natural key can select only one member. A field key or an input can select both."""
+    model = compile_text(
+        """scenario "One row or many"
+    horizon 1 h
+Entry:
+    input size = 1
+    x: number = 0 scale this.size
+    k = formula(1)
+first: Entry
+second: Entry
+    size = 100
+    k = formula(100)
+rows = Entry.instances
+subset = Entry.instances.where(size <= 1)
+input idx = 0
+tank:
+    direct = formula(Entry.instances.at(0).x == 0.000000005)
+    alias = formula(rows.at(0).x == 0.000000005)
+    kept = formula(Entry.instances.where(true).at(0).x == 0.000000005)
+    near = formula(<second, first>.at(0.9999999995).x == 0.000000005)
+    cancelled = formula(Entry.instances.at(0).x - first.x == 0.00000000001)
+    varying = formula(rows.at(idx).x == 0.000000005)
+    rekeyed = formula(Entry.instances.by(size).at(1).x == 0.000000005)
+    filtered = formula(subset.at(0).x == 0.000000005)
+    fixed_factor = formula(first.x * rows.at(0).k == 0.000000005)
+    varying_factor = formula(first.x * rows.at(idx).k == 0.000000005)
+""",
+        UNITS,
+    )
+    config = Configuration(Request(1), numerics=Numerics(rtol=rtol))
+    expected = {
+        'direct': False,
+        'alias': False,
+        'kept': False,
+        'near': near,
+        'cancelled': False,
+        'varying': True,
+        'rekeyed': True,
+        'filtered': True,
+        'fixed_factor': False,
+        'varying_factor': True,
+    }
+    assert values(model.program, config, expected, reader) == list(expected.values())
+
+
+@pytest.mark.parametrize('reader', ['engine', 'reference'])
+def test_a_formula_alias_preserves_an_exact_literal_factor_and_a_stored_number_has_its_own_floor(reader):
+    """The factor is 1/8 either way, so the product has floor 2/8. A stored factor has floor 1."""
+    model = compile_text(
+        """scenario "A small residual"
+    horizon 1 h
+tank:
+    x: number = 0 scale 2
+    a = formula(10000000000000000)
+    k = formula(this.a + 0.125 - this.a)
+    inline = formula(10000000000000000 + 0.125 - 10000000000000000)
+    stored: number = 0.125
+    named = formula(this.x * this.k == 0.000000000125)
+    direct = formula(this.x * this.inline == 0.000000000125)
+    outside = formula(this.x * this.k == 0.000000001)
+    inside = formula(this.x * this.stored == 0.000000001)
+""",
+        UNITS,
+    )
+    names = ['k', 'inline', 'named', 'direct', 'outside', 'inside']
+    assert values(model.program, model.configuration, names, reader) == [
+        0.125,
+        0.125,
+        True,
+        True,
+        False,
+        True,
+    ]
+
+
+@pytest.mark.parametrize('reader', ['engine', 'reference'])
+def test_a_named_end_of_a_clip_gives_the_same_midpoint_as_an_inline_literal(reader):
+    """The midpoint factor is 1.00000000025. Its band includes a gap just beyond the lower value's."""
+    model = compile_text(
+        """scenario "Two nearby ends"
+    horizon 1 h
+tank:
+    x: number = 0
+    a = formula(1.0000000005)
+    named = formula(this.x * clip(0, this.a, 1) == 0.000000001000000000125)
+    direct = formula(this.x * clip(0, 1.0000000005, 1) == 0.000000001000000000125)
+""",
+        UNITS,
+    )
+    assert values(model.program, model.configuration, ['named', 'direct'], reader) == [True, True]
+
+
+@pytest.mark.parametrize('reader', ['engine', 'reference'])
+@pytest.mark.parametrize('count', [16, 17, 20])
+def test_a_divisor_uses_the_smallest_nonzero_size_after_its_offset(reader, count):
+    """8 is an interior choice. After subtracting 8.125 it gives floor 2 / (1/8) = 16."""
+    choice = ''.join(f'{i} if this.which == {i} else ' for i in range(1, count)) + str(count)
+    model = compile_text(
+        f"""scenario "An offset divisor"
+    horizon 1 h
+tank:
+    input which = 8
+    x: number = 0 scale 2
+    k = formula({choice})
+    ratio = formula(this.x / (this.k - 8.125))
+    inside = formula(this.ratio == 0.000000005)
+    outside = formula(this.ratio == 0.000000017)
+""",
+        UNITS,
+    )
+    assert values(model.program, model.configuration, ['k', 'inside', 'outside'], reader) == [8, True, False]
 
 
 @pytest.mark.parametrize('reader', ['engine', 'reference'])
