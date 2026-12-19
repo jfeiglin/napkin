@@ -1,13 +1,28 @@
 # Changes
 
-## Unreleased (language 0.2.3)
+## Unreleased (language 0.2.4)
 
 This release replaces the language and the engine. A model of version 0.0.1 does not compile: write
 it again in the new language. [docs/language/changes.md](docs/language/changes.md) gives each removed
 word and form, and what replaced it. The catalogue and the examples are in the new language.
 [docs/README.md](docs/README.md) lists the new documentation.
 
-**The language, version 0.2.3** ([docs/language/README.md](docs/language/README.md)).
+**Recompile programs for language 0.2.4.** A value lookup now keeps its key for the comparison
+settings of each run. Recompile from the model text and revalidate edits against its new hash.
+Use the original engine to resume a checkpoint from an older build.
+
+- Changes to formulas reach scheduled rates, assertions and proofs. Deferred delays retain the
+  definitions in force at entry. Historical rate and lag reads follow the definitions in force
+  at the reported time.
+- Component checks the signs of constant-driven flows and preserves large equilibria. A named
+  Boolean rate condition switches at the same time as its inline expression.
+- Allocation handles ties at capacities, and a small fraction of a large request can receive service.
+  Each probe counts toward the fair-sharing budget.
+- The Python API rejects nonfinite horizons, converts edits exactly before checking their bounds
+  and accepts a single iterator of times for several requested values.
+- Signed settings of direct `SOURCE -> SINK` flows remain an [open language question](docs/known-issues.md).
+
+**The language, version 0.2.4** ([docs/language/README.md](docs/language/README.md)).
 
 - A value has a type, an owner and a lifetime. `name: unit = value` declares a stored value, and
   `formula(...)` declares a calculation that the engine does each time that it reads it.

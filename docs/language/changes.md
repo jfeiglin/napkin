@@ -1,6 +1,6 @@
 # Changes from the old language
 
-This page lists each word and each form of the old language, version 0.0.1, that version 0.2.3
+This page lists each word and each form of the old language, version 0.0.1, that version 0.2.4
 removed or replaced. It says what to write now. It is the only page of the reference that names the
 removed forms. The rulings D0 to D17 and the changes 1 to 43 are in
 [design/decisions.md](../design/decisions.md).

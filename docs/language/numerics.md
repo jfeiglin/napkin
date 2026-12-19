@@ -112,6 +112,11 @@ In a comparison:
 - Two operands that the engine compares independently use the larger of their two floors.
 - The relative term `factor × max(|a|, |b|)` always applies, also when both floors are zero.
 
+When a multiplier or divisor can take several literal values, every distinct possibility counts.
+For example, if the possible values of `k` are 1 through 17, the smallest magnitude of
+`k - 8.125` is 0.125. The floor of `x / (k - 8.125)` is eight times the floor of `x`.
+Giving this divisor its own formula leaves the floor unchanged.
+
 ## Exact literals
 
 A number that the model writes is the exact decimal of its text. The compiler never reads it
@@ -547,12 +552,12 @@ The configuration of a run holds its numerical settings. A model sets only the s
 | --- | ---: | --- |
 | `rtol` | 1e-9 | Sets the relative tolerance for integration. It also affects the comparison factor. |
 | `atol_factor` | 1e-10 | Sets the absolute tolerance for a stock as a fraction of its scale. It also affects the comparison factor. |
-| `max_step` | 1 h | The step cap. `resolution` sets it for the default run. Its meaning depends on the method ([methods.md](../engine/methods.md#integration-tolerances)): on Component, the interval at which the engine reads the roots and the rates inside a long step; on MovingDeclared, the longest step of the solver. Sparse does not read it. |
+| `max_step` | 1 h | The step cap. `resolution` sets it for the default run. On Component, Sparse and MovingDeclared it sets the spacing of checks inside a long step ([methods.md](../engine/methods.md#integration-tolerances)). The solver chooses the length of its steps. |
 | `max_evaluations` | 2,000,000 | The most evaluations of the rates in one run |
 | `crossing` | 1e-8 h | The half width of the window of a moment. The window of a moment at time t holds the times from t − `crossing` to t + `crossing`, both ends included. The first time that the engine tells apart from t is the first float time past t + `crossing`. A time in the window after a moment is due at the moment, and a contact in the window joins it ([Contacts and placement](#contacts-and-placement)). The engine places a change of a trigger's condition or of a keyed read to within it, and a stock's arrival at a bound closer, at its root ([Where a change is placed](#where-a-change-is-placed)). A run whose solver takes 1,000 steps in a row, each shorter than it, stops (`chattering`). |
 
-The engine chooses its own steps. A run that needs finer steps on Component or MovingDeclared sets
-`max_step`.
+A smaller `max_step` makes the engine check the field and the conditions more often inside a long
+step. A failed check can make the solver try a shorter step.
 
 ## Reproducibility
 

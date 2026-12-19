@@ -1,6 +1,6 @@
 # The napkin language
 
-This reference gives the rules of the napkin language, version 0.2.3. It tells what each line of a
+This reference gives the rules of the napkin language, version 0.2.4. It tells what each line of a
 `.scn` file means and what the engine does with it. Every rule here is the rule of the compiler and
 the engine in this repository. Each example is a model, or a part of a model, that compiles.
 

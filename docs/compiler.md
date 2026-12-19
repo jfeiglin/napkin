@@ -484,7 +484,10 @@ each scope once, as a `check.Resolved`: what its start and each of its steps nam
 `check.Found` each, from `Resolver.chain`), the type and unit of a read of it (`domain`, in the
 algebra of `core/units.py`), and whether it is fixed for the run (`fixed`). One rule says what is
 fixed (`check.fixed`): a member, an input and a link. A path is fixed when it names one of these
-through no occurrences of an event, and when each lookup on its way has a fixed key. A `where` may
+through no occurrences of an event, and when each lookup on its way has a fixed query, membership,
+filter and effective key field. A literal creation number in a value expression stays a lookup in
+the program. The plan selects its member under the comparison settings of the run. A structural
+link or flow end has to name one member before the run is configured. A `where` may
 also read what is fixed for the life of its member: the ends of a flow, and the arguments and the
 start time of an occurrence (`where_live`). `paths.bare(name, scope)` gives what a bare name declares,
 and `paths.step(found, name)` what one step names. Its readers:
@@ -636,7 +639,7 @@ without the parser. The file holds the canonical bytes of the program and of its
 
 ```text
 napkin program 4               the name of the format and FORMAT_VERSION
-language 0.2.3                 LANGUAGE_VERSION
+language 0.2.4                 LANGUAGE_VERSION
 program <size> <sha256>        the program's canonical bytes, and their digest
 <the program's bytes>
 table <size>                   the side table's canonical bytes
@@ -645,7 +648,7 @@ table <size>                   the side table's canonical bytes
 
 - `FORMAT_VERSION` (4) names the layout and the dataclasses of the file. It goes up with each change
   of a dataclass, a field added, removed, renamed or moved included.
-- `LANGUAGE_VERSION` (`0.2.3`) names what a program means. It goes up with each change of what a
+- `LANGUAGE_VERSION` (`0.2.4`) names what a program means. It goes up with each change of what a
   program computes. The model hash covers it.
 - A loader reads only its own format and language. It refuses any other by name, and the remedy is
   to compile the model again.

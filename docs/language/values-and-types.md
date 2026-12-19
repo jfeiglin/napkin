@@ -463,6 +463,10 @@ this)`, `destination` is a link of each route and `this` is the member that owns
   start of an occurrence and the creation number of a flow. A key that moves keeps its side inside
   the band as a comparison does ([The band rule](numerics.md#the-band-rule)). A rate reads a keyed
   read by the time at its key times, and by the natural keys with no band, as its step does.
+- A value read by the creation number of a template member uses the comparison settings of the
+  run. Giving the collection a name leaves this selection unchanged. For example, with the default
+  band, `Place.instances.at(0.9999999995)` reaches the second member if there is one. A link or
+  flow end fixes the structure of the model when it compiles and uses the exact creation number.
 - `x` must be of the dimension of the key. The engine converts it before the comparison.
 - Above the last key, the last member applies. A lookup in an empty collection, or below the first
   key, fails when the run evaluates it.
