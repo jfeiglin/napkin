@@ -1539,8 +1539,7 @@ RESTARTS = {
         {'piece'},
         'the line of each kept store at the horizon where its set made no step: no line starts again',
     ),
-    ('napkin/engine/continuous/kernels.py', 'affine_segment'): ({'contact'}, CROSSING),
-    ('napkin/engine/continuous/kernels.py', 'compartment_solution'): ({'contact'}, CROSSING),
+    ('napkin/engine/continuous/kernels.py', '_line_contacts'): ({'contact'}, CROSSING),
 }
 
 

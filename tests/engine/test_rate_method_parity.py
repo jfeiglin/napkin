@@ -208,3 +208,34 @@ def test_a_clock_switch_has_the_same_rate_behind_boolean_formulas(method, settin
     water, rate = read(record, program, ['plant.water', 'plant.fill.actual_rate'], [12, 24, 36, 48])
     assert water.values == pytest.approx([12, 24, 120, 216])
     assert rate.values == pytest.approx([1, 8, 8, 8])
+
+
+@pytest.mark.parametrize('drain', ['0 L/h', 'formula(this.outlet / (1 h))'])
+def test_a_constant_feed_stops_on_the_same_bound_with_a_moving_outlet(drain):
+    """The feed empties at 2 h in both closed forms. The outlet then receives nothing."""
+    program, record = simulate(
+        f"""plant:
+    feed: L = 2 L in [0,]
+    outlet: L = 0 L in [0,]
+    flow supply: this.feed -> this.outlet
+        request = 1 L/h
+    flow drain: this.outlet -> SINK
+        request = {drain}
+""",
+        'component',
+        3,
+    )
+    assert record.failure is None
+    times = (1, 2, 3)
+    feed, outlet = read(record, program, ['plant.feed', 'plant.outlet'], times)
+    assert feed.values == pytest.approx((1, 0, 0))
+    expected = (
+        (1, 2, 2)
+        if drain == '0 L/h'
+        else (
+            1 - math.exp(-1),
+            1 - math.exp(-2),
+            (1 - math.exp(-2)) * math.exp(-1),
+        )
+    )
+    assert outlet.values == pytest.approx(expected)

@@ -103,6 +103,7 @@ fails when another module does the work of the mechanism itself or reaches aroun
 | What a path of a program names in each scope | `napkin/program/check.py` | `test_paths.py` |
 | The failures of the engine and their kinds | `napkin/engine/failures.py` | `test_failures.py` |
 | The tolerances and the numerical limits of the engine | `napkin/engine/numerics.py` | `test_numerics.py` |
+| Ordered union and lookup of connected sets | `napkin/core/union_find.py` | `test_union_find.py` |
 | Local sharing | `napkin/engine/sharing.py` | `test_sharing.py` |
 | A read of a collection: the entries that a `where` keeps, and the entry that a key selects | `napkin/engine/timeline/collections.py` | `test_collections.py` |
 | The methods of the timeline: their interface and their registry | `napkin/engine/timeline/way.py`, `ways.py` | `test_ways.py` |

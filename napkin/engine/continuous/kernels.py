@@ -530,20 +530,27 @@ def affine_segment(system, run, classifier, derivative, descriptors, end):
         return None
     if _moves_held(run, derivative != 0):
         return None
-    stops = []
-    exact_targets = []
-    for kind, desc in descriptors:
-        if kind == 'bound':
-            i, bound = desc
-            limit = s.lower[i] if bound == 'min' else s.upper[i]
-            desired_sign = -1 if bound == 'min' else 1
-            if derivative[i] * desired_sign > 0:
-                crossing = s.faces.contact(i, y[i], derivative[i], time, s.state_ids[i])
-                stops.append(crossing)
-                exact_targets.append((crossing, i, limit))
-    end = min([end] + [stop for stop in stops if stop <= end])
-    targets = {i: limit for at, i, limit in exact_targets if abs(at - end) <= s.cfg.crossing}
+    end, targets = _line_contacts(s, run, descriptors, end, derivative)
     return end, Affine(time, y.copy(), derivative.copy()), targets
+
+
+def _line_contacts(system, run, descriptors, end, slopes, coupled=None):
+    """Stop at the first outward contact and keep all targets within its crossing window.
+    Certified compartment rows preserve their zero lower bound. The remaining rows are lines."""
+    contacts = []
+    for kind, desc in descriptors:
+        if kind != 'bound':
+            continue
+        i, bound = desc
+        if coupled is not None and coupled[i] and bound == 'min' and system.lower[i] == 0:
+            continue
+        toward = -1 if bound == 'min' else 1
+        if slopes[i] * toward > 0:
+            at = system.faces.contact(i, run.y[i], slopes[i], run.time, system.state_ids[i])
+            target = system.lower[i] if bound == 'min' else system.upper[i]
+            contacts.append((at, i, target))
+            end = min(end, at)
+    return end, {i: target for at, i, target in contacts if abs(at - end) <= system.cfg.crossing}
 
 
 def repayment_shapes(system):
@@ -623,6 +630,28 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
         # endpoint too, and its capacity or its request can change a rate inside the segment.
         return None
     start, state = run.time, run.y
+    found = _compartment_matrix(s, run, field, classifier)
+    if found is None:
+        return None
+    matrix, leg_terms, coupled = found
+    dimension = len(state)
+    # A store that the segment holds on a bound stays there, or no closed form holds: a row of the
+    # matrix moves it, and so does a constant rate. And the flows at it keep their own forms, or
+    # local sharing gives them rates that move, which the frozen shares of the start do not.
+    if _moves_held(run, coupled | (matrix[:dimension, dimension] != 0)):
+        return None
+    if _shares_held(s, run, field, {j for j, _ in leg_terms}):
+        return None
+    end, targets = _line_contacts(s, run, descriptors, end, matrix[:dimension, dimension], coupled)
+    solution = MatrixExponential.of(matrix, dimension, start, state)
+    solution.initial_rates = field.delivered
+    solution.leg_terms = leg_terms
+    return end, solution, targets
+
+
+def _compartment_matrix(s, run, field, classifier):
+    """Build the field from live affine arms and certify its rows and each individual leg."""
+    start, state = run.time, run.y
     units, index, lower, upper = s.units, s.index, s.lower, s.upper
     flows = s.flows
     proven_zero, dynamic_dependencies = classifier.proven_zero, classifier.dynamic_dependencies
@@ -649,16 +678,15 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
         if math.isfinite(upper[index[cash]]) or math.isfinite(upper[index[debt]]):
             return None
         weights = {cash: 1.0, debt: -1.0}
-        moved = []  # what each active flow adds to cash-debt for each unit of its rate
-        for flow in flows.values():
-            if proven_zero(flow.rate):
-                continue
-            moved.append(weights.get(flow.target, 0) - weights.get(flow.source, 0))
-        if any(weight < 0 for weight in moved):
+        if any(
+            weights.get(flow.target, 0) < weights.get(flow.source, 0)
+            for flow in flows.values()
+            if not proven_zero(flow.rate)
+        ):
             return None
         if state[index[cash]] - state[index[debt]] >= floor:
-            coverage[cash] = debt
-            return 0.0, {index[debt]: 1 / a}
+            coverage[index[cash]] = index[debt]
+            return {index[debt]: (1 / a, 1 / a)}
         return None
 
     for node, debt, cash, constants in repayment_shapes(s):
@@ -708,21 +736,19 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
         (`decreasing_caps` keeps it below the cap through the segment)."""
         certificate = repayment_certificates.get(node)
         if certificate:
-            return {column: (value, value) for column, value in certificate[1].items()}
+            return certificate
         if len(node.args) != 2:
             raise forms.Nonlinear(nodes.notation(node))
         first = yield node.args[0]
         second = yield node.args[1]
-        if forms.number(first) is not None and forms.number(second) is None:
-            cap, arm = first, second
-        elif forms.number(second) is not None and forms.number(first) is None:
-            cap, arm = second, first
-        else:
+        a, b = forms.number(first), forms.number(second)
+        if (a is None) == (b is None):
             raise forms.Nonlinear(nodes.notation(node))
+        cap, arm = (b, first) if a is None else (a, second)
         constant, coefficients = _affine(arm)
         value = constant + sum(v * state[k] for k, v in coefficients.items())
-        if value <= forms.number(cap) and constant >= 0 and all(v >= 0 for v in coefficients.values()):
-            decreasing_caps[node] = constant, coefficients
+        if value <= cap and constant >= 0 and all(v >= 0 for v in coefficients.values()):
+            decreasing_caps[node] = coefficients
             return arm
         raise forms.Nonlinear(nodes.notation(node))
 
@@ -732,8 +758,6 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
         """The affine form of a rate (`core/linear.py`): (its constant, {row: coefficient}), with each
         live branch, or None where no affine form writes it. The formulas that it reads are followed
         with no recursion (`fold.fold`)."""
-        if proven_zero(expr):
-            return 0.0, {}
         try:
             return _affine(_kept(forms.form(expr, known, number, test, table)))
         except forms.Nonlinear:
@@ -762,37 +786,52 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
                 for column, coefficient in coefficients.items():
                     matrix[row, column] += sign * coefficient
     linear_part = matrix[:dimension, :dimension]
-    matrix[:dimension, dimension] = field.rates(start, state) - linear_part @ state
-    # When the aggregate field of the requested linear transactions points
-    # inward at every zero face, coefficient cancellation supplies the
-    # constant term exactly in expression algebra.
-    # This keeps a balanced pass-through queue stationary at its zero face.
-    nominal_positive = all(
-        nominal_constant[i] >= 0
-        and all(
-            linear_part[i, k] >= 0
-            for k in range(dimension)
-            if k != i and not (s.state_ids[i] in coverage and k == index[coverage[s.state_ids[i]]])
-        )
-        for i in range(dimension)
-        if np.any(linear_part[i])
-    )
-    nominal_positive = nominal_positive and all(
+    coupled = np.any(linear_part, axis=1)
+    offset = matrix[:dimension, dimension]
+    offset[:] = field.rates(start, state) - linear_part @ state
+
+    # Coefficient cancellation keeps balanced pass-through queues stationary. Use it only
+    # if the requested field points inward, including on the held, constant-rate rows.
+    nominal = all(
         nominal_constant[i] >= 0 if bound == 'min' else nominal_constant[i] <= 0
         for i, bound in run.active_bounds
-        if not np.any(linear_part[i])
+        if not coupled[i]
     )
-    if nominal_positive:
-        matrix[:dimension, dimension] = nominal_constant
+    for i in np.flatnonzero(coupled):
+        if math.isfinite(upper[i]) or (math.isfinite(lower[i]) and lower[i] != 0):
+            return None
+        # A certified repayment may subtract the paired debt. All other contributions
+        # at a zero face must point inward for either choice of the constant term.
+        debt = coverage.get(i)
+        for k in range(dimension):
+            if k in (i, debt):
+                continue
+            if linear_part[i, k] < 0:
+                return None
+            nominal = nominal and not math.isnan(linear_part[i, k])
+        nominal = nominal and nominal_constant[i] >= 0
+    if nominal:
+        offset[:] = nominal_constant
+    if np.any(offset[coupled] < 0):
+        return None
+    if not _positive_legs(s, state, matrix, coupled, leg_terms, decreasing_caps):
+        return None
+    return matrix, leg_terms, coupled
+
+
+def _positive_legs(s, state, matrix, coupled, leg_terms, decreasing_caps):
+    """Check the drivers of individual legs and the selected arms of capped rates."""
+    dimension, lower = len(state), s.lower
+    linear_part = matrix[:dimension, :dimension]
     # A nonnegative coefficient guarantees a nonnegative contribution only while its driver
     # stays nonnegative. Check each leg, including terms that cancel in the aggregate field.
     # A driver on a descending line needs a bound that stops it before it can go negative.
     drivers = {k for _, terms in leg_terms for k in terms}
-    drivers.update(k for _, terms in decreasing_caps.values() for k in terms)
+    drivers.update(k for terms in decreasing_caps.values() for k in terms)
     for k in drivers:
-        if state[k] < 0 or (not linear_part[k].any() and matrix[k, dimension] < 0 and lower[k] < 0):
-            return None
-    for _constant, coefficients in decreasing_caps.values():
+        if state[k] < 0 or (not coupled[k] and matrix[k, dimension] < 0 and lower[k] < 0):
+            return False
+    for coefficients in decreasing_caps.values():
         weights = np.zeros(dimension)
         for column, coefficient in coefficients.items():
             weights[column] = coefficient
@@ -809,9 +848,9 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
             while pending:
                 i = pending.pop()
                 if s.monotone[i] or lower[i] != 0:
-                    return None
+                    return False
                 if matrix[i, dimension] < 0 or any(linear_part[i, k] < 0 for k in range(dimension) if k != i):
-                    return None
+                    return False
                 for k in np.nonzero(linear_part[i])[0]:
                     if k not in ancestors:
                         ancestors.add(int(k))
@@ -821,44 +860,5 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
                 linear_part[np.ix_(columns, columns)] @ state[columns] + matrix[columns, dimension]
             )
             if np.any(initial_velocity > 0):
-                return None
-    for i in range(dimension):
-        row = linear_part[i]
-        if not np.any(row):
-            continue
-        if math.isfinite(upper[i]) or (math.isfinite(lower[i]) and lower[i] != 0):
-            return None
-        # An outward constant, however small, can empty a stock over a long segment. Only a
-        # genuinely inward or zero field at zero justifies skipping the contact below.
-        allowed_negative = index[coverage[s.state_ids[i]]] if s.state_ids[i] in coverage else i
-        if matrix[i, dimension] < 0 or any(
-            row[k] < 0 for k in range(dimension) if k not in (i, allowed_negative)
-        ):
-            return None
-    exact_targets = []
-    # A store that the segment holds on a bound stays there, or no closed form holds: a row of the
-    # matrix moves it, and so does a constant rate. And the flows at it keep their own forms, or
-    # local sharing gives them rates that move, which the frozen shares of the start do not.
-    if _moves_held(run, np.any(linear_part, axis=1) | (matrix[:dimension, dimension] != 0)):
-        return None
-    if _shares_held(s, run, field, {j for j, _ in leg_terms}):
-        return None
-    for kind, desc in descriptors:
-        if kind == 'bound':
-            i, bound = desc
-            # Positive compartments preserve zero lower bounds. Other
-            # bounds are eligible only on established constant-rate rows.
-            if bound == 'min' and lower[i] == 0 and np.any(matrix[i, :dimension]):
-                continue
-            slope = matrix[i, dimension]
-            target = lower[i] if bound == 'min' else upper[i]
-            toward = -1 if bound == 'min' else 1
-            if slope * toward > 0:
-                crossing = s.faces.contact(i, state[i], slope, start, s.state_ids[i])
-                exact_targets.append((crossing, i, target))
-                end = min(end, crossing)
-    targets = {i: target for at, i, target in exact_targets if abs(at - end) <= s.cfg.crossing}
-    solution = MatrixExponential.of(matrix, dimension, start, state)
-    solution.initial_rates = field.delivered
-    solution.leg_terms = leg_terms
-    return end, solution, targets
+                return False
+    return True

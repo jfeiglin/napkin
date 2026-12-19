@@ -213,6 +213,12 @@ GUARDS = {
         'tests/model/test_expression_programs.py',
         *ENGINE,
     ],
+    'napkin/core/union_find.py': [
+        'tests/architecture/test_union_find.py',
+        'tests/engine/test_sharing_plan.py',
+        'tests/engine/test_closed_form_holds.py',
+        'tests/program/test_check.py',
+    ],
     'napkin/core/comparisons.py': [
         'tests/test_brief_comparisons.py',
         'tests/core/test_comparison_operands.py',
@@ -518,6 +524,8 @@ GUARDS = {
         'tests/engine/test_step_books.py',
     ],
     'napkin/engine/continuous/kernels.py': [
+        'tests/architecture/test_single_homes.py',
+        'tests/engine/test_closed_form_holds.py',
         'tests/engine/test_rate_method_parity.py',
         'tests/engine/test_timeline_long_steps.py',
         'tests/engine/test_turning_values.py',

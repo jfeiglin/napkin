@@ -37,7 +37,10 @@ the project. Continue with the independent work.
 
 | Decision | Owner | Readers | Tests |
 | --- | --- | --- | --- |
-| Which definitions can a stage install? | `napkin/program/check.py` scoped statement walk and `Paths.definitions` | The comparison floors, the plan's fixedness checks and the proofs | `tests/engine/test_writable_dependencies.py` |
+| How are connected sets formed in first-use order? | `napkin/core/union_find.py` keeps the right representative of each join | The program checker, plan, run, methods, sharing and held compartments supply the edges | `tests/core/test_union_find.py`, `tests/architecture/test_union_find.py` |
+| Which keys can change a watched condition? | `Plan.watched_keys` stops at rates and classifies every reachable read once per query | The clock schedules fixed time keys and `Triggers` checks moving selectors and filters | `tests/engine/test_writable_dependencies.py`, `tests/architecture/test_collections.py` |
+| When does an exact segment hit a bound? | `continuous/kernels.py` `_line_contacts` calls `StockFaces.contact` on the eligible rows | Constant-rate and certified compartment solutions retain simultaneous targets | `tests/engine/test_rate_method_parity.py`, `tests/architecture/test_single_homes.py` |
+| Which definitions can a stage install? | `napkin/program/check.py` `Paths.statements`, `statement_expressions` and `Paths.definitions` | The comparison floors, the plan's fixedness checks and the proofs | `tests/engine/test_writable_dependencies.py` |
 | Which member does a key select? | `timeline/collections.py` `Keys.find` and `greatest` | The plan for natural keys, the run and the reader for a particular time | `tests/engine/test_key_selection_rules.py` |
 | When does a bracketed comparison first hold? | `locate.first_true` for adjacent floats, `locate.first_change` for contacts | Time keys, triggers and the shared request watch in `continuous/loop.py` | `tests/architecture/test_locate.py`, `tests/architecture/test_rate_settings.py` |
 | Which settings are valid at an accepted state? | `requests.py` evaluates each raw setting in its own band | Local and declared methods, including Family before clipping | `tests/engine/test_rate_method_parity.py` |
