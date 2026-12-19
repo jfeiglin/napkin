@@ -493,3 +493,20 @@ def test_general_array_bindings_may_use_template_names_inside_a_retained_definit
     expression = texts.read('(outer + 10000000000000000) - 10000000000000000')
     env = {'outer': np.array([1.0, 3.0])}
     assert arrays.values(expression, env, units, 2, bindings).tolist() == [1.0, 3.0]
+
+
+@pytest.mark.parametrize('partial', [False, True], ids=['all', 'selected'])
+def test_bound_rows_track_changes_to_the_scalar_comparison_factor(partial):
+    from napkin.core.evaluation import checked_value
+    from napkin.core.units import UnitSystem
+
+    units = UnitSystem({})
+    units.comparisons.named = lambda name: (1, 1)
+    node = texts.read('enabled and cell > 0')
+    columns = {'cell': ('a', 'b')}
+    env = {'enabled': np.array([True, not partial]), 'cell': np.full(2, 5e-10)}
+    for factor, expected in [(1e-9, False), (1e-10, True), (1e-9, False)]:
+        units.comparisons.factor = factor
+        assert checked_value(node, {'enabled': True, 'cell': 5e-10}, units) == expected
+        rows = arrays.values(node, env, units, 2, columns)
+        assert rows.tolist() == [expected, expected and not partial]

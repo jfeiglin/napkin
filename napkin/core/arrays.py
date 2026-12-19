@@ -153,7 +153,7 @@ class _Pass:
     def band(self, left, right, a, b, places):
         policy = self.registry.comparisons
         if self.bindings and policy.named is not None:
-            key = (left, right, self.bound_names((left, right)))
+            key = (left, right, self.bound_names((left, right)), policy.factor)
             floors = policy.floors.get(key)
             if floors is None and places is None:
                 floors = np.array([self.row_policy(i).band_floor(left, right) for i in range(self.count)])
