@@ -202,10 +202,6 @@ def _native_rows(source, epoch, start, end):
     return [_row_from(piece, max(epoch, piece.t)) for piece in _window(source.pieces, start, end)]
 
 
-def _formula_reads(node):
-    return sorted(set(nodes.names(node)) - {'t'})
-
-
 def _freeze_pieces(pieces, finish, value):
     """The outgoing piece at the finish holds the value captured by the run."""
     del pieces[bisect_left(pieces, finish, key=lambda piece: piece[0]) :]
@@ -433,25 +429,15 @@ def _layers(formulas):
     return switch_layers(tuple(pairs), formulas)
 
 
-def _fit_boundaries(start, end, roots, crossing):
-    """Keep the endpoints of this moment span. Coalesce only located roots near a boundary."""
-    if not roots:
-        return (start, end)
-    kept = [start]
-    for at in sorted(set(roots)):
-        if at - kept[-1] > crossing and end - at > crossing:
-            kept.append(at)
-    kept.append(end)
-    return kept
-
-
-def _bend_times(layers, operand, start, end, tolerance, crossing):
-    """Roots of numeric branch surfaces inside a piece, inner decisions before their users.
+def _fit_boundaries(layers, operand, start, end, tolerance, crossing):
+    """The endpoints and bends of a numeric piece, inner decisions before their users.
 
     The difference between two smooth operands can cross zero twice. Fit that difference,
     split at its turning points, and locate each change of sign against the actual operands.
     Sampling only the selected result can miss an entire narrow min/max arm.
     """
+    if not layers:
+        return start, end
     roots = set()
     bounds = [start, end]
     for layer in layers:
@@ -500,13 +486,48 @@ def _bend_times(layers, operand, start, end, tolerance, crossing):
                     # An inactive branch need not have a value here. The ordinary fit
                     # still reports any failure of the selected expression.
                     continue
-        bounds = _fit_boundaries(start, end, roots, crossing)
-    # The caller applies the same rule to the roots from all layers together.
-    return sorted(roots)
+        # Keep both endpoints. Coalesce only located roots near a boundary.
+        bounds = [start]
+        for at in sorted(roots):
+            if at - bounds[-1] > crossing and end - at > crossing:
+                bounds.append(at)
+        bounds.append(end)
+    return bounds
+
+
+def _formula_fit(numerics, scale, discrete, at, tried, rounding, operand, *, rebase):
+    """Fit a formula between successive postings. The recorder keeps the opening tolerance
+    through bends. A reader rebases it at each bend of the expression it evaluates."""
+    crossing = numerics.crossing
+
+    def tolerance(value):
+        size = max(scale, abs(float(value))) if _line_number(value) else scale
+        return np.array([numerics.atol_factor * size])
+
+    def fit(start, end, first, layers):
+        if discrete:
+            return _switches(tried, start, end, first, crossing)
+        allowed = tolerance(first)
+        bounds = _fit_boundaries(layers, operand, start, end, allowed, crossing)
+        pieces = []
+        for lo, hi in pairwise(bounds):
+            if lo != start:
+                first = tried(lo)
+                if rebase:
+                    allowed = tolerance(first)
+            pieces.extend(_numbers(at, tried, lo, hi, first, allowed, crossing, rounding))
+        return pieces
+
+    return fit
 
 
 def _line_number(value):
     return isinstance(value, (float, int)) and not isinstance(value, bool)
+
+
+def held_piece(piece):
+    """A piece with no motion between its postings."""
+    return piece.curve is None and piece.rate == 0
 
 
 def recorded_piece(t, value, rate):
@@ -576,6 +597,12 @@ class _NeedsHistory(Exception):
     """Comparison scale selection consulted a field outside the held formula's direct reads."""
 
 
+def _formula_value(value, boolean):
+    if isinstance(value, Unavailable | str):
+        return value
+    return bool(value) if boolean else float(value)
+
+
 def _held_formula(node, names, histories, start, boolean, units):
     """One held piece when each named input already holds its last value at the start."""
     values = {}
@@ -584,7 +611,7 @@ def _held_formula(node, names, histories, start, boolean, units):
         if history is None or not history.pieces:
             return None
         piece = history.pieces[-1]
-        if piece.t > start or piece.rate != 0 or piece.curve is not None:
+        if piece.t > start or not held_piece(piece):
             return None
         values[name] = piece.value
 
@@ -599,9 +626,7 @@ def _held_formula(node, names, histories, start, boolean, units):
         return None
     except FAILURES as problem:
         value = Unavailable(str(problem))
-    if not isinstance(value, Unavailable | str):
-        value = bool(value) if boolean else float(value)
-    return [(float(start), value, 0.0)]
+    return [(float(start), _formula_value(value, boolean), 0.0)]
 
 
 class HistoryFull(Exception):
@@ -1163,7 +1188,7 @@ class Recorder:
                 history = self._derived_history(name, value, end, start)
             else:
                 history = self._raw_history(name, value, end)
-                if history.pieces and (history.pieces[-1].curve is not None or history.pieces[-1].rate != 0):
+                if history.pieces and not held_piece(history.pieces[-1]):
                     self._moving.add(name)
                 else:
                     self._moving.discard(name)
@@ -1310,8 +1335,8 @@ class Recorder:
                 continue
             opening = max(at, start)
             stop = end if following is None else following
-            anchor = {at: (amount, None)} if opening == at else None
-            found = self.formula(name, histories, stop, start=opening, anchors=anchor)
+            anchor = amount if opening == at else None
+            found = self.formula(name, histories, stop, start=opening, anchor=anchor)
             pieces.extend(piece for piece in found if following is None or piece[0] < stop)
         return pieces
 
@@ -1501,7 +1526,7 @@ class Recorder:
             def value(read):
                 if read not in readers:
                     raise NoValue(f'the record holds no value of {read}')
-                return known(readers[read](t))
+                return known(readers[read].read(t))
 
             members = Members(plan.members_at(dynamic.source, value, t))
             return dynamic.value(value, plan.units, t, members, plan, at_keys=True)
@@ -1520,81 +1545,58 @@ class Recorder:
         start=0.0,
         point=None,
         node=None,
-        timed=None,
-        anchors=None,
+        timed=False,
+        anchor=None,
     ):
-        """The pieces of a formula from the histories of what it reads, from `start` on (of a
-        reduction or a keyed read, when `reads` and `compute` are given: the names that it reads,
-        and its value from theirs, `timed` when it reads the time; of a dynamic read, when `point`
-        gives its value at a time; of one definition that a commit gave the value, when `node` is its
-        node)."""
+        """Fit the active definition (`node`) from its input histories. A collection supplies
+        its own `reads` and either `compute` or a dynamic `point` evaluation. A `timed` value
+        can move even when all its inputs hold. For an allocated rate, `_rate_interval`
+        handles the held spans and passes the settled `anchor` only at the opening."""
         plan = self.plan
         value = plan.values[name]
-        node = value.node if node is None else node
-        if reads is None and compute is None and point is None and not timed and not anchors:
+        boolean = value.boolean if boolean is None else boolean
+        if reads is None:
+            node = value.node if node is None else node
             names = nodes.names(node)
-            if 't' not in names:
-                held = _held_formula(
-                    node, names, histories, start, value.boolean if boolean is None else boolean, plan.units
-                )
+            timed = 't' in names
+            if not timed and anchor is None:
+                held = _held_formula(node, names, histories, start, boolean, plan.units)
                 if held is not None:
                     return held
-        if timed is None:
-            timed = compute is None and point is None and 't' in nodes.names(node)
-        if reads is None:
-            reads = _formula_reads(node)
-        reads = [read for read in reads if read in histories]
-        authored = compute is None and point is None
-        layers = None  # built only if a numeric authored expression actually moves
-        if compute is None:
+            reads = sorted(names - {'t'})
             compute = _prepared(node, plan.units)
-
-        boolean = value.boolean if boolean is None else boolean
+        reads = [read for read in reads if read in histories]
         # Each time is a float, whatever the type of the time of a piece that it comes from: a set
         # keeps the first of two equal numbers, and a history that a checkpoint restored has the
         # numbers of its file.
-        openings = {float(start), *map(float, anchors or ())}
+        openings = {float(start)}
         for read in reads:
             pieces = histories[read].pieces
             left = bisect_left(pieces, start, key=_piece_time)
             right = bisect_right(pieces, end, lo=left, key=_piece_time)
             openings.update(float(piece.t) for piece in pieces[left:right])
-        times = sorted(openings)
-        bounds = [*times, end]
-        crossing = plan.numerics.crossing
-        readers = {read: _reader(histories[read]) for read in reads}
-        holders = {read: _holder(histories[read]) for read in reads}
-
+        readers = {read: _Cursor(histories[read]) for read in reads}
         names = frozenset(reads)
-        starts = sorted(anchors or ())
 
         def environment(t):
             return _Inputs(names, readers, histories, t)
 
         def at(t):
-            place = bisect_right(starts, t) - 1
-            if place >= 0:
-                start = starts[place]
-                amount, slope = anchors[start]
-                if slope is not None or start == t:
-                    return amount
-            if point is not None:
-                return point(t, readers)
-
-            return compute(environment(t))
+            if anchor is not None and t == start:
+                return anchor
+            return point(t, readers) if point is not None else compute(environment(t))
 
         def tried(t):
-            """The value at t, or `Unavailable` with the reason where it cannot be evaluated."""
             try:
-                return at(t)
+                found = at(t)
             except FAILURES as problem:
                 return Unavailable(str(problem))
+            return _formula_value(found, boolean)
 
         def rounding(t):
             """The error that the rounding of what the formula reads gives at t (`_moved`); none where
             an anchor or a point gives its value."""
-            place = bisect_right(starts, t) - 1
-            if (place >= 0 and (anchors[starts[place]][1] is not None or starts[place] == t)) or point:
+            if point is not None or (anchor is not None and t == start):
                 return 0.0
             inputs = environment(t)
             found = compute(inputs)
@@ -1606,16 +1608,14 @@ class Recorder:
 
             return _moved(found, {name: value for name, value in inputs.found.items() if name != 't'}, moved)
 
-        firsts = [tried(time) for time in times]
-        # A yes/no and a text (an enum member) change by steps; a number is fitted.
-        discrete = boolean or any(isinstance(found, str) for found in firsts)
-
-        def cast(found):
-            if isinstance(found, Unavailable | str):
-                return found
-            return bool(found) if boolean else float(found)
-
-        scale = self.run.own_scale(name) if not discrete else 1.0
+        # Check for a hold while each input cursor is still at the opening.
+        spans = []
+        discrete = boolean
+        for a, b in pairwise([*sorted(openings), end]):
+            first = tried(a)
+            discrete = discrete or isinstance(first, str)
+            held = b <= a or (not timed and all(readers[read].holds(a) for read in reads))
+            spans.append((a, b, first, held))
 
         operands = {}  # an operand of a min or a max -> its prepared evaluation
 
@@ -1625,35 +1625,19 @@ class Recorder:
                 found = operands[id(expression)] = _prepared(expression, plan.units)
             return found(environment(t))
 
-        def tolerance_at(t):
-            begin = first if t == a else tried(t)
-            size = scale if isinstance(begin, Unavailable) else max(scale, abs(float(begin)))
-            return np.array([plan.numerics.atol_factor * size])
-
+        scale = self.run.own_scale(name) if not discrete else 1.0
+        fit = _formula_fit(plan.numerics, scale, discrete, at, tried, rounding, operand, rebase=False)
+        layers = None  # built only if a numeric authored expression actually moves
         pieces = []
-        for (a, b), first in zip(pairwise(bounds), firsts):
-            held = b <= a or (not timed and all(holders[read](a) for read in reads))
+        for a, b, first, held in spans:
             if held:
-                pieces.append((a, cast(first), 0.0))
+                pieces.append((a, first, 0.0))
                 continue
-            moments = self.fits.intervals(a, b)
             if layers is None:
-                layers = _layers({name: node}) if authored and not discrete else ()
+                layers = _layers({name: node}) if node is not None and not discrete else ()
             # A later cutoff must retain every moment that has closed a fit.
-            for origin, stop in pairwise([a, *moments, b]):
-                roots = ()
-                if layers:
-                    roots = _bend_times(layers, operand, origin, stop, tolerance_at(origin), crossing)
-                for lo, hi in pairwise(_fit_boundaries(origin, stop, roots, crossing)):
-                    begin = first if lo == a else tried(lo)
-                    if discrete:
-                        pieces.extend(
-                            _switches(lambda time: cast(tried(time)), lo, hi, cast(begin), crossing)
-                        )
-                    else:
-                        pieces.extend(
-                            _numbers(at, tried, lo, hi, begin, tolerance_at(origin), crossing, rounding)
-                        )
+            for origin, stop in pairwise([a, *self.fits.intervals(a, b), b]):
+                pieces.extend(fit(origin, stop, first if origin == a else tried(origin), layers))
         return pieces
 
     def _defined(self, name, histories, end, *, start=0.0):
@@ -1698,7 +1682,7 @@ def stored(plan, name):
 def needed(plan, names, definitions, known=()):
     """The engine names whose histories a record of only these names needs: theirs, what their
     formulas, reductions, keyed and dynamic reads read under each definition that they have
-    (`definitions`, {name: [(time, value)]}, as `Plan.definitions_of` gives them), the value that the
+    (the values of `plan.defined` or `Plan.definitions_of` at every posting), the value that the
     time of a change follows, and the fields that say when each occurrence among them is. Each name
     adds what it reads directly (`Plan.reads` of its declared value, and the node of each
     definition), which the walk follows in turn, so a chain is walked once, and not once for each of
@@ -1759,7 +1743,7 @@ def _finished(record):
     end = record.end
     histories = []
     for history in sorted(record.histories, key=_order):
-        if any(piece.t == end and (piece.rate != 0 or piece.curve is not None) for piece in history.pieces):
+        if any(piece.t == end and not held_piece(piece) for piece in history.pieces):
             pieces = [
                 (piece.t, piece.value, 0.0)
                 if piece.t == end
@@ -1887,7 +1871,7 @@ _UNREAD = object()
 
 
 class _Inputs(Reads):
-    """`Reads` of a formula's inputs at one time `t`: each from the reader of its history (`_reader`),
+    """`Reads` of a formula's inputs at one time `t`: each from the cursor of its history (`_Cursor`),
     at `t` as the fit gives it, the first time that the evaluation asks for it. Resolving a comparison
     can also need a selector inside a named operand (`for_scale`)."""
 
@@ -1904,8 +1888,8 @@ class _Inputs(Reads):
                 raise KeyError(name)
             reader = self.readers.get(name)
             if reader is None:
-                reader = self.readers[name] = _reader(self.histories[name])
-            found = reader(self.time)
+                reader = self.readers[name] = _Cursor(self.histories[name])
+            found = reader.read(self.time)
             if isinstance(found, Unavailable):
                 raise ExpressionError(found.reason)
             self.found[name] = found
@@ -1920,39 +1904,33 @@ class _Inputs(Reads):
         return extended
 
 
-def _reader(history):
-    """Read the current input piece throughout a fit. Search again when a sample leaves it."""
-    pieces = history.pieces
-    start = stop = 0.0
-    piece = None
-    held = False
-    value = None
+class _Cursor:
+    """The piece of a fit input in force at the last sample, in either sampling order."""
 
-    def at(time):
-        nonlocal start, stop, piece, held, value
-        if not start <= time < stop:
+    def __init__(self, history):
+        self.history = history
+        self.start = self.stop = 0.0
+
+    def _seek(self, time):
+        if not self.start <= time < self.stop:
+            pieces = self.history.pieces
             k = bisect_right(pieces, time, key=_piece_time) - 1
             if k < 0:
-                raise NoValue(f'{history.key} has no value at {time} h')
-            piece = pieces[k]
-            start = piece.t
-            stop = pieces[k + 1].t if k + 1 < len(pieces) else math.inf
-            held = piece.curve is None and piece.rate == 0
-            if held:
-                value = piece.at(time)
-        return value if held else piece.at(time)
+                return None
+            self.piece = pieces[k]
+            self.start = self.piece.t
+            self.stop = pieces[k + 1].t if k + 1 < len(pieces) else math.inf
+            self.held = held_piece(self.piece)
+        return self.piece
 
-    return at
+    def read(self, time):
+        piece = self._seek(time)
+        if piece is None:
+            raise NoValue(f'{self.history.key} has no value at {time} h')
+        return piece.value if self.held else piece.at(time)
 
-
-def _holder(history):
-    """Whether the piece of a history at a time holds its value: no rate and no curve."""
-
-    def holds(time):
-        k = bisect_right(history.pieces, time, key=_piece_time) - 1
-        return k >= 0 and history.pieces[k].curve is None and history.pieces[k].rate == 0
-
-    return holds
+    def holds(self, time):
+        return self._seek(time) is not None and self.held
 
 
 # ---- the reader ------------------------------------------------------------------------------------
@@ -2536,7 +2514,8 @@ class Reader:
         dependencies = sorted(needed(self.plan, [name], self.definitions))
         epochs = {start}
         for other in dependencies:
-            epochs.update(at for at, _ in self.definitions.get(other, ()) if start < at < end)
+            if other in self.definitions:
+                epochs.update(at for at, _ in self.bindings(other) if start < at < end)
             # A rate that the steps of a way that moves read on sides changes where those change (`notes`).
             cuts.update(at for at in self.notes.get(other, ((),))[0] if start < at < end)
             try:
@@ -2550,7 +2529,6 @@ class Reader:
         if scale is None:
             scale = self.units.scale(value.unit) if value.unit else 1.0
         scale = abs(scale)
-        crossing = self.plan.numerics.crossing
 
         def tried(t):
             return self.value(key, t)
@@ -2560,11 +2538,6 @@ class Reader:
             if isinstance(found, Unavailable):
                 raise NoValue(found.reason)
             return found
-
-        def tolerance(t):
-            found = tried(t)
-            size = max(scale, abs(float(found))) if _line_number(found) else scale
-            return np.array([self.plan.numerics.atol_factor * size])
 
         def rounding(t):
             """The error that the rounding of what the value reads gives at t (`_moved`): of each
@@ -2585,14 +2558,10 @@ class Reader:
                     stack.extend(reads)
 
             def moved(leaf, value):
-                memory, evidence = self.found, self.read
-                self.found = {(other, t): read for other, read in leaves.items() if _line_number(read)}
-                self.found[leaf, t] = value
-                self.read = {}
-                try:
+                with self._sampling():
+                    self.found = {(other, t): read for other, read in leaves.items() if _line_number(read)}
+                    self.found[leaf, t] = value
                     return self.at(name, t)
-                finally:
-                    self.found, self.read = memory, evidence
 
             return _moved(found, leaves, moved)
 
@@ -2601,6 +2570,7 @@ class Reader:
 
         first = tried(start)
         discrete = value.boolean or isinstance(first, (bool, str))
+        fit = _formula_fit(self.plan.numerics, scale, discrete, at, tried, rounding, operand, rebase=True)
         layers = ()
         pieces = [] if end > start else [(start, first, 0.0)]  # a record that ends at the start
         for a, b in pairwise(sorted(cuts)):
@@ -2614,12 +2584,7 @@ class Reader:
                         if (binding := self._definition(other, a)).kind == FORMULA
                     }
                 )
-            roots = _bend_times(layers, operand, a, b, tolerance(a), crossing) if layers else ()
-            for lo, hi in pairwise(_fit_boundaries(a, b, roots, crossing)):
-                if discrete:
-                    pieces += _switches(tried, lo, hi, tried(lo), crossing)
-                else:
-                    pieces += _numbers(at, tried, lo, hi, tried(lo), tolerance(lo), crossing, rounding)
+            pieces.extend(fit(a, b, tried(a), layers))
         last = tried(end) if end > start else first
         if end > start and not isinstance(last, Unavailable):
             # A piece at the record's end holds its value there, as a record's history does (`_finished`).
@@ -2684,13 +2649,32 @@ class Reader:
             return None
         return self._definition(name, self.comparison_time)
 
+    def bindings(self, name):
+        """The time and value of each definition, starting with the declaration."""
+        if name not in self.definitions:
+            yield self.plan.start_of(name), self.plan.original(name)
+        else:
+            for (at, _), value in self.definitions[name]:
+                yield at, value
+
+    def _binding(self, name, at):
+        """The last replacement by the settled time or captured evaluation, if any."""
+        history = self.definitions.get(name)
+        if history is None:
+            return None
+        index = bisect_right(history, self.evidence_position(at), key=itemgetter(0)) - 1
+        return history[index] if index > 0 else None  # the declaration has no writer
+
     def _definition(self, name, t):
-        """The plan's value of an engine name with the definition that it had at time t."""
-        found = self.definitions.get(name)
-        if found is None:
-            return self.plan.original(name)
-        place = bisect_right(found, t, key=itemgetter(0)) - 1
-        return found[max(place, 0)][1]
+        binding = self._binding(name, t)
+        return self.plan.original(name) if binding is None else binding[1]
+
+    def defining_entry(self, name, at):
+        binding = self._binding(evaluated_name(name), at)
+        if binding is None:
+            return None
+        (_, index), _ = binding
+        return self.record.trace[index]
 
     def _evaluate(self, key, t):
         """The value of one engine name at a time, once what it reads is known; `_Pending` names a read
@@ -2861,7 +2845,7 @@ class Reader:
         for k in range(last, 0, -1):
             previous, piece = pieces[k - 1], pieces[k]
             before, after = previous.at(piece.t), piece.value
-            held = previous.curve is piece.curve is None and previous.rate == piece.rate == 0
+            held = held_piece(previous) and held_piece(piece)
             if held or isinstance(before, bool | str) or isinstance(after, bool | str):
                 if before != after:
                     return piece.t

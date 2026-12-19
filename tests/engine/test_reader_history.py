@@ -9,11 +9,13 @@ from dataclasses import replace
 import pytest
 
 from napkin.engine import read, run
+from napkin.engine.failures import NoValue
 from napkin.engine.report import Lag, report
 from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.record import Reader, key_of, named, stock_ledgers
+from napkin.engine.timeline.record import Reader, _Cursor, key_of, named, stock_ledgers
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
+from napkin.program.record import Curve, History, Key, Piece
 from tests.engine.lag_bend_cases import bend_model
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
@@ -28,6 +30,23 @@ yard:
     capped = formula(min(this.x, 0.3 L))
     full = formula(this.x > 0.5 L)
 """
+
+
+def test_a_fit_input_selects_the_last_posting_even_when_samples_reverse_direction():
+    pieces = (
+        Piece(1, 2, rate=4),
+        Piece(2, 6, rate=4),
+        Piece(2, 7),
+        Piece(3, 8, curve=Curve(1, (8, 1))),
+    )
+    cursor = _Cursor(History(Key('yard', ('x',)), pieces))
+    for t, value, held in [(2, 7, True), (3.5, 9, False), (1.5, 4, False), (2.5, 7, True)]:
+        assert cursor.holds(t) is held
+        assert cursor.read(t) == value
+    assert not cursor.holds(0)
+    with pytest.raises(NoValue):
+        cursor.read(0)
+    assert cursor.read(2) == 7
 
 
 @pytest.fixture(scope='module')

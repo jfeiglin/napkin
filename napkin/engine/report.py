@@ -77,7 +77,7 @@ from ..program.record import Key, Unavailable
 from .failures import NoValue
 from .numerics import LAG_GAUSS_POINTS
 from .timeline.plan import FORMULA, name_of
-from .timeline.record import Reader, declaration, declared, evaluated_name, in_unit, key_of
+from .timeline.record import Reader, declaration, declared, evaluated_name, held_piece, in_unit, key_of
 
 # Gauss-Legendre points and weights on [-1, 1]: n points integrate a polynomial of degree 2n - 1 exactly,
 # so they integrate a piece of a fit exactly (`LAG_GAUSS_POINTS`).
@@ -501,17 +501,12 @@ class _Trail:
         self.cited = {}
         self.entries = {}
         self.solver_reads = {}
-        self.definers = {}
         for index, entry in enumerate(record.trace):
             self.entries.setdefault((entry.kind, entry.part), []).append(entry)
-            position = (entry.t, index)
             if entry.kind in ('solve', 'solver_reads'):
                 self.solver_reads.setdefault((entry.part, entry.owner), []).append(
                     ((entry.t, index), entry.detail('reads'))
                 )
-            if entry.kind in ('commit', 'fire'):
-                for name, _ in entry.detail('defines') or ():
-                    self.definers.setdefault(name, []).append((position, entry))
 
     def of(self, key, times):
         """The trail of the value of a key that the report read at `times`: each part that it can read,
@@ -660,20 +655,15 @@ class _Trail:
         A finished occurrence supplies the trace position of its last evaluation. Later
         rounds at that same time can replace a formula for live readers.
         """
-        if part.kind not in ('stage', 'trigger') or not self.definers:
+        if part.kind not in ('stage', 'trigger') or not self.reader.definitions:
             return frozenset()
-        found = []
-        for name, at in evaluations:
-            history = self.definers.get(evaluated_name(name))
-            if history is None:
-                continue
-            through = self.reader.evidence_position(at)
-            index = bisect_right(history, through, key=lambda item: item[0]) - 1
-            if index >= 0:
-                entry = history[index][1]
-                if entry.part == part.origin and _runs(entry, part):
-                    found.append((name, at))
-        return frozenset(found)
+        return frozenset(
+            (name, at)
+            for name, at in evaluations
+            if (entry := self.reader.defining_entry(name, at)) is not None
+            and entry.part == part.origin
+            and _runs(entry, part)
+        )
 
     def read(self, pairs):
         """Each (engine name, time) that the reader read in evaluating `pairs`, each an (engine name,
@@ -734,9 +724,10 @@ class _Trail:
                 name = name_of(Key(owner, (*steps, which)))
                 if name not in plan.values:
                     continue
-                definitions = self.reader.definitions.get(name, [(start, plan.original(name))])
-                times = {start, *(float(at) for at, _ in definitions if start <= at <= record.end)}
-                for _, value in definitions:
+                times = {start}
+                for at, value in self.reader.bindings(name):
+                    if start <= at <= record.end:
+                        times.add(float(at))
                     if value.kind != FORMULA:
                         continue
                     expanded = plan.expansion(value.node)
@@ -767,7 +758,7 @@ class _Trail:
             pieces = self.reader.history(value.key).pieces
         except KeyError:
             return None
-        if any(piece.curve is not None or piece.rate != 0 for piece in pieces if piece.t >= start):
+        if any(not held_piece(piece) for piece in pieces if piece.t >= start):
             return None
         return {float(piece.t) for piece in pieces if start <= piece.t <= self.record.end}
 
@@ -886,7 +877,7 @@ class _Trail:
                     continue
         if any(
             not isinstance(piece.value, (bool, str, Unavailable))
-            and (piece.value != 0 or piece.rate != 0 or piece.curve is not None)
+            and (piece.value != 0 or not held_piece(piece))
             for history in histories
             for piece in history.pieces
         ):

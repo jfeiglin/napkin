@@ -204,18 +204,18 @@ def test_a_chain_of_keyed_reads_by_constant_keys_reads_one_history_a_link(n, nar
 
     program, end = keyed(n)
     made, walked = [], []
-    holder, reads = recorded._holder, Plan.reads
+    cursor, reads = recorded._Cursor, Plan.reads
 
     def counted(history):
         made.append(history.key)
-        return holder(history)
+        return cursor(history)
 
     def direct(self, name):
         found = reads(self, name)
         walked.append(len(found))
         return found
 
-    monkeypatch.setattr(recorded, '_holder', counted)
+    monkeypatch.setattr(recorded, '_Cursor', counted)
     monkeypatch.setattr(Plan, 'reads', direct)
     request = Request(2, everything=not narrow, keys=(end,) if narrow else ())
     with shallow():

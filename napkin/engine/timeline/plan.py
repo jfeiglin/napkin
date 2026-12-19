@@ -1688,15 +1688,12 @@ class Plan:
         return found[0][1] if found else self.values[name]
 
     def definitions_of(self, trace):
-        """{engine name: [(time, its `Value` from then on)]} of the values whose definitions the
-        commits of a trace changed (the detail `defines` of a commit or a firing): the first is the
-        value as declared, from its start. A reader reads each with the definition of the time."""
+        """The definitions of each changed name as ((time, trace index), Value) pairs.
+        Its declaration precedes all writes at its start. The index identifies the writer
+        even when two commits at one time surround a captured evaluation."""
         found = {}
-        for entry in trace:
-            if entry.kind not in ('commit', 'fire'):
-                continue
-            defines = dict(entry.details).get('defines')
-            if not defines:
+        for index, entry in enumerate(trace):
+            if entry.kind not in ('commit', 'fire') or not (defines := entry.detail('defines')):
                 continue
             scope = self._scope_of(entry)
             for name, origin in defines:
@@ -1707,9 +1704,9 @@ class Plan:
                     if isinstance(statement.value, Formula)
                     else None
                 )
-                made = original.redefined(node)
-                start = self.start_of(name)
-                found.setdefault(name, [(start, original)]).append((float(entry.t), made))
+                if name not in found:
+                    found[name] = [((self.start_of(name), -1), original)]
+                found[name].append(((float(entry.t), index), original.redefined(node)))
         return found
 
     def _scope_of(self, entry):
