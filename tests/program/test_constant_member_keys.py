@@ -2,12 +2,14 @@
 
 import pytest
 
+from napkin.engine.timeline import Plan
 from napkin.model.compile import compile_text
 from napkin.model.language.problems import LanguageError
 from napkin.program import build as b
 from napkin.program.canonical import program_bytes
 from napkin.program.check import ProgramError
-from napkin.program.refs import Lookup, Named
+from napkin.program.config import Configuration, Request
+from napkin.program.refs import Lookup
 
 from .examples import UNITS
 
@@ -54,10 +56,10 @@ def test_member_key_dependencies(spelling, lookup, selected):
     for program in (text, builder):
         ((_, path),) = program.root[-1].init.expr.reads
         assert path.steps == ('amount',)
-        if selected is None:
-            assert isinstance(path.start, Lookup)
-        else:
-            assert path.start == Named(selected)
+        assert isinstance(path.start, Lookup)
+        if selected is not None:
+            plan = Plan.of(program, Configuration(Request(1)))
+            assert plan.reads('result') == {f'{selected}.amount'}
     assert program_bytes(text) == program_bytes(builder)
 
 

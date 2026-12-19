@@ -76,6 +76,7 @@ import math
 from collections.abc import Mapping
 from contextlib import contextmanager
 from copy import copy
+from itertools import islice
 from types import MappingProxyType
 
 from ...core import expr as nodes
@@ -91,7 +92,7 @@ from ..failures import InternalFault, Outside, SimulationError, kind_of
 from .books import Books
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
-from .collections import Members, band_entry, key_node, key_sides, none_selected
+from .collections import Members, band_entry, key_node, none_selected, selected
 from .contacts import Placements, contact_batch
 from .moment import Arrival, Clock, Defined, Moment, quantity, span
 from .occurrences import Occurrences
@@ -249,7 +250,9 @@ class Run:
         # (`ways.finish`); a run stopped at a stage there is not.
         self.bare = False
         self.clock = Clock(plan)  # when something is due (`moment.Clock`)
-        self._keyed = None  # {key time: the keyed reads by the time that change there}
+        self._key_version = plan.version
+        self._scheduled = 0  # number of collections already considered for the schedule
+        self._keyed = {}  # {key time: the keyed reads by the time that change there}
         # The band entries of the key times of each keyed read by the time (`band_entries`), and the
         # times of `key_times` with the keyed reads whose band entries they hold.
         self._entries, self._timed = {}, None
@@ -334,11 +337,8 @@ class Run:
     def _found(self, name):
         """The engine name of the value that a keyed read finds at the start, or None."""
         keyed, entries = self.plan.collections[name], self.kept_of(name)
-        index = self._index(name)
-        x = float(lazily(keyed.key, self.value_of, self.plan.units, 0.0))
-        nodes_of = lambda i: key_node(keyed.keys[entries[i]])  # noqa: E731
-        place = index.find(x, key_sides(self.plan.units, keyed.key, x, nodes_of, index.keys))
-        return None if place is None else keyed.names[entries[place]]
+        place = selected(keyed, self.value_of, self.plan.units, 0.0, (self._index(name), entries))
+        return None if place is None else keyed.names[place]
 
     def _compute(self, name):
         """The value of a name at the start, from the values known so far; `Pending` names a read
@@ -451,9 +451,22 @@ class Run:
             found = self._kept[name] = shared[0]
         return found
 
+    def _current_keys(self):
+        """Indexes and the schedule derived from them hold only under the same definitions.
+        A commit, a rollback and a restore all advance the plan's version."""
+        if self._key_version != self.plan.version:
+            self._key_version = self.plan.version
+            self._indexes.clear()
+            self._stepped.clear()
+            self._entries.clear()
+            self._keyed.clear()
+            self._scheduled = 0
+            self._timed = None
+
     def _index(self, name):
-        """The index of the keys of a keyed read's kept entries at the start (`Collection.index`),
+        """The current index of the keys of a keyed read's kept entries (`Collection.index`),
         which the keyed reads of one collection share."""
+        self._current_keys()
         found = self._indexes.get(name)
         if found is None:
             keyed = self.plan.collections[name]
@@ -473,6 +486,7 @@ class Run:
 
     def stepped_of(self, name):
         """The stepped keyed read `name` (`collections.Stepped`), from the keys of its kept entries."""
+        self._current_keys()
         if name not in self._stepped:
             keyed = self.plan.collections[name]
             self._stepped[name] = keyed.stepped(self.kept_of(name), self._index(name))
@@ -934,9 +948,9 @@ class Run:
         # A read by the time over keys that the inputs fix (`Plan.stepped`) selects its entry at its key
         # times, with no band, in a rate (`sided`) and in the step of a way (`region`), as the step
         # does; any other read compares the time with its keys with their band, as a formula that is no
-        # rate does (docs/language/numerics.md, "The band rule"). A stage's writes cannot change those
-        # keys, so each reads it so also after them.
-        fresh = tx is not None and bool(tx.writes) and not plan.stepped(name)
+        # rate does (docs/language/numerics.md, "The band rule"). A definition in this stage
+        # can already have changed a key before the commit advances the version.
+        fresh = tx is not None and bool(tx.writes) and (bool(tx.defined) or not plan.stepped(name))
         at_keys = sided is not None or region is not None
         members = collection.present(self, read, units, fresh=fresh, at_keys=at_keys)
         self._ask(collection.asked(members, plan), tx, known)
@@ -1496,8 +1510,9 @@ class Run:
         the time into the band of each key time (`band_entries`), where that condition reads it change
         (docs/language/numerics.md, "The band rule")."""
         banded = self.triggers.banded()
+        keyed = self._keyed_at()
         if self._timed is None or self._timed[0] != banded:
-            times = set(self._keyed_at())
+            times = set(keyed)
             for name in banded:
                 times.update(self.band_entries(name))
             self._timed = (banded, sorted(times))
@@ -1509,6 +1524,7 @@ class Run:
         the crossing tolerance: a read that is no rate selects the entry of a key from there
         (`_evaluated`). A key whose band lasts no more changes at the key time itself, as the time
         does."""
+        self._current_keys()
         found = self._entries.get(name)
         if found is None:
             keyed, units = self.plan.collections[name], self.plan.units
@@ -1527,14 +1543,19 @@ class Run:
         return self._keyed_at().get(t, ())
 
     def _keyed_at(self):
-        """{key time inside the run: the keyed reads by the time that change there}, made once."""
-        if self._keyed is None:
-            self._keyed = {}
-            for name, collection in self.plan.collections.items():
+        """Key times of all stepped reads, including any added by new occurrences."""
+        self._current_keys()
+        collections = self.plan.collections
+        added = len(collections) - self._scheduled
+        if added:
+            for name in reversed(list(islice(reversed(collections), added))):
+                collection = collections[name]
                 if collection.indexed and self.plan.stepped(name):
                     for at in self.stepped_of(name).times.tolist():
                         if 0 < at <= self.plan.horizon:
                             self._keyed.setdefault(float(at), []).append(name)
+            self._scheduled += added
+            self._timed = None
         return self._keyed
 
     def next_moment(self):

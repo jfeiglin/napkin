@@ -11,6 +11,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from napkin.engine import read, run
+from napkin.engine.timeline import Plan
 from napkin.model import semantic as s
 from napkin.model.compile import compile_text
 from napkin.model.language.problems import LanguageError
@@ -38,7 +39,8 @@ from napkin.program.build import (
     value,
 )
 from napkin.program.canonical import program_bytes
-from napkin.program.refs import THIS, By, Instances, Literal, Named, Path, Reduce
+from napkin.program.config import Configuration, Request
+from napkin.program.refs import THIS, By, Instances, Literal, Lookup, Named, Path, Reduce
 from tests.program.examples import UNITS
 
 
@@ -204,6 +206,11 @@ def test_where_by_and_at_lower_as_the_builder_makes_them():
     assert same(ROUTES, b)
 
 
+def fixed_assertions(text):
+    model = compiled(text)
+    return {origin for origin, _, _ in Plan.of(model.program, Configuration(Request(1))).asserts}
+
+
 def test_assertions_over_inputs_and_over_state_lower():
     text = """
         Pump:
@@ -219,11 +226,11 @@ def test_assertions_over_inputs_and_over_state_lower():
     b.root(assertion(fsum(pump.instances.high) <= q(100, 'L/h')))
     assert same(text, b)
     assert [item.path for item in compiled(text).declared.asserts] == ['assert[0]']
-    assert compiled(text).declared.asserts[0].fixed
+    assert 'assert[0]' in fixed_assertions(text)
     # An assertion over state is checked after every round (S4): it lowers, and it is not fixed.
-    over_state = compiled('Pump:\n    level: L = 1\n    assert this.level > 0 L\n')
-    (declared,) = [part for part in over_state.declared.entities[0].parts if part.path == 'Pump.assert[0]']
-    assert not declared.fixed and len(over_state.program.template('Pump').asserts) == 1
+    over_state = compiled('Pump:\n    level: L = 1\n    assert this.level > 0 L\np: Pump\n')
+    assert len(Plan.of(over_state.program, Configuration(Request(1))).checks) == 1
+    assert len(over_state.program.template('Pump').asserts) == 1
 
 
 def test_an_assertion_through_a_deep_chain_of_shared_formulas_is_a_check_of_the_inputs():
@@ -234,17 +241,13 @@ def test_an_assertion_through_a_deep_chain_of_shared_formulas_is_a_check_of_the_
     chain = [f'f{k} = formula(f{k - 1} + f{k - 1})' for k in range(1, depth + 1)]
     text = '\n'.join(['input w: L = 1', 'f0 = formula(w)', *chain, f'assert f{depth} >= 0 L']) + '\n'
     assert [item.path for item in compiled(text).declared.asserts] == ['assert[0]']
-    assert compiled(text).declared.asserts[0].fixed
-    assert not compiled(text.replace('input w: L = 1', 'w: L = 1')).declared.asserts[0].fixed
+    assert 'assert[0]' in fixed_assertions(text)
+    assert not fixed_assertions(text.replace('input w: L = 1', 'w: L = 1'))
     # A member that replaces the formula that an assertion reads may read state with it.
     replaced = 'Pump:\n    input low = 1\n    level = 2\n    ok = formula(this.low > 0)\n    assert this.ok\na: Pump\n'
 
-    def fixed(text):
-        return next(
-            part.fixed for part in compiled(text).declared.entities[0].parts if part.path == 'Pump.assert[0]'
-        )
-
-    assert fixed(replaced) and not fixed(replaced + '    ok = formula(this.level > 0)\n')
+    assert fixed_assertions(replaced)
+    assert not fixed_assertions(replaced + '    ok = formula(this.level > 0)\n')
 
 
 # ---- a template's instances, from tests/model/test_template_lists.py -------------------------------
@@ -643,8 +646,8 @@ def test_a_fixed_key_over_each_members_own_collection_reads_its_entry_alone():
 
 
 def test_a_fixed_formula_reads_the_entry_that_its_key_selects():
-    """A formula that reads `<leaf, top>.at(0).total` reads leaf's total: the program reads it by
-    the member's id, so the run finds no formula that reads itself."""
+    """A formula that reads `<leaf, top>.at(0).total` reads leaf's total: the plan narrows its dependencies
+    to that member, so the run finds no formula that reads itself."""
     text = (
         'scenario "Tree"\n    horizon 1 h\nNode:\n    demand: L = 1 L\n    total = formula(this.demand)\n'
         'leaf: Node\ntop: Node\n    demand = 2 L\n    total = formula(this.demand + <leaf, top>.at(0).total)\n'
@@ -654,7 +657,7 @@ def test_a_fixed_formula_reads_the_entry_that_its_key_selects():
     assert [item.values[0] for item in found] == [1, 3]
     (top,) = (member for member in model.program.template('Node').members if member.id == 'top')
     (formula_read,) = (read for _, read in dict(top.values)['total'].expr.reads if read.steps == ('total',))
-    assert formula_read == Path(Named('leaf'), ('total',))
+    assert isinstance(formula_read.start, Lookup)
 
 
 # ---- a named collection that names another ------------------------------------------------------

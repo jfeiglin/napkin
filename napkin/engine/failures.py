@@ -188,6 +188,14 @@ class SimulationError(RuntimeError):
         return partial(SimulationError, kind=self.kind), (str(self),), self.__dict__
 
 
+class MissingMember(SimulationError):
+    """A fixed key selects no owner. Inside an expression the error belongs to its lazy read."""
+
+    def __init__(self, message, value):
+        super().__init__(message, kind='evaluation')
+        self.value = value
+
+
 class InternalFault(Exception):
     """A check of the engine on its own work that fails (module docstring): its message (`str`), and
     what a failure gives to the record and to a report, its kind (`internal`), its `details` (none)

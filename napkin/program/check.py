@@ -193,6 +193,41 @@ class Scope:
     item: Found | None = None
 
 
+def statement_bodies(program):
+    """The setup, stage and trigger bodies with their declaration scopes."""
+    yield program.setup, Scope()
+    for template in program.templates:
+        for event in template.events:
+            for step in event.steps:
+                if isinstance(step, p.After):
+                    yield step.body, Scope(template, event)
+            for trigger in event.triggers:
+                yield trigger.body, Scope(template, trigger=trigger)
+
+
+def statements(body, branch=False):
+    """Each statement of a body, with whether it is inside a branch."""
+    for statement in body:
+        yield statement, branch
+        if isinstance(statement, p.If):
+            yield from statements(statement.then, True)
+            yield from statements(statement.orelse, True)
+        elif isinstance(statement, p.Switch):
+            for case in statement.cases:
+                yield from statements(case.body, True)
+            yield from statements(statement.orelse, True)
+
+
+def defines(statement):
+    """Whether the statement can install a formula or replace a rate's formula by a number."""
+    return isinstance(statement, p.Assign) and (
+        isinstance(statement.value, Formula)
+        or (
+            isinstance(statement.value, Expr) and statement.target.steps[-1:] in (('request',), ('capacity',))
+        )
+    )
+
+
 def owner_key(owner):
     """The name of the scope that declares a part: a template's name, or the origin of an event, a
     trigger or a solver, or ROOT_OWNER."""
@@ -897,6 +932,16 @@ class Paths:
         self.resolver = Resolver(program, paths=self)
         self._resolved = {}
 
+    @cached_property
+    def definitions(self):
+        """Every possible definition in its declaration scope, including every branch."""
+        return tuple(
+            (statement, scope)
+            for body, scope in statement_bodies(self.program)
+            for statement, _ in statements(body)
+            if defines(statement)
+        )
+
     def of(self, path, scope):
         """A path resolved in a scope (`Resolved`), found once."""
         key = (path, _scope_key(scope))
@@ -936,16 +981,41 @@ class Paths:
         except (KeyError, units.ExpressionError):
             return None
 
-    def _steady(self, path, scope, chain):
-        """Whether a path selects what it names by what is fixed for the run (`Resolved.fixed`)."""
-        if any(each is not None and each.kind == 'occurrence' and each.many for each in chain):
+    def fixed_selector(self, start, scope, found, keys):
+        """Whether a filter or the effective key of a lookup is fixed. A projection without a
+        lookup uses the members regardless of the keys a `by` would give them."""
+        if found is None:
             return False
+        item = dataclasses.replace(found, many=False)
+        if isinstance(start, Where):
+            return self.fixed_reads(start.test, dataclasses.replace(scope, item=item))
+        if isinstance(start, By) and keys:
+            field = self.step(item, start.key)
+            return field is not None and fixed(field)
+        return True
+
+    def _steady(self, path, scope, chain, keys=False):
+        """Whether a path selects what it names by what is fixed for the run (`Resolved.fixed`)."""
+        for each in chain:
+            if each is None:
+                continue
+            if each.kind == 'occurrence' and each.many:
+                return False
+            # The binding of a named collection can differ by member. Only the walk
+            # on the actual member (Proofs._points) can follow its keys and filters.
+            if each.kind == 'value' and each.part.kind == p.COLLECTION:
+                return False
         start, sources = path.start, ()
         if isinstance(start, Lookup):
             if not self.fixed_reads(start.key, scope):
                 return False
+            keys = True
             sources = ((start.source, scope),)
         elif isinstance(start, (Where, By)):
+            if not self.fixed_selector(start, scope, chain[0], keys):
+                return False
+            if isinstance(start, By):
+                keys = False
             sources = ((start.source, scope),)
         elif isinstance(start, Literal):
             sources = tuple((item, scope) for item in start.items)
@@ -953,7 +1023,9 @@ class Paths:
             bound = self.resolver.bare(start.name, scope)
             if bound is not None and bound.kind == 'input':
                 sources = ((bound.part.source, Scope(scope.template)),)
-        return all(self._steady(source, inner, self.of(source, inner).chain) for source, inner in sources)
+        return all(
+            self._steady(source, inner, self.of(source, inner).chain, keys) for source, inner in sources
+        )
 
 
 def _scope_key(scope):

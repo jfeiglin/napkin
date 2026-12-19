@@ -157,7 +157,7 @@ from bisect import bisect_right
 from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, replace
-from itertools import pairwise
+from itertools import islice, pairwise
 from types import MappingProxyType
 
 from ...core import expr as nodes
@@ -167,7 +167,8 @@ from ...core.fold import walked
 from ...core.units import rational
 from ...expressions import UnitSystem, evaluate
 from ...program import parts as p
-from ...program.check import Found, Scope, resolved
+from ...program.check import Found, Scope, resolved, statement_bodies
+from ...program.check import statements as program_statements
 from ...program.config import METHODS, ConfigurationError, Quantity
 from ...program.record import Key, occurrence_owner
 from ...program.refs import (
@@ -194,7 +195,7 @@ from ...program.refs import (
     quoted,
     spelled,
 )
-from ..failures import InternalFault, NoValue, Outside, SimulationError
+from ..failures import InternalFault, MissingMember, NoValue, Outside, SimulationError
 from .collections import Collection, Entries, Keys, MemberFilter, OccurrenceHistory, member_at
 from .floors import Floors
 from .pools import pools_of
@@ -710,8 +711,8 @@ class Plan:
         # A value that a commit gave a new definition -> [(time, its `Value` from then on)], the
         # first its own from its start (`define`); and the name of each definition (`version`).
         self.defined, self._definitions = {}, []
-        # (a collection that reads no `this`, steps) -> its members' tests, keys, values and
-        # the collection (`_keyed`); (ids of those) -> what they read that can change (`_members_part`)
+        # (a collection that reads no `this`, steps) -> entries and their projected values
+        # (`_keyed`); (ids of those) -> what they read that can change (`_members_part`)
         self._shared, self._members = {}, {}
         self._statements = dict(_program_statements(program))  # by their origin (`definitions_of`)
         # (the id of an expression or a path of a statement or a step, the owner of its scope) -> (its
@@ -861,15 +862,16 @@ class Plan:
             (fixed if self._fixed(self.expansion(check[2])) else self.checks).append(check)
         return fixed
 
-    def _fixed(self, found):
+    def _fixed(self, found, *, current=False):
         """Whether what an expansion reads is fixed by the inputs: inputs, links, and keyed reads
-        with a fixed key of what is fixed (followed on a list, with no recursion). A read that is
-        none of these decides at once; a keyed read found fixed is kept so, and a chain of keyed
-        reads is walked once, not once for each of its links."""
+        with a fixed key of what is fixed (followed on a list, with no recursion). A formula with
+        a possible writer is fixed at most until the next definition (`current`)."""
         todo, seen = [found], set()
         while todo:
             part = todo.pop()
             if part.time or part.stepped:
+                return False
+            if not current and part.formulas and not self.floors.writable.isdisjoint(part.formulas):
                 return False
             lookups = []
             for leaf in part.leaves:
@@ -880,8 +882,9 @@ class Plan:
                     return False
                 lookups.append(leaf)
             for leaf in lookups:
-                if leaf not in self._fixed_lookups and leaf not in seen:
-                    seen.add(leaf)
+                key = leaf, current
+                if key not in self._fixed_lookups and key not in seen:
+                    seen.add(key)
                     todo.append(self.lookup_reads(leaf))
         self._fixed_lookups.update(dict.fromkeys(seen, True))
         return True
@@ -925,12 +928,11 @@ class Plan:
         return found[0]
 
     def fixed_keys(self, name):
-        """Whether the inputs fix the keys and the tests of the members of a keyed read: its index of
-        keys is then the same for the whole run."""
+        """Whether a keyed read can share its index until a new definition is installed."""
         if not self.fixed_filter(name):
             return False
         found = self._members_part(self.collections[name], False)
-        return not (found.leaves or found.formulas or found.stepped or found.time)
+        return self._fixed(found, current=True)
 
     def stepped(self, name):
         """Whether a keyed read is by the time with keys that the inputs fix: it selects a member at
@@ -944,9 +946,6 @@ class Plan:
         over the natural keys of entries that no test filters selects one entry when the plan is made
         (re-audit 15): the read reads that entry alone, so a value that the others read is no cycle."""
         keyed = self.collections[name]
-        chosen = self.chosen(name)
-        if chosen is not None:
-            return Expanded() if chosen is False else self.expanded(chosen)
         values = self._members_part(keyed, True)
         if self.stepped(name):
             return values
@@ -1026,27 +1025,29 @@ class Plan:
                 return True
         return False
 
-    def chosen(self, name):
-        """The engine name of the entry that a keyed read of resolved entries selects when the plan is
-        made (`lookup_reads`), False when its key is below the first, or None when only a run selects
-        it, or when `name` is no such read. Whether the entries have natural keys and no test, and
-        their index, are found once for the entries that keyed reads share."""
-        keyed = self.collections.get(name)
-        if keyed is None or not keyed.indexed:
+    def _natural_member(self, entries, key):
+        """The member of a constant creation number under this plan's comparisons.
+        False below the first key, None where only the run knows which member to read."""
+        if not isinstance(key, nodes.Const):
+            if nodes.names(key):
+                return None
+            value = self.units.comparisons.literal_value(key)
+            if value is None:
+                return None
+            key = nodes.const(value)
+        if isinstance(key.value, bool | str):
             return None
-        if not isinstance(keyed.key, nodes.Const) or isinstance(keyed.key.value, bool | str):
+        keys, tests = entries.keys, entries.tests
+        identity = id(keys), id(tests)
+        found = self._chosen_of.get(identity)
+        if found is None:
+            natural = all(test is None for test in tests) and all(type(k) is int for k in keys)
+            found = self._chosen_of[identity] = (keys, tests, Keys(keys, natural=True) if natural else None)
+        index = found[2]
+        if index is None:
             return None
-        found = self._chosen_of.get((id(keyed.keys), id(keyed.tests)))
-        if found is None or found[0] is not keyed.keys:
-            natural = all(test is None for test in keyed.tests) and all(
-                type(key) is int for key in keyed.keys
-            )
-            found = (keyed.keys, natural, Keys(keyed.keys) if natural and keyed.keys else None)
-            self._chosen_of[id(keyed.keys), id(keyed.tests)] = found
-        if not found[1]:
-            return None
-        place = found[2].find(float(keyed.key.value)) if found[2] is not None else None
-        return False if place is None else keyed.names[place]
+        place = index.natural_member(self.units, key)
+        return False if place is None else entries.points[place]
 
     def lookup_moves(self, name, moving):
         """Whether `name` is a keyed read of resolved entries that changes between moments, where
@@ -1434,7 +1435,7 @@ class Plan:
                 for member in found.owner.members:
                     self.stocks.add(name_of(Key(member.id, (found.part.name,))))
 
-        for statements, context in _statement_bodies(self.program):
+        for statements, context in statement_bodies(self.program):
             scopes = by_template.get(context.template.name, ()) if context.template is not None else (None,)
             for statement in _statements(statements):
                 if isinstance(statement, p.Move):
@@ -1701,7 +1702,7 @@ class Plan:
     @property
     def version(self):
         """The count of the definitions that commits gave: what reads a value under its definition keeps
-        it under this count (`occurrences.Occurrences`, `record.Recorder`)."""
+        it under this count (`run.Run`, `record.Recorder`)."""
         return len(self._definitions)
 
     def original(self, name):
@@ -2039,51 +2040,51 @@ class Plan:
         and stay as they are (`_ends`)."""
         if not isinstance(expression, Expr):
             raise InternalFault(f'{origin}: an initializer of kind {type(expression).__name__} for a value')
-        names, binding = {name: nodes.ref(name) for name in answered}, {}
+        names = {name: nodes.ref(name) for name in answered}
+        binding = {}
         for name, read in expression.reads:
-            if isinstance(read, Time):
-                names[name] = nodes.ref('t')
-                if binding is not None:
-                    binding[name] = 't'
-            elif isinstance(read, Path):
-                point = self.resolve(read, scope, origin, item)
-                if point[0] == 'value':
-                    names[name] = nodes.ref(point[1])
-                    if binding is not None:
-                        binding[name] = point[1]
-                elif point[0] in ('member', 'occurrence'):
-                    names[name], binding = nodes.const(point[1]), None
+            try:
+                node = self._reading(read, scope, origin, item)
+            except MissingMember as missing:
+                # A missing owner invalidates this read (including a nested collection),
+                # but a branch not taken never asks for its value.
+                node = nodes.ref(missing.value)
+            names[name] = node
+            if binding is not None and not isinstance(read, EnumValue):
+                if isinstance(node, nodes.Ref):
+                    binding[name] = node.name
                 else:
-                    raise InternalFault(f'{origin}: {quoted(read)} gives no value, and the check passed it')
-            elif isinstance(read, Reduce):
-                found = self._reduction(read, scope, origin, item)
-                names[name] = nodes.ref(found)
-                if binding is not None:
-                    binding[name] = found
-            elif isinstance(read, Draw):
-                found = self._draw(read, scope, origin)
-                names[name] = nodes.ref(found)
-                if binding is not None:
-                    binding[name] = found
-            elif isinstance(read, Elapsed):
-                # The time since the value last changed at a commit: the time less that of the change.
-                changed = self._changed(read, scope, origin, item)
-                names[name], binding = nodes.binary('sub', nodes.ref('t'), nodes.ref(changed)), None
-            elif isinstance(read, EnumValue):
-                names[name] = nodes.const(read.member)
-            elif isinstance(read, Since):
-                point = self.resolve(read.event, scope, origin, item)
-                if point[0] != 'event':
-                    raise InternalFault(
-                        f'{origin}: {quoted(read)} of what is no event, and the check passed it'
-                    )
-                # The time since the newest start moves as the time does: the time less that start.
-                found = self._dynamic(read, 'latest', ('occurrences', point[1], point[2]), (), scope, item)
-                names[name], binding = nodes.binary('sub', nodes.ref('t'), nodes.ref(found)), None
-            else:
-                raise InternalFault(f'{origin}: the read {quoted(read)}, which the check passed')
+                    binding = None
         node = _renamed(expression.node, names)
         return node, (None if binding is None else tuple(sorted(binding.items())))
+
+    def _reading(self, read, scope, origin, item):
+        """The node that replaces one read in a bound expression."""
+        if isinstance(read, Time):
+            return nodes.ref('t')
+        if isinstance(read, Path):
+            point = self.resolve(read, scope, origin, item)
+            if point[0] == 'value':
+                return nodes.ref(point[1])
+            if point[0] in ('member', 'occurrence'):
+                return nodes.const(point[1])
+            raise InternalFault(f'{origin}: {quoted(read)} gives no value, and the check passed it')
+        if isinstance(read, Reduce):
+            return nodes.ref(self._reduction(read, scope, origin, item))
+        if isinstance(read, Draw):
+            return nodes.ref(self._draw(read, scope, origin))
+        if isinstance(read, Elapsed):
+            changed = self._changed(read, scope, origin, item)
+            return nodes.binary('sub', nodes.ref('t'), nodes.ref(changed))
+        if isinstance(read, EnumValue):
+            return nodes.const(read.member)
+        if isinstance(read, Since):
+            point = self.resolve(read.event, scope, origin, item)
+            if point[0] != 'event':
+                raise InternalFault(f'{origin}: {quoted(read)} of what is no event, and the check passed it')
+            found = self._dynamic(read, 'latest', ('occurrences', point[1], point[2]), (), scope, item)
+            return nodes.binary('sub', nodes.ref('t'), nodes.ref(found))
+        raise InternalFault(f'{origin}: the read {quoted(read)}, which the check passed')
 
     # ---- paths ------------------------------------------------------------------------------------
 
@@ -2092,9 +2093,9 @@ class Plan:
         expression: `('value', engine name)`, `('member', id)`, `('flow', engine name)` of a flow or
         a connection, or `('many', Entries)`. What its start and each of its steps name is the
         check's (`check.resolved`): the plan follows it on the members."""
-        if isinstance(path.start, Lookup):
-            return ('value', self._keyed(path, scope, origin, item))
         chain = self.paths.of(path, self._checked(scope, item)).chain
+        if isinstance(path.start, Lookup):
+            return self._keyed(path, scope, origin, item, chain)
         if chain[-1] is None:
             raise InternalFault(f'{origin}: {quoted(path)} names nothing, and the check passed it')
         point = self._start(path.start, chain[0], scope, origin, item)
@@ -2562,12 +2563,12 @@ class Plan:
             self._add(Value(name, None, FORMULA, reduction.formula(fallback), unit, boolean))
         return name
 
-    def _keyed(self, path, scope, origin, item):
-        """The engine name of a keyed read `.at(x)` and the steps after it, which the plan holds in
-        `keyed`."""
+    def _keyed(self, path, scope, origin, item, chain):
+        """Bind a fixed creation number to the member before following its path. A store,
+        event, link or collection keeps its identity. Other keys select a value on each read."""
         key, name = self._derived_name(path, scope, item)
         if key in self._derived:
-            return name
+            return ('value', name)
         lookup = path.start
         by_time = isinstance(lookup.key.node, nodes.Ref) and isinstance(
             lookup.key.read(lookup.key.node.name), Time
@@ -2583,24 +2584,39 @@ class Plan:
                     raise Outside(f'{origin}: {quoted(path)} needs a collection of members')
                 timed = by_time and source[1][0] == 'occurrences' and source[4] is None
                 selector = None if timed else self.node(lookup.key, scope, origin, item)
-                return self._dynamic(
+                dynamic = self._dynamic(
                     path, 'at', source[1], path.steps, scope, item, *source[3:], selector=selector
                 )
-            entries = self._many(lookup.source, scope, origin, item)
-            points = entries.points
-            chain = self.paths.of(path, self._checked(scope, item)).chain
-            for step, stepped in zip(path.steps, chain[1:], strict=True):
-                points = tuple(self._step(point, step, stepped, origin) for point in points)
-            if any(point[0] != 'value' for point in points):
-                raise InternalFault(
-                    f'{origin}: {quoted(path)} reads a member or a flow whole, and the check passed it'
-                )
-            found = (entries.tests, entries.keys, tuple(point[1] for point in points), lookup.source)
+                return ('value', dynamic)
+            if source[0] != 'many':
+                raise Outside(f'{origin}: {quoted(lookup.source)} is no collection')
+            found = source[1], None
             if shared:
-                # The same source, written again (each member's own formula), is the same collection.
                 self._shared[(lookup.source, path.steps)] = found
-        tests, keys, names, _ = found
+        entries, names = found
         x = self.node(lookup.key, scope, origin, item)
+        point = self._natural_member(entries, x)
+        if point is False:
+            # An empty lookup has no dependencies and fails only when evaluated. Keep
+            # its identity distinct from a successful binding to a member's property.
+            missing = key, 'missing'
+            if missing not in self._derived:
+                self._collect(Collection(name, 'at', spelled(path), quoted(path), (), (), (), x), '')
+                self._derived[missing] = name
+            raise MissingMember(f'{quoted(path)} selects no member', self._derived[missing])
+        if point is not None:
+            for step, stepped in zip(path.steps, chain[1:], strict=True):
+                point = self._step(point, step, stepped, origin)
+            return point
+        if names is None:
+            points = entries.points
+            for step, stepped in zip(path.steps, chain[1:], strict=True):
+                points = tuple(self._step(each, step, stepped, origin) for each in points)
+            if any(each[0] != 'value' for each in points):
+                raise Outside(f'{origin}: {quoted(path)} needs a fixed member')
+            names = tuple(each[1] for each in points)
+            if shared:
+                self._shared[(lookup.source, path.steps)] = entries, names
         self._derived[key] = name
         unit = self._unit_of(names[0]) if names else ''
         boolean = bool(names) and self.values[names[0]].boolean
@@ -2610,8 +2626,8 @@ class Plan:
                 'at',
                 spelled(path),
                 quoted(path),
-                tests=tests,
-                keys=keys,
+                tests=entries.tests,
+                keys=entries.keys,
                 names=names,
                 key=x,
                 by_time=by_time,
@@ -2619,7 +2635,7 @@ class Plan:
             unit,
             boolean,
         )
-        return name
+        return ('value', name)
 
     def _dynamic(self, read, op, source, steps, scope, item, keep=None, by=None, selector=None):
         """The engine name of a read of a collection whose members change in a run; `keep` is the test
@@ -2762,9 +2778,6 @@ class Plan:
         if collection is not None and not collection.indexed:
             return collection.reads(self)
         if collection is not None:
-            chosen = self.chosen(name)
-            if chosen is not None:
-                return set() if chosen is False else {chosen}  # a constant key reads its entry alone
             found = self.lookup_reads(name)
             return set(found.leaves | found.formulas | found.stepped) - {name}
         if name in self.changed:
@@ -2772,13 +2785,16 @@ class Plan:
         node = self.values[name].node
         return set() if node is None else set(nodes.names(node)) - {'t'}
 
-    def members_ever(self, source):
-        """The points of every member that a dynamic collection had in the run so far."""
+    def members_ever(self, source, start=0):
+        """The points of every member that a dynamic collection had in the run so far, from
+        position `start` in its history. Both histories grow only at the end."""
         if source[0] == 'occurrences':
-            return self.members(source)
+            history = self.members(source)
+            return history[start:] if start else history
         if self._consulted:
             self._consulted[-1].add(source)
-        return [('flow', connection) for connection in self.end_history.get((source[1], source[2]), ())]
+        history = self.end_history.get((source[1], source[2]), ())
+        return [('flow', history[k]) for k in range(start, len(history))]
 
     occurrence_of = staticmethod(occurrence_owner)
 
@@ -3339,8 +3355,6 @@ class Plan:
             if name in seen:
                 continue
             seen.add(name)
-            if self.chosen(name) is not None:
-                continue  # the numeric expansion already includes the selected entry
             for field in self.collections[name].reads() - names - extra:
                 extra.add(field)
                 part = self.expanded(field)
@@ -3396,10 +3410,18 @@ class Plan:
             and dynamic.source[1] in stores
         )
 
+    def names_since(self, count):
+        """The names added after the first `count` in declaration order. A plan never removes a
+        name, so taking the suffix from the end visits only the newly declared values."""
+        names = list(islice(reversed(self.values), len(self.values) - count))
+        names.reverse()
+        return names
+
     def _place_of(self):
         """The place of each value in `values`, as a key of a sort."""
-        if len(self._places) != len(self.values):
-            self._places.update((name, place) for place, name in enumerate(self.values))
+        count = len(self._places)
+        if count != len(self.values):
+            self._places.update((name, place) for place, name in enumerate(self.names_since(count), count))
         return self._places.__getitem__
 
     def ordered(self, formulas, ever=False):
@@ -3950,34 +3972,15 @@ def _type_of(value_type):
 # ---- what a program holds, for the refusals ---------------------------------------------------------
 
 
-def _statements(statements):
+def _statements(body):
     """Each statement of a body, and of the bodies inside it."""
-    for statement in statements:
+    for statement, _ in program_statements(body):
         yield statement
-        if isinstance(statement, p.If):
-            yield from _statements(statement.then)
-            yield from _statements(statement.orelse)
-        elif isinstance(statement, p.Switch):
-            for case in statement.cases:
-                yield from _statements(case.body)
-            yield from _statements(statement.orelse)
-
-
-def _statement_bodies(program):
-    """The setup, stage and trigger bodies with their declaration scopes."""
-    yield program.setup, Scope()
-    for template in program.templates:
-        for event in template.events:
-            for step in event.steps:
-                if isinstance(step, p.After):
-                    yield step.body, Scope(template, event)
-            for trigger in event.triggers:
-                yield trigger.body, Scope(template, trigger=trigger)
 
 
 def _program_statements(program):
     """(origin, statement) of each statement of the setup, of the stages and of the triggers."""
-    for body, _ in _statement_bodies(program):
+    for body, _ in statement_bodies(program):
         for statement in _statements(body):
             yield statement.origin, statement
 
@@ -3986,7 +3989,7 @@ def _occurrence_settings(program):
     """Settings written through occurrence references. Declare a slot before installing the
     owner's flows. Each executing statement chooses which instance to write."""
     found, paths = {}, resolved(program)
-    for body, scope in _statement_bodies(program):
+    for body, scope in statement_bodies(program):
         for statement in _statements(body):
             if not isinstance(statement, p.Assign):
                 continue

@@ -1042,7 +1042,7 @@ class Builder:
         """The program, checked as the front end checks the program of a model text after its
         construction: `ProgramError` with each refusal of `check.check`, else with each refusal of
         the declared solvers (`solvers.problems`), which read a program that the check passed, with
-        each member that a fixed key selects named in place."""
+        structural paths resolved and value lookups kept for the run."""
         program = self.program()
         selected = {}
         found = checking.check(program, selected=selected)
@@ -1275,9 +1275,13 @@ def _inner(value, origin, counter):
     if isinstance(value, Formula):
         return Formula(_spelled_expr(value.expr, origin, counter))
     if isinstance(value, Path):
+        # A structural path (e.g. a flow end) must be fixed before a run is configured.
+        # An expression read in _placed_read keeps its lookup, including nested lookups.
+        if counter['selected'] and value.start in counter['selected']:
+            return Path(counter['selected'][value.start], value.steps)
         return _placed_path(value, origin, counter)
     if isinstance(value, p.Priority):
-        return p.Priority(tuple(_placed_path(each, origin, counter) for each in value.items))
+        return p.Priority(tuple(_inner(each, origin, counter) for each in value.items))
     if isinstance(value, p.Reset):
         return p.Reset(value.kind, _spelled_expr(value.expr, origin, counter))
     if isinstance(value, p.Member):
@@ -1298,9 +1302,6 @@ def _placed_path(path, origin, counter):
     elif isinstance(start, By):
         start = By(_placed_path(start.source, origin, counter), start.key)
     elif isinstance(start, Lookup):
-        selected = counter['selected']
-        if selected and start in selected:
-            return Path(selected[start], path.steps)
         start = Lookup(_placed_path(start.source, origin, counter), _spelled_expr(start.key, origin, counter))
     elif isinstance(start, Literal):
         start = Literal(tuple(_placed_path(each, origin, counter) for each in start.items))

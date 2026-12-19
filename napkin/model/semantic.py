@@ -520,9 +520,6 @@ class Read:
     steps: tuple
     type: object
     fixed: bool = False
-    # The path of the formula that the read ends at, when the way to it is fixed: an assertion that
-    # reads it is over inputs when the formula is.
-    formula: str = field(default='', compare=False)
     # Whether the read ends at a stored number, which can be an end of a flow and has an outflow and
     # an inflow.
     stored: bool = field(default=False, compare=False)
@@ -720,15 +717,13 @@ class DeclaredLegs:
 @dataclass(frozen=True)
 class DeclaredAssert:
     """An assertion: its test, its message (`text`) and its evidence. Its path is `assert[k]` of its
-    owner. `fixed` says that it reads only what is fixed for the run, so it is checked once, after the
-    effective inputs are assembled; an assertion over state is checked after every round."""
+    owner. The plan classifies it after the writes of the whole program have been resolved."""
 
     path: str
     test: object
     text: str | None = None
     evidence: tuple = ()
     line: int = 0
-    fixed: bool = True
 
 
 # ---- solvers ------------------------------------------------------------------------------------
@@ -1380,7 +1375,6 @@ class Resolver:
         self.ids, self.data = {}, {}  # the ids of the rows of each table that was read, and its form
         self.owned = {}  # the paths of the values of each template, once a member asks for them
         self.creation = {}  # the creation numbers of the members of each template (`created`)
-        self.inputs_only = {}  # whether each formula that an assertion reaches reads inputs only
         # The scope of each event by its path: the parameters and locals of an event are in `syntax`
         # under the event's path (`grinder.refill.amount`), with the event's path as their owner.
         self.scopes = {}
@@ -2085,9 +2079,7 @@ class Resolver:
             # An input of the solver reads as its source, under its own name; an unknown is a number.
             if isinstance(self.syntax[own][1], n.Binding):
                 source = self.binding(own).read
-                return Read(
-                    ('local', name), (), source.type, source.fixed, source.formula, source.stored, source.part
-                )
+                return Read(('local', name), (), source.type, source.fixed, source.stored, source.part)
             return Read(('local', name), (), self.value(own).type, part=own)
         return None
 
@@ -2098,8 +2090,7 @@ class Resolver:
         name = node.name
         if name in self.root:
             value = self.value(name)
-            formula = name if value.kind == FORMULA else ''
-            return Read(('root',), (name,), value.type, fixed_kind(value), formula, _stored(value), name)
+            return Read(('root',), (name,), value.type, fixed_kind(value), _stored(value), name)
         if name in self.entities:
             return Read(('named', name), (), Ent(name), True)
         if name in self.instances:
@@ -2161,21 +2152,18 @@ class Resolver:
                 parts = self.parts_of(template)
                 self.fail('unknown_name', f'{template} has no {name}' + close(name, parts), node)
             _, syntax = self.syntax[path]
-            formula, stored, part = '', False, ''
+            stored, part = False, ''
             if isinstance(syntax, n.Flow):
                 found, steady = self.flow_type(path, template, syntax), False
             elif isinstance(syntax, n.Declaration):
                 value = self.value(path)
                 found, steady = value.type, base.fixed and fixed_kind(value)
-                formula = path if base.fixed and value.kind == FORMULA else ''
                 stored, part = _stored(value), path
             elif isinstance(syntax, n.Event):
                 found, steady = EventOf(path), False
             else:
                 found, steady = SolverOf(path), False
-            return Read(
-                base.start, steps, self.projected(found, kind, name, node), steady, formula, stored, part
-            )
+            return Read(base.start, steps, self.projected(found, kind, name, node), steady, stored, part)
         if isinstance(inner, SolverOf):
             own = f'{inner.solver}.{name}'
             if isinstance(self.syntax.get(own, (0, 0))[1], n.Unknown):
@@ -2376,23 +2364,9 @@ class Resolver:
             if not _zero(found):
                 self.fail('unit', f'.at(...) reads a key in {key}, not {found.type}', node)
             found = Const(found.value, key)
-        if not source.steps and isinstance(of, Ent):
-            # A fixed member may also be required before lowering, e.g. for a link initializer.
-            members = None
-            if source.start[0] == 'literal' and all(
-                each.start[0] == 'named' and not each.steps for each in source.start[1]
-            ):
-                members = (each.start[1] for each in source.start[1])
-            if source.start[0] == 'instances' or members is not None:
-                at = self.exact(found)
-                if at is not None:
-                    chosen = self.member_order(of.template).select(at, members)
-                    if chosen is not None:
-                        return Read(('named', chosen), (), of, True)
+        # The run supplies the comparison band, even for a literal creation number.
+        # Structural links are resolved separately by link_target.
         return Read(('lookup', source, found), (), of, source.fixed and fixed(found))
-
-    def created(self, template):
-        return self.member_order(template).numbers
 
     def member_order(self, template):
         """The order of creation of a template's members, the natural keys
@@ -2451,6 +2425,18 @@ class Resolver:
 
     def link_target(self, found, expected, node):
         """The id of the member that a link's initializer names: an entity, an instance or a row."""
+        if isinstance(found, Read) and found.start[0] == 'lookup' and not found.steps:
+            _, source, key = found.start
+            if isinstance(found.type, Ent) and not source.steps:
+                members = None
+                if source.start[0] == 'literal' and all(
+                    each.start[0] == 'named' and not each.steps for each in source.start[1]
+                ):
+                    members = (each.start[1] for each in source.start[1])
+                if source.start[0] == 'instances' or members is not None:
+                    chosen = self.member_order(found.type.template).select(self.exact(key), members)
+                    if chosen is not None:
+                        found = Read(('named', chosen), (), found.type, True)
         if not (
             isinstance(found, Read)
             and found.start[0] == 'named'
@@ -3245,34 +3231,7 @@ class Resolver:
         program's rule, `formula_draws`)."""
         test = self.expression(node.test, scope)
         self.want_bool(test, node, 'assert')
-        return DeclaredAssert(path, test, node.text, self.evidence(node), node.line, self.over_inputs(test))
-
-    def over_inputs(self, expression):
-        """Whether an expression reads only what is fixed for the run, also through the formulas that
-        it reads: each formula is looked at once, on an explicit stack (`walked`), so a deep chain of
-        shared formulas costs its length and no depth of calls."""
-        return walked(self._over_inputs(expression))
-
-    def _over_inputs(self, expression):
-        for read in reads_of(expression):
-            if read.fixed:
-                continue
-            if not read.formula:
-                return False
-            if read.formula not in self.inputs_only:
-                template, _, name = read.formula.rpartition('.')
-                # A member written by hand may replace its template's formula with one of its own.
-                replaced = any(
-                    member.type.name == template and any(item.path == (name,) for item in member.properties)
-                    for member in self.instances.values()
-                )
-                # A formula met again on its own way is not shown to read inputs only.
-                self.inputs_only[read.formula] = False
-                found = not replaced and (yield self._over_inputs(self.value(read.formula).init.body))
-                self.inputs_only[read.formula] = found
-            if not self.inputs_only[read.formula]:
-                return False
-        return True
+        return DeclaredAssert(path, test, node.text, self.evidence(node), node.line)
 
     # ---- events --------------------------------------------------------------------------------------
 
@@ -4155,7 +4114,7 @@ class Resolver:
         runs = self.declared_runs(run_lines, options)
         self.check_names()
         if not self.problems:
-            self.problems.extend(Order(entities, members, root, self.exact, self.created).cycles())
+            self.problems.extend(Order(entities, members, root, self.units, self.member_order).cycles())
         if self.problems:
             raise LanguageError(sorted(self.problems, key=lambda item: (item.file, item.line, item.column)))
         return DeclaredModel(
@@ -4656,10 +4615,10 @@ class Order:
     `this.children.at(0).total` needs the first child's total alone. A node is `(member, value)`,
     `('', value)` of the top level, or `('*', read)` for a read that is the same for every member
     (`sum(Place.instances.need)`), which is walked once, so a template's read of all its members costs
-    the members once and not once for each of them. `exact` and `created` are the resolver's
-    (`Resolver.exact`, `Resolver.created`)."""
+    the members once and not once for each of them. Near a comparison boundary the run
+    must decide which dependency to order under its own settings."""
 
-    def __init__(self, entities, members, root, exact, created):
+    def __init__(self, entities, members, root, units, member_order):
         self.parts = {
             entity.path: {part.name: part for part in entity.parts if isinstance(part, DeclaredValue)}
             for entity in entities
@@ -4680,7 +4639,11 @@ class Order:
         # What the walk of each collection value of the top level reaches and reads, which is the same
         # for every reader: walked once, so a chain of collection values costs its length.
         self.collected = {}
-        self.exact, self.created = exact, created
+        self.literals, self.member_order = _literals(units), member_order
+
+    def exact(self, expression):
+        value = self.literals.value(expression)
+        return value if isinstance(value, Fraction) else None
 
     def init(self, node):
         """The initializer of a node: the member's own, or its template's."""
@@ -4770,6 +4733,19 @@ class Order:
             for each in start[1]:
                 reached.update((yield self._walk(each, member, item, found)))
             return reached
+        if kind == 'lookup' and not start[1].steps and start[1].start[0] == 'instances':
+            # No filter or key fields to read. A chain of n constant lookups should
+            # not build n dictionaries of all the members.
+            at = self.exact(start[2])
+            if at is not None:
+                order = self.member_order(start[1].start[1])
+                chosen = order.select(at)
+                if chosen is None:
+                    return {}
+                following = order.numbers[chosen] + 1
+                if following < len(order.ids) and self.literals.ordered('ge', at, Fraction(following)):
+                    return {}
+                return {chosen: None}
         source = yield self._walk(start[1], member, item, found)
         if kind == 'where':
             found.update((yield self._needs(start[2], member, tuple(source))))
@@ -4792,7 +4768,13 @@ class Order:
         members = yield self._known(source, member, item)
         if members is None:
             return None
-        found = select(members, at)
+        found = None
+        for name, number in members.items():
+            if number > at:
+                if self.literals.ordered('ge', at, Fraction(number)):
+                    return {}  # The run may select a different dependency.
+            elif found is None or number >= members[found]:
+                found = name
         return {} if found is None else {found: None}
 
     def _known(self, read, member, item):
@@ -4848,7 +4830,7 @@ class Order:
                     kept[each] = number
             return kept
         if kind == 'instances':
-            return self.created(read.start[1])
+            return self.member_order(read.start[1]).numbers
         if kind != 'literal':
             return None
         ids = []
@@ -4857,7 +4839,7 @@ class Order:
             if len(reached) != 1:
                 return None
             ids.extend(reached)
-        numbers = self.created(read.type.of.template)
+        numbers = self.member_order(read.type.of.template).numbers
         return {each: numbers[each] for each in sorted(ids, key=numbers.get)}
 
     def decided(self, test, member, item):
@@ -4952,17 +4934,6 @@ class Order:
         else:
             line, file = self.parts[self.template[member]][name].line, ''
         return Problem(*values_cycle([*names, names[0]]), line, 0, file)
-
-
-def select(keys, at):
-    """The member that `.at(at)` reads among members with these keys ({member: key}, in the order of
-    their creation): the greatest key at or below `at`, and of equal keys the one created later; None
-    when every key is above `at`."""
-    found = None
-    for member, key in keys.items():
-        if key <= at and (found is None or key >= keys[found]):
-            found = member
-    return found
 
 
 def _own(read, bound=False):

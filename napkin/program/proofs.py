@@ -88,7 +88,7 @@ from ..core.evaluation import checked_value
 from ..core.fold import PARTS, walked
 from ..core.units import UnitSystem, rational
 from . import parts as p
-from .check import FIXED_PROPERTIES, Found, Scope, resolved
+from .check import FIXED_PROPERTIES, Found, Scope, defines, resolved, statements
 from .reach import _Reach, reach
 from .record import Key
 from .refs import (
@@ -241,10 +241,12 @@ class _At:
 @dataclass(frozen=True)
 class _Selection:
     """Reads that decide which collection entries to use, in their own scopes. A lookup needs
-    the source's keys; an ordinary projection uses only its membership."""
+    the source's keys; an ordinary projection uses only its membership. Writers and evidence
+    follow all possible members (`moving`). A proof needs the same selection for the whole run."""
 
-    reads: list
+    reads: list | None = None
     keys: bool = False
+    moving: bool = True
 
     def expression(self, expr, at, certain=True):
         every = always(expr.node)
@@ -339,13 +341,13 @@ class Proofs:
         reads its init, so a read over it is the read over the collection written in its place. The
         walk goes on a stack of its own (`walked`): a chain of named collections, each read through
         the one before, of any length needs no recursion of Python."""
-        return walked(self._points(path, at, moving))
+        return walked(self._points(path, at, _Selection(moving=moving)))
 
-    def _points(self, path, at, moving, selection=None):
+    def _points(self, path, at, selection):
         """The computation of `points` (`walked`). When building an evidence trail, keep the
         reads that select these points as well as the projected fields."""
         chain = self.paths.of(path, at.scope).chain
-        found = yield self._start(path.start, chain[0], at, moving, selection)
+        found = yield self._start(path.start, chain[0], at, selection)
         for step, named in zip(path.steps, chain[1:], strict=True):
             after = []
             for point, one in found:
@@ -354,7 +356,7 @@ class Proofs:
             found = after
         return found
 
-    def _start(self, start, found, at, moving, selection):
+    def _start(self, start, found, at, selection):
         """The points of the start of a path, which names `found` (`check.Found`)."""
         if isinstance(start, This):
             return [(('member', at.template, at.member), True)]
@@ -372,35 +374,40 @@ class Proofs:
         if isinstance(start, Literal):
             points = []
             for item in start.items:
-                points += yield self._points(item, at, moving, selection)
+                points += yield self._points(item, at, selection)
             return points
         # The member that a `where` tests or a `by` keys is one of its source's, as the checker has it.
+        if (
+            isinstance(start, (Where, By))
+            and not selection.moving
+            and not self.paths.fixed_selector(start, at.scope, found, selection.keys)
+        ):
+            return [(('other', 'a collection whose selection can change'), True)]
         item = None if found is None else replace(found, many=False)
         if isinstance(start, By):
-            source = replace(selection, keys=False) if selection is not None and selection.keys else selection
-            points = yield self._points(start.source, at, moving, source)
-            if selection is not None and selection.keys:
+            source = replace(selection, keys=False) if selection.keys else selection
+            points = yield self._points(start.source, at, source)
+            if selection.reads is not None and selection.keys:
                 for point, one in points:
                     selection.reads.append(
                         (Path(ITEM, (start.key,)), replace(at, item=point, found=item), one)
                     )
             return points
         if isinstance(start, Where):
-            points = yield self._points(start.source, at, moving, selection)
-            if selection is not None:
+            points = yield self._points(start.source, at, selection)
+            if selection.reads is not None:
                 for point, one in points:
                     selection.expression(start.test, replace(at, item=point, found=item), one)
             return [(point, False) for point, _ in points]
         if isinstance(start, Lookup):
-            if not moving and not (yield self._fixed(start.key.node, dict(start.key.reads), at)):
+            if not selection.moving and not (yield self._fixed(start.key.node, dict(start.key.reads), at)):
                 return [(('other', 'a keyed read whose key moves, which can select a smaller value'), True)]
             # One member of the collection, or the newest occurrence of an event.
-            source = selection
-            if selection is not None:
+            if selection.reads is not None:
                 selection.expression(start.key, at)
-                source = replace(selection, keys=True)
-            points = yield self._points(start.source, at, moving, source)
-            if not moving and any(point[0] == 'occurrences' for point, _ in points):
+            source = replace(selection, keys=True)
+            points = yield self._points(start.source, at, source)
+            if not selection.moving and any(point[0] == 'occurrences' for point, _ in points):
                 # A fixed cutoff fixes the time sought, not the set of occurrences already
                 # created at that time. A later start below the cutoff can change the selection.
                 return [
@@ -423,16 +430,16 @@ class Proofs:
         if found is None:
             return [(('other', f'the bare name {name}'), True)]
         if found.kind == 'input':
-            return (yield self._points(found.part.source, _At(at.template, at.member), False, selection))
+            return (yield self._points(found.part.source, _At(at.template, at.member), selection))
         if found.kind == 'unknown':
             return [(('other', f'{name}, an unknown of {at.solver.origin}'), True)]
         part = found.part
         if isinstance(found.owner, p.Trigger):
-            if selection is not None:
+            if selection.reads is not None:
                 selection.expression(part.init, at)
             return [(('other', f'{name}, a capture of {at.trigger.origin}'), True)]
         if found.kind == 'value' and part.kind == p.COLLECTION:
-            return (yield self._points(part.init, at, True, selection))
+            return (yield self._points(part.init, at, selection))
         if found.kind == 'value' and isinstance(part.type, p.EntityType):
             # An entity parameter can pass any member of its template (D13).
             template = self.program.template(part.type.template)
@@ -447,12 +454,14 @@ class Proofs:
     def _step(self, point, name, found, selection=None):
         """The points of one step of a path from a point (`_points`): what the step names (`found`,
         the checker's `Found`, None for nothing) on the point's member."""
+        if selection is None:
+            selection = _Selection()
         kind, named = point[0], None if found is None else found.kind
         if kind == 'root':
             if named != 'value':
                 return [(('other', name), True)]
             if found.part.kind == p.COLLECTION:
-                return (yield self._points(found.part.init, _At(), True, selection))
+                return (yield self._points(found.part.init, _At(), selection))
             return [(('value', '', found.part, _At()), True)]
         if kind == 'member':
             _, template, member = point
@@ -463,7 +472,7 @@ class Proofs:
                     target = self.program.template(part.type.template)
                     return [(('member', target, target.members[member.link(name)]), True)]
                 if part.kind == p.COLLECTION:
-                    return (yield self._points(member.value(name) or part.init, at, True, selection))
+                    return (yield self._points(member.value(name) or part.init, at, selection))
                 return [(('value', member.id, part, at), True)]
             if named == 'flow':
                 return [(('flow', member.id, found.part, at), True)]
@@ -474,7 +483,7 @@ class Proofs:
             _, owner, flow, at = point
             if named == 'property' and found.name in FIXED_PROPERTIES:
                 end = getattr(flow, found.name)
-                return [] if isinstance(end, p.Outside) else (yield self._points(end, at, True, selection))
+                return [] if isinstance(end, p.Outside) else (yield self._points(end, at, selection))
             if named == 'leg':
                 return [(('leg', owner, flow, at, found.name), True)]
             if named == 'flow':
@@ -484,16 +493,16 @@ class Proofs:
             _, owner, flow, at, side = point
             if named == 'property' and found.name in FIXED_PROPERTIES:
                 end = flow.source if (side == 'forward') == (found.name == 'source') else flow.sink
-                return [] if isinstance(end, p.Outside) else (yield self._points(end, at, True, selection))
+                return [] if isinstance(end, p.Outside) else (yield self._points(end, at, selection))
             return [(('network field', owner, flow, at, (side, name)), True)]
         if kind == 'event':
             if named != 'occurrence':
                 return [(('other', name), True)]
-            if selection is not None:
+            if selection.reads is not None:
                 selection.reads.append((Path(Named(point[2].id), (point[3].name,)), _At(), True))
             return [(('occurrences', *point[1:], None), True)]
         if kind == 'occurrences' and point[4] is None:
-            if selection is not None and named != 'property':
+            if selection.reads is not None and named != 'property':
                 fields = yield self._step(('occurrence', *point[1:4]), name, found, selection)
                 return [(field, False) for field, _ in fields]
             return [(('occurrences', *point[1:4], name), True)]
@@ -502,7 +511,7 @@ class Proofs:
             at = _At(template, member, event)
             return [((named, at.owner, found.part, at), True)]
         if kind == 'value':
-            if selection is not None and named == 'endpoint':
+            if selection.reads is not None and named == 'endpoint':
                 return [(('endpoint', point, name), True)]
             return [(('other', f'{point[2].origin}.{name}, a setting or a property of a value'), True)]
         if kind == 'endpoint':
@@ -558,7 +567,7 @@ class Proofs:
                 continue
             if not isinstance(read, Path) or not self.paths.of(read, at.scope).fixed:
                 return False
-            found = yield self._points(read, at, False)
+            found = yield self._points(read, at, _Selection(moving=False))
             if len(found) != 1 or found[0][0][0] == 'other':
                 return False
         return True
@@ -779,16 +788,13 @@ class Proofs:
         for key, _ in (*writer.sources, *writer.sinks):
             found.writers.setdefault(key, []).append(writer)
 
-    def _statements(self, statements, at, stage, event, found, setup=False):
+    def _statements(self, body, at, stage, event, found, setup=False):
         """The writers, the definitions and the starts of the statements of a stage. The setup writes
         at time 0, before any read of the run, so only its definitions and starts count."""
-        for statement in statements:
-            if isinstance(statement, p.Assign) and statement.target.steps[-1:] in (
-                ('request',),
-                ('capacity',),
-            ):
+        for statement, _ in statements(body):
+            if defines(statement) and statement.target.steps[-1:] in (('request',), ('capacity',)):
                 # Keep the assigned setting distinct from the other setting of the same connection.
-                for point, _ in walked(self._points(statement.target, at, True, _Selection([]))):
+                for point, _ in walked(self._points(statement.target, at, _Selection([]))):
                     if point[0] in ('rate', 'network field'):
                         for setting in self._point_parts(point, {}):
                             found.settings.setdefault(setting, []).append(stage)
@@ -824,12 +830,6 @@ class Proofs:
                         for param, arg in zip(target.params, statement.args, strict=True):
                             key = (f'{receiver.id}.{target.name}#', param.name)
                             found.arguments.setdefault(key, []).append((arg, at))
-            elif isinstance(statement, p.If):
-                for body in (statement.then, statement.orelse):
-                    self._statements(body, at, stage, event, found, setup)
-            elif isinstance(statement, p.Switch):
-                for body in (*(case.body for case in statement.cases), statement.orelse):
-                    self._statements(body, at, stage, event, found, setup)
 
     def blocked(self, event):
         """The reason why an event cannot start under the configuration, or None."""
@@ -1387,7 +1387,7 @@ class Proofs:
         elif part.kind == 'stage' and part in index.stages:
             step, at = index.stages[part]
             expression(step.guard, at)
-            for statement, branch in _flat(step.body):
+            for statement, branch in statements(step.body):
                 for expr in _statement_exprs(statement):
                     expression(expr, at, branch)
                 if isinstance(statement, p.Move):  # a move fits its stores, or fails whole
@@ -1438,7 +1438,7 @@ class Proofs:
                 read = read.value
             if isinstance(read, Path):
                 selection = _Selection([])
-                for point, one in walked(self._points(read, scope, True, selection)):
+                for point, one in walked(self._points(read, scope, selection)):
                     for part in self._point_parts(point, places):
                         yield part, certain and one
                 pending.extend(
@@ -1550,19 +1550,6 @@ def _reached(program, configuration, states):
         if state in found.domains:
             found.add(state, values, reason)
     return found.run()
-
-
-def _flat(statements, branch=False):
-    """The statements of a body, with those of its branches: (statement, whether it is on a branch, a
-    side of an `if` or the body of a case, which runs only when the branch is taken)."""
-    for statement in statements:
-        yield statement, branch
-        if isinstance(statement, p.If):
-            yield from _flat((*statement.then, *statement.orelse), True)
-        elif isinstance(statement, p.Switch):
-            yield from _flat(
-                (*(each for case in statement.cases for each in case.body), *statement.orelse), True
-            )
 
 
 def _statement_exprs(statement):

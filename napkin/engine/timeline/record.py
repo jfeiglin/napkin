@@ -1007,7 +1007,7 @@ class Recorder:
                 and (
                     (value.node is not None and 't' in nodes.names(value.node))
                     or (collection is not None and collection.dynamic)
-                    or (collection is not None and collection.indexed and plan.chosen(name) is None)
+                    or (collection is not None and collection.indexed)
                 )
             ):
                 self._clock.add(name)

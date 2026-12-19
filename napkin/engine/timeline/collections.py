@@ -140,19 +140,26 @@ class Keys:
     number for each entry, in their order of creation, and are sorted once, stably, so that equal keys
     keep that order."""
 
-    def __init__(self, keys):
+    def __init__(self, keys, *, natural=False):
+        self.natural = natural
         keys = np.asarray(keys, dtype=float)
         self.keys = keys
         self.order = np.argsort(keys, kind='stable')  # equal keys keep their order of creation
         self.sorted = keys[self.order]
 
+    def natural_member(self, units, key):
+        """A constant lookup over creation numbers, with the comparisons of this plan."""
+        x = float(key.value)
+        side = key_sides(units, key, x, lambda i: key_node(int(self.keys[i])), self.keys)
+        return self.find(x, side)
+
     def find(self, x, side=None):
         """The entry that a key x selects (`at_or_below`), or None below the first key. With `side`, the
-        comparison band of the keys decides (`greatest`, `key_sides`): `side(i, j)` is the side of the
-        key of entry i, or of x where i is None, against the key of entry j: 1, 0 inside their band,
-        or -1. The band can change the entry only where the next key in the sorted order is inside the
-        band of x, or the key found is inside the band of the key before it (or, on the sides in force,
-        `_near`, is equal to x or reads below the key before it); else the sorted order finds it."""
+        comparison band of the keys decides (`greatest`, `key_sides`). For natural keys eligibility is monotone.
+        A field used by `by` can have a different scale on each member, so a distant key can be
+        eligible even if its nearer neighbor is not. Compare these keys in creation order."""
+        if side is not None and not self.natural:
+            return greatest(range(len(self.keys)), lambda i: side(None, i) >= 0, side)
         return found_in_order(self.sorted, len(self.sorted), x, side, lambda place: int(self.order[place]))
 
     @staticmethod
@@ -387,7 +394,11 @@ class Collection:
             if self.key is not None:
                 found |= set(nodes.names(self.key))
             return found - {'t'}
-        members = plan.members_ever(self.source)
+        return self.member_reads(plan, plan.members_ever(self.source))
+
+    def member_reads(self, plan, members):
+        """Dependencies contributed by these members, including their membership and selection.
+        The recorder can ask just for the members added since its last boundary."""
         found = self.controls(members, plan) - {'t'}
         for point in members:
             if self.steps:
@@ -467,7 +478,7 @@ class Collection:
             float(known(value(self.keys[k]))) if isinstance(self.keys[k], str) else self.keys[k]
             for k in entries
         ]
-        return Keys(keys), entries
+        return Keys(keys, natural=all(type(self.keys[k]) is int for k in entries)), entries
 
     def stepped(self, entries, index):
         """Of a keyed read by the time over keys that the inputs fix (`Plan.stepped`), with its kept
@@ -489,10 +500,13 @@ class Collection:
             return Members(plan.members(self.source))
         if self.op != 'at':
             return Members(self.kept(value, units) if fresh else run.kept_of(self.name))
+        if at_keys and plan.stepped(self.name):
+            if fresh:
+                index, entries = self.index(value, units)
+                return Members(stepped=self.stepped(entries, index))
+            return Members(stepped=run.stepped_of(self.name))
         if fresh:
             return Members()
-        if at_keys and plan.stepped(self.name):
-            return Members(stepped=run.stepped_of(self.name))
         found = run.index_for(self.name)
         return Members() if found is None else Members(found[1], found[0])
 
@@ -554,8 +568,7 @@ class Collection:
             return tuple(map(nodes.ref, self.names))
         if self.op != 'at':
             return None
-        fixed = plan.chosen(self.name)
-        return nodes.ref(fixed) if fixed else tuple(map(nodes.ref, self.names))
+        return tuple(map(nodes.ref, self.names))
 
     def definition(self, plan):
         """The formula that supplies its value now (`Plan.comparison_quantity`), which its literal value
@@ -571,8 +584,7 @@ class Collection:
             if self.names and all(test is None for test in self.tests):
                 return node_of(self, range(len(self.tests)))
             return None
-        fixed = plan.chosen(self.name) if self.op == 'at' else None
-        return nodes.ref(fixed) if fixed else None
+        return None
 
 
 def member_at(
@@ -624,7 +636,7 @@ def member_at(
         side = None
     else:  # the creation number of a flow, its natural key
         side = key_sides(units, key, float(limit), lambda i: key_node(keys[i]), keys)
-    index = Keys(keys).find(limit, side)
+    index = Keys(keys, natural=by is None).find(limit, side)
     if index is None:
         raise ExpressionError(f'{quoted}: no member has a key at or below {digits(limit)}')
     return members[index]

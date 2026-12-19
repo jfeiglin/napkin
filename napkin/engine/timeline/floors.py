@@ -47,6 +47,7 @@ class Floors:
         self._found = {}  # engine name -> (unit size, floor source)
         self._leaves = {}  # a name for what the plan holds under no name -> (unit size, floor source)
         self._members = {}  # (collection source, steps) -> the nodes of every member that it can have
+        self._writers = None
         self._definitions = None
         self._event_flows = None
         self._probe = None
@@ -60,6 +61,7 @@ class Floors:
         found = Floors(plan)
         found._found, found._leaves = dict(self._found), dict(self._leaves)
         found._members = dict(self._members)
+        found._writers = self._writers
         found._definitions, found._event_flows = self._definitions, self._event_flows
         return found
 
@@ -178,6 +180,25 @@ class Floors:
         self._leaves[leaf] = unit, unit
         return nodes.ref(leaf)
 
+    def _possible_definitions(self):
+        """Bind each assignment to its possible targets once. Classifying a read must not
+        evaluate or bind a future formula just to learn whether it can replace that read."""
+        if self._writers is None:
+            targets, writers = set(), []
+            for statement, checked in self.plan.paths.definitions:
+                for scope in self._scopes(checked):
+                    names = self._targets(statement.target, scope, statement.origin)
+                    if names:
+                        targets.update(names)
+                        writers.append((names, statement, scope))
+            self._writers = frozenset(targets), writers
+        return self._writers
+
+    @property
+    def writable(self):
+        """The member and root values that a stage can define again."""
+        return self._possible_definitions()[0]
+
     def definitions(self):
         """{engine name: [node, ...]} of every definition that a stage of the program can make of a value
         of a member or of the root: the node of a formula over engine names, None for a number in place
@@ -187,11 +208,12 @@ class Floors:
         if self._definitions is None:
             self._definitions = False  # a definition whose node asks for a floor would loop
             found = {}
-            for body, checked in plans._statement_bodies(self.plan.program):
-                for statement in plans._statements(body):
-                    if isinstance(statement, p.Assign) and _defines(statement):
-                        for scope in self._scopes(checked):
-                            self._define(statement, scope, found)
+            for names, statement, scope in self._possible_definitions()[1]:
+                node = None
+                if isinstance(statement.value, Formula):
+                    node = self._node(statement.value.expr, scope, statement.origin)
+                for name in names:
+                    found.setdefault(name, []).append(node)
             self._definitions = found
         if self._definitions is False:
             raise InternalFault('a definition of a stage reads a floor while the plan finds them')
@@ -204,11 +226,10 @@ class Floors:
             return []
         if checked.event is None:
             return [None]
-        return [
-            (template, row, member, self._frame(member.id, event, template))
-            for (_, _), (template, row, member, event) in self.plan.events.items()
-            if event is checked.event
-        ]
+        return (
+            (checked.template, row, member, self._frame(member.id, checked.event, checked.template))
+            for row, member in enumerate(checked.template.members)
+        )
 
     @staticmethod
     def _frame(member, event, template):
@@ -223,15 +244,6 @@ class Floors:
             and not isinstance(part.type, (p.EntityType, p.OccurrenceType, p.DistributionType))
         }
         return plans.Frame(owner, names, Scope(template, event))
-
-    def _define(self, statement, scope, found):
-        names = self._targets(statement.target, scope, statement.origin)
-        if names:
-            node = None
-            if isinstance(statement.value, Formula):
-                node = self._node(statement.value.expr, scope, statement.origin)
-            for name in names:
-                found.setdefault(name, []).append(node)
 
     def _targets(self, target, scope, origin):
         """The engine names that an assignment's target can name in a scope: of a path from the
@@ -391,14 +403,6 @@ class Floors:
                             found.setdefault((point[1], side), []).append(flow)
             self._event_flows = found
         return self._event_flows
-
-
-def _defines(statement):
-    """Whether an assignment can give a value a new definition: a formula, or a number in place of a
-    request's or a capacity's formula."""
-    if isinstance(statement.value, Formula):
-        return True
-    return isinstance(statement.value, Expr) and statement.target.steps[-1:] in (('request',), ('capacity',))
 
 
 def _of_occurrence(read):

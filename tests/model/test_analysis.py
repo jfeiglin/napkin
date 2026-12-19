@@ -3,7 +3,7 @@ gives a store (spec, "Formulas and the values a caller can read").
 
 A formula reads inputs, stores and other formulas, in any order of the file. It is fixed for the run
 when each name that it reads is an input or such a formula: an assertion that reads it is then checked
-once (`semantic.DeclaredAssert.fixed`), and its value is the value of its definition. A store's range
+once (`Plan.asserts`), and its value is the value of its definition. A store's range
 can read an input; the store is held at the value that the run's configuration gives the input. A
 bound that cannot be a number stops the run with a failure that names its expression.
 
@@ -20,6 +20,7 @@ import pytest
 
 from napkin import SCHEMA_VERSION
 from napkin.engine import read, run
+from napkin.engine.timeline import Plan
 from napkin.model.compile import compile_text
 from tests.program.examples import UNITS
 
@@ -65,7 +66,8 @@ def test_the_formulas_that_do_not_move_are_those_of_the_definition_in_any_order(
     rows += [f'assert s.{name} > -1000' for name in formulas]
     model = compile_text('\n'.join(rows) + '\n', UNITS)
     expected = by_passes(formulas, values)
-    fixed = dict(zip(formulas, (item.fixed for item in model.declared.asserts)))
+    once = {origin for origin, _, _ in Plan.of(model.program, model.configuration).asserts}
+    fixed = {name: f'assert[{i}]' in once for i, name in enumerate(formulas)}
     assert fixed == {name: name in expected for name in formulas}
     # Each case has both kinds.
     assert any(fixed.values()) and not all(fixed.values())
