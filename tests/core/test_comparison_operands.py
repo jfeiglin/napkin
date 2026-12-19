@@ -189,7 +189,7 @@ def test_a_warm_batch_looks_up_its_binding_once_for_both_widths_and_exact_gaps()
     check(2)  # lookup and insertion
     check(1)  # warm
     policy.invalidate_definitions()
-    check(2)  # lookup and refresh
+    check(1)  # refresh the retained widths in place
 
 
 def test_row_widths_and_exact_gaps_follow_the_same_mask_and_bindings():
@@ -311,3 +311,24 @@ def test_a_quantity_uses_each_possible_exponent_and_excludes_the_unit_name():
     assert policy.floor(power, expr.const(0)) == 48**3
     assert policy.floor(quantity, expr.const(0)) == 48
     assert policy._sides(texts.read("q(p, 'day')")) == (24, 72)
+
+
+def test_definition_edits_release_old_sum_bindings():
+    import gc
+    import weakref
+
+    class Name(str):
+        pass
+
+    policy = Comparisons(None, named=lambda _: Binding(1, 1, expr.const(2)))
+    total = expr.binary('add', expr.ref('x'), expr.const(1))
+    previous = []
+    for index in range(1000):
+        member = Name(f'row{index}')
+        previous.append(weakref.ref(member))
+        widths, exact = policy.rows((total,), {'x': (member,)}, 1, None, None)
+        assert widths is None and exact[0] == 3
+        policy.invalidate_definitions()
+    del member
+    gc.collect()
+    assert sum(ref() is not None for ref in previous) == 0

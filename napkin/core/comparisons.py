@@ -6,7 +6,7 @@ import math
 import operator
 import sys
 from bisect import bisect_left
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal
 from fractions import Fraction
 from itertools import product
@@ -366,9 +366,8 @@ class _Rows:
     """One binding of a sum or comparison. Only the widths survive a change of definitions."""
 
     widths: object | None
-    version: int
-    checked: set | None = field(default_factory=set)  # None once every row is known
-    values: dict = field(default_factory=dict)
+    checked: set | None = None  # None once every row is known
+    values: dict | None = None  # None until the first read under these definitions
 
 
 class Comparisons:
@@ -381,7 +380,6 @@ class Comparisons:
 
     def __init__(self, units, factor=DEFAULT_FACTOR, named=None):
         self.units, self.named = units, named
-        self._version = 0
         self.factor = factor
         self._operand_walks = {}
         self.concrete_definitions = False
@@ -396,12 +394,19 @@ class Comparisons:
         # Even a scale can depend on a comparison selecting a literal multiplier.
         self._factor = factor
         self._floors, self._possible, self._rows = {}, {}, {}
+        self._used_rows = []
         self._constants, self._constant_gaps = {}, {}
         self.invalidate_definitions()
 
     def invalidate_definitions(self):
         """Forget decisions made under the previous definitions, keeping floors and unnamed literals."""
-        self._version += 1  # refresh only the batches that the new definitions read
+        # Visit only batches used since the last edit. A sum has no widths to retain.
+        for key, batch in self._used_rows:
+            if batch.widths is None:
+                del self._rows[key]
+            else:
+                batch.checked = batch.values = None
+        self._used_rows.clear()
         self._values, self._gaps, self._rounded = {}, {}, {}
 
     def rebound(self, units, named, *, share_scales=False):
@@ -447,9 +452,10 @@ class Comparisons:
         batch = self._rows.get(key)
         if batch is None:
             widths = make_array(count, math.nan) if len(nodes) == 2 else None
-            batch = self._rows[key] = _Rows(widths, self._version)
-        elif batch.version != self._version:
-            batch = self._rows[key] = _Rows(batch.widths, self._version)
+            batch = self._rows[key] = _Rows(widths)
+        if batch.values is None:
+            batch.checked, batch.values = set(), {}
+            self._used_rows.append((key, batch))
         widths, checked, values = batch.widths, batch.checked, batch.values
         if checked is not None:
             for i in range(count) if places is None else places:
