@@ -268,6 +268,33 @@ class Binding(NamedTuple):
     definition: expr.Node | None = None
 
 
+# References and choices select their sources through Comparisons._sources. A condition
+# has no contributing quantity, even though its truth can be used as a multiplier.
+_NUMERIC = ops.handlers(
+    'arithmetic operands of a comparison',
+    {
+        name: op
+        for name, op in ops.OPERATIONS.items()
+        if op.units in ('number', 'same', 'product', 'quotient', 'power', 'root', 'plain', 'literal')
+    },
+    unsupported=[
+        name
+        for name, op in ops.OPERATIONS.items()
+        if op.units in ('condition', 'compared', 'choice', 'membership')
+    ],
+)
+
+
+def _numeric_parts(node, *, scale):
+    """The numeric inputs of an operation. An exponent contributes its values, never its scale."""
+    op = _NUMERIC.get(ops.operation_of(node))
+    if op is None:
+        return None, ()
+    if op.units == 'literal' or (scale and op.units == 'power'):
+        return op, node.children[:1]
+    return op, node.children
+
+
 def _operand_walk(roots, walks):
     """Compile the scale operations on immutable nodes. Visit right operands first, as before.
 
@@ -284,7 +311,7 @@ def _operand_walk(roots, walks):
         if node in seen:
             continue
         if parts is None and not isinstance(node, (expr.Ref, expr.IfElse)):
-            parts = _scale_operands(node)
+            _, parts = _numeric_parts(node, scale=True)
             if parts:
                 pending.append((node, parts))
                 pending.extend((child, None) for child in parts)
@@ -512,22 +539,19 @@ class Comparisons:
             if isinstance(found, bool):
                 found = float(found)
             return (), lambda _: (found,) if finite_number(found) else None
-        if isinstance(node, expr.Ref):
-            source = self._binding(node.name).floor
-            if isinstance(source, expr.Node):
-                return (source,), lambda found: found[0]
-            if isinstance(source, tuple):
-                return source, _union
+        if isinstance(node, (expr.Ref, expr.IfElse)):
+            depends = self._sources(node)
+            if isinstance(depends, Binding):
+                return (), lambda _: None
+            sources, _, selects = depends
+            return sources, _union if selects else lambda found: found[0]
+        op, parts = _numeric_parts(node, scale=False)
+        if op is None:
             return (), lambda _: None
-        if isinstance(node, expr.IfElse):
-            return (node.body, node.orelse), _union
-        if isinstance(node, expr.Call) and node.function == 'q':
+        if op.units == 'literal':
             conversion = self.units.exact_scale(node.args[1].value)
-            return node.args[:1], lambda found: _combined(lambda v: v * conversion, found)
-        op = ops.OPERATIONS.get(ops.operation_of(node))
-        if op and op.units in ('number', 'same', 'product', 'quotient', 'power', 'root', 'plain'):
-            return node.children, lambda found: _arithmetic_sides(op, found, self.factor)
-        return (), lambda _: None
+            return parts, lambda found: _combined(lambda v: v * conversion, found)
+        return parts, lambda found: _arithmetic_sides(op, found, self.factor)
 
     def _operation(self, node, args):
         quantities = [item for item in args if item.terms is not None]
@@ -535,7 +559,7 @@ class Comparisons:
         first = contributors[0] if contributors else _Scale(1.0, 0.0)
         unit = first.unit
         sizes = [arg.floor for arg in contributors]
-        operation, exponent = None, None
+        operation = None
         if isinstance(node, expr.Call) and node.function == 'q':
             conversion = self.units.parse_unit(node.args[1].value).scale
             return first.scaled(_arithmetic(operator.mul, unit, conversion), conversion)
@@ -567,7 +591,7 @@ class Comparisons:
             if node.function == 'sqrt':
                 unit = _arithmetic(operator.pow, unit, 0.5) if isinstance(unit, Decimal) else math.sqrt(unit)
                 operation = 'sqrt'
-        own = composed_floor(operation, sizes, exponent) if quantities else 0.0
+        own = composed_floor(operation, sizes) if quantities else 0.0
         return _Scale(unit, own, {node: own} if quantities else None)
 
     @staticmethod
@@ -715,27 +739,3 @@ def _union(found):
     if any(values is None for values in found):
         return None
     return tuple(dict.fromkeys(value for values in found for value in values))
-
-
-def _scale_operands(node):
-    if isinstance(node, expr.Call) and node.function == 'q':
-        return node.args[:1]
-    if isinstance(node, expr.Binary):
-        return (node.left,) if node.op == 'pow' else node.children
-    if isinstance(node, expr.Unary) and node.op in ('neg', 'pos'):
-        return node.children
-    if isinstance(node, expr.Call) and node.function in (
-        'sum',
-        'min',
-        'max',
-        'abs',
-        'clip',
-        'sqrt',
-        'exp',
-        'expm1',
-        'ln',
-        'log1p',
-        'erf',
-    ):
-        return node.args
-    return ()

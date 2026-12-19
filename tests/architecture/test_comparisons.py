@@ -3,6 +3,7 @@
 import ast
 from pathlib import Path
 
+from napkin.core import ops
 from napkin.core.comparisons import Comparisons
 
 NAPKIN = Path(__file__).resolve().parents[2] / 'napkin'
@@ -50,3 +51,24 @@ def test_the_scan_finds_a_reader_a_writer_and_a_direct_clear():
     assert _accesses('view = registry.comparisons\nview._rows[key] = value') == [(2, 'view._rows')]
     assert _accesses('view = Comparisons(units)\nx = view._floors[key]') == [(2, 'view._floors')]
     assert not _accesses('units.comparisons.invalidate_definitions()\nplan.floors.of(name)')
+
+
+def _exponent_rules(source):
+    """An evaluator repeating the power bound or its diagnostic."""
+    return [
+        ast.unparse(node)
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Constant) and node.value in (ops.EXPONENT_LIMIT, ops.EXPONENT_ERROR)
+    ]
+
+
+def test_the_core_power_domain_lives_in_the_operation_contract():
+    assert _exponent_rules('if abs(power) > 1024: raise ValueError') == ['1024']
+    assert _exponent_rules("raise ValueError('Exponent exceeds supported magnitude 1024')")
+    assert not _exponent_rules('if ops.exponent_too_large(power): raise ValueError(ops.EXPONENT_ERROR)')
+    assert [
+        (path.name, rule)
+        for path in (NAPKIN / 'core').glob('*.py')
+        if path.name != 'ops.py'
+        for rule in _exponent_rules(path.read_text())
+    ] == []

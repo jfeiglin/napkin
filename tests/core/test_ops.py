@@ -330,3 +330,31 @@ def test_the_unit_and_the_interval_of_a_sum_are_those_of_its_chain():
         assert (low, high) == prove(joined)
         assert low == ranges['a'][0] + ranges['b'][0] + ranges['c'][0]
         assert high == ranges['a'][1] + ranges['b'][1] + ranges['c'][1]
+
+
+@pytest.mark.parametrize('sign', [1, -1])
+def test_the_power_domain_in_units_exact_arithmetic_and_both_evaluators(sign):
+    from fractions import Fraction
+
+    import numpy as np
+
+    from napkin.core import arrays
+    from napkin.core.literals import EXACT
+
+    edge, outside = 1024 * sign, 1025 * sign
+    one = expr.const(1)
+    valid = expr.binary('pow', one, expr.const(edge))
+    invalid = expr.binary('pow', one, expr.const(outside))
+    column = expr.binary('pow', one, expr.ref('x'))
+    message = 'Exponent exceeds supported magnitude 1024'
+    assert EXACT['pow'](Fraction(1), Fraction(edge)) == 1
+    assert EXACT['pow'](Fraction(1), Fraction(outside)) is None
+    assert units.unit_of(valid, {}, UNITS)[0] == units.NUMBER
+    assert evaluation.checked_value(valid, {}, UNITS) == 1
+    assert arrays.values(column, {'x': np.array([0, edge])}, UNITS, 2).tolist() == [1, 1]
+    with pytest.raises(ExpressionError, match=message):
+        units.unit_of(invalid, {}, UNITS)
+    with pytest.raises(ExpressionError, match=message):
+        evaluation.checked_value(invalid, {}, UNITS)
+    with pytest.raises(ExpressionError, match=message):
+        arrays.values(column, {'x': np.array([edge, outside])}, UNITS, 2)

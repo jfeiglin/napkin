@@ -74,8 +74,8 @@ def _raise(message):
 
 
 def _power(left, right):
-    if abs(right) > 1024:
-        raise ExpressionError('Exponent exceeds supported magnitude 1024')
+    if ops.exponent_too_large(right):
+        raise ExpressionError(ops.EXPONENT_ERROR)
     return float(left) ** right
 
 

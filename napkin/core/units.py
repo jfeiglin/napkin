@@ -490,8 +490,8 @@ def _power(registry, node):
     same(right, NUMBER)
     exponent = literal(node.right)
     if exponent is not None:
-        if abs(exponent) > 1024:
-            raise ExpressionError('Exponent exceeds supported magnitude 1024')
+        if ops.exponent_too_large(exponent):
+            raise ExpressionError(ops.EXPONENT_ERROR)
         return left.power(exponent).canonical()
     if left.dimensions:
         raise ExpressionError('Dimensional powers require a literal exponent')

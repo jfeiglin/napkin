@@ -42,6 +42,15 @@ from dataclasses import dataclass
 
 from . import expr
 
+EXPONENT_LIMIT = 1024
+EXPONENT_ERROR = f'Exponent exceeds supported magnitude {EXPONENT_LIMIT}'
+
+
+def exponent_too_large(exponent):
+    """Whether a scalar or each element of an array exceeds the language's power domain."""
+    return abs(exponent) > EXPONENT_LIMIT
+
+
 # The rules for units.
 UNIT_RULES = {
     'number': 'The argument is a number in any unit, and the result has that unit.',
@@ -54,7 +63,7 @@ UNIT_RULES = {
     'product': 'The arguments are numbers; the result has the product of their units.',
     'quotient': 'The arguments are numbers; the result has the quotient of their units.',
     'power': 'The exponent is a plain number. A base with a unit needs an exponent that is a written '
-    'number of at most 1024 in size, and the result has the unit of the base to that power; '
+    f'number of at most {EXPONENT_LIMIT} in size, and the result has the unit of the base to that power; '
     'else the result is a plain number.',
     'root': 'The argument is a number, and the result has its unit to the power one half.',
     'plain': 'The argument is a plain number, and so is the result.',
@@ -240,7 +249,7 @@ OPERATIONS = {
             'pow',
             2,
             'power',
-            'The exponent is at most 1024 in size. A base below zero needs a whole exponent, and a '
+            f'The exponent is at most {EXPONENT_LIMIT} in size. A base below zero needs a whole exponent, and a '
             'base of zero an exponent that is not below zero.',
             'edge',
             lambda x, y: (

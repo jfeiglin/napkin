@@ -246,8 +246,8 @@ def _arithmetic(compute):
 def _power(run, node, chosen):
     left = _number((yield node.left, chosen))
     right = _number((yield node.right, chosen))
-    if np.any(np.abs(right) > 1024):
-        raise ExpressionError('Exponent exceeds supported magnitude 1024')
+    if np.any(ops.exponent_too_large(right)):
+        raise ExpressionError(ops.EXPONENT_ERROR)
     if not isinstance(left, np.ndarray) and not isinstance(right, np.ndarray):
         try:
             return _checked(float(left) ** right)

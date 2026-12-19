@@ -142,7 +142,7 @@ def node_parts(node):
 def _power(base, exponent):
     """`base ** exponent` exactly: for a whole exponent (and a base that is not zero below zero), and
     for an exponent of one half of a whole number, from an exact square root; None otherwise."""
-    if abs(exponent) > 1024 or (base == 0 and exponent < 0):
+    if ops.exponent_too_large(exponent) or (base == 0 and exponent < 0):
         return None
     if exponent.denominator == 1:
         return base ** int(exponent)

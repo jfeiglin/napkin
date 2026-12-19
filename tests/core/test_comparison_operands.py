@@ -105,13 +105,13 @@ def test_row_views_reuse_the_walk_and_read_their_own_bindings(monkeypatch):
     quantity = expr.ref('amount')
     root = expr.binary('add', quantity, quantity)
     compiled = []
-    operands = comparisons._scale_operands
+    operands = comparisons._numeric_parts
 
-    def observe(node):
+    def observe(node, *, scale):
         compiled.append(node)
-        return operands(node)
+        return operands(node, scale=scale)
 
-    monkeypatch.setattr(comparisons, '_scale_operands', observe)
+    monkeypatch.setattr(comparisons, '_numeric_parts', observe)
     sizes = {'small.amount': 2, 'large.amount': 7}
     policy = Comparisons(None, named=lambda name: Binding(1, sizes[name]))
     for index, expected in enumerate([4, 14]):
@@ -222,3 +222,18 @@ def test_changing_factor_recomputes_the_scale_of_a_literal_choice():
         units.comparisons.factor = factor
         assert not checked_value(test, {'x': 7.5e-11}, units)
         assert units.comparisons.floor(*test.children) == multiplier
+
+
+def test_a_quantity_uses_each_possible_exponent_and_excludes_the_unit_name():
+    from napkin.core.units import UnitSystem
+    from tests import texts
+
+    units = UnitSystem({'day': {'dimensions': {'time': 1}, 'scale': 24}})
+    policy = units.comparisons
+    sizes = {'x': 2, 'p': texts.read('1 if flag else 3')}
+    policy.named = lambda name: Binding(1, sizes[name])
+    quantity = texts.read("q(x, 'day')")
+    power = texts.read("q(x, 'day') ** p")
+    assert policy.floor(power, expr.const(0)) == 48**3
+    assert policy.floor(quantity, expr.const(0)) == 48
+    assert policy._sides(texts.read("q(p, 'day')")) == (24, 72)
