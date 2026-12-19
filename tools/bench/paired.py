@@ -4,7 +4,7 @@ CANDIDATE OUT [--pairs N] [--case NAME].
 BASE and CANDIDATE are the folders of two clean checkouts of napkin, for example two worktrees. The
 cases are the timing set of `tools/verify.py` (`TIMING`): the slow models of the catalogue, and the
 prototype at three horizons. A sample runs one case in a fresh process of one build, through the
-build's own `tools.verify.capture_one`, with the run store off and one thread for the linear algebra.
+build's own verification workload, with the run store off and one thread for the linear algebra.
 It keeps the seconds of the run, its failure and a digest of its record. A run that stops before its
 horizon is a failed sample, in the words of `measure.stopped` (its time and its kind), with no
 seconds: no ratio is made of it, and its case does not pass.
@@ -43,20 +43,27 @@ THREADS = {name: '1' for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MK
 # One sample: the case of the timing set named by argv[1], through the build's own capture, with the
 # failure of its record, if it has one, as [time, kind, words] (`reported`).
 SAMPLE = """
-import hashlib, json, sys
+import hashlib, json, sys, time
+from napkin.engine import run
 from tools import verify
 (case,) = [case for case in verify.TIMING if case.name == sys.argv[1]]
-data = verify.capture_one(case)
-view = data['record']
-view = json.loads(view) if isinstance(view, str) else view
+# Match capture_one's timed region. Full verification separately checks the readings and
+# invariants. Neither is used by a pair and both can dwarf the time of the run.
+model = verify._model(case)
+configuration = verify._configuration(model, case, verify._keys(model, case))
+start = time.perf_counter()
+result = run(model.program, configuration)
+seconds = time.perf_counter() - start
+text = verify._text(result)
+view = json.loads(text)
 failure = view.get('failure') if isinstance(view, dict) else None
 stop = None
 if failure is not None:
     t, details = failure['t'], dict(failure['details'])
     t = t['fraction'][0] / t['fraction'][1] if isinstance(t, dict) else t
     stop = [t, details.get('kind'), details.get('message')]
-record = hashlib.sha256(json.dumps(data['record'], sort_keys=True).encode()).hexdigest()
-print(json.dumps({'seconds': data['seconds'], 'error': data['error'], 'stop': stop, 'record': record}))
+record = hashlib.sha256(json.dumps(text, sort_keys=True).encode()).hexdigest()
+print(json.dumps({'seconds': seconds, 'error': None, 'stop': stop, 'record': record}))
 """
 
 

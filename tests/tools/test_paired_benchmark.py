@@ -1,8 +1,10 @@
 """The paired timings of two builds (`tools/bench/paired.py`): the alternating order of the samples, the
 median of the paired ratios against the limit, a campaign that continues, and the builds it refuses."""
 
+import hashlib
 import json
 import subprocess
+import sys
 
 import pytest
 
@@ -136,3 +138,17 @@ def test_resume_completes_exactly_the_remaining_samples(tmp_path, builds, monkey
     path.write_text(path.read_text() * 2)
     with pytest.raises(SystemExit, match='scheduled sequence'):
         paired.campaign(folders, tmp_path, CASES, 2)
+
+
+def test_a_paired_sample_has_the_digest_of_the_exact_capture(monkeypatch, capsys):
+    from tools import verify
+
+    case = verify.Case('test', 'fixture:two_rounds')
+    monkeypatch.setattr(verify, 'TIMING', (case,))
+    monkeypatch.setattr(sys, 'argv', ['-c', case.name])
+    expected = verify.capture_one(case)
+    assert expected['error'] is None
+    exec(paired.SAMPLE, {})
+    result = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert result['record'] == hashlib.sha256(json.dumps(expected['record']).encode()).hexdigest()
+    assert result['error'] is None and result['stop'] is None

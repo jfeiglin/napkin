@@ -153,8 +153,10 @@ asserts no time: a reader of its document judges it. The measured results are in
 `python -m tools.bench.paired BASE CANDIDATE OUT` (`tools/bench/paired.py`) compares the speed of two
 builds of napkin on the timing set of `tools/verify.py` (`TIMING`): `heat_wave_blackout`, the variants
 `washington_dc` and `juneau` of `water_controls_wipe`, the run `wartime` of `cyber_learning_loop`, and
-the prototype to 0.5, 1 and 5 years. A sample reads its case through the build's own
-`tools.verify.capture_one`, so a change of the internals of the engine does not break the tool.
+the prototype to 0.5, 1 and 5 years. Each build loads the case and configures the run through its own
+`tools.verify` helpers. Timing covers only `run`, as in `capture_one`. Each pair compares full
+record digests. Run `tools.verify check --set timing --exact` separately against the saved
+baseline for the readings and invariants, which are outside the timed interval.
 
 **The rules:**
 
