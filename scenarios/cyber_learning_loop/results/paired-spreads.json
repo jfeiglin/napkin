@@ -1,13 +1,13 @@
 {
   "scenario": "cyber_learning_loop",
-  "model_hash": "ea1c53d1cfaad7a008e26781a25f2348029181d5c6301d090cc69521434bbc47",
+  "model_hash": "81cb8fea7f8ed55dee5a2b13abd4d92890c561840e86e9d1358d6a8b01f8ebac",
   "spreads": [
     {
       "id": "workload_reserve",
       "method": "random",
       "seed": 7,
       "samples_per_run": 16,
-      "edit_sha256": "121991caa116f571e193456d7547bf45d802b0d92b99e12cf666907455246246",
+      "edit_sha256": "2866d56fa5266f4440ee3b05b465dc64c9fcfeaa7a74b35fe9df9c25bb52b2ed",
       "comparisons": [
         {
           "run": "ai_fast",
@@ -337,7 +337,7 @@
       "method": "random",
       "seed": 11,
       "samples_per_run": 16,
-      "edit_sha256": "1813f48eb5f258deb94e32f4240849e0533c0b7ccc3e4a2d29f4f29ff34efadb",
+      "edit_sha256": "f9ef31dceec551e83fd5070f48f8874ad392ce1662c2dea4fcbb5643f3c9e820",
       "comparisons": [
         {
           "run": "ai_fast",
