@@ -513,7 +513,7 @@ class _Search:
         if place == CROSSING:
             return _crossing(lambda t: edge.past(self.surface(t), t), s, e, self.crossing)
         if place == OUTSIDE:
-            return _outside(lambda t: edge.past(self.surface(t), t), s, e)
+            return first_true(lambda t: edge.past(self.surface(t), t), s, e)
         if callable(edge.level) or edge.level != 0:
             return _root(lambda t: self.surface(t) - edge.at(t), s, e, side=-edge.sign, within=self.within)
         return _root(self.value, s, e, side=self.side, speed=speed, within=self.within, ends=self.sampled)
@@ -826,11 +826,11 @@ def _root(gap, start, end, *, side=None, exact=None, speed=None, within=None, en
     return at
 
 
-def _outside(outside, start, end):
-    """The first representable time at which `outside` holds, in a bracket where it does not hold at the
+def first_true(predicate, start, end):
+    """The first representable time at which `predicate` holds, in a bracket where it does not hold at the
     start and holds at the end."""
     while (mid := start + 0.5 * (end - start)) not in (start, end):
-        if outside(mid):
+        if predicate(mid):
             end = mid
         else:
             start = mid

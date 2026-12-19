@@ -86,7 +86,6 @@ ELSEWHERE = {
     'napkin.engine.timeline.network.FORWARD': CODE + ': the role of a connection',
     'napkin.engine.timeline.network.BACKWARD': CODE + ': the role of a connection',
     'napkin.engine.timeline.network.LEG': CODE + ': the role of a connection',
-    'napkin.engine.timeline.trees.REBUILD_SHARE': 'speed alone: either way of a change gives the same tree',
 }
 
 # The numbers that the engine may write with no name: the plain numbers of arithmetic, with either sign.

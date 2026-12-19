@@ -389,6 +389,7 @@ from ..locate import (
     Edge,
     Line,
     first_change,
+    first_true,
     inverse_level,
     next_to_root,
     spread,
@@ -2138,9 +2139,7 @@ class Triggers:
                     return None
                 step *= 2
                 high = min(at + step, until)
-            while (middle := low + (high - low) / 2) not in (low, high):
-                low, high = (low, middle) if inside(middle) else (middle, high)
-            at = high
+            at = first_true(inside, low, high)
         return min(max(at, self.run.clock.apart(origin)), until)
 
     def _entry_lines(self, left, right, sides, start):

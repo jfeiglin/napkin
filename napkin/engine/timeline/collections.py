@@ -43,7 +43,7 @@ parts:
 - **Its reduction** (`op` in REDUCTIONS): `sum`, `count`, `any`, `all`, `min` or `max` of its kept
   entries. An empty `sum` is zero in its unit, `count` zero, `any` false and `all` true; `min` and
   `max` of an empty collection fail when they are read (D4). A sum adds in the shape of a pairwise
-  tree (`trees.Pairwise`), so its bits depend on the present values only. `latest` of the
+  tree (`trees.pairwise_sum`), so its bits depend on the present values only. `latest` of the
   occurrences of an event is the start of the newest (`since(e)`).
 
 A reduction of resolved entries whose where reads what can change is not held as a read: it is a
@@ -85,8 +85,9 @@ from ...core.errors import ExpressionError, digits
 from ...core.units import UnitRegistry
 from ...program.record import Unavailable
 from ...program.refs import REDUCTIONS
+from ..locate import first_true
 from .reads import lazily
-from .trees import Pairwise
+from .trees import pairwise_sum
 
 # The projections of a member that settle with the flows of an endpoint (`Collection.reads_rates`).
 RATES = (('actual_rate',), ('served_fraction',))
@@ -665,7 +666,7 @@ def combined(op, values, spelled):
     if op == 'all':
         return all(bool(value) for value in values)
     if op == 'sum':
-        return Pairwise([float(value) for value in values]).total if values else 0.0
+        return pairwise_sum(values)
     if not values:
         raise ExpressionError(f'{spelled}: {op} of an empty collection has no value')
     return min(values) if op == 'min' else max(values)
@@ -712,12 +713,15 @@ def band_entry(units, key, node, at):
         gap, band = comparisons.gap_band(key, node, x, at)
         return gap >= 0 or against('eq', gap, band)
 
-    x = float(at - comparisons.band(key, node, at, at))
-    while reaches(math.nextafter(x, -math.inf)):
-        x = math.nextafter(x, -math.inf)
-    while not reaches(x):
-        x = math.nextafter(x, math.inf)
-    return x
+    # A band containing zero has no later entry in the run. Near zero the algebraic
+    # estimate can be many representable times away from where the rounded gap enters.
+    if at <= 0 or reaches(0.0):
+        return 0.0
+    x = max(0.0, float(at - comparisons.band(key, node, at, at)))
+    if not reaches(x):
+        return first_true(reaches, x, at)
+    before = math.nextafter(x, -math.inf)
+    return first_true(reaches, 0.0, before) if reaches(before) else x
 
 
 def selected(keyed, value, units, t, index=None, banded=True):

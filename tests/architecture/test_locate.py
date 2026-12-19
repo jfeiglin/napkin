@@ -128,13 +128,16 @@ def _assignments(loop):
             pairs = [(node.target, node.value)]
         else:
             continue
-        for target, value in pairs:
-            if (
+        while pairs:
+            target, value = pairs.pop()
+            if isinstance(value, ast.IfExp):
+                pairs.extend([(target, value.body), (target, value.orelse)])
+            elif (
                 isinstance(target, ast.Tuple)
                 and isinstance(value, ast.Tuple)
                 and len(target.elts) == len(value.elts)
             ):
-                found += zip(target.elts, value.elts)
+                pairs.extend(zip(target.elts, value.elts))
             else:
                 found.append((target, value))
     return [(target.id, value) for target, value in found if isinstance(target, ast.Name)]
@@ -194,6 +197,7 @@ def test_the_guard_finds_the_searches_that_it_forbids():
         'while (m := a + (b - a) / 2) not in (a, b):\n    a = m\n',
         'while b - a > t:\n    a = 0.5 * (a + b)\n',
     ]
+    spellings.append('while (m := a + (b - a) / 2) not in (a, b):\n    a, b = (a, m) if f(m) else (m, b)\n')
     for text in spellings:
         assert _bisections(ast.parse(text)), text
     kept = 'while cells:\n    a, b = cells.pop()\n    m = 0.5 * (a + b)\n    cells += [(a, m), (m, b)]\n'
