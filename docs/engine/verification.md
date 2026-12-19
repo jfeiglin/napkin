@@ -159,16 +159,16 @@ the prototype to 0.5, 1 and 5 years. A sample reads its case through the build's
 **The rules:**
 
 - BASE and CANDIDATE are the folders of two clean checkouts of napkin, for example two worktrees at
-  fixed commits. The tool refuses a build whose `napkin/` folder has changes.
+  fixed commits. The tool refuses a checkout with uncommitted changes.
 - A sample runs one case in a fresh process of one build, with the run store off and one thread for
   the linear algebra. It keeps the seconds of the run (not of the compile), its failure and a digest
   of its record.
-- Each case has three pairs of samples (`--pairs N`), in alternating order: BASE then CANDIDATE,
-  CANDIDATE then BASE, BASE then CANDIDATE.
+- Choose the cases and number of pairs before sampling (`--pairs N`, default three). Each case
+  alternates BASE then CANDIDATE with CANDIDATE then BASE. Report every scheduled pair. Changing
+  the sample count in response to a result biases the measurement.
 - The ratio of a case is the median of its paired ratios, CANDIDATE/BASE. The limit is 1.05 for each
   case. A case with a sample that failed does not pass.
-- A pair whose two records differ gets a note. A change of answers is no fault of speed, but
-  `tools/verify.py` must list it.
+- A pair whose two records differ fails the case. Use `tools/verify.py` to identify the difference.
 - Use the same Python, the same power settings and the same machine for all samples. Run nothing
   else that loads the machine at the same time.
 
@@ -181,8 +181,9 @@ the prototype to 0.5, 1 and 5 years. A sample reads its case through the build's
    when a case does not pass.
 
 Give `--case NAME` to limit the samples to some cases. To continue after an interruption, give the
-same command again: it keeps each sample of `RESULTS/samples.jsonl`. The tool refuses a folder that
-holds the samples of other builds, so use a new folder for each comparison.
+same command again: it keeps each sample of `RESULTS/samples.jsonl`. The builds, environment,
+case order, pair count and limit must match the saved campaign. The samples must form an unbroken
+prefix of the planned sequence. Use a new folder for a new comparison.
 
 This tool replaces the paired benchmark of the port (`tools/bench/port_benchmark.py` and its
 workloads in `tools/bench/port/`, at commit `17271d5` in the history). Those workloads read internal

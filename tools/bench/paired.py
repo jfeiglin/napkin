@@ -11,12 +11,13 @@ seconds: no ratio is made of it, and its case does not pass.
 
 Each case has N pairs of samples (3 by default), in alternating order: BASE then CANDIDATE, CANDIDATE
 then BASE, and so on. The ratio of a case is the median of the ratios CANDIDATE/BASE of its pairs. A
-case passes when each sample completed and its ratio is at most `LIMIT`. A pair whose two records
-differ gets a note: a change of answers is no fault of speed, but `tools/verify.py` must list it.
+case passes when each sample completed, paired records agree and its ratio is at most `LIMIT`.
+Use `tools/verify.py` to diagnose differences.
 
 Each sample is one line of OUT/samples.jsonl, and OUT/builds.json gives the commit of each build. The
-same command again keeps each sample that OUT holds, so a campaign continues after an interruption. It
-refuses an OUT of other builds. The exit status is 1 when a case does not pass.
+same command again keeps each sample that OUT holds, so a campaign continues after an interruption. The
+builds, cases and number of pairs must match the original campaign. The exit status is 1 when a
+case does not pass.
 
 Take the samples alone on the machine, with the same Python and the same power settings throughout.
 """
@@ -60,10 +61,10 @@ print(json.dumps({'seconds': data['seconds'], 'error': data['error'], 'stop': st
 
 
 def commit(build):
-    """The commit of the clean checkout `build`. A build with changes in `napkin/` stops the command."""
-    changes = git(build, 'status', '--porcelain', '--', 'napkin')
+    """The commit of the clean checkout `build`. Changes to the package, workloads or tools stop the command."""
+    changes = git(build, 'status', '--porcelain')
     if changes:
-        raise SystemExit(f'{build} has changes in napkin/: commit them, or use a clean worktree')
+        raise SystemExit(f'{build} has changes: use a clean worktree')
     return git(build, 'rev-parse', 'HEAD')
 
 
@@ -124,32 +125,41 @@ def campaign(builds, out, cases, pairs):
     {'base': folder, 'candidate': folder}; OUT/builds.json gives their commits."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    cases = list(cases)
+    if len(set(cases)) != len(cases):
+        raise SystemExit('Each timing case must be selected once')
     identity = {
+        'cases': cases,
+        'pairs': pairs,
+        'limit': LIMIT,
         'base': commit(builds['base']),
         'candidate': commit(builds['candidate']),
         'python': platform.python_version(),
         'machine': platform.platform(),
     }
     held = out / 'builds.json'
-    if held.exists() and json.loads(held.read_text(encoding='utf-8')) != identity:
-        raise SystemExit(f'{out} holds the samples of other builds, or of another machine: use a new folder')
-    held.write_text(json.dumps(identity, indent=2) + '\n', encoding='utf-8')
-    done = {(found['case'], found['pair'], found['build']) for found in samples(out)}
+    if held.exists():
+        if json.loads(held.read_text(encoding='utf-8')) != identity:
+            raise SystemExit(f'{out} has other builds, environment, cases or pair count. Use a new folder')
+    elif (out / 'samples.jsonl').exists():
+        raise SystemExit(f'{out} already contains samples without a campaign definition')
+    else:
+        held.write_text(json.dumps(identity, indent=2) + '\n', encoding='utf-8')
+    schedule = ((case, pair, build) for case in cases for pair in range(pairs) for build in order(pair))
+    for row in samples(out):
+        if (row['case'], row['pair'], row['build']) != next(schedule, None):
+            raise SystemExit(f'{out} contains samples outside the scheduled sequence')
     with (out / 'samples.jsonl').open('a', encoding='utf-8') as file:
-        for case in cases:
-            for pair in range(pairs):
-                for build in order(pair):
-                    if (case, pair, build) in done:
-                        continue
-                    found = {'case': case, 'pair': pair, 'build': build, **sample(builds[build], case)}
-                    file.write(json.dumps(found) + '\n')
-                    file.flush()
-                    took = (
-                        f'failed: {shortened(found["error"], SHOWN)}'
-                        if found['error']
-                        else f'{found["seconds"]:.2f} s'
-                    )
-                    print(f'{case}  pair {pair + 1}  {build}: {took}', flush=True)
+        for case, pair, build in schedule:
+            found = {'case': case, 'pair': pair, 'build': build, **sample(builds[build], case)}
+            file.write(json.dumps(found) + '\n')
+            file.flush()
+            took = (
+                f'failed: {shortened(found["error"], SHOWN)}'
+                if found['error']
+                else f'{found["seconds"]:.2f} s'
+            )
+            print(f'{case}  pair {pair + 1}  {build}: {took}', flush=True)
 
 
 def summary(found, cases, pairs):
@@ -170,7 +180,7 @@ def summary(found, cases, pairs):
                 if base['record'] != candidate['record']:
                     notes.append(f'pair {pair + 1}: the two records differ')
         median = statistics.median(ratios) if len(ratios) == pairs else None
-        good = median is not None and median <= LIMIT
+        good = not notes and median is not None and median <= LIMIT
         passed = passed and good
         shown = 'none' if median is None else f'{median:.3f}'
         each = ', '.join(f'{ratio:.3f}' for ratio in ratios)

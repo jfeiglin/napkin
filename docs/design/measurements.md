@@ -525,9 +525,13 @@ All pairs gave identical records.
 | `juneau` | 3 | 2.700 | 2.690 | 0.964 |
 | `cyber_wartime` | 3 | 0.498 | 0.503 | 1.014 |
 | `prototype_0.5y` | 3 | 1.422 | 1.409 | 1.011 |
-| `prototype_1y` | 9 | 2.098 | 2.108 | 1.017 |
+| `prototype_1y` | 3 | — | — | **1.117** |
 | `prototype_5y` | 3 | 8.002 | 7.511 | 0.950 |
 
-The first three pairs for `prototype_1y` exceeded the 1.05 limit with a median of 1.117.
-The same campaign continued for six more pairs on the same builds. Those six ratios ranged
-from 0.868 to 1.018. The nine-pair median includes the original three samples.
+**Six of seven cases passed** the original three-pair comparison. The median ratio for
+`prototype_1y` exceeded 1.05. The original per-build medians were not recorded here.
+
+An exploratory extension added six pairs for that case after the result was known. Their
+ratios ranged from 0.868 to 1.018. Across all nine pairs the build medians were 2.098 and
+2.108 seconds and the median ratio was 1.017. Selecting the sample count after seeing the
+result biases that estimate. The original failure stands.

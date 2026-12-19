@@ -57,12 +57,12 @@ def test_the_median_of_the_pairs_decides(tmp_path):
     assert passed and lines == ['PASS  c: 1.000 (1.200, 1.000, 0.900; limit 1.05)']
 
 
-def test_a_failed_or_missing_sample_fails_its_case_and_other_records_get_a_note(tmp_path, builds):
+def test_a_failed_missing_or_different_sample_fails_its_case(tmp_path, builds):
     folders, _, _, records = builds
     records['candidate'] = 'other'
     paired.campaign(folders, tmp_path, CASES[:1], 2)
     lines, passed = paired.summary(paired.samples(tmp_path), CASES[:1], 2)
-    assert passed and lines[1:] == [
+    assert not passed and lines[1:] == [
         '      pair 1: the two records differ',
         '      pair 2: the two records differ',
     ]
@@ -95,7 +95,7 @@ def test_a_build_with_changes_in_its_package_is_refused(tmp_path):
     git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'start')
     assert len(paired.commit(tmp_path)) == 40
     (tmp_path / 'napkin' / 'engine.py').write_text('A = 2\n')
-    with pytest.raises(SystemExit, match='changes in napkin/'):
+    with pytest.raises(SystemExit, match='has changes'):
         paired.commit(tmp_path)
 
 
@@ -105,3 +105,34 @@ def test_the_cases_are_the_timing_set_of_verify():
     assert set(CASES) <= {case.name for case in TIMING}
     with pytest.raises(SystemExit):
         paired.main(['a', 'b', 'c', '--case', 'timing:none'])
+
+
+@pytest.mark.parametrize(('cases', 'pairs'), [(CASES, 5), (CASES, 1), (CASES[:1], 3), (CASES[::-1], 3)])
+def test_a_campaign_cannot_change_the_sample_plan(tmp_path, builds, cases, pairs):
+    folders, taken, _, _ = builds
+    paired.campaign(folders, tmp_path, CASES, 3)
+    with pytest.raises(SystemExit, match='cases or pair count'):
+        paired.campaign(folders, tmp_path, cases, pairs)
+    assert len(taken) == len(paired.samples(tmp_path)) == 12
+
+
+def test_resume_completes_exactly_the_remaining_samples(tmp_path, builds, monkeypatch):
+    folders, taken, _, _ = builds
+    sample = paired.sample
+
+    def interrupted(build, case):
+        if len(taken) == 3:
+            raise KeyboardInterrupt
+        return sample(build, case)
+
+    monkeypatch.setattr(paired, 'sample', interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        paired.campaign(folders, tmp_path, CASES, 2)
+    monkeypatch.setattr(paired, 'sample', sample)
+    paired.campaign(folders, tmp_path, CASES, 2)
+    assert taken == [(case, b) for case in CASES for b in ('base', 'candidate', 'candidate', 'base')]
+
+    path = tmp_path / 'samples.jsonl'
+    path.write_text(path.read_text() * 2)
+    with pytest.raises(SystemExit, match='scheduled sequence'):
+        paired.campaign(folders, tmp_path, CASES, 2)
