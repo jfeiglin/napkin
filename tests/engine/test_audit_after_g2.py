@@ -18,7 +18,8 @@ import textwrap
 import pytest
 
 from napkin.engine.report import Lag, report
-from napkin.engine.timeline import Plan, Run, read, run
+from napkin.engine.timeline import Plan, Run, dumps, loads, read, run
+from napkin.engine.timeline.plan import DEFINED
 from napkin.engine.timeline.record import Reader
 from napkin.model.compile import compile_text
 from napkin.program.build import (
@@ -189,6 +190,49 @@ def test_an_edit_in_a_stage_whose_commit_fails_is_discarded_with_it():
     found = read(record, program, ['depot.water', 'depot.water.external', 'depot.count'], [1])
     assert [reading.values for reading in found] == [(8,), (0,), (0,)]
     assert not record.entries('edit') and not record.entries('commit')
+
+
+def test_a_failed_commit_preserves_the_previous_round_at_the_same_time():
+    """Both rounds edit the tank, replace the formula and start a child. Only the first commits."""
+    b = Builder(UNITS)
+    b.entity(
+        'depot',
+        value('water', 'L', 8, lower=0),
+        value('shown', 'L', formula(this.water)),
+        flow('drain', this.water, SINK, request=q(0, 'L/h')),
+        event('child', param('size', 'L', lower=0, upper=5), after(q(1, 'h'))),
+        event(
+            'order',
+            after(q(1, 'h'), assign(this.shown, formula(this.water * 2)), start(this.child, q(1, 'L'))),
+            after(
+                q(0, 'h'),
+                assign(this.shown, formula(this.water * 3)),
+                start(this.child, q(2, 'L')),
+                start(this.child, q(9, 'L')),
+            ),
+        ),
+    )
+    b.setup(start(named('depot').order))
+    program = b.finish()
+    plan = Plan.of(program, Configuration(Request(3)))
+    live = Run(plan, (Breakpoint('depot.order.step[0]'), Breakpoint('depot.order.step[1].do[1]')))
+    live.run()
+    live.edit('depot.water', 9)
+    live.resume()
+    checkpoint = live.edit('depot.water', 12)
+    for machine in (live, Run.restored(plan, loads(dumps(checkpoint)))):
+        own = machine.plan
+        assert own.version == 1
+        mark = len(own.structure)
+        before = own.values['depot.shown']
+        record = machine.resume()
+        assert record.failure.t == 1 and 'outside its range' in record.failure.detail('message')
+        assert len(record.entries('edit')) == len(record.entries('start', 'depot.child')) == 1
+        assert list(machine.occurrences.active['depot', 'child']) == ['depot.child#0']
+        assert own.values['depot.shown'] is before and own.version == 3
+        assert own.structure[mark:].count((DEFINED, 'depot.shown')) == 2  # one write, one undo
+        found = read(record, program, ['depot.water', 'depot.water.external', 'depot.shown'], [1])
+        assert [reading.values for reading in found] == [(9,), (1,), (18,)]
 
 
 # ---- 3. a draw from a distribution that the stage replaced ----------------------------------------

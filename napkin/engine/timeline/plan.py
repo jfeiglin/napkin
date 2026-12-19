@@ -715,8 +715,8 @@ class Plan:
         self._given = {(item.member, item.name): item for item in configuration.inputs}
         self._copies = []  # (distribution-valued value, the value whose distribution it copies, origin)
         # A value that a commit gave a new definition -> [(time, its `Value` from then on)], the
-        # first its own from its start (`define`); and the name of each definition (`version`).
-        self.defined, self._definitions = {}, []
+        # first its own from its start (`define`). Reads under these definitions keep their version.
+        self.defined, self._version = {}, 0
         # (a collection that reads no `this`, steps) -> entries and their projected values
         # (`_keyed`); (ids of those) -> what they read that can change (`_members_part`)
         self._shared, self._members = {}, {}
@@ -1679,9 +1679,8 @@ class Plan:
 
     @property
     def version(self):
-        """The count of the definitions that commits gave: what reads a value under its definition keeps
-        it under this count (`run.Run`, `record.Recorder`)."""
-        return len(self._definitions)
+        """The version of the definitions read by the run and recorder."""
+        return self._version
 
     def original(self, name):
         """A value as the program declares it, before any commit gave it a new definition."""
@@ -3462,7 +3461,7 @@ class RunPlan(Plan):
         self.shared, self.stocks, self._set_ends = set(plan.shared), set(plan.stocks), set(plan._set_ends)
         self.moving = set(plan.moving)
         self.occurrences = {key: found.copied() for key, found in plan.occurrences.items()}
-        self.defined, self._definitions = _lists(plan.defined), list(plan._definitions)
+        self.defined = _lists(plan.defined)
         self.end_flows, self.end_history = _lists(plan.end_flows), _lists(plan.end_history)
         # What an occurrence declares passes through these, as it did as the plan was made; the makers
         # of what it declares wait on `_declared` until its values are known (`end_of`).
@@ -3586,29 +3585,41 @@ class RunPlan(Plan):
         made = value.redefined(node)
         self.values[name] = made
         found.append((t, made))
+        self._definitions_changed(name)
+
+    def _definitions_changed(self, name, count=1):
+        """Invalidate reads after a write, an undo or a restore (all names). Undo advances the
+        version too, so that no read made during a failed commit survives it."""
+        self._version += count
         self._expanded.clear()
         self._expansions.clear()
         self._read_once.clear()
         self.units.comparisons.literals.clear()  # a literal operand can name it; no floor changes
         self._fixed_lookups.clear()
         self._members.clear()  # what the members of a keyed read read is found again too
-        self._definitions.append(name)
         self.structure.append((DEFINED, name))
 
-    def take_back(self, name, count, value, t):
-        """Take back the definitions that a failed commit gave a value at t (`moment._Savepoint`): it is
-        `value` again, with the `count` definitions that it had (None: it had none). The version counts
-        one more, so that what reads the value is found again (`define`)."""
-        found = self.defined.get(name)
-        if found is None or len(found) <= (count or 0):
-            return  # the commit gave it no definition
-        self.define(name, value.node if value.kind == FORMULA else None, t, found[0][0])
-        if count is None:
-            del self.defined[name]
-        else:
-            del found[count:]
-        self.values[name] = value
-        self.structure.append((DEFINED, name))
+    def savepoint(self, writes, allocations):
+        """Only the rankings and definition histories this commit can change."""
+        rankings = {(store, side): self.rankings.get((store, side)) for store, side, _ in allocations}
+        return rankings, {name: len(self.defined.get(name, ())) for name in writes}
+
+    def take_back(self, saved):
+        """Restore each value directly from its history, including the original before a first write."""
+        rankings, counts = saved
+        for (store, side), ranking in rankings.items():
+            self.allocate(store, side, ranking)
+        for name, count in counts.items():
+            found = self.defined.get(name)
+            if found is None or len(found) == count:
+                continue
+            if count:
+                del found[count:]
+                self.values[name] = found[-1][1]
+            else:
+                self.values[name] = found[0][1]
+                del self.defined[name]
+            self._definitions_changed(name)
 
     # ---- what a run changes of the plan, as data ------------------------------------------------
 
@@ -3636,6 +3647,7 @@ class RunPlan(Plan):
     def load_run_state(self, found):
         """Give a plan whose run's occurrences it declared what `run_state` gave. What reads a value
         that a commit defined again reads its definition: the expansions are found again (`define`)."""
+        count = 0
         for name, start, definitions in found['definitions']:
             value = self.values[name]
             made = self.defined[name] = [(start, value)]
@@ -3643,13 +3655,8 @@ class RunPlan(Plan):
                 value = value.redefined(node)
                 made.append((t, value))
             self.values[name] = value
-            self._definitions.extend(name for _ in definitions)
-        self._expanded.clear()
-        self._expansions.clear()
-        self._read_once.clear()
-        self.units.comparisons.literals.clear()
-        self._fixed_lookups.clear()
-        self._members.clear()
+            count += len(definitions)
+        self._definitions_changed(None, count)
         self.rankings.clear()
         self.rankings.update(found['rankings'])
         self.end_flows.clear()
@@ -3661,7 +3668,6 @@ class RunPlan(Plan):
             self.ends[end] = replace(self.end_of(*end, ''), flows=flows)
         self.moving.clear()
         self.moving.update(found['moving'])
-        self.structure.append((DEFINED, None))
 
     # ---- the occurrences that the run declares ---------------------------------------------------
 

@@ -284,6 +284,26 @@ def machine(text, *breakpoints):
     return Run(Plan.of(model.program, model.configuration), breakpoints)
 
 
+def test_literal_comparisons_follow_definition_changes_undo_and_restore():
+    plan = machine(kind('defined')).plan
+    name = 'yard.shown'
+    node = nodes.ref(name)
+    literal = plan.units.comparisons.literal_value
+    assert literal(node) is None  # reads yard.b
+    before = plan.savepoint((name,), ())
+    plan.define(name, nodes.const(3), 1, 0)
+    assert literal(node) == 3
+    saved = dict(plan.run_state())
+    plan.take_back(before)
+    assert literal(node) is None and name not in plan.defined
+
+    other = machine(kind('defined')).plan
+    assert other.units.comparisons.literal_value(node) is None
+    other.load_run_state(saved)
+    assert other.units.comparisons.literal_value(node) == 3
+    assert other.version == 1 and other.structure.count((DEFINED, None)) == 1
+
+
 def searched(text):
     """Each search of the next contact of a condition (`Triggers._next`), as the time of each, by the
     text of the condition; the kinds of the changes of the plan of the run (`RunPlan.structure`) that

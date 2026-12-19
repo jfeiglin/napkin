@@ -78,7 +78,7 @@ NAMED = {
     'comparison_scales': {'SCALED'},
     'values': {'DEFINED'},
     'defined': {'DEFINED'},
-    '_definitions': {'DEFINED'},
+    '_version': {'DEFINED'},
 }
 # The methods that add to a table under a name that is new, so that no finding read it before: a
 # value (`_add` refuses a name that the plan holds), and the value that a maker gives a name that it
@@ -230,14 +230,18 @@ def _changes(function):
 
 
 def _named_kinds(function):
-    """The kinds of the entries of `RunPlan.structure` that a function names: through the hook
-    (`self._names_change(KIND, ...)`) or in the list (`self.structure.append((KIND, ...))`)."""
+    """The kinds of the entries of `RunPlan.structure` that a function names directly, through
+    `self._names_change(KIND, ...)` or through the shared definition invalidation."""
     found = set()
     for node in ast.walk(function):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.args):
             continue
         receiver, first = node.func.value, node.args[0]
-        if node.func.attr == '_names_change' and isinstance(receiver, ast.Name) and receiver.id == 'self':
+        of_self = isinstance(receiver, ast.Name) and receiver.id == 'self'
+        if of_self and node.func.attr == '_definitions_changed':
+            found.add('DEFINED')
+            continue
+        if of_self and node.func.attr == '_names_change':
             kind = first
         elif (
             node.func.attr == 'append'
@@ -247,7 +251,8 @@ def _named_kinds(function):
             kind = first.elts[0]
         else:
             continue
-        if isinstance(kind, ast.Name):
+        # A bare DEFINED entry does not invalidate expansions or advance the version.
+        if isinstance(kind, ast.Name) and (kind.id != 'DEFINED' or function.name == '_definitions_changed'):
             found.add(kind.id)
     return found
 
@@ -311,7 +316,8 @@ def test_the_methods_of_the_making_of_a_plan_run_only_while_it_is_made():
 SEEN = {
     'RunPlan.allocate': {'rankings'},
     'RunPlan.present': {'end_flows', 'end_history', 'ends'},
-    'RunPlan.define': {'values', 'defined', '_definitions'},
+    'RunPlan.define': {'values', 'defined'},
+    'RunPlan._definitions_changed': {'_version', 'structure'},
     'RunPlan.take_back': {'values', 'defined'},
     'RunPlan.load_run_state': {'values', 'rankings', 'end_flows', 'end_history', 'ends', 'moving'},
     'RunPlan._occurrence': {'occurrences'},
@@ -378,6 +384,16 @@ def test_the_reader_of_changes_sees_a_change_that_is_not_named():
     assert unnamed('def join(self, name):\n    found = self.defined.get(name)\n    del found[1:]\n') == [
         'join: defined'
     ]
+    assert unnamed('def put(self):\n    self._version += 1\n') == ['put: _version']
+    assert unnamed(
+        'def put(self, name):\n    self.values[name] = x\n    self.structure.append((DEFINED, name))'
+    ) == ['put: values']
+    assert (
+        unnamed('def put(self, name):\n    self.values[name] = x\n    self._definitions_changed(name)') == []
+    )
+    assert unnamed(
+        'def put(self, name):\n    self.values[name] = x\n    other._definitions_changed(name)'
+    ) == ['put: values']
     assert unnamed('def join(self, name):\n    for end in self.ends.values():\n        end.flows += 1\n') == [
         'join: ends'
     ]
@@ -616,9 +632,18 @@ TIMELINE = ENGINE / 'timeline'
 # is asked of the registry of the sets, by name, and the names whose scales a run evaluated are new.
 UNREAD_TABLES = {'rankings', 'comparison_scales', 'moving'}
 # The functions of the plan that read them: the makers of the tables, the methods that change them
-# and name the change, the state that a checkpoint saves, and the ranking of an allocation that a
-# commit gives. No finding about the structure of a run passes there.
-UNREAD_READERS = {'__init__', '_ranking', 'allocate', 'evaluated', 'load_run_state', 'moves', 'run_state'}
+# and name the change, the state that a checkpoint saves and the old ranking before a commit.
+# No finding about the structure of a run passes there.
+UNREAD_READERS = {
+    '__init__',
+    '_ranking',
+    'allocate',
+    'evaluated',
+    'load_run_state',
+    'moves',
+    'run_state',
+    'savepoint',
+}
 # The functions that find what a `Kept` keeps.
 FINDERS = {
     'triggers.py': {'_moving_reads', '_lookups_of', '_affine', '_form', '_same_still'},

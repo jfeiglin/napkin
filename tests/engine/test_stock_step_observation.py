@@ -55,8 +55,9 @@ def test_a_projection_shares_the_raw_lists_that_it_does_not_change(model):
     recorder.add_pieces('tank.water', [(0.0, 10.0, 0.0)])
     view = recorder.projection()
     assert view.pieces['tank.water'] is recorder.pieces['tank.water']
+    mark = view.savepoint(('tank.water',), (), None)
     view.add('tank.water', 1.0, 12.0, 0.0)
-    view.cut({'tank.water': 1})
+    view.discard(mark)
     view.add_pieces('tank.water', [(1.5, 13.0, 0.0)])
     assert recorder.pieces['tank.water'] == [(0.0, 10.0, 0.0)]
     assert view.pieces['tank.water'] == [(0.0, 10.0, 0.0), (1.5, 13.0, 0.0)]

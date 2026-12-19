@@ -298,75 +298,27 @@ class Tx:
 
 
 class _Savepoint:
-    """What a commit changes of the record of its run, taken before it publishes anything, so that a
-    failure in the commit discards the whole stage (spec: "If the stage fails, its writes and queued
-    starts are discarded"). A failure ends the run, so what is taken back is what its record reads:
-    the trace from the end of the stage's statements (its commit or firing entry, its edits, moves
-    and starts, the draws of its children's entries), the pieces of what it writes, its values and
-    their times of change (through the doors of the run, `Run.savepoint` and `Run.take_back`), the
-    definitions that it gives, and the transfers of its edits. The children that it started leave
-    the active index but stay in the plan. The record holds only the occurrences that its trace starts
-    (`Recorder.record`).
+    """If publication fails the run ends. Restore only what its record can see, including the
+    commit or firing entry made after the statements. Started children leave the active index
+    but stay declared. The trace determines which occurrences reach the record.
 
-    Why a savepoint, and not a snapshot of the declared state of the run (`saved.py`, what a
-    checkpoint holds): a run commits often, and a commit seldom fails, so the savepoint takes only
-    what a commit can change. A snapshot copies the whole declared state at each commit, and a copy
-    of only the parts that `discard` takes back copies them whole, also where a commit changes little
-    of them (docs/design/measurements.md, "The savepoint of a commit", gives the cost of each, as
-    measured on the runs that it names). The cost of the savepoint is that it names each part of the
-    record that a commit changes:
-    a part that a commit changes and that it does not name stays in the record of a stage that fails.
-    The tests of a stage that fails check that its record holds nothing of the stage
-    (tests/engine/test_audit_after_g2.py, tests/reference/test_events.py)."""
+    Unlike a checkpoint, each mark costs only what this stage could change
+    (docs/design/measurements.md, "The savepoint of a commit")."""
 
     def __init__(self, run, tx):
-        recorder, plan = run.recorder, run.plan
         self.run = run
-        self.wanted = recorder._wanted
         self.before_starts = run.occurrences.made
-        self.entries = len(recorder.trace) if tx.mark is None else tx.mark
-        names = set(tx.writes)
-        for name in tx.writes:
-            names.update(plan.described_of.get(name, ()))
-        self.values = run.savepoint(tx.writes)  # the values that it writes, and their times of change
-        self.rankings = {
-            (store, side): plan.rankings.get((store, side)) for store, side, *_ in tx.allocations
-        }
-        self.pieces = {name: _length(recorder.pieces, name) for name in names}
-        self.defined = {
-            name: (_length(plan.defined, name), plan.values[name])
-            for name in tx.writes
-            if name in plan.values
-        }
-        stores = {details['target'] for _, _, details, _ in tx.edits}
-        self.transfers = {
-            store: None if store not in recorder.transfers else len(recorder.transfers[store][1])
-            for store in stores
-        }
+        self.values = run.savepoint(tx.writes)
+        self.plan_mark = run.plan.savepoint(tx.writes, tx.allocations)
+        edited = {details['target'] for _, _, details, _ in tx.edits}
+        self.record_mark = run.recorder.savepoint(tx.writes, edited, tx.mark)
 
     def discard(self):
-        """Take back what the commit changed of the record."""
-        run, recorder, plan = self.run, self.run.recorder, self.run.plan
-        recorder._wanted = self.wanted
+        run = self.run
         run.occurrences.discard_starts(self.before_starts)
         run.take_back(self.values)
-        recorder.take_back(self.entries)
-        for (store, side), before in self.rankings.items():
-            plan.allocate(store, side, before)
-        recorder.cut(self.pieces)
-        for store, count in self.transfers.items():
-            if count is None:
-                recorder.transfers.pop(store, None)
-            else:
-                del recorder.transfers[store][1][count:]
-        for name, (count, value) in self.defined.items():
-            plan.take_back(name, count, value, run.now)
-
-
-def _length(lists, name):
-    """The length of a list of a mapping of lists, or None when the mapping has none."""
-    found = lists.get(name)
-    return None if found is None else len(found)
+        run.recorder.discard(self.record_mark)
+        run.plan.take_back(self.plan_mark)
 
 
 class _Moving:

@@ -6,8 +6,8 @@ after: from the end of its constructor each of its tables is immutable (`plan._f
 a plan of its own (`RunPlan`), which copies each table that a run changes, in its order: what its
 occurrences add, the definitions of its commits, the allocations and the connections of its endpoints,
 the stores that move; a checkpoint saves them as data and a restore loads them (`RunPlan.run_state`,
-`timeline/saved.py`). Only the constructors of `Plan` and `RunPlan` write an attribute of a plan, and no
-module but plan.py changes what a plan holds. Only `timeline/run.py` moves the time of a run
+`timeline/saved.py`). After construction the only attribute a plan reassigns is the definition
+version of a run. No module but plan.py changes what a plan holds. Only `timeline/run.py` moves the time of a run
 (`run.now`): a trial of a way reads at its own time inside `Run.trial`, which gives the run its time
 back after it. The tables of the values of a run are its own (`_env`, `_frozen`, `_changes`, `_written`,
 `_published`): no module but the methods of `Run` names them, and they change at the doors of `Run`
@@ -265,10 +265,8 @@ def _changes(function):
     return [(node.lineno, text) for node, text in found]
 
 
-def test_no_module_writes_an_attribute_of_a_plan_after_its_construction():
-    """`Plan` and `RunPlan` write their own attributes in their constructors only (a function that a
-    constructor defines writes none), and no other code writes an attribute of `plan` or of
-    `<x>.plan`."""
+def test_only_definition_invalidation_reassigns_an_attribute_of_a_constructed_plan():
+    """The base plan stays immutable. Only the version of the run's own plan advances."""
     found = []
     for path, tree in _modules():
         where = path.relative_to(ROOT)
@@ -276,10 +274,10 @@ def test_no_module_writes_an_attribute_of_a_plan_after_its_construction():
             owner = function.split('.', 1)[0]
             if path == PLAN and owner in ('Plan', 'RunPlan') and _named(target.value, 'self'):
                 if function != f'{owner}.__init__':
-                    found.append(f'{where}:{target.lineno} {function}: self.{target.attr}')
+                    found.append((where, function, ast.unparse(target)))
             elif _named(target.value, 'plan'):
-                found.append(f'{where}:{target.lineno} {function}: {ast.unparse(target)}')
-    assert found == []
+                found.append((where, function, ast.unparse(target)))
+    assert found == [(PLAN.relative_to(ROOT), 'RunPlan._definitions_changed', 'self._version')]
 
 
 def test_no_module_but_the_plan_changes_what_a_plan_holds():
@@ -319,7 +317,7 @@ def changes(run, plan, made):
     own.flows.pop(name)
     plan.units.comparisons = comparisons
     plan.units.comparisons.literals.clear()
-    taken = plan._definitions
+    taken = plan.defined[name]
     taken += [name]
     heappush(plan.queue, item)
     plan.horizon = 3
@@ -1281,7 +1279,8 @@ def test_runs_a_restore_and_a_reader_leave_the_plan_as_it_was_made(monkeypatch):
     assert not any(plan.occurrences.values())
     for name in ('values', 'flows', 'connections', 'ends', 'end_flows', 'end_history'):
         assert len(getattr(own, name)) > len(getattr(plan, name)), name
-    assert own.defined and own._definitions and not plan.defined
+    assert own.defined and own.version == sum(len(history) - 1 for history in own.defined.values())
+    assert not plan.defined and plan.version == 0
     assert own.rankings != plan.rankings and own.moving > plan.moving
     assert own.comparison_scales and not plan.comparison_scales
     assert own._member_tests and not plan._member_tests

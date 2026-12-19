@@ -927,13 +927,31 @@ class Recorder:
             self._owned.add(name)
         return raw
 
-    def cut(self, lengths):
-        """Each raw list back to its length in `lengths` (a savepoint's); a value with None goes."""
+    def savepoint(self, writes, edited, mark):
+        """Keep the selection, trace position and lengths of just the histories a commit can extend."""
+        names = set(writes)
+        for name in writes:
+            names.update(self.plan.described_of.get(name, ()))
+        pieces = {name: len(self.pieces[name]) if name in self.pieces else None for name in names}
+        transfers = {
+            store: len(self.transfers[store][1]) if store in self.transfers else None for store in edited
+        }
+        return self._wanted, len(self.trace) if mark is None else mark, pieces, transfers
+
+    def discard(self, saved):
+        """Rewind a failed commit, removing histories it created and truncating those it extended."""
+        self._wanted, mark, lengths, transfers = saved
+        self.take_back(mark)
         for name, count in lengths.items():
             if count is None:
                 self.pieces.pop(name, None)
             elif len(self.pieces.get(name, ())) > count:
                 del self._writable(name)[count:]
+        for store, count in transfers.items():
+            if count is None:
+                self.transfers.pop(store, None)
+            else:
+                del self.transfers[store][1][count:]
 
     def add(self, name, t, value, rate):
         """One piece of a value, which a run gives as it goes."""

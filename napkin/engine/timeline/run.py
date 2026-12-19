@@ -1186,7 +1186,6 @@ class Run:
         (`moment._Savepoint`): the value of each that `env` and `written` hold, and how many times of
         change `changes` holds for each."""
         return (
-            tuple(names),
             {name: self._env[name] for name in names if name in self._env},
             {name: self._written[name] for name in names if name in self._written},
             {name: len(self._changes[name]) if name in self._changes else None for name in names},
@@ -1195,9 +1194,9 @@ class Run:
     def take_back(self, kept):
         """A commit failed (`moment._Savepoint.discard`): each value that it wrote has again in
         `env`, `written` and `changes` what `savepoint` kept (`kept`), and its name is stamped."""
-        names, env, written, counts = kept
+        env, written, counts = kept
         for table, before in ((self._env, env), (self._written, written)):
-            for name in names:
+            for name in counts:
                 table.pop(name, None)
             table.update(before)
         for name, count in counts.items():
@@ -1205,7 +1204,6 @@ class Run:
                 self._changes.pop(name, None)
             elif name in self._changes:
                 del self._changes[name][count:]
-        for name in names:
             self._stamp(name)
 
     def load_values(self, env, frozen, changes, written, published):
