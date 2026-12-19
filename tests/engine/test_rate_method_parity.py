@@ -239,3 +239,35 @@ def test_a_constant_feed_stops_on_the_same_bound_with_a_moving_outlet(drain):
         )
     )
     assert outlet.values == pytest.approx(expected)
+
+
+@pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('capacity', [5, 7])
+def test_a_capped_connection_among_uncapped_ones_keeps_both_endpoint_limits(method, capacity):
+    text = f"""plant:
+    water: L = 10 L in [0,]
+        inflow.request = 2 L/h
+        inflow.capacity = 6 L/h
+        outflow.request = 4 L/h
+        outflow.capacity = 9 L/h
+    flow drain: this.water -> SINK
+        request = 0 L/h
+    flow feed: SOURCE -> this.water
+        request = 8 L/h
+        capacity = {capacity} L/h
+"""
+    if method in ('declared', 'moving_declared'):
+        text += """    share = solver:
+        solve_for:
+            this.feed.actual_rate
+            this.drain.actual_rate
+"""
+    program, record = simulate(text, method, 1)
+    assert record.failure is None
+    feed, drain, water = read(
+        record, program, ['plant.feed.actual_rate', 'plant.drain.actual_rate', 'plant.water'], [0, 1]
+    )
+    incoming = min(capacity, 6)
+    assert feed.values == pytest.approx([incoming, incoming])
+    assert drain.values == pytest.approx([4, 4])
+    assert water.values == pytest.approx([10, 10 + incoming - 4])

@@ -47,3 +47,16 @@ def test_the_search_samples_each_time_once_and_names_the_first_breach():
     assert 1.5 < time <= 1.5 + 1e-8
     assert (name, kind) == ('fill', 'request')
     assert max(samples) == 2
+
+
+def test_network_settings_do_not_come_from_a_method():
+    """Only the network interprets connection request signs for its three readers."""
+    timeline = Path(requests.__file__).parent / 'timeline'
+    for reader in ('lines', 'sparse', 'former'):
+        tree = ast.parse((timeline / f'{reader}.py').read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                module = (node.module or '').split('.')[-1]
+                assert module != 'lines', reader
+                if module == 'requests':
+                    assert 'requests' not in {name.name for name in node.names}, reader
