@@ -538,7 +538,7 @@ result biases that estimate. The original failure stands.
 
 ## Finishing the eight shared rules
 
-The baseline is `2d95be2b` and the cleanup is `65d71f18`. The counts below use the same
+The baseline is `2d95be2b` and the cleanup is `5961765a`. The counts below use the same
 statement and branch definitions as [the preceding comparison](#sharing-decisions-across-the-engine).
 The engine directory shrank by four lines. The whole package grew, largely because of the new
 exact comparison algorithm. These changes remove independent decisions without materially
@@ -549,7 +549,7 @@ reducing the volume of source.
 | Engine before | 42,023 | 23,084 | 7,237 |
 | Engine after | 42,019 | 23,091 | 7,242 |
 | Package before | 86,483 | 47,725 | 15,643 |
-| Package after | 86,591 | 47,814 | 15,678 |
+| Package after | 86,597 | 47,818 | 15,680 |
 
 `Plan` has 135 methods in both builds. The table separates work done during a run from
 the number of independent implementations in the source. Counts refer to the indicated
@@ -564,7 +564,7 @@ examples. A shared rule can still need the same number of reads.
 | Lines and Sparse in `Settings.checked` | Two check-and-pack procedures became one. Lines still checks the request before reading the capacity. Sparse checks the vector it already evaluated. |
 | Negative trial requests in `MovingTransfers._breaches` | On the drain in `test_moving_requests.py`, both builds sampled 33 distinct times at no charge to the evaluation budget. Band setup during observation fell from 33 calls to zero on MovingDeclared and from one to zero on Sparse and Component. |
 | Flow endpoints in `flow_sides` and `flow_endpoints` | Three extra direction lists were deleted. On the two-flow pump, Component and the capacity watch still make four lookups each, with different filters. |
-| Comparison rows in `Comparisons.rows` | Hashes of the binding key per batch fell from 7 to 2 cold, 3 to 1 warm and 6 to 2 on the first read after an edit. |
+| Comparison rows in `Comparisons.rows` | Hashes of the binding key per batch fell from 7 to 2 cold, 3 to 1 warm and 6 to 1 on the first read after an edit. All 1,000 obsolete sum bindings were released in the edit test. |
 
 ### Comparison floors
 
@@ -582,3 +582,95 @@ The largest cached list of choices fell from 810,000 to 900 in both cases. The i
 case in `tests/core/test_comparison_choices.py` takes 1,800 exact additions. Each row needs
 its two extremes and, for a divisor spanning zero, the neighbours of zero. Further arithmetic
 that can depend on an interior choice still uses the complete set.
+
+### Result checks and separate fixes
+
+The cleanup preserves the existing difference between methods on negative settings of a
+direct flow. The exact comparison with `2d95be2b` covered 28 quick cases in normal mode
+and again with fast-path checking, 19 audit reproductions and seven large models. Every
+case matched, including the checkpoints and resumed records where applicable. The comparison
+normalizes the engine identifier in checkpoints.
+
+The subsequent commits deliberately change the following cases.
+
+| Commit | Earlier result | Corrected result |
+| --- | --- | --- |
+| `0c3b924c` | A stage assigning the first capacity on an endpoint could cause a conversion of infinity to a fraction at startup. | The endpoint stays unlimited until the assignment. |
+| `be566cb4` | A declared direct flow driven by a growing stock reported its final 1 L/h throughout a two-hour run. | The rate falls from 3 to 1 L/h. The solver uses the stock at each trial time. |
+| `cc293e4e` | A direct flow could ignore a falling capacity that a stage introduced. | The recorded rate follows the new limit and retains the earlier unlimited interval across restoration. |
+| `41e1ac43` | Negative settings on direct flows could produce a negative rate or silently give zero, depending on the method. | [Change 51](decisions.md#change-51) applies the directed sign rule to both settings. |
+
+The same exact comparison passed on `c1c9bf5a`, including the correction that keeps
+a shared endpoint as the sum of its current members. The full suite caught this regression
+on both Component and Sparse. A 3 L/h inflow leaves at 2 h, and the direct flow copying
+the endpoint reads 4.5 L/h at 1.5 h and 2.5 L/h at 2.5 h, including through a checkpoint.
+The follow-up run of the architecture and related engine tests passed all 816 cases.
+
+Including those fixes, the engine has 42,051 lines, 23,112 statement starts and 7,252 branches.
+The package has 86,629 lines, 47,839 statement starts and 15,690 branches.
+
+### Full-suite results
+
+Both runs included all scenarios. While other suites were active, the cleanup at
+`65d71f18` had 20,500 passes and one failure. Austin's diagram layout took 6.54 s
+against the 5 s limit. The policy run at `41e1ac43` had 20,602 passes and three failures.
+El Dorado's diagram took 7.09 s, and two endpoint cases failed before the correction
+in `c1c9bf5a`. Each run had six skips and three expected failures.
+
+The catalogue check rendered all 58 committed summaries from scratch and matched
+all 58 on each build. Each build also reran three stored cases and matched all three.
+
+After the other jobs finished, the complete catalogue diagram check passed on both
+builds, 19 of 19 each. The slowest whole tests took 2.04 s and 2.14 s, respectively.
+The time limit covers only layout. The cleanup deep tier passed 116,014 tests with
+61 skipped and one expected failure.
+
+### Fixed nine-pair campaigns
+
+Both campaigns compare with `development` at `a7fa7a6a` on Python 3.12.14. The
+sample count and the seven models were fixed before each campaign. Each pair
+alternated which build ran first. Each sample used a fresh process pinned to one
+CPU, with the run store off and one linear algebra thread. The ratios below divide
+candidate wall time by baseline wall time. The per-model limit is 1.05 for the
+median of nine ratios. All other verification jobs were idle during sampling.
+
+**Cleanup at `5961765a`.** All 63 pairs gave identical records. Six models passed.
+The one-year prototype exceeded the limit. The campaign ended at its planned size.
+
+| Model | Median | All nine paired ratios in order |
+| --- | ---: | --- |
+| `heat_wave` | 0.958 | 0.832, 1.015, 0.892, 0.969, 0.960, 0.870, 0.916, 1.370, 0.958 |
+| `washington_dc` | 1.034 | 1.159, 0.994, 1.146, 1.154, 0.983, 1.034, 0.957, 1.007, 1.045 |
+| `juneau` | 0.965 | 0.894, 1.113, 0.939, 0.934, 1.011, 0.897, 0.965, 1.027, 0.984 |
+| `cyber_wartime` | 1.024 | 1.067, 1.100, 0.999, 0.947, 0.881, 1.079, 1.024, 0.885, 1.082 |
+| `prototype_0.5y` | 0.976 | 0.945, 1.044, 1.195, 0.976, 0.911, 0.973, 0.984, 0.968, 1.110 |
+| `prototype_1y` | **1.058** | 1.058, 1.120, 1.173, 1.186, 1.009, 1.060, 0.912, 0.975, 0.988 |
+| `prototype_5y` | 0.999 | 1.060, 1.058, 1.011, 0.900, 0.878, 0.846, 0.999, 1.154, 0.953 |
+
+A profile of the one-year model showed that `Comparisons.literal_sum` was checking
+whether every scalar result was finite, including results of sums already known to
+have a nonliteral operand. The number of finiteness checks there rose from 9,935
+in development to 188,419. Returning early for cached nonliteral sums brought it
+back to 9,935. The work count establishes how many checks were avoided. A difference
+in wall time between campaigns cannot be attributed to that change alone.
+
+**Revised build at `88bc7767`.** A new nine-pair campaign included the separate
+correctness fixes, the direct-flow sign rule and the early return for nonliteral sums.
+All seven models passed and all 63 pairs gave identical records.
+
+| Model | Median | All nine paired ratios in order |
+| --- | ---: | --- |
+| `heat_wave` | 0.962 | 0.960, 0.962, 0.963, 0.938, 0.923, 1.133, 1.019, 0.850, 1.035 |
+| `washington_dc` | 1.036 | 1.146, 0.957, 1.045, 1.036, 1.106, 1.076, 1.002, 1.018, 0.940 |
+| `juneau` | 0.963 | 0.887, 1.004, 0.876, 0.989, 0.849, 0.957, 0.963, 1.025, 0.994 |
+| `cyber_wartime` | 0.980 | 0.989, 0.980, 0.929, 1.050, 1.119, 0.970, 1.023, 0.877, 0.889 |
+| `prototype_0.5y` | 0.945 | 0.994, 0.790, 0.875, 0.945, 0.895, 1.017, 1.088, 0.965, 0.823 |
+| `prototype_1y` | 1.003 | 0.915, 0.873, 0.972, 1.074, 1.003, 1.232, 1.016, 0.908, 1.156 |
+| `prototype_5y` | 1.022 | 1.071, 1.066, 1.004, 1.147, 0.994, 1.022, 1.266, 0.966, 1.013 |
+
+All 960 core, architecture and evaluation-cost tests passed on the revised build.
+A further 36 checks passed, including all 19 catalogue layouts, both previously
+failing endpoint cases and the paired benchmark tests. The build matched
+`2d95be2b` on every quick, checked, audit and large-model exact comparison. The full regular and deep counts above belong to the earlier builds.
+The final package has 86,631 lines, 47,842 statement starts and 15,691 branches.
+The engine directory has the same counts as `c1c9bf5a`.
