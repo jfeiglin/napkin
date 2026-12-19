@@ -38,7 +38,6 @@ from ...core import arrays
 from ...core.errors import ExpressionError, digits
 from ...core.fold import walked
 from .. import sharing
-from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
 from ..failures import InternalFault, SimulationError
 from ..requests import requests, within_band, zero_or_more
@@ -280,13 +279,10 @@ class Family(HeldLines):
         self.stores = stores
         self.source = np.array([place[flow.source] if flow.source else -1 for flow in flows], dtype=np.int64)
         self.sink = np.array([place[flow.sink] if flow.sink else -1 for flow in flows], dtype=np.int64)
-        self.y = np.array([float(values[name]) for name in stores])
+        self._stocks(values)
         self.since = np.zeros(len(stores))  # the time at which the line of each store starts
         self.slope = np.zeros(len(stores))
         self.lines = _RowLines(self)  # the lines, as the interface of a method reads them
-        self.lower = np.array([run.bounds[name][0] for name in stores])
-        self.upper = np.array([run.bounds[name][1] for name in stores])
-        self.faces = StockFaces.of(run, stores, self.lower, self.upper)
         self.requests = [flow.request for flow in flows]
         self.capped = [k for k, flow in enumerate(flows) if flow.capacity is not None]
         self.capacities = [flows[k].capacity for k in self.capped]

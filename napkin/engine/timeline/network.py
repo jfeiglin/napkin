@@ -67,7 +67,8 @@ from itertools import pairwise
 import numpy as np
 
 from .. import sharing
-from ..numerics import CLAIM_FLOOR
+from ..numerics import CLAIM_FLOOR, REQUEST_MOST
+from ..requests import requests
 from ..surfaces import held_net
 from . import plan as plans
 from .pools import Csr
@@ -336,24 +337,104 @@ KINDS = {plans.DIRECTED: DIRECTED, plans.ROUTE: ROUTE, plans.LEGS: LEGS}
 ROLES = {plans.DIRECT: DIRECT, plans.FORWARD: FORWARD, plans.BACKWARD: BACKWARD, plans.LEG: LEG}
 
 
+def endpoints(plan, place):
+    """The plan's endpoints on these stores, in plan order. A declared problem reads them afresh."""
+    for (store, side), end in plan.ends.items():
+        if store in place:
+            yield (SIDES.index(side), place[store]), end
+
+
+@dataclass(frozen=True, eq=False)
+class Settings:
+    """The columns of a network in evaluation order. Connection requests come first, then
+    capacities of capped connections, then each endpoint's request and optional capacity.
+    `upper` and `unbanded` apply only to the latter two groups (`limits`)."""
+
+    net: Network
+    place: dict
+    requests: tuple
+    capped: np.ndarray
+    limits: tuple
+    ends: tuple  # (side, store, is request) of each endpoint column
+    configured: bool
+    exempt: np.ndarray
+    unbanded: np.ndarray
+    upper: np.ndarray
+
+    @classmethod
+    def of(cls, plan, net, connections, place):
+        configured = False
+        capped = np.array([k for k, c in enumerate(connections) if c.capacity is not None], dtype=np.intp)
+        limits = [connections[k].capacity for k in capped]
+        ends = []
+        for (side, s), end in endpoints(plan, place):
+            configured = configured or plan.settled(end)
+            for request, name in ((True, end.request), (False, end.capacity)):
+                if name is not None:
+                    ends.append((side, s, request))
+                    limits.append(name)
+        # A route carries a signed request but has a nonnegative magnitude limit.
+        # Only a direct SOURCE -> SINK pipe keeps a signed capacity.
+        exempt = net.free_pipe
+        if not net.plain:
+            exempt = (net.roles == FORWARD) | (net.roles == BACKWARD) | exempt
+        unbanded = np.zeros(len(limits), dtype=bool)
+        unbanded[: len(capped)] = net.free_pipe[capped]
+        upper = np.full(len(limits), math.inf)
+        for k, (_, _, request) in enumerate(ends, len(capped)):
+            if request:
+                upper[k] = REQUEST_MOST
+        names = tuple(c.request for c in connections)
+        return cls(net, place, names, capped, tuple(limits), tuple(ends), configured, exempt, unbanded, upper)
+
+    def levels(self, levels):
+        """Each setting takes the level of its connection's set or its endpoint's store's set."""
+        found = [levels[k] for k in self.net.flow_sets.tolist()]
+        found.extend(found[k] for k in self.capped)
+        found.extend(levels[self.net.store_sets[s]] for _, s, _ in self.ends)
+        return found
+
+    def asked(self, raw, t, *, accepted, within=None, authored=None):
+        """Check request signs and split signed routes into their two directed legs."""
+        net = self.net
+        request = requests(
+            raw, t, net.connections, accepted=accepted, within=within, exempt=self.exempt, authored=authored
+        )
+        if not net.plain:
+            forward, backward = net.roles == FORWARD, net.roles == BACKWARD
+            request[forward] = np.maximum(raw[forward], 0.0)
+            request[backward] = np.maximum(-raw[backward], 0.0)
+        return request
+
+    def capacity(self, values):
+        capacity = np.full(len(self.requests), math.inf)
+        if len(self.capped):
+            capacity[self.capped] = values
+        return capacity
+
+    def pack(self, request, capacities, ends):
+        shape = (2, len(self.net.stores))
+        end_request, end_capacity = np.zeros(shape), np.full(shape, math.inf)
+        for (side, s, wanted), number in zip(self.ends, ends, strict=True):
+            (end_request if wanted else end_capacity)[side, s] = number
+        return Asked(request, self.capacity(capacities), end_request, end_capacity)
+
+
 def network_of(run, sets, stores):
     """The network of connected sets of a run's plan (`plan.Connected`), its stores in the order of
-    `stores`: (the `Network`, the plan's `Connection` of each of its connections, and the engine name
+    `stores`: (the `Network`, the `Settings` of its connections and endpoints, and the engine name
     under which the run records what the network gives of each flow: its actual rate, or its served
     fraction)."""
     plan = run.plan
     flows = [name for connected in sets for name in connected.flows]
     place = {name: k for k, name in enumerate(stores)}
-    connections = [connection for flow in flows for connection in plan.flows[flow].connections]
+    groups = [plan.flows[flow].connections for flow in flows]
+    connections = [connection for group in groups for connection in group]
     number = {connection.name: k for k, connection in enumerate(connections)}
     source = [place[connection.source] if connection.source else -1 for connection in connections]
     sink = [place[connection.sink] if connection.sink else -1 for connection in connections]
-    flow_sets = [
-        k
-        for k, connected in enumerate(sets)
-        for flow in connected.flows
-        for _ in plan.flows[flow].connections
-    ]
+    owners = [k for k, connected in enumerate(sets) for _ in connected.flows]
+    flow_sets = [owner for owner, group in zip(owners, groups) for _ in group]
     store_sets = [k for k, connected in enumerate(sets) for _ in connected.stores]
     classes = {}
     for (store, side), items in plan.rankings.items():
@@ -362,7 +443,7 @@ def network_of(run, sets, stores):
     extra = {}
     if any(plan.flows[flow].kind != plans.DIRECTED for flow in flows):
         extra = {
-            'of': [k for k, flow in enumerate(flows) for _ in plan.flows[flow].connections],
+            'of': [k for k, group in enumerate(groups) for _ in group],
             'roles': [ROLES[connection.role] for connection in connections],
             'kinds': [KINDS[plan.flows[flow].kind] for flow in flows],
             'connections': [connection.name for connection in connections],
@@ -372,7 +453,7 @@ def network_of(run, sets, stores):
         for flow in flows
     ]
     network = Network(flows, stores, source, sink, classes, flow_sets, store_sets, **extra)
-    return network, connections, recorded
+    return network, Settings.of(plan, network, connections, place), recorded
 
 
 class Instant:

@@ -39,22 +39,19 @@ of it: all are exact.
 from __future__ import annotations
 
 import heapq
-import math
 
 import numpy as np
 
 from ...core.errors import digits
 from .. import sharing
-from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
 from ..failures import SimulationError
-from ..numerics import REQUEST_MOST
-from ..requests import requests, within_band, zero_or_more
+from ..requests import within_band, zero_or_more
 from ..surfaces import held_net
 from .contacts import continued_lines, put_lines
 from .family import Columns
 from .held import HeldLines, HeldState, due_through
-from .network import BACKWARD, FORWARD, IN, OUT, SIDES, Asked, Instant, network_of
+from .network import IN, OUT, Instant, network_of
 from .plan import LINES
 
 
@@ -135,9 +132,8 @@ class Lines(HeldLines):
         'instant.selected stale selected closed members flows_of dead dead_flows alive amounts'
     )
     derived = (
-        't0 sets keys plan recorder columns net recorded flows stores requests capped '
-        'capacities end_settings stepped y lines lower upper faces instant place row leg_rows owner '
-        'flow_owner stopped'
+        't0 sets keys plan recorder columns net recorded flows stores layout stepped y lines lower upper '
+        'faces instant place row leg_rows owner flow_owner stopped'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -147,27 +143,14 @@ class Lines(HeldLines):
         keys = self.keys = list(keys)
         self.run, self.recorder, self.columns = run, run.recorder, Columns(run)
         stores = [name for connected in sets for name in connected.stores]
-        place = {name: k for k, name in enumerate(stores)}
-        self.net, connections, self.recorded = network_of(run, sets, stores)
+        self.net, self.layout, self.recorded = network_of(run, sets, stores)
         self.flows, self.stores = self.net.flows, stores
-        self.requests = [connection.request for connection in connections]
-        self.capped = [k for k, connection in enumerate(connections) if connection.capacity is not None]
-        self.capacities = [connections[k].capacity for k in self.capped]
-        self.end_settings = []  # (side, store, which, engine name)
-        for (store, side), end in plan.ends.items():
-            if store in place:
-                self.end_settings.append((SIDES.index(side), place[store], 'request', end.request))
-                if end.capacity is not None:
-                    self.end_settings.append((SIDES.index(side), place[store], 'capacity', end.capacity))
         self.stepped = frozenset(name for connected in sets for name in connected.stepped)
-        self.y = np.array([float(values[name]) for name in stores])
+        self._stocks(values)
         self.lines = LineState(self.y, np.zeros(len(stores)))
-        self.lower = np.array([run.bounds[name][0] for name in stores])
-        self.upper = np.array([run.bounds[name][1] for name in stores])
-        self.faces = StockFaces.of(run, stores, self.lower, self.upper)
         self.value = np.zeros(len(self.flows))  # what the network gives of each flow
-        self.amounts = HeldAmounts(t, len(connections))
-        self.rate = np.zeros(len(connections))  # the rate of each connection
+        self.amounts = HeldAmounts(t, len(self.net.connections))
+        self.rate = np.zeros(len(self.net.connections))  # the rate of each connection
         self.stale = set()  # the stores that left a bound since their part was solved
         # (a time, the stores that go on toward a bound at it that the solve there stops: `_stops`). Only
         # a solve at that time reads it, and one that finds a store that goes on stopped adds it; a
@@ -186,10 +169,10 @@ class Lines(HeldLines):
                 for flow in self.flows
                 if plan.flows[flow].source is not None or plan.flows[flow].sink is not None
             )
-            and not any(plan.settled(end) for (store, _), end in plan.ends.items() if store in place)
+            and not self.layout.configured
         )
         self.selected = False  # whether the general path of rule E has answered a part (`Instant.selected`)
-        self.place = place
+        place = self.place = self.layout.place
         self.row = {name: k for k, name in enumerate(self.flows)}
         self.leg_rows = (
             self.row if self.net.plain else {name: k for k, name in enumerate(self.net.connections)}
@@ -215,29 +198,26 @@ class Lines(HeldLines):
 
     def _asked(self, t):
         """What the connections and the endpoints ask at time t, a moment, which the lines accept."""
-        columns, count = self.columns, len(self.stores)
-        comparisons = self.plan.units.comparisons
-        raw = np.asarray(columns.at(self.requests, t), dtype=float)
-        request = asked_of(self.net, raw, t, accepted=True, within=within_band(comparisons, self.requests))
-        capacity = np.full(len(self.rate), math.inf)
-        if self.capped:
-            capacity[self.capped] = zero_or_more(
-                columns.at(self.capacities, t),
+        layout, comparisons = self.layout, self.plan.units.comparisons
+        raw = np.asarray(self.columns.at(layout.requests, t), dtype=float)
+        request = layout.asked(raw, t, accepted=True, within=within_band(comparisons, layout.requests))
+
+        def limits(rows):
+            names = layout.limits[rows]
+            if not names:
+                return ()
+            return zero_or_more(
+                self.columns.at(names, t),
                 t,
-                self.capacities,
-                within=within_band(comparisons, self.capacities),
-                exempt=self.net.free_pipe[self.capped],
+                names,
+                within=within_band(comparisons, names),
+                exempt=layout.unbanded[rows],
+                upper=layout.upper[rows],
             )
-        end_request, end_capacity = np.zeros((2, count)), np.full((2, count), math.inf)
-        if self.end_settings:
-            names = [name for *_, name in self.end_settings]
-            upper = [REQUEST_MOST if which == 'request' else math.inf for _, _, which, _ in self.end_settings]
-            found = zero_or_more(
-                columns.at(names, t), t, names, within=within_band(comparisons, names), upper=upper
-            )
-            for (side, s, which, _), number in zip(self.end_settings, found.tolist()):
-                (end_request if which == 'request' else end_capacity)[side, s] = number
-        return Asked(request, capacity, end_request, end_capacity)
+
+        # Check capacities before evaluating the endpoint columns.
+        n = len(layout.capped)
+        return layout.pack(request, limits(slice(n)), limits(slice(n, None)))
 
     # ---- lines ------------------------------------------------------------------------------------
 
@@ -573,26 +553,3 @@ class Lines(HeldLines):
         that changed one all the same would grow it there, at an event that the run meets before any
         time after it."""
         return sorted({*(self.owner[s] for s in stores), *(self.flow_owner[f] for f in flows)})
-
-
-def exempt_of(net):
-    """The connections whose request may be below zero: the legs of a route (the request that the
-    route's sign names may cross zero) and the free pipes (`requests`)."""
-    if net.plain:
-        return net.free_pipe
-    return (net.roles == FORWARD) | (net.roles == BACKWARD) | net.free_pipe
-
-
-def asked_of(net, raw, t, *, accepted, within=None, authored=None):
-    """The requests of the connections from the values of their request names at time t: a leg of a
-    route reads the positive part of the route's signed request in its direction, and any other
-    request follows the rule of its sign at a state that the method accepts or at a trial state
-    (`engine.requests.requests`, which gives `within` and `authored`)."""
-    request = requests(
-        raw, t, net.connections, accepted=accepted, within=within, exempt=exempt_of(net), authored=authored
-    )
-    if not net.plain:
-        forward, backward = net.roles == FORWARD, net.roles == BACKWARD
-        request[forward] = np.maximum(raw[forward], 0.0)
-        request[backward] = np.maximum(-raw[backward], 0.0)
-    return request

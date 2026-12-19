@@ -80,7 +80,6 @@ from ..solve import FLOW, OTHER, Problem
 from .collections import none_selected, selected
 from .family import Columns
 from .kept import holds
-from .lines import asked_of, exempt_of
 from .network import (
     BACKWARD,
     FORWARD,
@@ -93,6 +92,7 @@ from .network import (
     Asked,
     Instant,
     carrying,
+    endpoints,
     is_claim,
     no_request,
     physical_capacities,
@@ -510,12 +510,13 @@ class Former(Sharing):
     """The problem of a declared solver's set at an instant (see the module). One former serves an
     instance of the way: what each name reads is found once."""
 
-    def __init__(self, run, connected, net, connections):
+    def __init__(self, run, connected, layout):
+        net = layout.net
         super().__init__(net)
         self.run, self.plan = run, run.plan
         self.declared = run.plan.solvers[connected.solver]
         self.where = f'the solver {self.declared.id}'
-        self.connected, self.connections = connected, connections
+        self.connected, self.layout = connected, layout
         self.columns = Columns(run)
         defined = {name for name in connected.formulas if run.plan._is_rate(name)}
         self.region = Region(defined=defined) if defined else None
@@ -545,7 +546,6 @@ class Former(Sharing):
         # state that the way accepts (a trial state of `MovingDeclared` is none), and whether a
         # request was below zero at a trial state since the way last tested an accepted one.
         self.accepted, self.below = True, False
-        self.exempt = exempt_of(net)
         # What the former is made from that no read of a problem holds: its set, and the classes of
         # priority at its endpoints, which the run read where it made the network (`Run.classes_of`).
         # A problem of another former of the solver serves it only where these are the same (`adopt`).
@@ -674,16 +674,16 @@ class Former(Sharing):
         self.consulted.clear()
         self._names = {}  # what each name that reads an unknown gives at this instant (`_name`)
         requests = self.asked(t)
-        capped = [k for k, c in enumerate(self.connections) if c.capacity is not None]
-        capacity = np.full(len(self.connections), math.inf)
-        if capped:
-            # A capacity below zero inside the band of `capacity >= 0` counts as zero, and one below it
-            # by more stops the run (change 50): the hard bounds [0, capacity] of a flow, and
-            # [-capacity, capacity] of a route, are then one point.
-            names = [self.connections[k].capacity for k in capped]
-            capacity[capped] = zero_or_more(
+        names = self.layout.limits[: len(self.layout.capped)]
+        # The solver bounds the magnitude of a route and the rate of every directed pipe.
+        capacities = (
+            zero_or_more(
                 self._settings(names, t), t, names, within=within_band(self.plan.units.comparisons, names)
             )
+            if names
+            else ()
+        )
+        capacity = self.layout.capacity(capacities)
         self.requests = requests
         ends = self._ends(t)
         # The connections that can carry flow at t: the structure that the order of the claims reads.
@@ -834,14 +834,10 @@ class Former(Sharing):
 
     def _ends(self, t):
         """{(side, store): (request, capacity)} of the endpoints of the set's stores that have one."""
-        plan, net = self.plan, self.net
-        found, names = {}, []
-        place = {store: s for s, store in enumerate(net.stores)}
-        for (store, side), end in plan.ends.items():
-            if store in place and (end.capacity is not None or plan.settled(end)):
-                names.append(((SIDES.index(side), place[store]), end))
+        plan = self.plan
+        names = [(key, end) for key, end in endpoints(plan, self.layout.place) if plan.settled(end)]
         if not names:
-            return found
+            return {}
         fields = [end.request for _, end in names]
         fields += [end.capacity for _, end in names if end.capacity is not None]
         upper = np.full(len(fields), math.inf)
@@ -853,11 +849,11 @@ class Former(Sharing):
             within=within_band(self.plan.units.comparisons, fields),
             upper=upper,
         ).tolist()
-        requests, caps = values[: len(names)], iter(values[len(names) :])
-        for (where, end), wanted in zip(names, requests):
-            cap = next(caps) if end.capacity is not None else None
-            found[where] = (wanted, cap)
-        return found
+        caps = iter(values[len(names) :])
+        return {
+            where: (wanted, next(caps) if end.capacity is not None else None)
+            for (where, end), wanted in zip(names, values)
+        }
 
     # ---- expressions with unknowns ----------------------------------------------------------------
 
@@ -909,19 +905,19 @@ class Former(Sharing):
         """The request of each connection at time t, by the rule of its sign (`engine.requests`):
         tested where the problem is made at a state that the way accepts (`accepted`)."""
         self.t = t
-        raw = np.array(self._settings([c.request for c in self.connections], t), float)
+        raw = np.array(self._settings(self.layout.requests, t), float)
         within = authored = None
-        if np.any((raw < 0) & ~self.exempt):
+        if np.any((raw < 0) & ~self.layout.exempt):
             if self.accepted:
-                within = within_band(self.plan.units.comparisons, [c.request for c in self.connections])
+                within = within_band(self.plan.units.comparisons, self.layout.requests)
                 if self.region is not None and self.region.signs:
                     # A held branch can continue below zero past its switch: the request that the
                     # program writes decides there.
                     def authored(k):
-                        return self._of_run(VALUE, self.connections[k].request, t)
+                        return self._of_run(VALUE, self.layout.requests[k], t)
             else:
                 self.below = True
-        return asked_of(self.net, raw, t, accepted=self.accepted, within=within, authored=authored)
+        return self.layout.asked(raw, t, accepted=self.accepted, within=within, authored=authored)
 
     def breach(self, t):
         """The place of the first request at time t, with the branches that the segment holds, that is
@@ -929,11 +925,11 @@ class Former(Sharing):
         (`MovingDeclared._breaches`), which changes nothing that the problem holds."""
         before, self.t = self.t, t
         try:
-            raw = np.array(self._settings([c.request for c in self.connections], t), float)
+            raw = np.array(self._settings(self.layout.requests, t), float)
         finally:
             self.t = before
-        within = within_band(self.plan.units.comparisons, [c.request for c in self.connections])
-        return breach(raw, within=within, exempt=self.exempt)
+        within = within_band(self.plan.units.comparisons, self.layout.requests)
+        return breach(raw, within=within, exempt=self.layout.exempt)
 
     def _settings(self, names, t):
         if self.region is None:

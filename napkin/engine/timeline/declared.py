@@ -63,7 +63,6 @@ from scipy.integrate import OdeSolution
 from ...core import expr as nodes
 from ...core.errors import ExpressionError, digits
 from .. import failures
-from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
 from ..continuous.transfers import HeldAmounts, MovingAmounts
 from ..failures import InternalFault, SimulationError
@@ -125,21 +124,18 @@ class DeclaredWay(HeldLines):
         self.recorder = run.recorder
         self.declared = plan.solvers[connected.solver]
         stores = list(connected.stores)
-        self.net, connections, self.recorded = network_of(run, [connected], stores)
-        self.former = Former(run, connected, self.net, connections)
-        self.leg_rows = {c.name: k for k, c in enumerate(connections)}
+        self.net, layout, self.recorded = network_of(run, [connected], stores)
+        self.former = Former(run, connected, layout)
+        self.leg_rows = {name: k for k, name in enumerate(self.net.connections)}
         if not self.moves:
-            self.amounts = HeldAmounts(t, len(connections))
-            self.carried = np.zeros(len(connections))
+            self.amounts = HeldAmounts(t, len(self.net.connections))
+            self.carried = np.zeros(len(self.net.connections))
         self.stores, self.flows = stores, list(self.net.flows)
-        self.place = {name: s for s, name in enumerate(stores)}
+        self.place = layout.place
         self.row = {name: f for f, name in enumerate(self.flows)}
-        self.y = np.array([float(values[name]) for name in stores])
+        self._stocks(values)
         if not self.moves:
             self.lines = LineState(self.y, np.full(len(stores), self.t0))
-        self.lower = np.array([run.bounds[name][0] for name in stores])
-        self.upper = np.array([run.bounds[name][1] for name in stores])
-        self.faces = StockFaces.of(run, stores, self.lower, self.upper)
         self.value = np.zeros(len(self.flows))
         self.results = {}
         self.alive = True
@@ -536,9 +532,9 @@ class DeclaredWay(HeldLines):
             return values
         carried = self.physical_rates(flows, requests)
         values.update(
-            (f'{c.name}.actual_rate', float(rate))
-            for c, rate in zip(self.former.connections, carried, strict=True)
-            if c.name not in self.row
+            (f'{name}.actual_rate', float(rate))
+            for name, rate in zip(self.net.connections, carried, strict=True)
+            if name not in self.row
         )
         return values
 
@@ -641,20 +637,13 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     def __init__(self, run, sets, values, t, keys, saved=None):
         super().__init__(run, sets, values, t, keys, saved)
-        self.evaluations = 0  # the evaluations of the rates (`_integrated_rates`)
-        self.brief, self.brief_from = 0, None  # the steps in a row shorter than a moment (`loop.stalled`)
-        self.last_step = None  # the first step of the next solver (`loop.solver`)
-        self.t = self.t0
-        self.held_comparisons = None
+        self._start_steps(t)
         self.low, self.high = self.faces.flags(self.y)
-        self.pending = self.prefix = None
+        self.prefix = None
         self.snapped = False  # wait at the moment until the other ways have arrived
         self.trial = None
         self.armed = None  # the bounds that the stores of the segment watch (`_bounds`)
         numerics = self.plan.numerics
-        # Radau already scales its relative term with the current inventory. The absolute
-        # floor belongs to the unit and must be the same when this instance is restored.
-        self.atol = np.array([run.amount_tolerance(name) for name in self.stores])
         self.amounts = MovingAmounts(len(self.leg_rows), t, None)
         self.amounts.clock_legs(self.leg_rows, self.place, self.plan, run.env)
         leg_scales = self.amounts.tolerances(run, (f'{name}.actual_rate' for name in self.leg_rows))
@@ -965,28 +954,9 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         return np.concatenate((moving, self.physical_rates(flows, requests))), held
 
     def _read_field(self, solution):
-        """The field of the reads of the step cap inside the step of the dense `solution` (`loop.Cap`):
-        the field of the loop (`_integrated_rates`). Where the problem reads nothing that moves in the
-        step (`_still`), each read forms the same problem, with the flags and the branches that the
-        segment holds, and the solver gives it the same answer, so the first read keeps the field
-        (`_held_read`) and a later read takes it again (`_again`). With `failures.FAST_PATHS_CHECKED`
-        each read is made, and must give what the step keeps."""
-        if not self._still(solution):
-            return self._integrated_rates
-        kept = None
-
-        def read(t, y):
-            nonlocal kept
-            if kept is None:
-                change, kept = self._held_read(t, y)
-            elif failures.FAST_PATHS_CHECKED:
-                change = self._integrated_rates(t, y)
-                self._same_read(kept, change, t)
-            else:
-                change = self._again(kept, t)
-            return change
-
-        return read
+        """Only a problem that reads nothing moving can reuse its answer through the step."""
+        field = self._integrated_rates
+        return self._cap_field(field, self._held_read) if self._still(solution) else field
 
     def _still(self, solution):
         """Whether the problem reads nothing that moves in the step of the dense `solution`: it reads no
@@ -1179,7 +1149,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             try:
                 self.trial = self._held(solution(t))
                 k = former.breach(t)
-                return None if k is None else former.connections[k].name
+                return None if k is None else self.net.connections[k]
             finally:
                 self.trial = trial
 

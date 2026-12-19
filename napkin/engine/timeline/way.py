@@ -13,6 +13,8 @@ import numpy as np
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
 from ...core.units import rational
+from .. import failures
+from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop, rate_guard
 from ..continuous.scipy_adapter import step_solution
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
@@ -76,6 +78,14 @@ class Way(ABC):
         checkpoint makes again, it is the state that the checkpoint saved, by path (`saved`), and the
         instance reads from it what it captured when the run first made it, and makes from it what
         derives from that state."""
+
+    def _stocks(self, values):
+        """Initial stock levels and bounds in the method's store order."""
+        run, stores = self.run, self.stores
+        self.y = np.array([float(values[name]) for name in stores])
+        self.lower = np.array([run.bounds[name][0] for name in stores])
+        self.upper = np.array([run.bounds[name][1] for name in stores])
+        self.faces = StockFaces.of(run, stores, self.lower, self.upper)
 
     @abstractmethod
     def begin(self):
@@ -532,6 +542,31 @@ class MovingTransfers(Way):
             self.evaluations = limit + 1 if each else total
             raise budget_spent()
         self.evaluations = total
+
+    def _start_steps(self, t):
+        """Start the solver counters and use the same unit-based absolute floor on restore."""
+        self.t = float(t)
+        self.evaluations = self.brief = 0
+        self.last_step = self.pending = self.brief_from = self.held_comparisons = None
+        self.atol = np.array([self.run.amount_tolerance(name) for name in self.stores])
+
+    def _cap_field(self, field, first):
+        """Keep the first reusable read of one step. Checked runs repeat the actual evaluation.
+        Each method accounts for a read and restores its own side effects in `_again`."""
+        kept = None
+
+        def read(t, y):
+            nonlocal kept
+            if kept is None:
+                change, kept = first(t, y)
+            elif failures.FAST_PATHS_CHECKED:
+                change = field(t, y)
+                self._same_read(kept, change, t)
+            else:
+                change = self._again(kept, t)
+            return change
+
+        return read
 
     @abstractmethod
     def drift(self):

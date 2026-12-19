@@ -80,13 +80,12 @@ from ...core.evaluation import function as evaluation_function
 from ...core.units import UnitRegistry, UnitSystem
 from ...program.record import Unavailable
 from .. import failures, sharing
-from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
 from ..continuous.scipy_adapter import C, end_at
 from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
 from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, OUTSIDE, Line, first_change, rule
-from ..numerics import FIT_LEAST_TOLERANCE, FIT_RATE_TOLERANCE, REQUEST_MOST, SUM_ROUNDOFF, bound_band
+from ..numerics import FIT_LEAST_TOLERANCE, FIT_RATE_TOLERANCE, SUM_ROUNDOFF, bound_band
 from ..requests import breach, within_band, zero_or_more
 from ..surfaces import (
     REPEL,
@@ -106,8 +105,7 @@ from ..surfaces import (
 from ..surfaces import text as switch_text
 from .collections import Members, combined, none_selected, selected
 from .contacts import put_bounds
-from .lines import asked_of, exempt_of
-from .network import IN, OUT, SIDES, Asked, Instant, network_of
+from .network import IN, OUT, Instant, network_of
 from .plan import FORMULA, SPARSE
 from .reads import Held, lazily
 from .record import collocated, fitted
@@ -772,7 +770,7 @@ class _Near:
         return found
 
 
-def identifiable_network(net, connections, plan):
+def identifiable_network(net, requests, plan):
     """In an acyclic network with a fixed split at each source, every leg is
     determined by stock increments. In topological order the known gross inflow
     minus the store's change gives its gross outflow, split in the same fixed
@@ -805,7 +803,7 @@ def identifiable_network(net, connections, plan):
 
     shapes = {}
     for k in np.flatnonzero(net.counts[OUT, net.source] > 1).tolist():
-        node = plan.values[connections[k].request].node
+        node = plan.values[requests[k]].node
         if node is None:
             return False
         if isinstance(node, nodes.Binary) and node.op == 'mul':
@@ -813,7 +811,7 @@ def identifiable_network(net, connections, plan):
                 node = node.right
             elif constant(node.right):
                 node = node.left
-        source = connections[k].source
+        source = net.source[k]
         if shapes.setdefault(source, node) != node:
             return False
     return True
@@ -862,9 +860,9 @@ class Sparse(MovingTransfers, Way):
     saved = 'y vector.constants selected signs selection held_rates amounts kept decision_course'
     derived = (
         'sets keys set_levels key alive solver step_cap _history_end _history_rows _drift '
-        'plan run recorder stores place net recorded flows leg_rows capture stepped capped end_settings '
+        'plan run recorder stores place net recorded flows leg_rows capture stepped layout '
         'following vector outputs decided decision_cost unpaid cap_turns setting_names settings '
-        'size exempt setting_upper setting_within unbanded below constant_requests identifiable levels lower upper faces atol '
+        'setting_within below constant_requests identifiable levels lower upper faces atol '
         'incidence traffic reads timeless key_times through_stores held_levels '
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
@@ -874,60 +872,52 @@ class Sparse(MovingTransfers, Way):
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
-        plan = self.plan = run.plan
-        sets, keys = list(sets), list(keys)
-        # The level of each set, from the lowest (`ways.Ways.levels`).
-        levels = [run.ways.levels[key] - run.ways.levels[keys[0]] for key in keys]
-        self.sets, self.keys, self.set_levels = sets, keys, levels  # which a checkpoint names (`saved.py`)
-        self.key, self.alive = keys[0], True
-        self.solver = self.step_cap = self.pending = None
-        self._history_end = None
-        self._history_rows = None
-        self.last_step = None
-        # The limit of the step cap of the solver that made a step that a moment kept (`kept`), which the
-        # next solver of its decision starts from (`_new_solver`).
-        self.kept_limit = None
-        self._drift = None  # the rates of the stores at the present state, once read (`drift`)
-        self.run, self.recorder = run, run.recorder
-        stores = [store for connected in sets for store in connected.stores]
-        place = self.place = {name: k for k, name in enumerate(stores)}
-        self.net, connections, self.recorded = network_of(run, sets, stores)
-        self.stores, self.flows = stores, list(self.net.flows)
+        self.plan, self.run, self.recorder = run.plan, run, run.recorder
+        self.sets, self.keys = list(sets), list(keys)
+        self.key, self.alive = self.keys[0], True
+        self.set_levels = [run.ways.levels[key] - run.ways.levels[self.key] for key in self.keys]
+        self._network(t)
+        self._prepare_field(saved)
+        self._integration(values, t)
+        self._prepare_switches(t)
+
+    def _network(self, t):
+        """Index the connections and the stores once for allocations, amounts and net rates."""
+        stores = self.stores = [store for connected in self.sets for store in connected.stores]
+        self.net, self.layout, self.recorded = network_of(self.run, self.sets, stores)
+        self.place = self.layout.place
+        net = self.net
+        self.flows = list(net.flows)
+        self.leg_rows = {name: k for k, name in enumerate(net.connections)}
+        self.rate_rows = {name: k for k, name in enumerate(self.recorded)}
         single = None
-        if len(connections) == 1:
-            source, sink = self.net.source[0], self.net.sink[0]
+        if len(net.connections) == 1:
+            source, sink = net.source[0], net.sink[0]
             if source != sink:
                 single = (sink, 1) if sink >= 0 else (source, -1)
-        self.amounts = MovingAmounts(len(connections), t, single)
-        self.leg_rows = {connection.name: k for k, connection in enumerate(connections)}
-        self.rate_rows = {name: k for k, name in enumerate(self.recorded)}  # the row of each rate
-        self.capture = None
-        # The keyed reads by the time, in the order of their names: `select` holds them in that order.
+        self.amounts = MovingAmounts(len(net.connections), t, single)
+        (outgoing, sources), (incoming, sinks) = net.met
+        self.incidence = sp.csr_array(
+            (
+                np.r_[-np.ones(len(outgoing)), np.ones(len(incoming))],
+                (np.r_[sources, sinks], np.r_[outgoing, incoming]),
+            ),
+            shape=(len(stores), len(net.connections)),
+        )
+        self.traffic = abs(self.incidence)
+        self.through_stores = (net.counts[OUT] > 0) & (net.counts[IN] > 0)
+
+    def _prepare_field(self, saved):
+        """Compile the settings and the rates supplied to later levels of this field."""
+        run, plan, sets, levels = self.run, self.plan, self.sets, self.set_levels
+        stores, place, layout = self.stores, self.place, self.layout
         self.stepped = tuple(sorted({name for connected in sets for name in connected.stepped}))
-        self.capped = [k for k, connection in enumerate(connections) if connection.capacity is not None]
-        self.end_settings = []  # (side, store, which)
-        configured_ends = False
-        names = [connection.request for connection in connections]
-        names += [connections[k].capacity for k in self.capped]
-        # The level of each setting: of its connection's set, or of its endpoint's store's set.
-        level_of = [levels[int(k)] for k in self.net.flow_sets.tolist()]
-        level_of += [level_of[k] for k in self.capped]
-        for (store, side), end in plan.ends.items():
-            if store in place:
-                configured_ends = configured_ends or plan.settled(end)
-                for which in ('request', 'capacity'):
-                    if getattr(end, which) is not None:
-                        self.end_settings.append((SIDES.index(side), place[store], which))
-                        names.append(getattr(end, which))
-                        level_of.append(levels[int(self.net.store_sets[place[store]])])
-        # A keyed read of the settings that moves holds the entry that it selects through a
-        # segment, which ends where it selects another (`_switch`). The rates of a level that a later
-        # level reads are evaluated on the same trial state (`_prefix`).
-        self.selection = {}
-        earlier = [name for k, name in enumerate(self.recorded) if levels[self._set_of_flow(k)] < max(levels)]
-        # An empty state reads the installed steps of its producers, including declared answers.
-        # No source changes integrator or gains another stock merely because a pipe reads its value.
-        # It holds them in the order of the names of the rates: it asks them in that order.
+        names = self.setting_names = layout.requests + layout.limits
+        self.selection = {}  # Hold keyed reads through each segment (`_switch`).
+        last = max(levels)
+        flow_levels = [levels[k] for k in self.net.flow_sets[self.net.first].tolist()]
+        earlier = [name for name, level in zip(self.recorded, flow_levels) if level < last]
+        # A set without stores reads its producers' installed steps in rate-name order.
         self.following = {}
         if not stores:
             ways = run.ways
@@ -951,39 +941,19 @@ class Sparse(MovingTransfers, Way):
         self.outputs = vector.compiled(defined) if defined else None
         self.held_rates = set()
         self.selected = False
-        # A stateful way decides its start once for each start state (`_start`): its door can decide
-        # first (`decide`, in a settling), and the step that starts from that decision pays for its
-        # evaluations.
+        # The first step pays for a decision made earlier in settling (`decide`).
         self.decided, self.decision_cost, self.unpaid = False, 0, None
         self.decision_course = None
 
-        # Where the sharing of a step changes which limit binds, the step ends (`_kinks`): the limits of
-        # rule E of the network, with the endpoints of two connections or more that have a setting,
-        # and the times at which a request on the clock meets a hard limit on the clock.
-        self.cap_turns = self.capacity_turns() if self.capped or configured_ends else ()
-        ends = sorted({(side, s) for side, s, _ in self.end_settings if self.net.counts[side][s] >= 2})
+        limited = len(layout.capped) or layout.configured
+        self.cap_turns = self.capacity_turns() if limited else ()
+        ends = sorted({(side, s) for side, s, _ in layout.ends if self.net.counts[side][s] >= 2})
         scale = [run.own_scale(f'{name}.actual_rate') for name in self.net.connections]
         self.limits = sharing.Limits(self.net, ends, scale) if stores else None
-        self.setting_names = tuple(names)
         self.settings = vector.compiled(names)
-        self.size = len(names)
-        # The rule of the sign of a request (`engine.requests`): the connections that it exempts,
-        # and whether a request was below zero at an
-        # evaluation since the last accepted state (`_test_requests`).
-        self.exempt = exempt_of(self.net)
-        self.below = False
-        # The range of each other setting (`_asked`), out of which it stops the run, as nan does: a
-        # capacity is zero or more (any value on a free pipe), the request of an end is finite and zero
-        # or more, and its capacity zero or more. A capacity or the request of an end below zero inside
-        # the band of `capacity >= 0` or `request >= 0` counts as zero (`engine.requests.zero_or_more`;
-        # changes 48 and 50): the node of each setting, for its band, and the capacities of free pipes,
-        # which keep any value.
-        free = self.net.free_pipe[np.array(self.capped, dtype=np.intp)]
-        of_ends = np.array([which == 'request' for _, _, which in self.end_settings], dtype=bool)
-        self.setting_upper = np.r_[np.full(len(free), math.inf), np.where(of_ends, REQUEST_MOST, math.inf)]
-        self.setting_within = within_band(plan.units.comparisons, names[len(connections) :])
-        self.unbanded = np.r_[free, np.zeros(len(of_ends), dtype=bool)]
-        if self.stores:
+        self.setting_within = within_band(plan.units.comparisons, layout.limits)
+        self.below = False  # A negative trial request since the last accepted state.
+        if stores:
             self.amounts.clock_legs(self.net.connections, place, plan, run.env)
         self.constant_requests = self.held_settings(plan, names) or (
             self.amounts.all_clock and all(len(leg.polynomial) == 2 for leg in self.amounts.clocks.values())
@@ -991,45 +961,24 @@ class Sparse(MovingTransfers, Way):
         self.identifiable = (
             self.amounts.single is None
             and self.net.plain
-            and self.stores
-            and not (self.capped or configured_ends or self.amounts.all_clock)
-            and identifiable_network(self.net, connections, plan)
+            and stores
+            and not (limited or self.amounts.all_clock)
+            and identifiable_network(self.net, layout.requests, plan)
         )
-        # Each level: the places of its settings, their values, and the rates that it gives.
         self.levels = []
-        if max(levels) > 0:
+        if last > 0:
+            level_of = layout.levels(levels)
             for level in sorted(set(levels)):
                 at = [k for k, found in enumerate(level_of) if found == level]
-                gives = [
-                    (k, name) for k, name in enumerate(self.recorded) if levels[self._set_of_flow(k)] == level
-                ]
+                gives = [(k, name) for k, name in enumerate(self.recorded) if flow_levels[k] == level]
                 self.levels.append(
                     (np.array(at, dtype=np.int64), vector.compiled([names[k] for k in at]), gives)
                 )
-        self.y = np.array([float(values[name]) for name in stores])
-        self.lower = np.array([run.bounds[name][0] for name in stores])
-        self.upper = np.array([run.bounds[name][1] for name in stores])
-        self.faces = StockFaces.of(run, stores, self.lower, self.upper)
-        # Radau already scales its relative term with the current inventory. The absolute
-        # floor belongs to the unit and must be the same when this instance is restored.
-        self.atol = np.array([run.amount_tolerance(name) for name in stores])
-        self.t = float(t)
-        net = self.net
-        self.incidence = sp.csr_array(
-            (
-                np.r_[-np.ones(np.sum(net.source >= 0)), np.ones(np.sum(net.sink >= 0))],
-                (
-                    np.r_[net.source[net.source >= 0], net.sink[net.sink >= 0]],
-                    np.r_[np.flatnonzero(net.source >= 0), np.flatnonzero(net.sink >= 0)],
-                ),
-            ),
-            shape=(len(stores), len(connections)),
-        )
-        self.traffic = abs(self.incidence)
-        # The stores that the settings of each flow read, and those of the endpoints at its ends; a
-        # flow whose settings read the rates of an earlier level reads its stores too. The field is
-        # `timeless` when no setting reads the time, a stepped value or a producer that moves: then
-        # it changes only with the state (`loop.Cap`).
+        self._prepare_structure(formulas, defined, earlier)
+
+    def _prepare_structure(self, formulas, defined, earlier):
+        plan, vector, place, stores = self.plan, self.vector, self.place, self.stores
+        names = self.setting_names
         formulas = {
             name: plan.values[name].node
             for name in formulas
@@ -1048,16 +997,13 @@ class Sparse(MovingTransfers, Way):
             )
 
         self.node_moves = moves
-        # What depends on the structure of the instance and on no value (`_Structure`): found one time
-        # for its sets, the names of its settings and the names that it takes from other instances,
-        # and kept until what it read changes, or an occurrence that owns one of its stores, its
-        # flows or these names finishes (`Ways.structures`, `kept.Kept`).
-        structure = self.structure = run.ways.structures.get(
+        # Reuse the dependency graph until one of its inputs changes or leaves (`kept.Kept`).
+        structure = self.structure = self.run.ways.structures.get(
             (
                 'sets',
-                tuple(sets),
-                tuple(levels),
-                tuple(names),
+                tuple(self.sets),
+                tuple(self.set_levels),
+                names,
                 tuple(defined),
                 tuple(earlier),
                 frozenset(self.following),
@@ -1068,17 +1014,24 @@ class Sparse(MovingTransfers, Way):
         )
         self.reads = structure.reads
         self.timeless = self.outputs is None and not self.following and structure.timeless
-        self.evaluations = 0
+
+    def _integration(self, values, t):
+        """Initialize the stock state, bounds and solver bookkeeping."""
+        run, stores = self.run, self.stores
+        self._stocks(values)
+        self._start_steps(t)
+        self.capture = self.solver = self.step_cap = self.kept_limit = None
+        self._history_end = self._history_rows = self._drift = None
         self.key_times = sorted({float(at) for name in self.stepped for at in run.stepped_of(name).times})
-        self.through_stores = (self.net.counts[0] > 0) & (self.net.counts[1] > 0)
-        self.held_comparisons = None
         self.held_levels = self.y
         self.lower_flags = np.zeros(len(stores), dtype=bool)
         self.upper_flags = np.zeros(len(stores), dtype=bool)
         # Every trajectory is recorded whatever the request (`Recorder.refresh_needed`).
         self.kept_stores = list(range(len(stores)))
         self.kept_flows = list(range(len(self.recorded)))
-        self.brief, self.brief_from = 0, None  # the steps in a row shorter than a moment (`_count`)
+
+    def _prepare_switches(self, t):
+        structure, vector, plan = self.structure, self.vector, self.plan
         # The switching surfaces of the settings (`integrate.surfaces_of`): a segment takes a side of
         # each, or rests on one, from the state at its start (`_classify`), ends where one changes side
         # (`_turns`) or where its rest ends (`_rest_ends`), and a moment at the end of a step finds the
@@ -1092,7 +1045,7 @@ class Sparse(MovingTransfers, Way):
         if structure.lookup_flows is not None:
             self.lookup_flows = structure.lookup_flows
         self.labels = {}
-        if not stores:
+        if not self.stores:
             from .triggers import _affine
 
             for pair in self.surfaces:
@@ -1117,7 +1070,7 @@ class Sparse(MovingTransfers, Way):
         # by its name (`surfaces.Parts`, `_side`).
         self.slopes = {}
         self.parts = structure.parts
-        self.contact_clocks = run.consumed_in(self.surfaces, t)
+        self.contact_clocks = self.run.consumed_in(self.surfaces, t)
         self.contacted = tuple(self.contact_clocks)
         self.contacts = []  # located contacts on the pending smooth step
         # Contacts that a look ahead found in the rest of the moment's time band, after the pending
@@ -1138,7 +1091,7 @@ class Sparse(MovingTransfers, Way):
             found = plan.settings_reads(plan.flows[flow])
             timeless = timeless and not (found.time or found.stepped)
             mine = {place[name] for name in found.leaves if name in place}
-            level = levels[self._set_of_flow(f)]
+            level = levels[self.net.flow_sets[self.net.first[f]]]
             if level > 0:
                 mine |= {k for k in range(len(place)) if levels[int(self.net.store_sets[k])] < level}
             reads.append(sorted(mine))
@@ -1255,10 +1208,6 @@ class Sparse(MovingTransfers, Way):
             return changed(before, after)
         return None
 
-    def _set_of_flow(self, f):
-        """The place in `sets` of the set of the flow `f`."""
-        return int(self.net.flow_sets[int(self.net.first[f]) if not self.net.plain else f])
-
     # ---- the field --------------------------------------------------------------------------------
 
     def asked(self, t, y, accepted=False, steady=None):
@@ -1275,7 +1224,7 @@ class Sparse(MovingTransfers, Way):
     def _prefix(self, t, y):
         """Settle upstream levels in order at this time and state. The returned rates belong
         to this probe even when another evaluation runs before a later operand is read."""
-        found, rates = np.zeros(self.size), {}
+        found, rates = np.zeros(len(self.setting_names)), {}
         for at, settings, gives in self.levels[:-1]:
             found[at] = settings(t, y, rates)
             asked = self._asked(found, t, y, rates)
@@ -1292,7 +1241,7 @@ class Sparse(MovingTransfers, Way):
         follows the rule of its sign (`engine.requests`): tested at a state that the set accepts, and
         zero where it is below zero at a trial state, which `below` notes for the test of the accepted
         state at the end of the step (`_test_requests`) and for the watch of the step (`_breaches`)."""
-        count, size = len(self.stores), len(self.net.source)
+        layout, size = self.layout, len(self.net.source)
         if self.vector.nodes and np.any(found[size:] < 0):
             # A smooth continuation of max(0, x) can be negative outside the current
             # segment. Local sharing has a zero floor on service. Keep its floor there
@@ -1300,30 +1249,26 @@ class Sparse(MovingTransfers, Way):
             # the band of zero by the rule of its sign (`engine.requests.zero_or_more`).
             with self._authored():
                 trial = _Evaluation(self.vector, t, y, rates)
-                for k in np.flatnonzero((found[size:] < 0) & ~self.unbanded) + size:
+                for k in np.flatnonzero((found[size:] < 0) & ~layout.unbanded) + size:
                     if self.setting_within(k - size, float(trial.value(self.setting_names[k]))):
                         found[k] = 0.0
         within = authored = None
-        if np.any((found[:size] < 0) & ~self.exempt):
+        if np.any((found[:size] < 0) & ~layout.exempt):
             if accepted:
                 within, authored = self._rule(t, y, rates)
             else:
                 self.below = True
-        request = asked_of(self.net, found[:size], t, accepted=accepted, within=within, authored=authored)
+        request = layout.asked(found[:size], t, accepted=accepted, within=within, authored=authored)
         limits = zero_or_more(
             found[size:],
             t,
-            self.setting_names[size:],
+            layout.limits,
             within=self.setting_within,
-            exempt=self.unbanded,
-            upper=self.setting_upper,
+            exempt=layout.unbanded,
+            upper=layout.upper,
         )
-        capacity = np.full(size, math.inf)
-        capacity[self.capped] = limits[: len(self.capped)]
-        end_request, end_capacity = np.zeros((2, count)), np.full((2, count), math.inf)
-        for (side, s, which), number in zip(self.end_settings, limits[len(self.capped) :].tolist()):
-            (end_request if which == 'request' else end_capacity)[side, s] = number
-        return Asked(request, capacity, end_request, end_capacity)
+        n = len(layout.capped)
+        return layout.pack(request, limits[:n], limits[n:])
 
     @contextmanager
     def _authored(self):
@@ -1757,69 +1702,44 @@ class Sparse(MovingTransfers, Way):
         return missed
 
     def _read_field(self, solution):
-        """The field of the reads of the step cap inside the step of the dense `solution` (`loop.Cap`):
-        with `allocation=True`, the rates of the field of the solver for the stores that the cap
-        compares, with no physical net of a held store that stays (`_net`), which is most of the cost
-        of a read. A store whose row of the step's polynomial is zero keeps its value through the step,
-        so each setting that reads only such stores and values that hold keeps the value of the first
-        read (`Vector.steady`), and a read evaluates only the settings that move. The sample of each
-        read goes to `cap_reads`, where the step reads which limits bind there (`_kinks`).
-
-        Where no setting moves in the step, each read asks the same of the network and gets the same
-        answer, so the first read keeps it (`_held_read`) and a later read takes it again (`_again`).
-        With `failures.FAST_PATHS_CHECKED` each read is made, and must give what the step keeps."""
+        """Read only settings that move and keep every sample for the search for kinks.
+        With `allocation=True` a held store that stays needs no physical net (`_net`)."""
         steady = None
         if not self.levels and self.rest is None:
             steady = self.vector.steady(self.setting_names, np.any(solution.Q, axis=1))
         field = partial(self.field, allocation=True, steady=steady)
-        reads = None
-        if self.limits is not None:
-            reads = {}
-            self.cap_reads = solution, reads
-        kept = None
 
-        def read(t, y):
-            nonlocal kept
-            if kept is None:
-                change = field(t, y)
-                kept = self._held_read(steady, change)
-            elif failures.FAST_PATHS_CHECKED:
-                change = field(t, y)
-                self._same_read(kept, change, t)
-            else:
-                change = self._again(kept)
-            if reads is not None:
-                reads[t] = self.last_rates
+        def first(t, y):
+            change = field(t, y)
+            return change, self._held_read(steady, change)
+
+        read = self._cap_field(field, first) if steady is not None and self.outputs is None else field
+        if self.limits is None:
+            return read
+        reads = {}
+        self.cap_reads = solution, reads
+
+        def sample(t, y):
+            change = read(t, y)
+            reads[t] = self.last_rates
             return change
 
-        return read
+        return sample
 
     def _held_read(self, steady, change):
-        """What the reads of the step cap keep of the read of the field that gave `change`, with the
-        steady values `steady` of the step (`_read_field`), or None where a later read can give another
-        answer. A read is a function of the settings, of the flags of the stores and, for some sets, of
-        the time and the state. It is a function of the settings and the flags only, which hold through
-        the reads of a step, where:
-
-        - each setting holds through the step (`_Steady`: no setting moves), so the set has one level
-          and no rest (`_read_field`);
-        - the set has no values of its own at the time and the state (`outputs`);
-        - no capacity or end setting is below zero where a branch is installed: such a setting is read
-          again as the program writes it, at the state of the read (`_asked`).
-
-        Kept: the instant, the values of the network, the rates of the connections, the net change of
-        the stores, and whether a request was below zero (`below`)."""
-        if steady is None or steady.template is None or len(steady.moved) or self.outputs is not None:
+        """Reuse only a fully steady field. A negative limit under a held branch needs
+        the authored setting at the state of each read (`_asked`)."""
+        if steady.template is None or steady.moved:
             return None
         size = len(self.net.source)
         settings = steady.template
         if self.vector.nodes and np.any(settings[size:] < 0):
             return None
         carried, primary, instant = self.last_rates
-        below = bool(np.any((settings[:size] < 0) & ~self.exempt))
+        below = bool(np.any((settings[:size] < 0) & ~self.layout.exempt))
         return instant, primary.copy(), carried.copy(), change.copy(), below
 
-    def _again(self, kept):
+    def _again(self, kept, t):
         """A read of the field at a time and a state of a step whose reads give one answer (`kept`,
         `_held_read`): what `field` leaves, in its order, with no evaluation of a setting. It counts as
         an evaluation (`_count`); it notes a request below zero; it leaves the instant, the notes of
@@ -3157,7 +3077,7 @@ class Sparse(MovingTransfers, Way):
         def sample(t):
             with self._reading_rates():
                 values = self._requests_at(*self._held(t, solution(t)))
-            k = breach(values, within=within, exempt=self.exempt)
+            k = breach(values, within=within, exempt=self.layout.exempt)
             return None if k is None else self.net.connections[k]
 
         yield from loop.first_breach(sample, start, end, self.run.cap, self.plan.numerics.crossing)
