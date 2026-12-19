@@ -294,7 +294,7 @@ def test_a_registry_decides_one_time_whether_a_sum_is_of_literals(monkeypatch):
     assert {evaluation.checked_value(literal, {}, units) for _ in range(1000)} == {0.3}
     assert len(decided) == 2
     # A new definition, or another comparison factor, can change the answer: it is asked again.
-    units.comparisons.literals.clear()
+    units.comparisons.invalidate_definitions()
     assert evaluation.checked_value(node, {'x.level': 1.0}, units) == 1.025
     assert len(decided) == 3
     units.comparisons.factor = units.comparisons.factor * 2

@@ -34,7 +34,7 @@ import numpy as np
 from scipy import special
 
 from . import expr, ops
-from .comparisons import ORDER, Comparisons, against, band_from_floor_width
+from .comparisons import ORDER, against, band_from_floor_width
 from .errors import ExpressionError
 from .units import unit_literal
 
@@ -150,62 +150,17 @@ class _Pass:
                 stack.append((asked, wanted, self.computation(asked, wanted)))
                 sent = None
 
-    def band(self, left, right, a, b, places):
-        policy = self.registry.comparisons
-        if self.bindings and policy.named is not None:
-            key = (left, right, self.bound_names((left, right)), policy.factor)
-            floors = policy.floors.get(key)
-            if floors is None and places is None:
-                floors = np.array([self.row_policy(i).band_floor(left, right) for i in range(self.count)])
-                policy.floors[key] = floors
-            if floors is None:
-                floor = [self.row_policy(i, key).band_floor(left, right) for i in self.places(places)]
-            else:
-                floor = floors if places is None else floors[places]
-        else:
-            floor = policy.band_floor(left, right)
-        return band_from_floor_width(policy.factor, floor, a, b, np.maximum)
-
-    def bound_names(self, nodes):
-        if not self.bindings or self.registry.comparisons.named is None:
-            return ()
-        names = frozenset().union(*(expr.names(node) for node in nodes))
-        # A retained definition may refer to other template columns. A plan already
-        # binds those inner names, so only its direct columns can change a row.
-        if names and not self.registry.comparisons.concrete_definitions:
-            return tuple(sorted(self.bindings.items()))
-        names = sorted(names)
-        return tuple((name, self.bindings[name]) for name in names if name in self.bindings)
-
-    def literal_rows(self, nodes, bound, places, evaluate):
-        """Exact values or gaps of a template expression on rows that take this branch."""
-        policy = self.registry.comparisons
-        key = 'literal rows', nodes, policy.factor, bound
-        if key not in policy.literals:
-            policy.literals[key] = set(), {}
-        checked, values = policy.literals[key]
-        if checked is not None:
-            for i in range(self.count) if places is None else places:
-                if i not in checked:
-                    found = evaluate(self.row_policy(i), *nodes)
-                    if found is not None:
-                        values[i] = found
-                    checked.add(i)
-            if len(checked) == self.count:
-                policy.literals[key] = None, values
-        return values
-
     def literal_sum(self, node, rounded, places):
         policy = self.registry.comparisons
-        bound = self.bound_names((node,))
-        if not bound:
+        rows = policy.rows((node,), self.bindings, self.count, places, np.full)
+        if rows is None:
             if isinstance(rounded, np.ndarray) and policy.named is not None:
-                replacement = policy.rounded_literal(node)
+                replacement = policy.literal_sum(node, None)
                 if replacement is not None:
                     return np.full(rounded.shape, replacement)
                 return rounded
             return policy.literal_sum(node, rounded)
-        values = self.literal_rows((node,), bound, places, Comparisons.literal_value)
+        _, values = rows
         if not values:
             return rounded
         indices = self.places(places)
@@ -217,14 +172,18 @@ class _Pass:
 
     def ordered(self, op, left, right, a, b, places):
         policy = self.registry.comparisons
-        bound = self.bound_names((left, right))
-        exact = policy.literal_gap(left, right, bindings=bool(bound))
-        if exact is not None:
-            return against(op, *exact)
+        rows = policy.rows((left, right), self.bindings, self.count, places, np.full)
+        if rows is None:
+            exact = policy.literal_gap(left, right)
+            if exact is not None:
+                return against(op, *exact)
+            floor, pairs = policy.band_floor(left, right), None
+        else:
+            floor, pairs = rows
         a, b = np.asarray(a, dtype=float), np.asarray(b, dtype=float)
         with np.errstate(over='ignore'):
             gap = a - b
-        band = self.band(left, right, a, b, places)
+        band = band_from_floor_width(policy.factor, floor, a, b, np.maximum)
         result = against(op, gap, band)
         wide = np.isinf(gap) & np.isinf(band)
         if np.any(wide):
@@ -233,39 +192,15 @@ class _Pass:
             av, bv, mask = (np.broadcast_to(v, len(indices)) for v in (a, b, wide))
             result = np.broadcast_to(result, len(indices)).copy()
             for j in np.flatnonzero(mask):
-                result[j] = self.row_policy(indices[j]).ordered(op, left, right, float(av[j]), float(bv[j]))
-        if bound:
-            # Template expressions share syntax; different rows may name different
-            # exact formulas. Keep their rational gaps across evaluations.
-            pairs = self.literal_rows((left, right), bound, places, Comparisons.literal_gap)
-            if pairs:
-                indices = self.places(places)
-                result = np.broadcast_to(result, len(indices)).copy()
-                for j, i in enumerate(indices):
-                    if i in pairs:
-                        result[j] = against(op, *pairs[i])
+                row = policy.for_row(self.bindings, indices[j]) if rows is not None else policy
+                result[j] = row.ordered(op, left, right, float(av[j]), float(bv[j]))
+        if pairs:
+            indices = self.places(places)
+            result = np.broadcast_to(result, len(indices)).copy()
+            for j, i in enumerate(indices):
+                if i in pairs:
+                    result[j] = against(op, *pairs[i])
         return result
-
-    def row_policy(self, i, key=None):
-        """The comparison policy of row i. With `key` (a comparison and the bindings of its names, as
-        `band` keys its floors of all rows), the row's policy is kept, so that what it learns about its
-        floors (`Comparisons.floor`) lasts, until a new definition clears the literal values that it
-        holds too (`Comparisons.literals`)."""
-        policy = self.registry.comparisons
-        if not self.bindings or policy.named is None:
-            return policy
-        if key is not None:
-            kept = policy.literals.get(('row policy', key, i))
-            if kept is not None:
-                return kept
-
-        def concrete(name):
-            return self.bindings[name][i] if name in self.bindings else name
-
-        row = policy.for_row(self.registry, concrete)
-        if key is not None:
-            policy.literals['row policy', key, i] = row
-        return row
 
     def spread(self, value, chosen):
         """A value as an array over the chosen instances."""

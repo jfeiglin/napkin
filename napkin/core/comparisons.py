@@ -295,27 +295,17 @@ def _operand_walk(roots, walks):
     return compiled
 
 
-# No answer yet of `Comparisons.literal_sum` for a node: None is an answer (the sum is of no literals).
-_UNDECIDED = object()
-# The key in `Comparisons.literals` of what `literal_sum` decided of each sum, and in that table the
-# key of the factor that it was decided with.
-_SUMS = object()
-
-
 class Comparisons:
-    """The scale of a numeric operand in the canonical units of this evaluation.
+    """The scales and literal values of numeric operands in this evaluation.
 
-    A binding gives the name's declared unit size and either its own floor, the formula from which
-    it inherits a floor, or the sides that a read selects among, and the formula that supplies its
-    value now. A literal threshold adopts the scale of the quantity it is compared with. No floor
-    depends on the state of a run: a read that can select among sides, members or definitions has
-    the largest of their floors (docs/language/numerics.md). So each floor is found once (`floors`),
-    and only the literal values of operands (`literals`), which a new definition can change, are
-    found again after one.
+    A floor depends on the program and comparison factor. A read that selects among sides,
+    members or definitions has the largest of their floors (docs/language/numerics.md).
+    Only the current literal values of names can change when a formula is redefined.
     """
 
     def __init__(self, units, factor=DEFAULT_FACTOR, named=None):
-        self.units, self.factor, self.named = units, factor, named
+        self.units, self.named = units, named
+        self.factor = factor
         self._operand_walks = {}
         self.concrete_definitions = False
         self._literal_reference = None
@@ -328,31 +318,77 @@ class Comparisons:
     def factor(self, factor):
         # Even a scale can depend on a comparison selecting a literal multiplier.
         self._factor = factor
-        self.floors = {}  # the floor of each comparison and the values of its numbers, found once
-        self.literals = {}  # the literal values of named operands: a new definition clears them
-        self.literal_gaps = {}
+        self._floors, self._possible, self._row_widths = {}, {}, {}
+        self._constants, self._constant_gaps = {}, {}
+        self.invalidate_definitions()
 
-    def for_row(self, units, resolve):
-        """Resolve template names on one row. A plan binds the names inside a retained definition
-        before installing it, so its literal value is shared with all other reads of that concrete
-        name in this epoch. A general binding may use template names inside the definition too."""
-        row = Comparisons(units, self.factor, lambda name: self._binding(resolve(name)))
+    def invalidate_definitions(self):
+        """Forget decisions made under the previous definitions, keeping floors and unnamed literals."""
+        self._values, self._gaps, self._rounded, self._rows = {}, {}, {}, {}
+
+    def rebound(self, units, named, *, share_scales=False):
+        """A fresh view of the same program under different definitions. Stages and history can
+        share the run's scale tables. Each run takes its own copy from the immutable plan."""
+
+        def keep(table):
+            return table if share_scales else table.copy()
+
+        view = Comparisons(units, self.factor, named)
+        view._operand_walks = keep(self._operand_walks)
+        view._floors, view._possible = keep(self._floors), keep(self._possible)
+        view._constants, view._constant_gaps = keep(self._constants), keep(self._constant_gaps)
+        view.concrete_definitions = self.concrete_definitions
+        return view
+
+    def for_row(self, bindings, index):
+        """Resolve names on one row. A plan already binds the names inside a retained definition,
+        so each concrete name shares one literal value with other reads under these definitions."""
+
+        def resolve(name):
+            return bindings[name][index] if name in bindings else name
+
+        row = Comparisons(self.units, self.factor, lambda name: self._binding(resolve(name)))
         row._operand_walks = self._operand_walks
         if self.concrete_definitions:
             row._literal_reference = lambda name: self.literal_value(expr.ref(resolve(name)))
         return row
 
-    def copied(self, units, named):
-        """These comparisons for `units` and the bindings `named` of another holder of the same values (a
-        run's plan, which a run changes, of a plan, which it does not): what they have found so far,
-        in tables of their own."""
-        found = Comparisons(units, self.factor, named)
-        found.floors = dict(self.floors)
-        found.literals, found.literal_gaps = _tables(self.literals), _tables(self.literal_gaps)
-        found._operand_walks = dict(self._operand_walks)
-        found.concrete_definitions = self.concrete_definitions
-        found._literal_reference = self._literal_reference
-        return found
+    def rows(self, nodes, bindings, count, places, make_array):
+        """For a sum or a comparison, compute only the selected rows. Return their exact values
+        or gaps, plus the comparison widths. None means the scalar policy applies to every row."""
+        if not bindings or self.named is None:
+            return None
+        names = frozenset().union(*(expr.names(node) for node in nodes))
+        # Generic definitions may also read template names indirectly.
+        if names and not self.concrete_definitions:
+            names = bindings
+        bound = tuple((name, bindings[name]) for name in sorted(names) if name in bindings)
+        if not bound:
+            return None
+        key = nodes, bound
+        if key not in self._rows:
+            self._rows[key] = set(), {}
+            if len(nodes) == 2 and key not in self._row_widths:
+                self._row_widths[key] = make_array(count, math.nan)
+        checked, values = self._rows[key]
+        widths = self._row_widths.get(key)
+        if checked is not None:
+            for i in range(count) if places is None else places:
+                if i in checked:
+                    continue
+                row = self.for_row(bindings, i)
+                if widths is None:
+                    found = row.literal_value(*nodes)
+                else:
+                    if math.isnan(widths[i]):
+                        widths[i] = row.band_floor(*nodes)
+                    found = row.literal_gap(*nodes)
+                if found is not None:
+                    values[i] = found
+                checked.add(i)
+            if len(checked) == count:
+                self._rows[key] = None, values
+        return widths if widths is None or places is None else widths[places], values
 
     def _binding(self, name):
         found = self.named(name) if self.named is not None else (1.0, 1.0)
@@ -441,7 +477,7 @@ class Comparisons:
         """The values that a number that no quantity supplies can take, where it multiplies or divides a
         quantity or is an exponent: one where the program fixes it, each of its sides where it selects
         among sides, members or definitions, None where the run gives it."""
-        known = self.floors.setdefault('sides', {})
+        known = self._possible
         if node in known:
             return known[node]
         stack, active = [node], set()
@@ -577,11 +613,11 @@ class Comparisons:
         """The floor of a comparison: the largest floor of the quantities among its operands, from the
         bindings alone, found once."""
         key = left, right
-        found = self.floors.get(key)
+        found = self._floors.get(key)
         if found is None:
             operands = self.operands(key)
             contributors = [item for item in operands if item.terms is not None] or operands
-            found = self.floors[key] = max(item.floor for item in contributors)
+            found = self._floors[key] = max(item.floor for item in contributors)
         return found
 
     def band_floor(self, left, right):
@@ -603,13 +639,8 @@ class Comparisons:
         return low, math.nextafter(float(high), math.inf)
 
     def literal_value(self, node):
-        """An operand fixed entirely by authored literals. An explicit floor preserves
-        the formula that supplied the value. A change of definitions clears `literals`."""
-        bound = bool(expr.names(node))
-        cache = self.literals if bound else self.literal_gaps
-        # Neighbouring outputs can traverse the same retained definition chain. Its
-        # literal and nonliteral subtrees are valid until the bindings or factor change.
-        known = cache.setdefault(('literal operands', self.factor), {})
+        """Evaluate each retained definition once, including its nonliteral subtrees."""
+        known = self._values if expr.names(node) else self._constants
         cached = known.get(id(node))
         if cached is not None:
             return cached[1]
@@ -632,42 +663,26 @@ class Comparisons:
 
     def rounded_literal(self, node):
         """The once-rounded value when all selected operands are authored literals."""
-        key = node, self.factor
-        try:
-            return self.literals[key]
-        except KeyError:
-            # A solver can evaluate this sum thousands of times against different
-            # stock levels. Only a change of definition or policy can make it literal.
-            exact = self.literal_value(node) if self.named is not None or not expr.names(node) else None
-            replacement = float(exact) if isinstance(exact, Fraction) else None
-            self.literals[key] = replacement
-            return replacement
+        exact = self.literal_value(node) if self.named is not None or not expr.names(node) else None
+        return float(exact) if isinstance(exact, Fraction) else None
 
     def literal_sum(self, node, rounded):
-        """A named formula must expose the same small residual that its inline guard compares. Whether
-        the operands of a sum are all literals (`rounded_literal`) is decided one time for its node,
-        until a definition changes (which clears `literals`, where the answers are) or the factor
-        does: a sum that is not, which is most of them, is given back as it is."""
-        decided = self.literals.get(_SUMS)
-        if decided is None or decided[_SUMS] is not self.factor:
-            decided = self.literals[_SUMS] = {_SUMS: self.factor}
-        replacement = decided.get(node, _UNDECIDED)
-        if replacement is None or not isinstance(rounded, float) or not math.isfinite(rounded):
+        """One decision per sum. A vector caller passes None to ask for the replacement alone."""
+        if rounded is not None and (not isinstance(rounded, float) or not math.isfinite(rounded)):
             return rounded
-        if replacement is _UNDECIDED:
-            replacement = decided[node] = self.rounded_literal(node)
-            if replacement is None:
-                return rounded
-        return replacement
+        try:
+            replacement = self._rounded[node]
+        except KeyError:
+            replacement = self._rounded[node] = self.rounded_literal(node)
+        return rounded if replacement is None else replacement
 
-    def literal_gap(self, left, right, *, bindings=False):
-        """Exact gap and comparison band of two literal operands. A vectorized template
-        with row-specific bindings resolves its actual operands on each row."""
+    def literal_gap(self, left, right):
+        """Exact gap and comparison band of two literal operands."""
         bound = bool(expr.names(left) or expr.names(right))
-        if bound and (bindings or self.named is None):
+        if bound and self.named is None:
             return None
-        cache = self.literals if bound else self.literal_gaps
-        key = left, right, self.factor
+        cache = self._gaps if bound else self._constant_gaps
+        key = left, right
         if key not in cache:
             a = self.literal_value(left)
             b = self.literal_value(right) if isinstance(a, Fraction) else None
@@ -693,11 +708,6 @@ class Comparisons:
         ):
             return ORDER[op](a, b)
         return against(op, *self.gap_band(left, right, a, b))
-
-
-def _tables(cache):
-    """A copy of a cache of literal values, with a copy of each table that it holds (`literal_value`)."""
-    return {key: dict(entry) if isinstance(entry, dict) else entry for key, entry in cache.items()}
 
 
 def _union(found):

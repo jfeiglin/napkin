@@ -80,7 +80,7 @@ from itertools import islice
 from types import MappingProxyType
 
 from ...core import expr as nodes
-from ...core.comparisons import Comparisons, against, band_width, collapsed_interval
+from ...core.comparisons import against, band_width, collapsed_interval
 from ...core.errors import ExpressionError, digits
 from ...core.fold import walked
 from ...core.union_find import UnionFind
@@ -689,13 +689,9 @@ class Run:
             def lookup(name):
                 return self.definition(name, tx)
 
-            units.comparisons = Comparisons(
-                units,
-                plan.units.comparisons.factor,
-                lambda name: plan.comparison_quantity(name, lookup),
+            units.comparisons = plan.units.comparisons.rebound(
+                units, lambda name: plan.comparison_quantity(name, lookup), share_scales=True
             )
-            units.comparisons.floors = plan.units.comparisons.floors
-            units.comparisons.concrete_definitions = True
             tx.units = units
         return tx.units
 

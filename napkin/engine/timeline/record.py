@@ -132,7 +132,6 @@ from numpy.polynomial import chebyshev
 
 from ...core import evaluation
 from ...core import expr as nodes
-from ...core.comparisons import Comparisons
 from ...core.errors import ExpressionError, digits
 from ...core.evaluation import ARITHMETIC, failure
 from ...core.units import UnitRegistry, UnitSystem, rational
@@ -2286,10 +2285,8 @@ class Reader:
         self.units = self.plan.units
         self.comparison_scales = dict(record.manifest.comparison_scales)
         self.comparison_time = None
-        self.units.comparisons = Comparisons(
-            self.units,
-            record.manifest.numerics.comparison_factor,
-            self._comparison_quantity,
+        self.units.comparisons = self.units.comparisons.rebound(
+            self.units, self._comparison_quantity, share_scales=True
         )
 
         # The definitions that the commits of the run gave values, from its trace: a value is read
@@ -2638,7 +2635,7 @@ class Reader:
         t = float(t)
         if self.definitions and self.comparison_time != t:
             # A literal operand reads the definitions of the time; no floor changes.
-            self.units.comparisons.literals.clear()
+            self.units.comparisons.invalidate_definitions()
         self.comparison_time = t
         stack, waiting = [name], set()
         while stack:

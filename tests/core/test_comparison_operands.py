@@ -114,8 +114,8 @@ def test_row_views_reuse_the_walk_and_read_their_own_bindings(monkeypatch):
     monkeypatch.setattr(comparisons, '_scale_operands', observe)
     sizes = {'small.amount': 2, 'large.amount': 7}
     policy = Comparisons(None, named=lambda name: Binding(1, sizes[name]))
-    for row, expected in [('small', 4), ('large', 14)]:
-        view = policy.for_row(None, lambda name: f'{row}.{name}')
+    for index, expected in enumerate([4, 14]):
+        view = policy.for_row({'amount': tuple(sizes)}, index)
         (scale,) = view.operands((root,))
         assert scale.terms == {quantity: expected}
     assert compiled == [root]
@@ -137,22 +137,77 @@ def test_a_floor_is_found_once_from_its_bindings(monkeypatch):
     assert policy.floor(left, right) == 5 and len(walks) == 1
 
 
-def test_a_row_keeps_its_policy_and_what_it_learned_until_a_definition_clears_the_literals():
-    from types import SimpleNamespace
+def test_a_masked_row_reuses_its_decisions_and_only_rechecks_literals_on_redefinition():
+    import numpy as np
 
-    from napkin.core.arrays import _Pass
+    from napkin.core import arrays
+    from napkin.core.units import UnitSystem
+    from tests import texts
 
-    policy = Comparisons(None, named=lambda name: Binding(1, 1))
-    registry = SimpleNamespace(comparisons=policy)
-    run = _Pass({}, registry, 2, {'this.x': ('a.x', 'b.x')})
-    key = (expr.ref('this.x'), expr.const(0), (('this.x', ('a.x', 'b.x')),))
-    first = run.row_policy(0, key)
-    assert run.row_policy(0, key) is first and run.row_policy(1, key) is not first
-    assert run.row_policy(0) is not first  # without a key, a row's policy is made for that read only
-    policy.floors.clear()  # no floor changes it
-    assert run.row_policy(0, key) is first
-    policy.literals.clear()  # a new definition
-    assert run.row_policy(0, key) is not first
+    units = UnitSystem({})
+    seen = []
+
+    def bind(name):
+        assert name == 'a.x'  # the unselected row is never touched
+        seen.append(name)
+        return Binding(1, 1)
+
+    policy = units.comparisons
+    policy.named = bind
+    node = texts.read('enabled and x > 0')
+    columns = {'x': ('a.x', 'b.x')}
+    env = {'enabled': np.array([True, False]), 'x': np.array([5e-10, 0.0])}
+    for step in range(3):
+        if step == 2:
+            policy.invalidate_definitions()
+        seen.clear()
+        assert arrays.values(node, env, units, 2, columns).tolist() == [False, False]
+        assert len(seen) == (2, 0, 1)[step]  # floor and literal, cached, then just the literal
+
+
+def test_rebinding_a_partial_batch_never_shares_row_decisions_or_exact_sums():
+    import numpy as np
+
+    from napkin.core import arrays
+    from napkin.core.units import UnitSystem
+    from tests import texts
+
+    original = UnitSystem({})
+    definitions = {'a': -1, 'b': 1}
+    original.comparisons.named = lambda name: Binding(1, 1, expr.const(definitions[name]))
+    columns = {'x': ('a', 'b')}
+    node = texts.read('((x + 10000000000000000) - 10000000000000000 if x > 0 else -1) if enabled else 0')
+
+    def read(units, values, enabled=(True, True)):
+        env = {'enabled': np.array(enabled), 'x': np.array(values, dtype=float)}
+        return arrays.values(node, env, units, 2, columns).tolist()
+
+    assert read(original, [-1, 1], [True, False]) == [-1, 0]
+    first, second = UnitSystem({}), UnitSystem({})
+    first.comparisons = original.comparisons.rebound(first, lambda _: Binding(1, 1, expr.const(1)))
+    second.comparisons = original.comparisons.rebound(
+        second, lambda _: Binding(1, 1, expr.const(5e-10)), share_scales=True
+    )
+    assert read(first, [1, 1]) == [1, 1]
+    assert read(second, [5e-10, 5e-10]) == [-1, -1]
+    second.comparisons.factor = 1e-10
+    assert read(second, [5e-10, 5e-10]) == [5e-10, 5e-10]
+    assert read(original, [-1, 1]) == [-1, 1]
+    for edit in [1, -1]:
+        definitions['a'] = edit
+        original.comparisons.invalidate_definitions()
+        assert read(original, [edit, 1]) == [edit, 1]
+        assert read(first, [1, 1]) == [1, 1]
+
+
+def test_definition_changes_keep_the_unnamed_exact_gap_and_the_scale():
+    policy = Comparisons(None, named=lambda _: Binding(1, 2))
+    one, two = expr.const(1), expr.const(2)
+    gap = policy.literal_gap(one, two)
+    assert policy.floor(expr.ref('x'), one) == 2
+    policy.invalidate_definitions()
+    assert policy.literal_gap(one, two) is gap
+    assert policy.floor(expr.ref('x'), one) == 2
 
 
 def test_changing_factor_recomputes_the_scale_of_a_literal_choice():

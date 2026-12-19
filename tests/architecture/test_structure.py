@@ -36,6 +36,7 @@ CHANGES = {
     'discard',
     'extend',
     'insert',
+    'invalidate_definitions',
     'pop',
     'popitem',
     'remove',

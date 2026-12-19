@@ -1,0 +1,52 @@
+"""The comparison policy owns the tables that depend on definitions, bindings and tolerance."""
+
+import ast
+from pathlib import Path
+
+from napkin.core.comparisons import Comparisons
+
+NAPKIN = Path(__file__).resolve().parents[2] / 'napkin'
+OWNER = NAPKIN / 'core' / 'comparisons.py'
+TABLES = {name for name, value in vars(Comparisons(None)).items() if isinstance(value, dict)}
+TABLES.update(('literals', 'literal_gaps', 'floors'))  # retired tables
+
+
+def _accesses(source):
+    """Direct table accesses through a registry or a local name for its policy."""
+    tree = ast.parse(source)
+    aliases = {'comparisons'}
+
+    def policy(node):
+        return (
+            (isinstance(node, ast.Attribute) and node.attr == 'comparisons')
+            or (isinstance(node, ast.Name) and node.id in aliases)
+            or (
+                isinstance(node, ast.Call)
+                and ast.unparse(node.func).split('.')[-1] in {'Comparisons', 'rebound', 'for_row'}
+            )
+        )
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and policy(node.value):
+            aliases.update(t.id for t in node.targets if isinstance(t, ast.Name))
+    return [
+        (node.lineno, ast.unparse(node))
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and node.attr in TABLES and policy(node.value)
+    ]
+
+
+def test_only_comparisons_manages_its_tables():
+    assert [
+        (path.relative_to(NAPKIN), line, access)
+        for path in NAPKIN.rglob('*.py')
+        if path != OWNER and 'comparisons' in (source := path.read_text())
+        for line, access in _accesses(source)
+    ] == []
+
+
+def test_the_scan_finds_a_reader_a_writer_and_a_direct_clear():
+    assert _accesses('plan.units.comparisons.literals.clear()') == [(1, 'plan.units.comparisons.literals')]
+    assert _accesses('view = registry.comparisons\nview._rows[key] = value') == [(2, 'view._rows')]
+    assert _accesses('view = Comparisons(units)\nx = view._floors[key]') == [(2, 'view._floors')]
+    assert not _accesses('units.comparisons.invalidate_definitions()\nplan.floors.of(name)')

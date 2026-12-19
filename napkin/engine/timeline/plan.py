@@ -3446,7 +3446,7 @@ class RunPlan(Plan):
         vars(self).update(vars(plan))
         # The units, the comparisons and the floors of the run, which read the run's tables.
         self.units = copy(plan.units)
-        self.units.comparisons = plan.units.comparisons.copied(self.units, self.comparison_quantity)
+        self.units.comparisons = plan.units.comparisons.rebound(self.units, self.comparison_quantity)
         self.floors = plan.floors.copied(self)
         # What its occurrences add, and the state of the run besides (`run_state`).
         self.comparison_scales = plan.comparison_scales.copy()
@@ -3594,7 +3594,7 @@ class RunPlan(Plan):
         self._expanded.clear()
         self._expansions.clear()
         self._read_once.clear()
-        self.units.comparisons.literals.clear()  # a literal operand can name it; no floor changes
+        self.units.comparisons.invalidate_definitions()  # a literal operand can name it; no floor changes
         self._fixed_lookups.clear()
         self._members.clear()  # what the members of a keyed read read is found again too
         self.structure.append((DEFINED, name))

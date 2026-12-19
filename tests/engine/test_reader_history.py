@@ -200,3 +200,21 @@ def test_named_checks_the_keys_of_a_program_against_one_plan(plans):
     assert named(model.program, key_of(model.program, 'yard.x')) == ('L', 1.0)
     assert named(model.program, key_of(model.program, 'yard.peak')) == ('L', 1.0)
     assert len(plans) == 1
+
+
+def test_out_of_order_reads_round_an_exact_sum_under_the_definition_at_each_time():
+    source = """scenario "Exact sums"
+    horizon 2 h
+yard:
+    amount = formula(1 L)
+    seen = formula((this.amount + 10000000000000000 L) - 10000000000000000 L)
+    change = event():
+        after 1 h:
+            this.amount = formula(3 L)
+yard.change.start()
+"""
+    model = compile_text(source, UNITS)
+    record = run(model.program, model.configuration)
+    assert record.failure is None
+    reader = Reader(record, model.program)
+    assert [reader.at('yard.seen', t) for t in (1.5, 0.25, 1, 0, 2)] == [3, 1, 3, 1, 3]
