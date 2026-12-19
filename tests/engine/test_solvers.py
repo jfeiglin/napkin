@@ -260,21 +260,34 @@ def deliveries(capacity=3):
     return b.finish()
 
 
-def junction():
-    """A junction held at 0 L passes on what its feed brings, at most 3 L/h, to two pipes that request
-    2 L/h each; the provider's solver determines the three rates."""
+def junction(feed=3, demand=2):
+    """A junction held at 0 L passes its supply to two pipes with equal requests.
+    The provider's solver determines the three rates."""
     b = Builder(UNITS)
     hub = b.entity(
         'hub',
         value('water', 'L', 0, lower=0, upper=0),
-        flow('feed', SOURCE, this.water, capacity=q(3, 'L/h')),
-        flow('east', this.water, SINK, request=q(2, 'L/h')),
-        flow('west', this.water, SINK, request=q(2, 'L/h')),
+        flow('feed', SOURCE, this.water, capacity=q(feed, 'L/h')),
+        flow('east', this.water, SINK, request=q(demand, 'L/h')),
+        flow('west', this.water, SINK, request=q(demand, 'L/h')),
     )
     flows = [given(name, getattr(hub, name)) for name in ('feed', 'east', 'west')]
     rates = [solve_for(getattr(local, name).actual_rate) for name in ('feed', 'east', 'west')]
     b.entity('provider', solver('supply', *flows, *rates))
     return b.finish()
+
+
+@pytest.mark.parametrize('demand', [999_999_999, 1_000_000_000, 1_000_000_001])
+def test_one_litre_per_hour_still_splits_equally_at_a_billion_litres_per_hour_requested(demand):
+    program = junction(feed=1, demand=demand)
+    configuration = Configuration(Request(1))
+    record = run(program, configuration)
+    assert record.failure is None
+    oracle, failed = run_of(program, configuration)
+    assert failed is None
+    for flow_name, expected in (('feed', 1), ('east', 0.5), ('west', 0.5)):
+        assert values(record, program, f'hub.{flow_name}.actual_rate', (0, 1)) == (expected, expected)
+        assert value_at(oracle, program, Key('hub', (flow_name, 'actual_rate')), 0) == expected
 
 
 def test_a_store_held_at_both_bounds_is_one_equality_of_its_solvers_problem():

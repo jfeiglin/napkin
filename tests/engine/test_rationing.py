@@ -17,8 +17,10 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
+from napkin.engine import read, run, sharing
 from napkin.engine.sharing import water
 from napkin.engine.timeline.network import IN, OUT, Asked, Instant, Network
+from napkin.model.compile import compile_text
 
 INF = math.inf
 
@@ -53,6 +55,65 @@ def test_water_filling_gives_equal_fractions_within_the_capacities(seed):
         got = water(np.array(requests, dtype=float), np.array(capacities, dtype=float), float(available))
         expected = exact_water(requests, capacities, available)
         assert got.tolist() == pytest.approx([float(x) for x in expected], rel=1e-12, abs=1e-12)
+
+
+@pytest.mark.parametrize('available', [math.nextafter(1.89, 0), 1.89, math.nextafter(1.89, INF)])
+def test_every_flow_can_reach_its_capacity_in_the_last_round(available):
+    # 3 * 0.63 rounds above 1.89, yet 1.89 / 3 rounds to 0.63. Include
+    # a zero weight so it cannot be left as the only remaining request.
+    requests = np.array([1.0, 1.0, 1.0, 0.0])
+    capacities = np.array([0.63, 0.63, 0.63, 1.0])
+    rate = min(Fraction(available) / 3, Fraction(63, 100))
+    assert water(requests, capacities, available).tolist() == [float(rate)] * 3 + [0.0]
+
+
+def decimal_tank(demand='1 L/h'):
+    return compile_text(
+        f"""scenario "Decimal capacity"
+    horizon 1 h
+
+tank:
+    divisor: 1 = 0
+    water: L = 5 in [0,]
+    flow a: this.water -> SINK
+        request = {demand}
+        capacity = 0.63 L/h
+    flow b: this.water -> SINK
+        request = 1 L/h
+        capacity = 0.63 L/h
+    flow c: this.water -> SINK
+        request = 1 L/h
+        capacity = 0.63 L/h
+
+tank.water.outflow.capacity = 1.89 L/h
+""",
+        {'L': {'volume': 1}, 'h': {'time': 1}},
+    )
+
+
+@pytest.mark.parametrize('general', [False, True])
+def test_equal_decimal_caps_leave_the_same_balance_on_both_paths(general, monkeypatch):
+    if general:
+        monkeypatch.setattr(sharing, 'groups', lambda part: None)
+    model = decimal_tank()
+    record = run(model.program, model.configuration)
+    assert record.failure is None
+    keys = [f'tank.{name}.actual_rate' for name in 'abc'] + ['tank.water']
+    a, b, c, stock = read(record, model.program, keys, [0, 1])
+    assert a.values == b.values == c.values == (0.63, 0.63)
+    assert stock.values == (5, 3.11)
+
+
+def test_allocation_arithmetic_and_a_failed_request_have_different_failures(monkeypatch):
+    def broken(*args):
+        raise ZeroDivisionError('broken water filling')
+
+    monkeypatch.setattr(sharing, 'water', broken)
+    model = decimal_tank()
+    fault = run(model.program, model.configuration).failure
+    assert fault.detail('kind') == 'internal'
+    model = decimal_tank('formula(1 L/h / this.divisor)')
+    assert run(model.program, model.configuration).failure.detail('kind') == 'evaluation'
 
 
 def shared(flows, stores, asked, ends=None, classes=None, lower=(), upper=()):
@@ -99,6 +160,17 @@ def test_equal_ranks_share_and_unlisted_flows_share_the_rest():
     )
 
 
+@pytest.mark.parametrize(('wanted', 'capacity'), [(13, INF), (13, 13), (15, 13)])
+def test_an_equal_increment_for_the_tied_class_after_the_first_one_caps(wanted, capacity):
+    # Whether the request or the capacity binds, 13 leaves 5 above the four
+    # requests. The first pipe can take 1 more. The next two get 2 more each.
+    flows = [(-1, 0)] * 4
+    asked = [(1, 2), (2, None), (4, None), (1, None)]
+    ends = {(IN, 0): (wanted, capacity)}
+    classes = {(IN, 0): ((0,), (1, 2), (3,))}
+    assert shared(flows, ['tank'], asked, ends, classes) == [2, 4, 6, 1]
+
+
 def test_a_flow_in_two_binding_groups_is_shared_by_max_min_over_both():
     """R-A3-09: two flows ask 2 L/h each from a limit of 3 L/h: 1.5 each. When the first also passes
     an inflow limited to 1 L/h, max-min gives 1 and 2; one group after another would give 1 and 1.5."""
@@ -117,6 +189,12 @@ def test_an_empty_store_shares_what_flows_in_by_its_allocation():
     assert shared(flows, ['tank'], asked, lower=[0]) == [3, 1.5, 1.5]
     classes = {(OUT, 0): ((2,), (1,))}
     assert shared(flows, ['tank'], asked, classes=classes, lower=[0]) == [3, 1, 2]
+
+
+def test_an_empty_store_passes_on_the_sum_of_the_decimal_capacities():
+    flows = [(-1, 0)] + [(0, -1)] * 3
+    asked = [(1.89, 1.89)] + [(1, 0.63)] * 3
+    assert shared(flows, ['tank'], asked, lower=[0]) == [1.89, 0.63, 0.63, 0.63]
 
 
 def test_a_request_is_soft_where_another_claim_needs_more():

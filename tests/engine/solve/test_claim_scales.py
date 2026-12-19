@@ -3,7 +3,34 @@
 import pytest
 
 from napkin.engine.solve import Problem, Solver
-from tests.engine.solve.forms import at_most
+from tests.engine.solve.forms import at_least, at_most
+
+
+@pytest.mark.parametrize('request_size', [999_999_999, 1e9, 1e12])
+@pytest.mark.parametrize('minimum', [0, 0.5])
+def test_a_small_positive_fraction_still_uses_the_available_capacity(request_size, minimum):
+    problem = Problem()
+    x = problem.unknown('x', 0, 1, target=request_size)
+    if minimum:
+        at_least(problem, 'minimum', {x: 1}, minimum)
+    problem.claim({x: 1}, request_size)
+    answer = Solver().solve(problem)
+    assert answer['x'] == 1
+    assert answer.levels[0] == pytest.approx(1 / request_size, rel=1e-12, abs=0)
+
+
+def test_a_blocked_claim_and_a_tiny_positive_share_of_the_same_supply():
+    # The blocked flow gets zero. The others divide one unit in the ratio 1:3,
+    # so each receives 1 / 4,000,000,000 of its request.
+    problem = Problem()
+    a, b, c = problem.unknowns(('a', 'b', 'c'), 0, 1)
+    at_most(problem, 'supply', {a: 1, b: 1, c: 1}, 1)
+    at_most(problem, 'blocked', {a: 1}, 0)
+    for flow, wanted in zip((a, b, c), (1e9, 1e9, 3e9)):
+        problem.claim({flow: 1}, wanted)
+    answer = Solver().solve(problem)
+    assert answer.x == pytest.approx([0, 0.25, 0.75])
+    assert answer.levels == pytest.approx([0, 1 / 4e9, 1 / 4e9], rel=1e-12, abs=0)
 
 
 @pytest.mark.parametrize('large', [1e9, 1e12])

@@ -189,11 +189,15 @@ class Single:
 def share(part):
     """The value of each flow of a part, in the order of its flows (the one number of a `Single`): by
     the path of the part, or by the path that `prepare` finds for it."""
-    how, *arguments = part.how if part.how is not None else prepare(part)
-    found = how(part, *arguments)
-    if failures.FAST_PATHS_CHECKED and how is not general and found is not None:
-        _checked(part, found)
-    return found
+    try:
+        how, *arguments = part.how if part.how is not None else prepare(part)
+        found = how(part, *arguments)
+        if failures.FAST_PATHS_CHECKED and how is not general and found is not None:
+            _checked(part, found)
+        return found
+    except ArithmeticError as error:
+        # All model expressions have already been evaluated in the instant.
+        raise InternalFault(f'local sharing: {error}') from error
 
 
 def prepare(part):
@@ -581,23 +585,56 @@ def _fill(instant, tiers, members, side, s, rate_of, supplied, capacity):
     return rates
 
 
+def _response(regime, cls, weight):
+    """A member's offer or ask as (slope, base) in the tier's level, or None for no limit.
+    In the own tier each class gets its request before the next class starts. In an excess
+    tier all classes keep their requests and the current class shares an equal increment."""
+    kind = regime[0]
+    if kind in ('free', 'saturated'):
+        return None
+    if kind == 'inactive':
+        return 0, weight
+    j = regime[1]
+    if kind == 'own':
+        if cls == j:
+            return weight, 0
+        return 0, weight if cls < j else 0
+    if cls < j:
+        return None
+    return int(cls == j), weight
+
+
+def _at_level(state, cls, weight):
+    """Evaluate the response for one member, or all the weights of one class together."""
+    term = _response(state, cls, weight)
+    if term is None:
+        return math.inf
+    slope, base = term
+    return base if len(state) == 1 or cls != state[1] else slope * state[2] + base
+
+
 def water(requests, capacities, available):
     """Equal served fractions within capacities: each rate min(phi * request, capacity), with the
     rates adding up to `available`; each min(request, capacity) when those fit."""
     full = np.minimum(requests, capacities)
     if full.sum() <= available:
         return full
-    rates = np.empty(len(requests))
-    pending, remaining = np.arange(len(requests)), max(0.0, float(available))
-    while True:
-        fraction = remaining / float(requests[pending].sum())
-        capped = pending[capacities[pending] <= fraction * requests[pending]]
-        if not len(capped):
-            rates[pending] = fraction * requests[pending]
-            return rates
+    rates = np.zeros(len(requests))
+    pending, remaining = np.flatnonzero(requests > 0), max(0.0, float(available))
+    # Every member can reach its capacity together even when full.sum() rounded above available.
+    while pending.size:
+        weights = requests[pending]
+        fraction = remaining / float(weights.sum())
+        shares = _at_level(('own', 0, fraction), 0, weights)
+        limited = capacities[pending] <= shares
+        if not limited.any():
+            rates[pending] = shares
+            break
+        capped = pending[limited]
         rates[capped] = capacities[capped]
         remaining = max(0.0, remaining - float(capacities[capped].sum()))
-        pending = np.setdiff1d(pending, capped)
+        pending = pending[~limited]
+    return rates
 
 
 def downstream(part, stores):
@@ -998,23 +1035,10 @@ class _Point:
         point, and each raising point inactive."""
         self.response = [math.inf] * len(self.flow) if self.limiting else list(self.weight)
 
-    def offers(self, phase, j, level):
-        """Set the response of a limiting point that stops in the own tier (`phase` 0) or the excess
-        tier (1) of class j at `level` (see `tests/reference/sharing.py`, 6)."""
-        inf = math.inf
-        if phase == 0:
-            self.response = [
-                w if c < j else w * level if c == j else 0.0 for w, c in zip(self.weight, self.cls)
-            ]
-        else:
-            self.response = [
-                inf if c < j else w + level if c == j else w for w, c in zip(self.weight, self.cls)
-            ]
-
-    def asks(self, j, level):
-        """Set the response of a raising point that stops in the excess tier of class j at `level` (7)."""
-        inf = math.inf
-        self.response = [inf if c < j else w + level if c == j else w for w, c in zip(self.weight, self.cls)]
+    def respond(self, regime, level):
+        """The offers or asks of the tier that reached `level` (rules 6 and 7)."""
+        state = (*regime, level)
+        self.response = [_at_level(state, c, w) for w, c in zip(self.weight, self.cls)]
 
 
 class _Model:
@@ -1191,33 +1215,28 @@ class _Model:
         weight, scale, cls = point.weight, point.scale, point.cls
         last = 2 * point.classes - 1
         for n in range(last + 1):
-            # The own tier of class j (phase 0: each member of the class t w, of a class before it w,
-            # of a class after it 0), then its excess tier (phase 1: w + λ, no limit, w), as a limit of
-            # each flow, the least over its members.
             phase, j = divmod(n, point.classes)
+            regime = ('own' if phase == 0 else 'excess', j)
             base, terms = 0.0, []
             for s, (_, u, mine) in zip(scales, outside):
                 cap, line = u, None
                 for i in mine:
-                    c = cls[i]
-                    if c == j:
-                        here = (
-                            (0.0, weight[i] / scale[i])
-                            if phase == 0
-                            else (weight[i] / scale[i], 1.0 / scale[i])
-                        )
+                    offer = _response(regime, cls[i], weight[i])
+                    if offer is None:
+                        continue
+                    slope, offset = offer
+                    if slope:
+                        here = offset / scale[i], slope / scale[i]
                         line = here if line is None else min(line, here)
-                    elif phase == 0:
-                        cap = min(cap, weight[i] / scale[i] if c < j else 0.0)
-                    elif c > j:
-                        cap = min(cap, weight[i] / scale[i])
+                    else:
+                        cap = min(cap, offset / scale[i])
                 if line is None or line[1] == 0.0:
                     base += s * (cap if line is None else min(cap, line[0]))
                 else:
                     terms.append((s, line[0], line[1], -math.inf, cap))
             top = 1.0 if phase == 0 else math.inf
             if n == last or base + sum(s * min(hi, a + b * top) for s, a, b, _, hi in terms) >= supply:
-                point.offers(phase, j, _level(terms, base, supply, top))
+                point.respond(regime, _level(terms, base, supply, top))
                 return
 
     def _raise(self, p, target):
@@ -1240,17 +1259,20 @@ class _Model:
             return
         weight, cls = point.weight, point.cls
         for j in range(point.classes):
+            regime = ('excess', j)
             base, terms = 0.0, []
             for s, limit, demand, legs, mine in flows:
                 i = mine[0]
-                if legs or cls[i] < j:
+                ask = _response(regime, cls[i], weight[i])
+                if legs or ask is None:
                     base += s * limit
-                elif cls[i] > j:
+                elif not ask[0]:
                     base += s * min(limit, demand)
                 else:
-                    terms.append((s, weight[i], 1.0, demand, limit))
+                    slope, offset = ask
+                    terms.append((s, offset, slope, demand, limit))
             if j == point.classes - 1 or base + sum(s * hi for s, _, _, _, hi in terms) >= target:
-                point.asks(j, _level(terms, base, target, math.inf))
+                point.respond(regime, _level(terms, base, target, math.inf))
                 return
 
     def _stock(self, empty, full, pull, push):
@@ -1693,12 +1715,11 @@ class _Search:
         for k, sigma, w, j in self.fmembers[p]:
             if state.value[k] is None:
                 continue
+            response = _form(_response(regime, j, w), p, sigma)
             if point.limiting:
-                if not self._at_most(state, state.value[k], _form(_offer(regime, j, w, True), p, sigma)):
+                if not self._at_most(state, state.value[k], response):
                     return False
-            elif self._demanded(state, k) and not self._at_most(
-                state, _form(_ask(regime, j, w, True), p, sigma), state.value[k]
-            ):
+            elif self._demanded(state, k) and not self._at_most(state, response, state.value[k]):
                 return False
         return point.kind not in (PULL, PUSH) or self._rules(state, self.stock[p])
 
@@ -1713,12 +1734,12 @@ class _Search:
             if regime is None:
                 continue
             _, sigma, w, j = self.fmembers[p][i]
+            response = _form(_response(regime, j, w), p, sigma)
             if points[p].limiting:
-                offer = _offer(regime, j, w, True)
-                if offer is not None:
-                    limits.append(_form(offer, p, sigma))
+                if response is not None:
+                    limits.append(response)
             elif demands is not None:
-                demands.append(_form(_ask(regime, j, w, True), p, sigma))
+                demands.append(response)
         return limits, demands
 
     def _reasons(self, n, k, state):
@@ -1740,7 +1761,7 @@ class _Search:
                     options = [('own', m) for m in range(point.classes)]
                     options += [('excess', m) for m in range(j + 1) if self._excess(p, m)]
                 for option in options:
-                    offer = _offer(option, j, w, True)
+                    offer = _response(option, j, w)
                     if offer is not None:
                         setting = None if regime else (p, option)
                         self._try(n, k, ('offer', p, i), _form(offer, p, sigma), state, setting, raised)
@@ -1748,7 +1769,7 @@ class _Search:
                 option = ('excess', j)
                 if (regime is not None and regime != option) or (regime is None and not self._raise(p, j)):
                     continue
-                form = _form(_ask(option, j, w, True), p, sigma)
+                form = _form(_response(option, j, w), p, sigma)
                 self._try(n, k, ('ask', p, i), form, state, None if regime else (p, option), raised)
 
     def _excess(self, p, j):
@@ -1928,7 +1949,7 @@ class _Search:
             if regime is None or not points[p].limiting:
                 continue
             _, sigma, w, j = self.fmembers[p][i]
-            offer = _offer(regime, j, w, True)
+            offer = _response(regime, j, w)
             if offer is not None:
                 slope, base = offer
                 high = min(high, (base if not slope else slope * state.hi[p] + base) / sigma)
@@ -1945,7 +1966,7 @@ class _Search:
             return {None: self.model.want[k]}
         p, i = label[1], label[2]
         _, sigma, w, j = self.members[p][i]
-        return _form((_offer if label[0] == 'offer' else _ask)(state.regime[p], j, w, True), p, sigma)
+        return _form(_response(state.regime[p], j, w), p, sigma)
 
     def _leaf(self, state):
         """Each flow has its term: the levels that hold the terms (8) and the conditions (9) exactly, and
@@ -1968,15 +1989,14 @@ class _Search:
                 if regime is None:
                     continue
                 _, sigma, w, j = self.members[p][i]
+                response = _form(_response(regime, j, w), p, sigma)
                 if points[p].limiting:
-                    offer = _offer(regime, j, w, True)
-                    if offer is not None:
-                        constraints.append(_plus(form, _form(offer, p, sigma), -1))
+                    if response is not None:
+                        constraints.append(_plus(form, response, -1))
                 elif demanded:
-                    ask = _ask(regime, j, w, True)
-                    if ask is None:
+                    if response is None:
                         return
-                    constraints.append(_plus(_form(ask, p, sigma), form, -1))
+                    constraints.append(_plus(response, form, -1))
         for p in range(len(points)):
             condition = self._condition(state, p, forms)
             if condition is not None:
@@ -2093,13 +2113,11 @@ class _Search:
             if p in without:
                 continue
             _, sigma, w, j = self.members[p][i]
+            response = _at_level(states[p], j, w) / sigma
             if model.points[p].limiting:
-                offer = _offer(states[p], j, w, False)
-                if offer is not None:
-                    limit = min(limit, offer[1] / sigma)
+                limit = min(limit, response)
             elif not self.legs[k]:
-                ask = _ask(states[p], j, w, False)
-                demand = max(demand, math.inf if ask is None else ask[1] / sigma)
+                demand = max(demand, response)
         return limit, demand
 
     def _target(self, values, states, p):
@@ -2168,42 +2186,6 @@ class _Search:
                 if values[k] != min(self._bounds(states, k, (idle,))):
                     return True
         return False
-
-
-def _offer(regime, cls, weight, level):
-    """The offer of a limiting point in `regime` to a member of class `cls` and weight `weight`: None for
-    no limit, else (slope, base) of its level with `level`, or (0, the offer at the level of the regime)."""
-    kind = regime[0]
-    if kind == 'free':
-        return None
-    j, zero = regime[1], weight * 0
-    if kind == 'own':
-        if cls < j:
-            return (zero, weight)
-        if cls == j:
-            return (weight, zero) if level else (zero, weight * regime[2])
-        return (zero, zero)
-    if cls < j:
-        return None
-    if cls == j:
-        return (zero + 1, weight) if level else (zero, weight + regime[2])
-    return (zero, weight)
-
-
-def _ask(regime, cls, weight, level):
-    """The ask of a raising point in `regime` to a member (as `_offer`)."""
-    kind = regime[0]
-    zero = weight * 0
-    if kind == 'inactive':
-        return (zero, weight)
-    if kind == 'saturated':
-        return None
-    j = regime[1]
-    if cls < j:
-        return None
-    if cls == j:
-        return (zero + 1, weight) if level else (zero, weight + regime[2])
-    return (zero, weight)
 
 
 def _plus(a, b, k=1):

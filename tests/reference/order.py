@@ -303,6 +303,10 @@ def _maxmin(variables, rows, claims, lp):
                 status, value, _ = lp(variables, rows, -served)
                 zero = 0 if lp is _rational_lp else TIGHT * max(1.0, float(r))
                 if status != 'unbounded' and -value <= zero:
+                    # Even a full unit of service can be within the tolerance of a large
+                    # request. Let rational projection decide before locking the flow at zero.
+                    if -value > 0:
+                        raise _UnresolvedRank()
                     unserved.append((served, r))
                 else:
                     still.append((served, r))

@@ -107,6 +107,24 @@ def test_fair_sharing_stops_by_name_at_its_budget():
 def test_the_fair_budget_counts_every_tier():
     stopped = failure(cases.reservoir((0, 1)), fair_programs=1)
     assert (stopped.name, stopped.step) == (FAIR_BUDGET, 'fair sharing, tier 1')
+    assert stopped.reached['programs'] == 1
+
+
+def test_the_fair_budget_counts_each_probe_even_when_unbounded():
+    # The first program gives zero. Probing x is unbounded, probing y shows
+    # that it is blocked, and the fourth program serves x.
+    p = Problem()
+    x, y = p.unknowns(('x', 'y'), 0, math.inf, target=1)
+    at_most(p, 'connected', {y: 1, x: -1}, 0)
+    at_most(p, 'blocked', {y: 1}, 0)
+    claims(p, (x, y), 1)
+    for limit in (1, 2, 3):
+        stopped = failure(p, fair_programs=limit)
+        assert stopped.name == FAIR_BUDGET
+        assert stopped.reached['programs'] == limit
+        assert f'in {limit} programs' in str(stopped)
+    answer = Solver(Budgets(fair_programs=4)).solve(p)
+    assert answer.x.tolist() == [1, 0]
 
 
 def test_parts_that_share_no_row_share_their_programs():

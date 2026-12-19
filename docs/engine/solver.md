@@ -178,8 +178,14 @@ Ranks 1 to 3 are linear programs, each on a fresh HiGHS instance. The final dist
 quadratic problem. Its criterion is strictly convex in the coordinates of each stage, so the answer is unique.
 
 **Fair sharing in parts.** The claims of a tier often fall into parts that share no row through the
-columns that the face leaves free. Each part gets its own level in one linear program. So the number
-of programs is that of the part with the most levels, not the sum over the parts.
+columns that the face leaves free. Each part gets its own level in one linear program, so one round
+advances all the parts together.
+
+**A small served fraction.** Where a part reaches a level at or below `HIGHS_FEASIBILITY`, the
+solver probes each pending claim in that part. It maximizes the service of the claim alone and
+checks the sign of the refined answer in working units. The probe fixes the claim's served fraction
+at zero only if its maximum is zero or negative. Two pipes that each ask for a billion litres per
+hour can still share a supply of 1 L/h equally at 0.5 L/h each.
 
 **A claim below the precision of HiGHS.** A claim whose request is 10⁻⁹ or less of the largest term
 of its row has a level that HiGHS cannot read: HiGHS drops the coefficient of the level in its row.
@@ -331,7 +337,7 @@ holds them:
 
 | Budget | Default | What it counts | Diagnostic when it runs out |
 | --- | --- | --- | --- |
-| `fair_programs` | 1,000 | The linear programs of the fair-sharing step of one solve, over all its tiers. | `fair-sharing budget exceeded`, with the levels and the programs that it reached and the claims still pending. |
+| `fair_programs` | 1,000 | Each fair-sharing program across all tiers of one solve, including each probe even if it is unbounded. Retries and refinements of the same program use its original charge. | `fair-sharing budget exceeded`, with the total programs used, the levels reached in the current tier and the claims still pending there. |
 | `newton_steps` | 500 | The Newton steps of each distance stage, for each of its two runs (LDL', then SuperLU). | None: the stage goes to the QP of HiGHS. |
 | `qp_iterations` | 100,000 | The iterations of the QP of HiGHS in the fallback of a distance stage. | `distance budget exceeded`, with the Newton steps, the residual and the iterations. |
 

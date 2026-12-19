@@ -66,14 +66,12 @@ beyond RANKED_DUAL, or whose basis misses its rows, runs again with tight tolera
 whose vertex breaks a row or a bound in exact terms gives way to one whose vertex meets them
 (`ranked.exact`).
 
-Budget: the linear programs that one solve may run in this step, over all its tiers. A solve that
-reaches it with claims pending stops with 'fair-sharing budget exceeded', naming the levels that it
-reached.
+The budget counts each program across all tiers, including each probe of an individual claim.
+Retrying or refining a program uses the same charge. A solve that reaches its budget with claims
+pending stops with 'fair-sharing budget exceeded', naming the levels that it reached.
 """
 
 from __future__ import annotations
-
-from contextlib import ExitStack
 
 import numpy as np
 import scipy.sparse as sp
@@ -152,28 +150,32 @@ def _tier(face, F, full, tier, spent, start):
     scale[disparate] = np.sqrt(scale[disparate]) / np.sqrt(unit[disparate])
     claims_of = _Claims(F, full, part, count, scale, scale * unit, fraction_unit)
     reached = [[] for _ in range(count)]  # t* of each program, part by part
-    programs = 0
+
+    def charge():
+        if spent.programs >= spent.budget:
+            raise _exceeded(step, reached, spent.programs, levels, pending, spent.budget)
+        spent.programs += 1
+
     # each t starts at its upper bound: with no shortage the first program needs no iteration
+    first = True
     t_status, claim_status = [AT_UPPER] * count, dict.fromkeys(range(K), BASIC)
     while pending.any():
-        if spent.programs >= spent.budget:
-            raise _exceeded(step, reached, programs, levels, pending, spent.budget)
+        charge()
         claims = np.flatnonzero(pending)
         kept = claims_of.program(face, claims, start, t_status, claim_status)
-        with ExitStack() as primal:
-            if programs:
-                primal.enter_context(kept.option('simplex_strategy', PRIMAL_SIMPLEX))
+        if first:
+            run = ranked.solve(kept, step, first=not start.ran)
+            first = False
+        else:
             try:
-                run = ranked.solve(kept, step, first=not start.ran)
+                with kept.option('simplex_strategy', PRIMAL_SIMPLEX):
+                    run = ranked.solve(kept, step)
             except SolveFailure as failure:
                 # Every t has a finite upper bound. After a row that holds claims, the primal simplex
                 # can report an unbounded direction. Recheck with the default method.
-                if failure.name != UNBOUNDED or programs == 0:
+                if failure.name != UNBOUNDED:
                     raise
-                primal.close()
                 run = ranked.solve(kept, step)
-        spent.programs += 1
-        programs += 1
         run = ranked.exact(kept, run, step)
         width, m = n + count, face.m
         found = run.x[n:width] * fraction_unit  # the physical fraction of each part
@@ -189,12 +191,7 @@ def _tier(face, F, full, tier, spent, start):
         low = pending.copy()
         low[pending] = found[part[pending]] <= HIGHS_FEASIBILITY
         if low.any():
-
-            def check():
-                if spent.programs >= spent.budget:
-                    raise _exceeded(step, reached, programs, levels, pending, spent.budget)
-
-            unserved = _unserved(face, F, np.flatnonzero(low), step, spent, check, start)
+            unserved = _unserved(face, F, np.flatnonzero(low), step, charge, start)
             if len(unserved):
                 levels[unserved] = 0.0
                 pending[unserved] = False
@@ -213,7 +210,7 @@ def _tier(face, F, full, tier, spent, start):
         # The claim duals weighted by their t coefficients sum to t's unit cost.
         short = np.unique(part[pending & ~full[part]])
         if not np.isin(short, part[held]).all():
-            raise SolveFailure(NUMERICAL, step, 'no claim has a dual', {'programs': programs})
+            raise SolveFailure(NUMERICAL, step, 'no claim has a dual', {'programs': spent.programs})
         # the optimal face of the program, which holds each level that it reached (see the module)
         ranked.pin(face, run)
         index = np.flatnonzero(held)
@@ -322,14 +319,14 @@ def _parts(face, F, pending, free):
     return part
 
 
-def _unserved(face, F, claims, step, spent, check, start):
-    """The claims of `claims` that no answer of the face serves: the largest F_i . x, by a program of
-    its own on one instance of the face, is at most FAIR_DUAL (a route's claim reads its signed rate
-    in the direction of its request, which is below zero where it carries against it). Each counts
-    toward the budget of fair sharing (`check`)."""
-    found, probe = [], face.instance(start)
+def _unserved(face, F, claims, step, charge, start):
+    """Probe the greatest service attainable for each claim on the face. A route can carry against
+    its request, so a maximum of zero or less means that no answer serves it."""
+    found, probe = [], None
     for i in claims.tolist():
-        check()
+        charge()
+        if probe is None:
+            probe = face.instance(start)
         cost = np.zeros(probe.n)
         begin, end = F.indptr[i], F.indptr[i + 1]
         terms = F.data[begin:end]
@@ -343,8 +340,9 @@ def _unserved(face, F, claims, step, spent, check, start):
             if failure.name == UNBOUNDED:
                 continue  # served without end
             raise
-        spent.programs += 1
-        if -float(run.objective) * unit <= FAIR_DUAL:
+        # The refined objective is minus the service in working units. Its sign survives a change
+        # of units even where one whole unit of service is a billionth of the request.
+        if run.objective >= 0:
             found.append(i)
     return np.array(found, dtype=np.int64)
 
