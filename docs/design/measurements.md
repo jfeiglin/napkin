@@ -535,3 +535,50 @@ An exploratory extension added six pairs for that case after the result was know
 ratios ranged from 0.868 to 1.018. Across all nine pairs the build medians were 2.098 and
 2.108 seconds and the median ratio was 1.017. Selecting the sample count after seeing the
 result biases that estimate. The original failure stands.
+
+## Finishing the eight shared rules
+
+The baseline is `2d95be2b` and the cleanup is `65d71f18`. The counts below use the same
+statement and branch definitions as [the preceding comparison](#sharing-decisions-across-the-engine).
+The engine directory shrank by four lines. The whole package grew, largely because of the new
+exact comparison algorithm. These changes remove independent decisions without materially
+reducing the volume of source.
+
+| Python source | Lines | Statement starts | Branches |
+| --- | ---: | ---: | ---: |
+| Engine before | 42,023 | 23,084 | 7,237 |
+| Engine after | 42,019 | 23,091 | 7,242 |
+| Package before | 86,483 | 47,725 | 15,643 |
+| Package after | 86,591 | 47,814 | 15,678 |
+
+`Plan` has 135 methods in both builds. The table separates work done during a run from
+the number of independent implementations in the source. Counts refer to the indicated
+examples. A shared rule can still need the same number of reads.
+
+| Decision and owner | What the check measures |
+| --- | --- |
+| Watched reads in `Triggers._watched_keys` | A schedule changed once. The clock and predictor together walked the roots four times before and twice after, once per definition. |
+| Definition lookup in `_DefinitionHistory` | Two time indexes became one implementation. In 65 entries, five out-of-order lookups took 35 probes and a late two-interval window took 11. A captured read at the same time still sees its own writer. |
+| Declared endpoints in `Settings.declared_limits` | The solver's private endpoint validator and upper-bound construction are gone. It still reads current endpoints after each stage and reads no endpoint column after a failed capacity check. |
+| Family in `ConnectionSettings` | A formula request and capacity take one column read together, also used to record their raw values. Family has no separate sign policy. |
+| Lines and Sparse in `Settings.checked` | Two check-and-pack procedures became one. Lines still checks the request before reading the capacity. Sparse checks the vector it already evaluated. |
+| Negative trial requests in `MovingTransfers._breaches` | On the drain in `test_moving_requests.py`, both builds sampled 33 distinct times at no charge to the evaluation budget. Band setup during observation fell from 33 calls to zero on MovingDeclared and from one to zero on Sparse and Component. |
+| Flow endpoints in `flow_sides` and `flow_endpoints` | Three extra direction lists were deleted. On the two-flow pump, Component and the capacity watch still make four lookups each, with different filters. |
+| Comparison rows in `Comparisons.rows` | Hashes of the binding key per batch fell from 7 to 2 cold, 3 to 1 warm and 6 to 2 on the first read after an edit. |
+
+### Comparison floors
+
+Three alternating pairs in fresh processes timed the first floor lookup with `time.process_time`.
+Each binding of `a` has the 900 integer choices 1 through 900. Each binding of `b` has the
+900 multiples of 900 through 810,000. The floor of `x` is one. Both operands are compared
+with zero. Times are median CPU seconds, measured separately from the model timings.
+
+| Expression | Floor | Before | After | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| `x * (a + b)` | 810,900 | 3.188 | 0.055 | 58× |
+| `x / ((a + b) - 405900)` | 1 | 6.189 | 0.036 | 172× |
+
+The largest cached list of choices fell from 810,000 to 900 in both cases. The inline sum
+case in `tests/core/test_comparison_choices.py` takes 1,800 exact additions. Each row needs
+its two extremes and, for a divisor spanning zero, the neighbours of zero. Further arithmetic
+that can depend on an interior choice still uses the complete set.
