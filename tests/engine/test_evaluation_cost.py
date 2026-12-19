@@ -303,6 +303,17 @@ def test_a_registry_decides_one_time_whether_a_sum_is_of_literals(monkeypatch):
     assert len(decided) == 4
 
 
+def test_a_known_nonliteral_sum_returns_without_examining_each_rounded_result(monkeypatch):
+    policy = UnitSystem({}).comparisons
+    node = texts.read('x.a + x.b')
+    assert policy.literal_sum(node, 1.0) == 1.0
+    checks = counted(monkeypatch, comparisons.math, 'isfinite')
+    for result in (2.0, 0.0, -1.0, float('inf')):
+        assert policy.literal_sum(node, result) is result
+    assert policy.literal_sum(node, None) is None
+    assert not checks
+
+
 def test_a_sum_that_is_no_finite_number_is_not_asked(monkeypatch):
     units = UnitSystem({})
     decided = counted(monkeypatch, comparisons.Comparisons, 'rounded_literal')

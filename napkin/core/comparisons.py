@@ -16,6 +16,7 @@ from . import expr, ops
 from .errors import ExpressionError
 
 DEFAULT_FACTOR = 1e-9
+_UNDECIDED = object()
 
 # The order of two values that each comparison tests, with no band: of two texts, two yes/no values, a
 # value that is not finite, and of the values of a program that are exact.
@@ -801,11 +802,12 @@ class Comparisons:
 
     def literal_sum(self, node, rounded):
         """One decision per sum. A vector caller passes None to ask for the replacement alone."""
+        replacement = self._rounded.get(node, _UNDECIDED)
+        if replacement is None:
+            return rounded  # the common case, a sum with a nonliteral operand
         if rounded is not None and (not isinstance(rounded, float) or not math.isfinite(rounded)):
             return rounded
-        try:
-            replacement = self._rounded[node]
-        except KeyError:
+        if replacement is _UNDECIDED:
             replacement = self._rounded[node] = self.rounded_literal(node)
         return rounded if replacement is None else replacement
 
