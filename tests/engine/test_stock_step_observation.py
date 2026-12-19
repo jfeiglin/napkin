@@ -92,7 +92,7 @@ def test_projected_first_step_has_its_own_raw_and_assembled_history(model):
     # Only a real write enters a live savepoint. The private observation is absent.
     tx = Tx('tank.tick#0')
     tx.writes['tank.water'] = 20
-    savepoint = _Savepoint(run, tx)
+    savepoint = _Savepoint(run, tx, edited=())
     run.recorder.add('tank.water', second, 20, 0)
     assert run.recorder.pieces['tank.water'][-1] == (second, 20, 0)
     savepoint.discard()

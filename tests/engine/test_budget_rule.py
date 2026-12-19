@@ -271,7 +271,7 @@ def test_a_rolled_back_posting_does_not_use_the_budget():
     original = recorder.record(0, ongoing=True)
     tx = Tx('plant.tick#0')
     tx.writes[name] = 4.0
-    point = _Savepoint(run, tx)
+    point = _Savepoint(run, tx, edited=())
     recorder.add(name, 2, 4.0, 0)
     point.discard()
     after = recorder.record(2, ongoing=True)

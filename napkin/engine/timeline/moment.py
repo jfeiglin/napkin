@@ -281,7 +281,7 @@ class Tx:
         self.defined = {}
         self.units = None  # comparison bindings for the current definitions in this stage
         self.near = ()  # the near-ties of its tests (`near_ties`)
-        self.edits = []  # (part, owner, details) of the trace entry of each edit made in it
+        self.edits = []  # (part, owner, details, balance change) for each edit made at a stop
         self.mark = None  # the length of the trace when its statements are done (`execute`)
 
     def details(self):
@@ -305,12 +305,11 @@ class _Savepoint:
     Unlike a checkpoint, each mark costs only what this stage could change
     (docs/design/measurements.md, "The savepoint of a commit")."""
 
-    def __init__(self, run, tx):
+    def __init__(self, run, tx, edited):
         self.run = run
         self.before_starts = run.occurrences.made
         self.values = run.savepoint(tx.writes)
         self.plan_mark = run.plan.savepoint(tx.writes, tx.allocations)
-        edited = {details['target'] for _, _, details, _ in tx.edits}
         self.record_mark = run.recorder.savepoint(tx.writes, edited, tx.mark)
 
     def discard(self):
@@ -871,19 +870,18 @@ class Moment:
         """Publish the writes of a stage and register the occurrences that it queued. A failure in it
         (a start that a limit, its arguments or its entry refuse) discards the whole stage, and the run
         fails (`_Savepoint`)."""
-        saved = _Savepoint(self.run, tx)
+        edited = {details['target'] for _, _, details, _ in tx.edits}
+        saved = _Savepoint(self.run, tx, edited)
         try:
-            self._publish(tx)
+            self._publish(tx, edited)
         except Exception:
             saved.discard()
             raise
 
-    def _publish(self, tx):
+    def _publish(self, tx, edited):
         run = self.run
-        for part, owner, details, delta in tx.edits:  # an edit at a stop in the stage (`checkpoints.py`)
-            run.recorder.entry(run.now, 'edit', part, owner, **details)
-            run.breaks.transferred(details['target'], delta)
-            run.occurrences.met(details['target'])
+        for edit in tx.edits:
+            run.breaks.publish_edit(*edit)
         for source, destination, amount, origin in tx.moves:
             run.recorder.entry(
                 run.now, 'move', origin, tx.owner, amount=amount, source=source, destination=destination
@@ -894,7 +892,6 @@ class Moment:
             # The endpoint shares its flows by its new rule once its set settles again.
             self.plan.allocate(store, side, ranking)
             run.changed.add(store)
-        edited = {details['target'] for _, _, details, _ in tx.edits}
         for name, value in tx.writes.items():
             run.write(name, value, edit=name in edited)
         for member, event, args, evidence in tx.starts:

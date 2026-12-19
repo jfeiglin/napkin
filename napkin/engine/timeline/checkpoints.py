@@ -179,10 +179,7 @@ class Breaks:
             'breakpoint', breakpoint, at, owner, member, run.now, run.recorder.round, self.hits, self.next
         )
         if self.hits <= self.passing:
-            for k, edit in enumerate(self.edits):
-                if edit.hit == stop.hit and (tx is not None or k not in self.done):
-                    self.done.add(k)
-                    self.apply(edit, stop, tx)
+            self._apply_at(stop, tx)
             return
         self.recorded, *self.prefix = self._record(stop)
         # The stage runs again from its start when the run resumes: its hits are counted again.
@@ -211,34 +208,41 @@ class Breaks:
         """The last edit of a checkpoint of this run, made at its stop in place: one at a stop before a
         stage commits now; one at a stop before a statement joins the stage when it runs again."""
         edit, stop = checkpoint.edits[-1], checkpoint.stop
-        self.checked(edit)
+        name, value = self.checked(edit)
         self.edits.append(edit)
         if stop.at == stop.next:
             self.done.add(len(self.edits) - 1)
-            self.apply(edit, stop, None)
+            self.apply(stop, None, name, value)
 
-    def apply(self, edit, stop, tx):
-        """An edit at a stop: into the writes of the stage `tx`, traced when it commits, or committed
-        now (`napkin/program/checkpoint.py`)."""
+    def _apply_at(self, stop, tx):
+        """Recheck edits against the resumed state. A restarted stage sees its edits again."""
+        for k, edit in enumerate(self.edits):
+            if edit.hit == stop.hit and (tx is not None or k not in self.done):
+                self.done.add(k)
+                self.apply(stop, tx, *self.checked(edit))
+
+    def apply(self, stop, tx, name, value):
+        """Capture the old value and balance at the stop, even when the stage commits later."""
         run = self.run
-        name, value = self.checked(edit)
         old = run.value(name, tx=tx)
         delta = run.books.external(name, value, tx)
         details = {'breakpoint': stop.breakpoint.at, 'target': name, 'old': old, 'new': value}
-        if tx is not None:
+        edit = stop.at, stop.owner, details, delta
+        if tx is None:
+            self.publish_edit(*edit, immediate=True)
+        else:
             tx.writes[name] = value
-            tx.edits.append((stop.at, stop.owner, details, delta))
-            return
-        run.recorder.entry(run.now, 'edit', stop.at, stop.owner, **details)
-        self.transferred(name, delta)
-        run.write(name, value, edit=True)
-        run.occurrences.met(name)
+            tx.edits.append(edit)
 
-    def transferred(self, name, delta):
-        """Record the committed difference from the physical balance immediately before the edit."""
+    def publish_edit(self, part, owner, details, delta, *, immediate=False):
+        """Record each edit once. A stage writes its final value with its other writes."""
+        run, name = self.run, details['target']
+        run.recorder.entry(run.now, 'edit', part, owner, **details)
         if delta:
-            run = self.run
             run.recorder.external(name, run.now, delta, run.changed_start(name))
+        if immediate:
+            run.write(name, details['new'], edit=True)
+        run.occurrences.met(name)
 
     def checked(self, edit):
         """(the engine name, the new value in canonical units) of an edit, once the engine's rules
@@ -388,10 +392,8 @@ class Breaks:
             )
         stop = checkpoint.stop
         self.edits = list(checkpoint.edits)
-        for k, edit in enumerate(self.edits):
-            if edit.hit == stop.hit and stop.at == stop.next and k not in self.done:
-                self.done.add(k)
-                self.apply(edit, stop, None)
+        if stop.at == stop.next:
+            self._apply_at(stop, None)
 
 
 def pause_entry(stop):
