@@ -169,7 +169,12 @@ class _Pass:
     def bound_names(self, nodes):
         if not self.bindings or self.registry.comparisons.named is None:
             return ()
-        names = sorted(frozenset().union(*(expr.names(node) for node in nodes)))
+        names = frozenset().union(*(expr.names(node) for node in nodes))
+        # A retained definition may refer to other template columns. A plan already
+        # binds those inner names, so only its direct columns can change a row.
+        if names and not self.registry.comparisons.concrete_definitions:
+            return tuple(sorted(self.bindings.items()))
+        names = sorted(names)
         return tuple((name, self.bindings[name]) for name in names if name in self.bindings)
 
     def literal_rows(self, nodes, bound, places, evaluate):

@@ -489,10 +489,14 @@ def test_general_array_bindings_may_use_template_names_inside_a_retained_definit
         'right.inner': expr.const(3),
     }
     units.comparisons.named = lambda name: (1.0, definitions[name])
-    bindings = {'outer': ('left.outer', 'right.outer'), 'inner': ('left.inner', 'right.inner')}
     expression = texts.read('(outer + 10000000000000000) - 10000000000000000')
-    env = {'outer': np.array([1.0, 3.0])}
-    assert arrays.values(expression, env, units, 2, bindings).tolist() == [1.0, 3.0]
+    for columns, expected in [
+        (('left.inner', 'right.inner'), [1.0, 3.0]),
+        (('right.inner', 'left.inner'), [3.0, 1.0]),
+    ]:
+        bindings = {'outer': ('left.outer', 'right.outer'), 'inner': columns}
+        env = {'outer': np.array(expected)}
+        assert arrays.values(expression, env, units, 2, bindings).tolist() == expected
 
 
 @pytest.mark.parametrize('partial', [False, True], ids=['all', 'selected'])
