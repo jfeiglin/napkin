@@ -4611,7 +4611,7 @@ class Order:
     links are no cycle, and neither is a template that reads itself through other members.
 
     A keyed read whose key is fixed when the model compiles (`exact`) and whose members are known
-    then, with their natural keys (`known`), reads the one entry that the key selects (`chosen`), so
+    then, with their natural keys (`_known`), reads the one entry that the key selects (`_lookup`), so
     `this.children.at(0).total` needs the first child's total alone. A node is `(member, value)`,
     `('', value)` of the top level, or `('*', read)` for a read that is the same for every member
     (`sum(Place.instances.need)`), which is walked once, so a template's read of all its members costs
@@ -4733,49 +4733,43 @@ class Order:
             for each in start[1]:
                 reached.update((yield self._walk(each, member, item, found)))
             return reached
-        if kind == 'lookup' and not start[1].steps and start[1].start[0] == 'instances':
-            # No filter or key fields to read. A chain of n constant lookups should
-            # not build n dictionaries of all the members.
-            at = self.exact(start[2])
-            if at is not None:
-                order = self.member_order(start[1].start[1])
-                chosen = order.select(at)
-                if chosen is None:
-                    return {}
-                following = order.numbers[chosen] + 1
-                if following < len(order.ids) and self.literals.ordered('ge', at, Fraction(following)):
-                    return {}
-                return {chosen: None}
+        if kind == 'lookup':
+            return (yield self._lookup(start[1], start[2], member, item, found))
         source = yield self._walk(start[1], member, item, found)
         if kind == 'where':
             found.update((yield self._needs(start[2], member, tuple(source))))
             return {each: None for each in source if self.decided(start[2], member, each) is not False}
-        if kind == 'by':
-            found.update(dict.fromkeys((each, start[2]) for each in source))
-            return source
-        found.update((yield self._needs(start[2], member, item)))
-        chosen = yield self._chosen(start[1], start[2], member, item)
-        return source if chosen is None else chosen
+        # A `by` needs every key, even when the lookup selects only one member.
+        found.update(dict.fromkeys((each, start[2]) for each in source))
+        return source
 
-    def _chosen(self, source, key, member, item):
-        """The entry, or none, that a lookup reads for one member when its key is fixed when the model
-        compiles and the members of its source are known then (`_known`): the one that the key selects
-        (`select`), or none below the first key, where the read fails if a run evaluates it. None when
-        only a run knows it, so that the lookup needs each member of its source."""
+    def _lookup(self, source, key, member, item, found):
+        """The members a lookup needs. Keep all possible dependencies for a moving key or source.
+        For a known key the exact winner is safe only outside the next key's comparison band."""
         at = self.exact(key)
-        if at is None:
-            return None
-        members = yield self._known(source, member, item)
-        if members is None:
-            return None
-        found = None
+        if at is not None and not source.steps and source.start[0] == 'instances':
+            # No source or key fields to read. Keep a chain of n lookups linear by examining only
+            # the exact candidate and its successor, rather than copying all n members each time.
+            order = self.member_order(source.start[1])
+            chosen = order.select(at)
+            if chosen is None:
+                return {}
+            row = order.numbers[chosen]
+            members = {name: order.numbers[name] for name in order.ids[row : row + 2]}
+        else:
+            reached = yield self._walk(source, member, item, found)
+            found.update((yield self._needs(key, member, item)))
+            members = None if at is None else (yield self._known(source, member, item))
+            if members is None:
+                return reached
+        winner = None
         for name, number in members.items():
             if number > at:
                 if self.literals.ordered('ge', at, Fraction(number)):
                     return {}  # The run may select a different dependency.
-            elif found is None or number >= members[found]:
-                found = name
-        return {} if found is None else {found: None}
+            elif winner is None or number >= members[winner]:
+                winner = name
+        return {} if winner is None else {winner: None}
 
     def _known(self, read, member, item):
         """The members of a collection read with their keys at the start ({id: key}, in the order of

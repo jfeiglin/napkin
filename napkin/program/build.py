@@ -1005,6 +1005,10 @@ class Builder:
 
     def program(self):
         """The program, unchecked: for a test of the checker."""
+        return self._program(None)
+
+    def _program(self, structural):
+        """Place the parts and collect the structural lookups that a check may specialize."""
         templates = [self._template(name, parts) for name, parts in self._templates.items()]
         pending = {}
         templates = self._members_of(templates, pending)
@@ -1017,11 +1021,14 @@ class Builder:
         draft = replace(
             draft, templates=tuple(_flow_units(resolver, template) for template in draft.templates)
         )
-        placed = _placed_program(draft)
+        placed = _placed_program(draft, structural=structural)
         enums = tuple(p.Enum(handle.name, handle.members) for handle in self._enums.values())
-        program = replace(placed, units=self._units((placed, tuple(pending.values()))), enums=enums)
+        program = replace(placed, units=self._units(placed), enums=enums)
         if pending:
-            targets = checking.fixed_links(program, pending)
+            # Units only used to calculate link targets belong to the check, not the artifact.
+            link_units = self._units(tuple(pending.values()))
+            units = tuple(dict.fromkeys(program.units + link_units))
+            targets = checking.fixed_links(replace(program, units=units), pending)
             templates = []
             for template in program.templates:
                 members = []
@@ -1035,7 +1042,6 @@ class Builder:
                     members.append(replace(member, links=links))
                 templates.append(replace(template, members=tuple(members)))
             program = replace(program, templates=tuple(templates))
-            program = replace(program, units=self._units(program))
         return program
 
     def finish(self):
@@ -1043,13 +1049,14 @@ class Builder:
         construction: `ProgramError` with each refusal of `check.check`, else with each refusal of
         the declared solvers (`solvers.problems`), which read a program that the check passed, with
         structural paths resolved and value lookups kept for the run."""
-        program = self.program()
-        selected = {}
+        structural = set()
+        program = self._program(structural)
+        selected = {} if structural else None
         found = checking.check(program, selected=selected)
         if found:
             raise checking.ProgramError(found)
-        if selected:
-            program = _placed_program(program, selected)
+        if selected and not structural.isdisjoint(selected):
+            program = _placed_program(program, selected=selected)
             program = replace(program, units=self._units(program))
         found = solvers.problems(program)
         if found:
@@ -1224,45 +1231,48 @@ def _has_origin(record):
     return is_dataclass(record) and any(item.name == 'origin' for item in fields(record))
 
 
-def _placed_program(program, selected=None):
+def _placed_program(program, *, structural=None, selected=None):
+    """Record structural lookups on the first placement. Replacing a selected lookup (e.g. a
+    flow end) removes its key, so number draws again only when such a replacement happens."""
+    lookups = structural, selected
     return replace(
         program,
-        templates=tuple(_placed(each, each.name, selected) for each in program.templates),
-        root=tuple(_placed(each, each.name, selected) for each in program.root),
-        setup=tuple(_placed(each, f'setup[{index}]', selected) for index, each in enumerate(program.setup)),
+        templates=tuple(_placed(each, each.name, lookups) for each in program.templates),
+        root=tuple(_placed(each, each.name, lookups) for each in program.root),
+        setup=tuple(_placed(each, f'setup[{index}]', lookups) for index, each in enumerate(program.setup)),
         asserts=tuple(
-            _placed(each, f'assert[{index}]', selected) for index, each in enumerate(program.asserts)
+            _placed(each, f'assert[{index}]', lookups) for index, each in enumerate(program.asserts)
         ),
     )
 
 
-def _placed_items(items, field, origin, selected):
+def _placed_items(items, field, origin, lookups):
     """The parts of a tuple, each with its origin: by its name, its member, or its place."""
     label = _LABELS.get(field, field)
     placed = []
     for index, each in enumerate(items):
         if isinstance(each, p.Case):
-            placed.append(_placed(each, f'{origin}.{each.member}', selected))
+            placed.append(_placed(each, f'{origin}.{each.member}', lookups))
         elif getattr(each, 'name', None):
-            placed.append(_placed(each, f'{origin}.{each.name}', selected))
+            placed.append(_placed(each, f'{origin}.{each.name}', lookups))
         else:
-            placed.append(_placed(each, f'{origin}.{label}[{index}]', selected))
+            placed.append(_placed(each, f'{origin}.{label}[{index}]', lookups))
     return tuple(placed)
 
 
-def _placed(record, origin, selected):
+def _placed(record, origin, lookups):
     """A record with its origin and its parts', its expressions with their names spelled, and the
     sites of its draws numbered in the order in which they are written."""
-    counter = {'draw': 0, 'selected': selected}
+    counter = {'draw': 0, 'lookups': lookups}
     changes = {'origin': origin} if _has_origin(record) else {}
     for item in fields(record):
         if item.name == 'origin':
             continue
         value = getattr(record, item.name)
         if isinstance(value, tuple) and any(_has_origin(each) for each in value):
-            changes[item.name] = _placed_items(value, item.name, origin, selected)
+            changes[item.name] = _placed_items(value, item.name, origin, lookups)
         elif _has_origin(value):
-            changes[item.name] = _placed(value, f'{origin}.{item.name}', selected)
+            changes[item.name] = _placed(value, f'{origin}.{item.name}', lookups)
         else:
             changes[item.name] = _inner(value, origin, counter)
     return replace(record, **changes)
@@ -1275,19 +1285,21 @@ def _inner(value, origin, counter):
     if isinstance(value, Formula):
         return Formula(_spelled_expr(value.expr, origin, counter))
     if isinstance(value, Path):
-        # A structural path (e.g. a flow end) must be fixed before a run is configured.
-        # An expression read in _placed_read keeps its lookup, including nested lookups.
-        if counter['selected'] and value.start in counter['selected']:
-            return Path(counter['selected'][value.start], value.steps)
-        return _placed_path(value, origin, counter)
+        # Expression reads (including the same path) go through `_placed_read` instead.
+        structural, selected = counter['lookups']
+        if selected and value.start in selected:
+            return Path(selected[value.start], value.steps)
+        path = _placed_path(value, origin, counter)
+        if structural is not None and isinstance(path.start, Lookup):
+            structural.add(path.start)
+        return path
     if isinstance(value, p.Priority):
         return p.Priority(tuple(_inner(each, origin, counter) for each in value.items))
     if isinstance(value, p.Reset):
         return p.Reset(value.kind, _spelled_expr(value.expr, origin, counter))
     if isinstance(value, p.Member):
         values = tuple(
-            (name, _inner(init, f'{value.id}.{name}', {'draw': 0, 'selected': counter['selected']}))
-            for name, init in value.values
+            (name, _inner(init, f'{value.id}.{name}', {**counter, 'draw': 0})) for name, init in value.values
         )
         return replace(value, values=values)
     if isinstance(value, tuple):

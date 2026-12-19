@@ -1,5 +1,7 @@
 """Text and builder paths retain exactly the dependencies of a fixed member lookup."""
 
+from unittest.mock import Mock
+
 import pytest
 
 from napkin.engine.timeline import Plan
@@ -9,7 +11,7 @@ from napkin.program import build as b
 from napkin.program.canonical import program_bytes
 from napkin.program.check import ProgramError
 from napkin.program.config import Configuration, Request
-from napkin.program.refs import Lookup
+from napkin.program.refs import Lookup, Named
 
 from .examples import UNITS
 
@@ -95,7 +97,8 @@ observed = formula(reader.neighbor.amount)
     for name in ('first', 'middle', 'last'):
         builder.member(entry, name)
     reader = builder.template('Reader', b.link('neighbor', 'Entry'))
-    builder.member(reader, 'reader', neighbor=entry.instances.at(1))
+    # The key's temporary unit must be checked but must not enter the compiled artifact.
+    builder.member(reader, 'reader', neighbor=entry.instances.at(b.q(2, 'h') / b.q(2, 'h')))
     builder.root(
         b.value('cursor', '', 1), b.value('observed', 'L', b.formula(b.named('reader').neighbor.amount))
     )
@@ -103,3 +106,64 @@ observed = formula(reader.neighbor.amount)
     for program in (source, built):
         assert program.template('Reader').members[0].links == (('neighbor', 1),)
     assert program_bytes(source) == program_bytes(built)
+
+
+@pytest.mark.parametrize('structural', [False, True])
+def test_only_an_actual_structural_selection_repeats_placement(monkeypatch, structural):
+    builder = b.Builder(UNITS)
+    entry = builder.template('Entry', b.value('amount', 'L', 1))
+    builder.member(entry, 'first')
+    builder.member(entry, 'second')
+    chosen = entry.instances.at(1)
+    builder.root(
+        b.value('picked', 'L', b.formula(chosen.amount)),
+        b.value('coin', '', b.draw(b.uniform(0, 1)) + b.draw(b.uniform(1, 2))),
+    )
+    if structural:
+        builder.entity('drain', b.flow('take', chosen.amount, b.SINK, request=b.q(1, 'L/h')))
+
+    placement, units = Mock(wraps=b._placed_program), Mock(wraps=builder._units)
+    monkeypatch.setattr(b, '_placed_program', placement)
+    monkeypatch.setattr(builder, '_units', units)
+    program = builder.finish()
+    if not structural:
+        assert placement.call_count == units.call_count == 1
+    assert isinstance(program.root[0].init.expr.reads[0][1].start, Lookup)
+    assert [read.site for _, read in program.root[1].init.reads] == ['coin.draw[0]', 'coin.draw[1]']
+    if structural:
+        assert program.template('drain').flows[0].source.start == Named('second')
+
+
+@pytest.mark.parametrize(
+    'source',
+    ['Entry.instances', 'rows', '<second, first>', 'Entry.instances.where(true)', 'Entry.instances.by(rank)'],
+)
+def test_an_unambiguous_key_keeps_the_selected_members_cycle(source):
+    text = f"""scenario "Dependency at a key"
+    horizon 1 h
+Entry:
+    rank: number = 0
+    total = formula(1)
+first: Entry
+    total = formula({source}.at(0.5).total)
+second: Entry
+    rank = 1
+rows = Entry.instances
+"""
+    with pytest.raises(LanguageError) as caught:
+        compile_text(text, UNITS)
+    (problem,) = [item for item in caught.value.problems if item.code == 'cycle']
+    assert problem.message.startswith('first.total reads first.total')
+
+
+def test_removing_a_structural_key_preserves_the_first_draw_site_of_its_flow():
+    builder = b.Builder(UNITS)
+    entry = builder.template('Entry', b.value('amount', 'L', 1))
+    builder.member(entry, 'first')
+    builder.member(entry, 'second')
+    chosen = entry.instances.at(b.ifelse(True, 1, b.draw(b.uniform(0, 1))))
+    request = b.draw(b.uniform(1, 2, 'L/h'))
+    builder.entity('drain', b.flow('take', chosen.amount, b.SINK, request=request))
+    (flow,) = builder.finish().template('drain').flows
+    assert flow.source.start == Named('second')
+    assert flow.request.reads[0][1].site == 'drain.take.draw[0]'
