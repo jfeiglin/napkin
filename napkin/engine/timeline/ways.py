@@ -68,6 +68,7 @@ from dataclasses import replace
 
 from ...core import expr as nodes
 from ...core.fold import walked
+from ...core.union_find import UnionFind
 from ..failures import InternalFault, SimulationError
 from ..solve import Solver
 from .component import ComponentWay
@@ -768,14 +769,7 @@ class Ways:
             walked(level_of(index, set()))
         # A set whose settings read a rate of another set that moves between moments integrates
         # with it, on the sparse integrator, level by level (`Sparse`): they are one instance.
-        together = list(range(len(made)))
-
-        def root(index):
-            while together[index] != index:
-                together[index] = together[together[index]]
-                index = together[index]
-            return index
-
+        together = UnionFind(len(made))
         moving = [False] * len(made)  # whether the rates of each new set move between moments
         integrates = [False] * len(made)
         for index in sorted(range(len(made)), key=lambda index: level[index]):
@@ -802,19 +796,17 @@ class Ways:
                         'engine does not integrate a set of stores with a moving solver (docs/known-issues.md)',
                         kind='moving_read',
                     )
-                together[root(index)] = root(owner)
+                together.join(index, owner)
         for index, connected in enumerate(made):
             if method_of(connected) == DECLARED and moving[index]:
                 # A declared solver's set that follows a set that moves moves too (`MovingDeclared`).
                 made[index] = replace(connected, moves=True, group=replace(connected.group, moves=True))
-        joined = {}
-        for index in range(len(made)):
-            joined.setdefault(root(index), []).append(index)
-        for members in joined.values():
+        joined = together.groups()
+        for members in joined:
             if len(members) > 1:
                 for index in members:
                     integrates[index] = True
-        return made, level, list(joined.values()), integrates
+        return made, level, joined, integrates
 
     def _register(self, connected, depth, key=None):
         """A new set: its id, its level and what it reads; a restored set keeps its own id

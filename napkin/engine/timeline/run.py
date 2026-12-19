@@ -83,6 +83,7 @@ from ...core import expr as nodes
 from ...core.comparisons import Comparisons, against, band_width, collapsed_interval
 from ...core.errors import ExpressionError, digits
 from ...core.fold import walked
+from ...core.union_find import UnionFind
 from ...expressions import evaluate
 from ...program.checkpoint import CheckpointError
 from ...program.config import ConfigurationError
@@ -642,27 +643,23 @@ class Run:
             for name, value in plan.values.items()
             if value.kind == STATE and not value.boolean and isinstance(values.get(name), int | float)
         ]
-        parent = {name: name for name in stores}
-
-        def root(name):
-            while parent[name] != name:
-                parent[name] = parent[parent[name]]
-                name = parent[name]
-            return name
-
+        components = UnionFind(stores)
         for connection in plan.connections.values():
             if connection.source is not None and connection.sink is not None:
-                parent[root(connection.source)] = root(connection.sink)
+                components.join(connection.source, connection.sink)
         largest = {}
         for name in stores:
-            largest[root(name)] = max(largest.get(root(name), 0.0), abs(values[name]))
+            key = components.find(name)
+            largest[key] = max(largest.get(key, 0.0), abs(values[name]))
         found = {}
         for name in stores:
             if self.scales[name] is not None:
                 found[name] = abs(self.scales[name])
                 continue
             unit = plan.values[name].unit
-            size = max(plan.units.scale(unit) if unit else 1.0, abs(values[name]), largest[root(name)])
+            size = max(
+                plan.units.scale(unit) if unit else 1.0, abs(values[name]), largest[components.find(name)]
+            )
             for bound in self.bounds[name]:
                 if math.isfinite(bound):
                     size = max(size, abs(bound))

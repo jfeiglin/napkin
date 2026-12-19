@@ -164,6 +164,7 @@ from ...core import expr as nodes
 from ...core.comparisons import Binding
 from ...core.errors import ExpressionError
 from ...core.fold import walked
+from ...core.union_find import UnionFind
 from ...core.units import rational
 from ...expressions import UnitSystem, evaluate
 from ...program import parts as p
@@ -3146,18 +3147,7 @@ class Plan:
         an actual rate, a served fraction or a result of another set makes the set settle after that
         one; of its own set, it is a relation between the unknowns of one calculation, which only a
         declared solver can state, as a relation of its own."""
-        parent = {}
-
-        def root(item):
-            parent.setdefault(item, item)
-            while parent[item] != item:
-                parent[item] = parent[parent[item]]
-                item = parent[item]
-            return item
-
-        def join(a, b):
-            parent[root(a)] = root(b)
-
+        components = UnionFind()
         joined = {}  # the stores of `moving` that some leaves read -> the same, joined once
 
         def moving_of(leaves):
@@ -3168,38 +3158,38 @@ class Plan:
             if found is None:
                 found = joined[stores] = tuple(stores)
                 for a, b in pairwise(found):
-                    join(('store', a), ('store', b))
+                    components.join(('store', a), ('store', b))
             return found
 
         reads, near = {}, {}  # near: the stores of `moving` that a flow's settings or a problem read
         storeless = set()
         for name in flows:
             flow = self.flows[name]
-            root(name)
+            components.find(name)
             for connection in flow.connections:
                 for end in (connection.source, connection.sink):
                     if end is not None:
-                        join(('store', end), name)
+                        components.join(('store', end), name)
             found = reads[name] = self.settings_reads(flow)
             if flow.kind == DIRECTED and flow.source is None and flow.sink is None:
                 storeless.add(name)
             elif stores := near.setdefault(name, moving_of(found.leaves)):
-                join(('store', stores[0]), name)
+                components.join(('store', stores[0]), name)
             if name in self.solved_flows:
-                join(('solver', self.solved_flows[name]), name)
+                components.join(('solver', self.solved_flows[name]), name)
         problems = {}  # what the problem of each solver reads beyond the settings of its flows
-        mine = {item[1] for item in parent if isinstance(item, tuple) and item[0] == 'solver'}
+        mine = {item[1] for item in components if isinstance(item, tuple) and item[0] == 'solver'}
         for sid in sorted(mine | set(self.solvers if solvers is None else solvers)):
-            root(('solver', sid))
+            components.find(('solver', sid))
             found = problems[sid] = self.field_inputs(
                 self.reads_now(Expanded.union(self.expansion(node) for node in self.solvers[sid].nodes(self)))
             )
             if stores := near.setdefault(('solver', sid), moving_of(found.leaves)):
-                join(('store', stores[0]), ('solver', sid))
+                components.join(('store', stores[0]), ('solver', sid))
         sets, stores_of, owner = {}, {}, {}
-        for item in list(parent):
+        for item in components:
             if isinstance(item, tuple) and item[0] == 'solver':
-                key = root(item)
+                key = components.find(item)
                 sets.setdefault(key, ([], []))
                 if key in owner:
                     self.fail(
@@ -3218,15 +3208,16 @@ class Plan:
                 stores_of.setdefault(key, set()).update(stores)
 
         for sid in problems:
-            add(root(('solver', sid)), near[('solver', sid)])
+            add(components.find(('solver', sid)), near[('solver', sid)])
         for name in flows:
-            sets.setdefault(root(name), ([], []))[1].append(name)
+            key = components.find(name)
+            sets.setdefault(key, ([], []))[1].append(name)
             for connection in self.flows[name].connections:
                 for end in (connection.source, connection.sink):
                     if end is not None:
-                        stores_of.setdefault(root(name), set()).add(end)
+                        stores_of.setdefault(key, set()).add(end)
             if name not in storeless:
-                add(root(name), near[name])
+                add(key, near[name])
         place = self._place_of()
         for key, (stores, _) in sets.items():
             stores.extend(sorted(stores_of.get(key, ()), key=place))

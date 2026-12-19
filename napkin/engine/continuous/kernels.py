@@ -20,6 +20,7 @@ from ...core import linear as forms
 from ...core import ops, signs
 from ...core.errors import ExpressionError
 from ...core.fold import PARTS, walked
+from ...core.union_find import UnionFind
 from ...expressions import evaluate, names_in
 
 # The coefficients of the [13/13] Pade approximant of the exponential, and the largest 1-norm for
@@ -494,20 +495,14 @@ def _shares_held(system, run, field, moving):
         [index[end] for end in (flow.source, flow.target) if end and index[end] in held]
         for flow in system.flows.values()
     ]
-    group = {i: i for i in held}
-
-    def root(i):
-        while group[i] != i:
-            i = group[i]
-        return i
-
+    components = UnionFind(held)
     for met in ends:
         if len(met) == 2:
-            group[root(met[0])] = root(met[1])
+            components.join(met[0], met[1])
     moves, changed = set(), set()
     for j, met in enumerate(ends):
         if met:
-            joined = root(met[0])
+            joined = components.find(met[0])
             if j in moving:
                 moves.add(joined)
             if field.asked is None or field.delivered[j] != field.asked[j]:

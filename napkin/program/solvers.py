@@ -56,6 +56,7 @@ from itertools import pairwise
 from ..core import expr as nodes
 from ..core import ops, signs
 from ..core.fold import PARTS
+from ..core.union_find import UnionFind
 from . import check
 from . import parts as p
 from .refs import (
@@ -558,26 +559,18 @@ def _connected(program, paths):
     if len(instances) < 2:
         return []
     rows = _Rows(program, paths)
-    parent = {}
-
-    def find(node):
-        parent.setdefault(node, node)
-        while parent[node] != node:
-            parent[node] = parent[parent[node]]
-            node = parent[node]
-        return node
-
+    components = UnionFind()
     for template in program.templates:
         scope = check.Scope(template)
         for row in range(len(template.members)):
             for flow in template.flows:
-                rows.join(flow, flow.name, (template.name, row), scope, find, parent)
+                rows.join(flow, flow.name, (template.name, row), scope, components)
             for event in template.events:
                 inner = check.Scope(template, event)
                 for local in event.locals:
                     if isinstance(local, p.Flow):
                         rows.join(
-                            local, f'{event.name}.{local.name}', (template.name, row), inner, find, parent
+                            local, f'{event.name}.{local.name}', (template.name, row), inner, components
                         )
     owners, out = {}, []
     for template in program.templates:
@@ -594,7 +587,7 @@ def _connected(program, paths):
                     if shared[entry] is None:
                         shared[entry] = rows.walk(entry, (template.name, row), scope)
                     places += shared[entry]
-                sets = {find(('flow', *place[1:])) for place in places if place[0] == 'rate'}
+                sets = {components.find(('flow', *place[1:])) for place in places if place[0] == 'rate'}
                 other = next(
                     (found for found in (owners.setdefault(each, name) for each in sets) if found != name),
                     None,
@@ -623,17 +616,8 @@ def _coupled(program, paths):
     here lies in one set of the run, which refuses two solvers in one set."""
     rows = _Rows(program, paths, exact=True)
     reads = _Reads(program, paths, rows)
-    parent, joined, moving, settings = {}, {}, set(), []
-
-    def find(node):
-        parent.setdefault(node, node)
-        while parent[node] != node:
-            parent[node] = parent[parent[node]]
-            node = parent[node]
-        return node
-
-    def union(a, b):
-        parent[find(a)] = find(b)
+    components = UnionFind()
+    joined, moving, settings = {}, set(), []
 
     def join(found, node, kept=None):
         """Join a node with the places of `found` (a frozenset), those of `kept` alone if given. The
@@ -642,10 +626,10 @@ def _coupled(program, paths):
         if key not in joined:
             chosen = [place for place in found if kept is None or place in kept]
             for a, b in pairwise(chosen):
-                union(a, b)
+                components.join(a, b)
             joined[key] = chosen[0] if chosen else None
         if joined[key] is not None:
-            union(node, joined[key])
+            components.join(node, joined[key])
 
     for template in program.templates:
         scope = check.Scope(template)
@@ -653,7 +637,7 @@ def _coupled(program, paths):
             at = (template.name, row)
             for flow in template.flows:
                 node, live = ('flow', *at, flow.name), []
-                find(node)
+                components.find(node)
                 for connection in flow.legs if flow.kind == p.LEGS else (flow,):
                     live += [
                         (setting.expr, at, scope)
@@ -669,7 +653,7 @@ def _coupled(program, paths):
                         for place in rows.walk(end, at, scope):
                             if place[0] == 'value':
                                 moving.add(place)
-                                union(place, node)
+                                components.join(place, node)
                                 live += reads.endpoint(place, side)
                 if flow.kind != p.DIRECTED or any(isinstance(end, Path) for end in (flow.source, flow.sink)):
                     settings.append((node, live))
@@ -697,7 +681,7 @@ def _coupled(program, paths):
             for row in range(len(template.members)):
                 at = (template.name, row)
                 node = ('solver', *at, solver.name)
-                find(node)
+                components.find(node)
                 for entry in solver.solve_for:
                     found = shared.get(entry)
                     if found is None:
@@ -716,7 +700,7 @@ def _coupled(program, paths):
         for solver in template.solvers:
             for row in range(len(template.members)):
                 name = f'{template.members[row].id}.{solver.name}'
-                other = owners.setdefault(find(('solver', template.name, row, solver.name)), name)
+                other = owners.setdefault(components.find(('solver', template.name, row, solver.name)), name)
                 if other != name:
                     out.append(
                         check.Diagnostic(
@@ -874,15 +858,15 @@ class _Rows:
         self.program, self.paths, self.exact = program, paths, exact
         self.templates = {template.name: template for template in program.templates}
 
-    def join(self, flow, name, at, scope, find, parent):
+    def join(self, flow, name, at, scope, components):
         """Join a flow of a member with the stores at its ends."""
-        node = find(('flow', *at, name))
+        node = components.find(('flow', *at, name))
         for connection in flow.legs if flow.kind == p.LEGS else (flow,):
             for end in (connection.source, connection.sink):
                 if isinstance(end, Path):
                     for place in self.walk(end, at, scope):
                         if place[0] == 'value':
-                            parent[find(place)] = node
+                            components.join(place, node)
 
     def walk(self, path, at, scope):
         """The places that a path of a scope names at the member `at` ((template, row), or None)."""

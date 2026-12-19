@@ -127,6 +127,7 @@ from itertools import combinations, product
 
 import numpy as np
 
+from ..core.union_find import UnionFind
 from . import failures
 from .failures import InternalFault, SearchTooLarge, SimulationError
 from .numerics import (
@@ -893,25 +894,15 @@ def _groups_of(model):
         if not any(kept[p][0] for p in raising):
             for p in raising:
                 del kept[p]
-    parent = list(range(size))
-
-    def root(k):
-        while parent[k] != k:
-            parent[k] = parent[parent[k]]
-            k = parent[k]
-        return k
-
+    components = UnionFind(size)
     for members, other in kept.values():
         joined = [k for k, *_ in members] + [k for k, _ in other]
         for k in joined[1:]:
-            parent[root(k)] = root(joined[0])
-    found = {}
-    for k in range(size):
-        if k not in idle:
-            found.setdefault(root(k), []).append(k)
+            components.join(k, joined[0])
+    found = components.groups(exclude=idle)
     if not idle and len(kept) == len(points) and len(found) == 1:
         return None
-    return [(_Group(model, numbers, kept), numbers) for numbers in found.values()]
+    return [(_Group(model, numbers, kept), numbers) for numbers in found]
 
 
 def _greatest(found, endless):
@@ -1156,21 +1147,12 @@ class _Model:
                         and set(points[p].flow) == set(points[q].flow)
                     ):
                         return False
-        parent = {}
-
-        def root(x):
-            while parent.setdefault(x, x) != x:
-                parent[x] = parent[parent[x]]
-                x = parent[x]
-            return x
-
+        components = UnionFind()
         for u, unit in enumerate(self.units):
             flows = {k for p in unit if p is not None for k in self.points[p].flow}
             for k in flows:
-                a, b = root(('unit', u)), root(('flow', k))
-                if a == b:
+                if not components.join(('unit', u), ('flow', k)):
                     return False
-                parent[a] = b
         return True
 
     # ---- the values of the flows
