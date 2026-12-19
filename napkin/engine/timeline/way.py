@@ -1147,7 +1147,9 @@ class MovingTransfers(Way):
             if isinstance(node, nodes.Ref) and node.name in self.run.env and not expansion.time:
                 value = plan.values[node.name]
                 if value.kind == 'capture':
-                    return rational(self.run.env[node.name]), 0
+                    # An endpoint awaiting its first capacity assignment has no finite limit yet.
+                    amount = self.run.env[node.name]
+                    return None if amount == inf else (rational(amount), 0)
             if expansion.leaves or expansion.stepped:
                 return None
             integral = clock_primitive(node, plan, expansion)

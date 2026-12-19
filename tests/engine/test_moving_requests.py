@@ -108,3 +108,25 @@ def test_an_exclusive_endpoint_sets_a_turn_and_a_shared_one_only_limits_sharing(
     assert record.failure is None
     (levels,) = read(record, program, ['yard.receiver'], [1, 2, 3, 4, 5])
     assert levels.values == pytest.approx([0.5, 2, 4.5, 7.5, 10.5])
+
+
+@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('side', ['outflow', 'inflow'])
+def test_a_future_capacity_has_no_turn_until_the_stage_sets_it(side, method):
+    source = PUMP.replace('        outflow.capacity = 2 L/h\n', '')
+    if side == 'inflow':
+        source = (
+            source.replace('        inflow.capacity = 4 L/h\n', '')
+            .replace('SOURCE -> this.receiver', 'this.donor -> SINK')
+            .replace('this.donor.outflow.capacity', 'this.receiver.inflow.capacity')
+        )
+    if method == 'moving_declared':
+        source += SOLVER.replace('yard.feed', 'yard.pump').replace('yard.drain', 'yard.second')
+    run, program = stopped(source, method, 'set_cap', 'pause')
+    assert not run.ways.instance_of('yard.pump').cap_turns
+    assert isinstance(run.resume(), Checkpoint)
+    assert run.ways.instance_of('yard.pump').cap_turns == [3.0]
+    record = run.resume()
+    assert record.failure is None
+    (levels,) = read(record, program, ['yard.receiver'], [1, 2, 3, 4, 5])
+    assert levels.values == pytest.approx([0.5, 2, 4.5, 7.5, 10.5])

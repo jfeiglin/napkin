@@ -20,6 +20,9 @@ Use the original engine to resume a checkpoint from an older build.
   Each probe counts toward the fair-sharing budget.
 - The Python API rejects nonfinite horizons, converts edits exactly before checking their bounds
   and accepts a single iterator of times for several requested values.
+- A stage can give an endpoint its first capacity while its flow follows a changing request.
+  The run now treats that endpoint as unlimited until the assignment. Previously it could
+  fail at startup when converting the missing capacity to a fraction.
 - Signed settings of direct `SOURCE -> SINK` flows remain an [open language question](docs/known-issues.md).
 
 **The language, version 0.2.4** ([docs/language/README.md](docs/language/README.md)).
