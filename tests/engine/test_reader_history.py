@@ -4,13 +4,17 @@ value that the reader reads from it; a fit of the reader's values for a value th
 values that a record lists (`Reader.keys`)."""
 
 import pickle
+from dataclasses import replace
 
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline.plan import Plan
+from napkin.engine.report import Lag, report
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.record import Reader, key_of, named, stock_ledgers
 from napkin.model.compile import compile_text
+from napkin.program.checkpoint import Breakpoint, Checkpoint
+from tests.engine.lag_bend_cases import bend_model
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 
@@ -42,6 +46,89 @@ def test_the_curve_of_a_value_that_the_reader_works_out_gives_what_read_gives(ra
         history = reader.history(key_of(program, path))
         (reading,) = read(record, program, [path], times)
         assert [history.at(t) for t in times] == pytest.approx(list(reading.values), abs=1e-9), path
+
+
+@pytest.mark.parametrize('selective', (False, True))
+def test_a_lag_of_an_alias_keeps_the_bends_of_its_private_dependency(selective):
+    model = compile_text(bend_model(0)[0] + '    seen = formula(this.credit)\n', UNITS)
+    program, cfg = model.program, model.configuration
+    key = key_of(program, 'yard.seen')
+    paths = ['yard.seen']
+    if selective:
+        cfg = replace(cfg, request=replace(cfg.request, everything=False, keys=(key,)))
+    else:
+        paths.append('yard.credit')
+    record = run(program, cfg)
+    assert record.failure is None
+    assert Reader.of(record, program).history(key).at(0.52) == pytest.approx(0.53)
+    delayed = report(record, program, cfg, paths, [1], {p: Lag(0, 1) for p in paths})
+    for reading in delayed.values:
+        assert reading.values == pytest.approx((0.5001,), abs=1e-9)
+
+
+def test_a_fit_follows_the_definition_active_on_each_interval():
+    source = bend_model(0)[0].replace(
+        '    credit = ',
+        '    credit = formula(this.x)\n    controls = event():\n        after 0.25 h:\n            this.credit = ',
+    )
+    model = compile_text(source + '    seen = formula(this.credit)\nyard.controls.start()\n', UNITS)
+    program, cfg = model.program, model.configuration
+    record = run(program, cfg)
+    assert record.failure is None
+    history = Reader.of(record, program).history(key_of(program, 'yard.seen'))
+    assert [history.at(t) for t in (0.1, 0.515, 0.52, 0.525)] == pytest.approx((0.1, 0.52, 0.53, 0.53))
+
+
+RATE_REPLAY = """scenario "Rate replay"
+    horizon 1001 h
+Table:
+    input hour: h = 0 h
+    input pace: L/h = 1 L/h
+first: Table
+second: Table
+    hour = 1000 h
+    pace = 8 L/h
+yard:
+    water: L = 0 L
+    seen: L/h = 0 L/h
+    pace = formula(Table.instances.by(hour).at(t).pace)
+    flow pipe: SOURCE -> this.water
+        request = 1 L/h
+    controls = event():
+        after 1 h:
+            this.pipe.request = formula(this.pace)
+        after 998.9999995 h:
+            this.seen = this.pipe.request
+yard.controls.start()
+"""
+
+
+@pytest.mark.parametrize('selective', (False, True))
+@pytest.mark.parametrize('alias', (False, True))
+def test_a_redefined_rate_keeps_its_exact_key_when_read_back_inside_the_time_band(selective, alias):
+    source = RATE_REPLAY
+    if alias:
+        source = source.replace('    flow pipe:', '    relay = formula(1 L/h)\n    flow pipe:')
+        source = source.replace('request = 1 L/h', 'request = formula(this.relay)')
+        source = source.replace('this.pipe.request = formula(this.pace)', 'this.relay = formula(this.pace)')
+    model = compile_text(source, UNITS)
+    program, cfg = model.program, model.configuration
+    paths = ['yard.seen', 'yard.pipe.actual_rate', 'yard.pipe.request', 'yard.pace']
+    if selective:
+        keys = tuple(key_of(program, path) for path in paths)
+        cfg = replace(cfg, request=replace(cfg.request, everything=False, keys=keys))
+    machine = Run(Plan.of(program, cfg), (Breakpoint('yard.controls.step[1]'),))
+    stop = machine.run()
+    assert isinstance(stop, Checkpoint)
+    restored = Run.restored(Plan.of(program, cfg), loads(dumps(stop))).resume()
+    for record in (run(program, cfg), machine.resume(), restored):
+        assert record.failure is None
+        # The same query times apply to every row, even for a single-pass iterator.
+        times = iter([1000, 999.9999995, 0, 999.9999995])
+        seen, actual, request, pace = read(record, program, paths, times)
+        assert seen.values == (1, 1, 0, 1)
+        assert actual.values == request.values == (8, 1, 1, 1)
+        assert pace.values == (8, 8, 1, 8)
 
 
 def test_the_curve_is_cut_at_a_corner_and_a_yes_no_at_its_change(ran):

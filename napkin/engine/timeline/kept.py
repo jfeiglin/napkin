@@ -204,6 +204,21 @@ class Since:
         return True
 
 
+def changes(plan, position):
+    """The facts reached since `position`, the occurrences that finished, and whether to rebuild
+    a finding that reads the tables of `READ` whole. The recorder and `Kept` follow the same rules."""
+    changed, finished = set(), set()
+    for index in range(position, len(plan.structure)):
+        what, about = plan.structure[index]
+        found = reached(what, about)
+        if found is EVERY or not READ.isdisjoint(found):
+            return changed, finished, True
+        changed.update(found)
+        if what == FINISHED:
+            finished.add(about)
+    return changed, finished, False
+
+
 class Kept:
     """The findings of one kind about the structure of a run (see the module): `get` gives a
     finding, found one time until a fact that it read changes, and `table` a table of findings that
@@ -272,16 +287,7 @@ class Kept:
         registered = None if self.names is None else self.names()
         if len(structure) == self.followed and registered is self.registered:
             return
-        changed, finished, everything = set(), set(), False
-        for index in range(self.followed, len(structure)):
-            what, about = structure[index]
-            found = reached(what, about)
-            if found is EVERY or not READ.isdisjoint(found):
-                everything = True  # what each value reads, or what a setting is, is found again
-            else:
-                changed.update(found)
-                if what == FINISHED:
-                    finished.add(about)
+        changed, finished, everything = changes(self.plan, self.followed)
         self.followed = len(structure)
         before, self.registered = self.registered, registered
         if before is not None and before is not registered:

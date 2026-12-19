@@ -124,7 +124,7 @@ from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from itertools import islice, pairwise
+from itertools import pairwise
 from operator import attrgetter, itemgetter
 
 import numpy as np
@@ -168,6 +168,7 @@ from ..numerics import (
     SEAM_ROUNDOFF,
 )
 from .collections import Members, at_or_below, known
+from .kept import changes
 from .plan import (
     BUILTINS,
     CHANGED,
@@ -424,11 +425,13 @@ def _fitted_value(value, start, end, tolerance, rounding=None):
     return pieces
 
 
-def _layers(node):
-    """The corners of the operations of a node that are made of smooth pieces (`integrate.corners`), in
-    layers (`switch_layers`): the corners that a fit of the node finds first (`_bend_times`)."""
-    pairs = dict.fromkeys(pair for branch in nodes.breadth_first(node) for pair in corners(branch))
-    return switch_layers(tuple(pairs), {})
+def _layers(formulas):
+    """The corners of the formulas in a fit, inner decisions before their readers. A direct read
+    follows its named formulas too. The recorder already has the cuts of its inputs' histories."""
+    pairs = dict.fromkeys(
+        pair for node in formulas.values() for branch in nodes.breadth_first(node) for pair in corners(branch)
+    )
+    return switch_layers(tuple(pairs), formulas)
 
 
 def _fit_boundaries(start, end, roots, crossing):
@@ -627,24 +630,19 @@ def _derived_value(plan, name):
     )
 
 
-@dataclass(frozen=True)
+@dataclass
 class _Index:
-    """What the recorder found of the first `count` values of its plan (`Recorder._prepare_histories`),
-    under the definitions of `version`, the request `wanting` (`Recorder._wanted`) and the occurrences
-    that had started (`started`; None, of the values of no occurrence): the owners whose start the
-    values of the request that it left out wait on (`waiting`), the derived values (`derived`) in their
-    order (`ordered`), the values that the record lists (`names`), and what each derived collection
-    read (`collected`), which can change with its members."""
+    """How far the recorder has indexed its plan. For each dynamic source keep the reads that
+    depend on it and how many of its members they already cover. An occurrence declared before its
+    start waits for that start before its values can be recorded."""
 
     count: int
     version: int
-    wanting: object
-    started: frozenset
-    waiting: frozenset
-    derived: frozenset
-    ordered: tuple
-    names: tuple
-    collected: dict
+    position: int
+    waiting: set
+    sources: dict
+    sizes: dict
+    dynamic: set  # collections with changing members and their transitive readers
 
 
 # The kinds of the entries of the answers of a solver: a solve, and an answer that it keeps with other
@@ -675,14 +673,15 @@ class Recorder:
         # The values whose histories a selected record holds; None denotes a full record. Every
         # raw trajectory is kept whatever the request, so a value that a later start or definition
         # needs has its history from its own start (`refresh_needed`).
+        self._index = None
+        request = plan.configuration.request
+        self._selection = frozenset(name_of(key) for key in request.keys)
+        self._names = Manifest(request.horizon, request.everything, request.keys).names
         self._wanted = None
         self.refresh_needed()
         # A store that edits changed -> (its start, [(time, amount from outside)]) (`external`).
         self.transfers = {}
         self.fits = Fits()
-        self._indexed_value_count = None
-        self._indexed_version = None
-        self._index = None  # what the last index found (`_Index`), which a plan that grew extends (`_grown`)
         self._dirty = set()
         self._from = math.inf
         self._private = None
@@ -707,9 +706,9 @@ class Recorder:
         made = Entry(float(t), self.round, kind, part, owner, tuple(details.items()))
         self.trace.append(made)
         self._count(made)
-        if kind == 'start':
+        if kind == 'start' and self._index is not None and owner in self._index.waiting:
             # A predeclared occurrence can become visible without growing plan.values.
-            self._indexed_value_count = None
+            self._index = None
 
     # The trace changes at four places, and each keeps what the recorder holds of it: an entry joins
     # it (`entry`), a failed commit takes its last entries back (`take_back`), a checkpoint gives its
@@ -738,6 +737,7 @@ class Recorder:
     def _discount(self, entry):
         """The last entry leaves the trace: what `_count` kept of it goes."""
         if entry.kind == 'start':
+            self._index = None
             left = self._started[entry.owner] - 1
             if left:
                 self._started[entry.owner] = left
@@ -776,6 +776,7 @@ class Recorder:
     def load_trace(self, entries):
         """The trace of a checkpoint is the trace of the run (`saved.py`)."""
         self.trace = list(entries)
+        self._index = None
         self._moved, self._started, self._answers, self._sides = {}, {}, {}, {}
         for entry in self.trace:
             self._count(entry)
@@ -832,6 +833,9 @@ class Recorder:
             view.run = run
         view._private = set()
         view._owned = set()
+        # The projection rebuilds the index before extending any table shared with the live run.
+        view._index = None
+        view._wanted = None if self._wanted is None else self._wanted.copy()
         view.fits = copy(self.fits)
         view.fits.ends = list(self.fits.ends)
         view._histories = dict(self._histories)
@@ -957,76 +961,92 @@ class Recorder:
         self._from = min(self._from, at)
 
     def refresh_needed(self):
-        """The values that a selected record holds, again after a commit changes membership or
-        definitions. A newly needed value takes its history from its start: its raw inputs are all
-        kept from the start."""
-        request = self.plan.configuration.request
-        if request.everything:
+        """Update a selection after a commit. Where only members joined, walk just the inputs of
+        those members and newly declared requested values. A new definition replaces the selection
+        as a whole: a failed commit can then restore the previous one (`moment._Savepoint`)."""
+        plan = self.plan
+        if plan.configuration.request.everything:
             return
         previous = self._wanted
-        self._wanted = needed(self.plan, [name_of(key) for key in request.keys], self.plan.defined)
-        if previous is not None and not self._wanted <= previous:
-            self._indexed_value_count = None  # index the newly held histories (`_prepare_histories`)
-            self._dirty.update(self._wanted - previous)
+        growth = self._growth()
+        if growth is None:
+            self._wanted = needed(plan, self._selection, plan.defined)
+            self._index = None
+            if previous is not None:
+                self._dirty.update(self._wanted - previous)
+            return
+        names, reads, _ = growth
+        reads.update(self._selection.intersection(names))
+        added = needed(plan, reads, plan.defined, previous)
+        if not added:
+            return
+        # A start publishes its selection last, after all the entries of the stage succeeded.
+        previous.update(added)
+        self._dirty.update(added)
+        if not added.issubset(names):
+            # Newly reached earlier values need their histories from their own starts.
+            self._index = None
 
     # ---- the committed histories -----------------------------------------------------------------
 
     def _index_current(self):
+        index = self._index
         return (
-            self._indexed_value_count == len(self.plan.values) and self._indexed_version == self.plan.version
+            index is not None and index.count == len(self.plan.values) and index.version == self.plan.version
         )
 
-    def _prepare_histories(self):
-        """Order the histories that this request retains and index their direct readers: the values
-        that the record keeps (`stored`), and the values that its source-to-sink rates read, fitted for
-        those rates only (`_fitted`), as the rates follow their formulas between their anchors. Of a
-        plan that only grew since the last index, as occurrences start, the new values alone are
-        indexed (`_grown`)."""
-        plan = self.plan
-        request = plan.configuration.request
-        started = self.started()
-        index = self._index = self._grown(started) or self._indexed(started)
-        names, fitted = index.names, self._fitted
-        calculated = index.derived.intersection(names)
-        order = [n for n in names if n not in calculated] + [n for n in index.ordered if n in calculated]
-        self._order = {name: k for k, name in enumerate(order)}
-        self._derived = calculated
-        self._readers = defaultdict(list)
-        self._clock = set()
-        for name in calculated:
-            value = plan.values[name]
-            reads = plan.reads_ever(name) if name in fitted else set()
-            owner = plan.occurrence_of(name)
-            if owner is not None:
-                reads |= {f'{owner}.active', f'{owner}.started'} - {name}
-            for key in reads:
-                self._readers[key].append(name)
-            collection = plan.collections.get(name)
-            if name in plan.defined or (
-                name in fitted
-                and (
-                    (value.node is not None and 't' in nodes.names(value.node))
-                    or (collection is not None and collection.dynamic)
-                    or (collection is not None and collection.indexed)
-                )
-            ):
-                self._clock.add(name)
-        # Each binding starts at its commit. Re-index its readers without invalidating
-        # the closed history of this or any other value.
-        self._names = Manifest(request.horizon, request.everything, request.keys).names
-        for name in names:
-            if name not in self._histories:
-                self._dirty.add(name)
-                if (key := plan.values[name].key) is not None and self._names(key) and stored(plan, name):
-                    self._counted.setdefault(name, 0)
-        self._indexed_value_count = len(plan.values)
-        self._indexed_version = plan.version
+    def _growth(self):
+        """New names, new inputs of existing collections and the sizes of their sources. Only
+        membership can give an old value a new input during append-only growth. A definition, an
+        opened setting or a late endpoint changes existing bindings (`kept.changes`); a fit for a
+        source-to-sink rate also needs the full dependency order."""
+        plan, index = self.plan, self._index
+        if index is None or self._fitted or index.version != plan.version:
+            return None
+        changed, _, rebuild = changes(plan, index.position)
+        if rebuild:
+            return None
+        reads, sizes = set(), {}
+        for source in changed:
+            if source in index.sources:
+                seen = index.sizes[source]
+                members = plan.members_ever(source, seen)
+                sizes[source] = seen + len(members)
+                for name in index.sources[source]:
+                    reads.update(plan.collections[name].member_reads(plan, members))
+        return plan.names_since(index.count), reads, sizes
 
-    def _indexed(self, started):
-        """The index of every value of the plan (`_Index`), with the occurrences `started`."""
+    def _prepare_histories(self):
+        """Extend the order and reverse reads of the retained histories. All raw values precede
+        derived ones, even a raw value declared later."""
         plan = self.plan
-        wanted, waiting = self._wanted_of(plan.values, started)
-        self._elapsed = {n for n in wanted if plan.values[n].kind == CHANGED}
+        growth = self._growth()
+        if growth is not None:
+            names, reads, sizes = growth
+            wanted, waiting = self._wanted_of(names)
+            derived = {name for name in wanted if _derived_value(plan, name)}
+            if self._can_extend(derived, reads):
+                self._index.sizes.update(sizes)
+                self._extend_index(wanted, waiting, derived)
+                return
+        self._indexed()
+
+    def _can_extend(self, derived, reads):
+        """Without fitted rates, a collection is evaluated by the reader. It may project a new
+        formula without changing any stored history. Check the full order for cycles only when
+        calculations can read across the boundary in both directions. The old values that can
+        reach a new one must already read a collection with changing members."""
+        plan = self.plan
+        if any(_source_to_sink(plan.values[name]) for name in derived):
+            return False
+        return reads.isdisjoint(derived) or all(
+            self._index.dynamic.isdisjoint(plan.reads_ever(name)) for name in derived
+        )
+
+    def _indexed(self):
+        """Rebuild the index of the plan without reopening closed histories."""
+        plan = self.plan
+        wanted, waiting = self._wanted_of(plan.values)
         rates = [n for n in wanted if _source_to_sink(plan.values[n])]
         fitted = needed(plan, rates, plan.defined) if rates else set()
         derived = {n for n in wanted if _derived_value(plan, n)}
@@ -1035,73 +1055,77 @@ class Recorder:
             if self._histories.pop(name, None) is not None:
                 self._dirty.add(name)
         self._fitted = fitted
-        # Every derived value is ordered, whether the record keeps it or not: the order refuses a value
-        # that reads itself, through a key that the run selects too (`Plan.ordered`).
-        ordered = plan.ordered(derived, ever=True)
-        return _Index(
-            len(plan.values),
-            plan.version,
-            self._wanted,
-            frozenset(started),
-            waiting,
-            frozenset(derived),
-            tuple(ordered),
-            tuple(n for n in wanted if n in fitted or stored(plan, n)),
-            {n: plan.reads_ever(n) for n in derived if n in plan.collections},
-        )
+        self._elapsed, self._clock, self._derived = set(), set(), set()
+        self._order, self._readers = {}, defaultdict(list)
+        self._index = _Index(0, plan.version, 0, set(), defaultdict(list), {}, set())
+        self._extend_index(wanted, waiting, derived)
 
-    def _grown(self, started):
-        """The index of the plan (`_Index`) from the last one (`_index`), when the plan only grew since:
-        the same definitions and request, no source-to-sink rate (what one reads, and so fits, can
-        change otherwise), no occurrence that started with values of the last index or whose start a
-        failed stage took back, each derived collection reading what it read, and no derived value of
-        the last index reading a new one. Each new value comes after every old one in the plan, so the
-        order of the derived values is the last one and then that of the new ones (`Plan.ordered`), and
-        each list of the index the last one and then the new values. None when the plan changed
-        otherwise: the index is made again (`_indexed`)."""
+    def _extend_index(self, wanted, waiting, derived):
+        """Index one batch. Order even calculations with no history to reject cycles through
+        selected keys. Only calculations with fitted or frozen pieces need reverse reads."""
         plan, index = self.plan, self._index
-        if (
-            index is None
-            or self._fitted
-            or index.version != plan.version
-            or index.wanting != self._wanted
-            or not index.started <= started
-            or not index.waiting.isdisjoint(started)
-            or any(plan.reads_ever(name) != reads for name, reads in index.collected.items())
-        ):
-            return None
-        added, waiting = self._wanted_of(islice(plan.values, index.count, None), started)
-        derived = [name for name in added if _derived_value(plan, name)]
-        if derived and (
-            any(_source_to_sink(plan.values[name]) for name in derived)
-            or any(not plan.reads_ever(name).isdisjoint(derived) for name in index.derived)
-        ):
-            return None
-        self._elapsed = self._elapsed | {name for name in added if plan.values[name].kind == CHANGED}
-        return _Index(
-            len(plan.values),
-            plan.version,
-            self._wanted,
-            frozenset(started),
-            index.waiting | waiting,
-            index.derived.union(derived),
-            (*index.ordered, *plan.ordered(derived, ever=True)),
-            (*index.names, *(name for name in added if stored(plan, name))),
-            index.collected | {name: plan.reads_ever(name) for name in derived if name in plan.collections},
-        )
+        ordered = plan.ordered(derived, ever=True)
+        index.waiting.update(waiting)
+        for name in wanted:
+            value = plan.values[name]
+            if value.kind == CHANGED:
+                self._elapsed.add(name)
+            collection = plan.collections.get(name)
+            if collection is not None and collection.dynamic:
+                index.dynamic.add(name)
+                source = collection.source
+                if source not in index.sources:
+                    index.sizes[source] = len(plan.members_ever(source))
+                index.sources[source].append(name)
+            if name not in self._fitted and not stored(plan, name):
+                continue
+            if name not in self._histories:
+                self._dirty.add(name)
+                if value.key is not None and self._names(value.key) and stored(plan, name):
+                    self._counted.setdefault(name, 0)
+            if not _derived_value(plan, name):
+                self._order[name] = (0, len(self._order))
 
-    def _wanted_of(self, names, started):
-        """Of the values `names`, those that this record holds (`wanted`) of the occurrences that have
-        started (`started`), and the owners whose start the others that it holds wait on."""
-        plan, wanted, waiting = self.plan, [], set()
+        # Inputs precede their readers in this order, including calculations with no pieces.
+        dynamic = index.dynamic
+        for name in ordered:
+            if dynamic and name not in dynamic and not dynamic.isdisjoint(plan.reads_ever(name)):
+                dynamic.add(name)
+            fitted = name in self._fitted
+            if not fitted and not stored(plan, name):
+                continue
+            self._order[name] = (1, len(self._order))
+            self._derived.add(name)
+            value = plan.values[name]
+            reads = plan.reads_ever(name) if fitted else set()
+            owner = plan.occurrence_of(name)
+            if owner is not None:
+                reads |= {f'{owner}.active', f'{owner}.started'} - {name}
+            for key in reads:
+                self._readers[key].append(name)
+            collection = plan.collections.get(name)
+            if name in plan.defined or (
+                fitted
+                and (
+                    (value.node is not None and 't' in nodes.names(value.node))
+                    or (collection is not None and (collection.dynamic or collection.indexed))
+                )
+            ):
+                self._clock.add(name)
+        index.count = len(plan.values)
+        index.position = len(plan.structure)
+
+    def _wanted_of(self, names):
+        """Requested names of started occurrences, and the owners the rest are waiting for."""
+        wanted, waiting = [], set()
         for name in names:
             if self.wanted(name):
-                owner = plan.occurrence_of(name)
-                if owner in started:
+                owner = self.plan.occurrence_of(name)
+                if owner is None or owner in self._started:
                     wanted.append(name)
                 else:
                     waiting.add(owner)
-        return wanted, frozenset(waiting)
+        return wanted, waiting
 
     def _advance(self, end):
         """Update only histories whose inputs changed or whose current interval moves."""
@@ -1597,7 +1621,7 @@ class Recorder:
                 continue
             moments = self.fits.intervals(a, b)
             if layers is None:
-                layers = _layers(node) if authored and not discrete else ()
+                layers = _layers({name: node}) if authored and not discrete else ()
             # A later cutoff must retain every moment that has closed a fit.
             for origin, stop in pairwise([a, *moments, b]):
                 roots = ()
@@ -1654,14 +1678,15 @@ def stored(plan, name):
     )
 
 
-def needed(plan, names, definitions):
+def needed(plan, names, definitions, known=()):
     """The engine names whose histories a record of only these names needs: theirs, what their
     formulas, reductions, keyed and dynamic reads read under each definition that they have
     (`definitions`, {name: [(time, value)]}, as `Plan.definitions_of` gives them), the value that the
     time of a change follows, and the fields that say when each occurrence among them is. Each name
     adds what it reads directly (`Plan.reads` of its declared value, and the node of each
     definition), which the walk follows in turn, so a chain is walked once, and not once for each of
-    its links. A read of a collection adds all that the reader reads of it (`Collection.reads`: of a
+    its links. A name in `known` and everything it reads is already held.
+    A read of a collection adds all that the reader reads of it (`Collection.reads`: of a
     keyed read the tests of its entries, their keys, its key and the value of each entry that it can
     select; of a dynamic read what its members project, and when they are members), what the inputs
     fix included: `Plan.reads` gives only what can change of a keyed read, which is what a run
@@ -1670,7 +1695,7 @@ def needed(plan, names, definitions):
     pending = list(names)
     while pending:
         name = pending.pop()
-        if name in found or name not in plan.values:
+        if name in found or name in known or name not in plan.values:
             continue
         found.add(name)
         value = plan.values[name]
@@ -2303,6 +2328,7 @@ class Reader:
     def readings(self, paths, times):
         """One `Reading` for each path, in order, of its values at the times in their order (see
         `read`)."""
+        times = tuple(times)
         found = []
         for path in paths:
             key = key_of(self.program, path)
@@ -2492,16 +2518,18 @@ class Reader:
         owner = self.plan.occurrence_of(name)
         start, end = (self.starts[owner] if owner is not None else 0.0), float(self.record.end)
         cuts = {start, end, *(float(t) for t in self.record.manifest.check_times if start < t < end)}
-        for other in needed(self.plan, [name], self.definitions):
+        dependencies = sorted(needed(self.plan, [name], self.definitions))
+        epochs = {start}
+        for other in dependencies:
+            epochs.update(at for at, _ in self.definitions.get(other, ()) if start < at < end)
             # A rate that the steps of a way that moves read on sides changes where those change (`notes`).
             cuts.update(at for at in self.notes.get(other, ((),))[0] if start < at < end)
-            if other == name or other not in self.plan.values or self.evaluates(other):
-                continue
             try:
                 pieces = self.record.history(self.plan.values[other].key).pieces
             except KeyError:
                 continue
             cuts.update(float(piece.t) for piece in pieces if start < piece.t < end)
+        cuts.update(epochs)
         # The value's own scale, as the run's (`Run.own_scale`): its declared scale, else its unit's.
         scale = self.comparison_scales.get(name)
         if scale is None:
@@ -2558,11 +2586,19 @@ class Reader:
 
         first = tried(start)
         discrete = value.boolean or isinstance(first, (bool, str))
-        layers = (
-            _layers(value.node) if value.kind == FORMULA and value.node is not None and not discrete else ()
-        )
+        layers = ()
         pieces = [] if end > start else [(start, first, 0.0)]  # a record that ends at the start
         for a, b in pairwise(sorted(cuts)):
+            if not discrete and a in epochs:
+                # A named formula has no public pieces of its own. Find its corners with the
+                # surrounding expression, using the definitions in force on this span.
+                layers = _layers(
+                    {
+                        other: binding.node
+                        for other in dependencies
+                        if (binding := self._definition(other, a)).kind == FORMULA
+                    }
+                )
             roots = _bend_times(layers, operand, a, b, tolerance(a), crossing) if layers else ()
             for lo, hi in pairwise(_fit_boundaries(a, b, roots, crossing)):
                 if discrete:
@@ -2638,7 +2674,7 @@ class Reader:
         found = self.definitions.get(name)
         if found is None:
             return self.plan.original(name)
-        place = bisect_right([at for at, _ in found], t) - 1
+        place = bisect_right(found, t, key=itemgetter(0)) - 1
         return found[max(place, 0)][1]
 
     def _evaluate(self, key, t):
@@ -2656,7 +2692,7 @@ class Reader:
             found, asked = self._evaluated(*key, t)
         else:
             found, asked = self._evaluated(key, None, t)
-            if asked is not None and (self._note(key, t) is not None or self._stepping(key)):
+            if asked is not None and (self._note(key, t) is not None or self._stepping(key, t, asked)):
                 sided, also = self._evaluated(key, key, t)
                 if not _same(sided, found):
                     found, asked = sided, [*asked, *also]
@@ -2664,11 +2700,30 @@ class Reader:
             self.read[key, t] = tuple(dict.fromkeys(asked))
         return found
 
-    def _stepping(self, name):
+    def _stepping(self, name, t, asked):
         """Whether `name` is a rate (`Plan.is_rate`) that reads a keyed read at its keys
         (`Plan.reads_at_keys`): a keyed read by the time over keys that the inputs fix, or one of members
         that change in a run by their natural keys. The step of the rate, on any method, reads it at its
-        keys, with no band."""
+        keys, with no band. If commits changed definitions, follow this evaluation's actual reads
+        through the definitions of its time. The plan's original expansion can then be stale."""
+        if self.definitions:
+            if not self.plan.is_rate(name):
+                return False
+            pending, seen = list(asked), set()
+            while pending:
+                other = pending.pop()
+                if other in seen:
+                    continue
+                seen.add(other)
+                collection = self.plan.collections.get(other)
+                if collection is not None:
+                    if self.plan.reads_at_keys(other):
+                        return True
+                    if collection.dynamic:
+                        # A dynamic read is a leaf of the rate's expansion (Plan.expanded).
+                        continue
+                pending.extend(self.read.get((other, t), ()))
+            return False
         found = self._steps.get(name)
         if found is None:
             plan = self.plan

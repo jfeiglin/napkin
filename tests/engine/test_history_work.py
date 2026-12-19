@@ -1,11 +1,13 @@
 """Count history and validation work as the number of synthetic occurrences or samples doubles."""
 
 import gc
+from collections import Counter
 from dataclasses import replace
 
 import pytest
 
 from napkin.engine import read, run
+from napkin.engine.timeline import Run
 from napkin.engine.timeline.collections import Members
 from napkin.engine.timeline.plan import Plan, RunPlan
 from napkin.engine.timeline.record import Reader, Recorder, key_of
@@ -85,13 +87,96 @@ yard:
     assert rebuilt <= 1, f'{rebuilt} rebuilds of the same unchanged endpoint'
 
 
+def launches(source, n):
+    """Two entries share time 0. A later one starts each hour."""
+    stages = ''.join(f'        after 1 h:\n            this.job.start({i} L)\n' for i in range(2, n))
+    source += '    launch = event():\n' + stages
+    source += 'yard.job.start(0 L)\nyard.job.start(1 L)\nyard.launch.start()\n'
+    return compile_text(source, UNITS)
+
+
+@pytest.mark.parametrize('n', SIZES)
+@pytest.mark.parametrize('case', ('plain', 'local', 'dynamic', 'selective', 'projected'))
+def test_the_history_index_and_selection_visit_only_the_new_members(n, case, monkeypatch):
+    source = SOURCE.split('    first')[0] if case in ('plain', 'local') else SOURCE
+    if case in ('local', 'projected'):
+        source = source.replace(
+            '        after 1 h', '        double = formula(2 * amount)\n        after 1 h'
+        )
+    if case == 'projected':
+        # An old formula used by a new projection need not read the changing collection.
+        source = source.replace('    job =', '    multiplier = formula(2)\n    job =')
+        source = source.replace('2 * amount', 'this.multiplier * amount').replace('.amount)', '.double)')
+    model = launches(source, n)
+    program, cfg = model.program, model.configuration
+    if case in ('selective', 'projected'):
+        keys = tuple(key_of(program, name) for name in ('yard.first', 'yard.latest'))
+        cfg = replace(cfg, request=replace(cfg.request, keys=keys, everything=False))
+    live = Run(Plan.of(program, cfg))
+    work = Counter()
+
+    class Values(dict):
+        def __iter__(self):
+            for name in super().__iter__():
+                work['visits'] += 1
+                yield name
+
+        def __reversed__(self):
+            for name in super().__reversed__():
+                work['visits'] += 1
+                yield name
+
+    class Histories(dict):
+        def __contains__(self, key):
+            work['membership'] += 1
+            return super().__contains__(key)
+
+    live.plan.values = Values(live.plan.values)
+    live.recorder._histories = Histories(live.recorder._histories)
+    for owner, method in ((live.recorder, '_indexed'), (live.plan, 'project'), (live.plan, 'reads_ever')):
+        original = getattr(owner, method)
+
+        def counted(*args, original=original, method=method, **kwargs):
+            work[method] += 1
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(owner, method, counted)
+    record = live.run()
+    assert record.failure is None, record.failure
+    assert work['_indexed'] == 1
+    assert max(work['visits'], work['membership'], work['reads_ever']) <= 4 * len(live.plan.values), work
+    assert work['project'] <= 12 * n, work
+    if n == SIZES[0]:
+        # A cold rebuild at every change is slower but must give the identical record.
+        oracle = Run(Plan.of(program, cfg))
+        monkeypatch.setattr(oracle.recorder, '_growth', lambda: None)
+        assert oracle.run() == record
+
+
+def test_a_new_projection_cannot_read_itself_through_earlier_definitions():
+    source = """scenario "Indirect cycle"
+    horizon 3 h
+yard:
+    multiplier = formula(2 L)
+    job = event(amount: L):
+        double = formula(this.multiplier + amount)
+        after 1 h
+    latest = formula(this.job.occurrences.at(t).double)
+    launch = event():
+        after 0.5 h:
+            this.multiplier = formula(this.latest)
+        after 0.5 h:
+            this.job.start(1 L)
+yard.launch.start()
+"""
+    model = compile_text(source, UNITS)
+    record = run(model.program, model.configuration)
+    assert record.failure.t == 1 and record.failure.detail('kind') == 'reads_itself'
+
+
 @pytest.mark.parametrize('n', SIZES)
 def test_recorder_and_fresh_reader_visit_only_starts_they_need(n, monkeypatch):
-    # Two entries share time 0. A later one starts each hour. Each field checks its chosen amount.
-    stages = ''.join(f'        after 1 h:\n            this.job.start({i} L)\n' for i in range(2, n))
-    source = SOURCE + '    launch = event():\n' + stages
-    source += 'yard.job.start(0 L)\nyard.job.start(1 L)\nyard.launch.start()\n'
-    model = compile_text(source, UNITS)
+    model = launches(SOURCE, n)
     program, cfg = model.program, model.configuration
     fields = ('yard.first', 'yard.latest')
     keys = tuple(key_of(program, name) for name in fields)
@@ -173,6 +258,35 @@ yard.schedule.start()
     # The first sample needs the two earlier levels, which the record keeps; the reader works triple
     # out, and the recorder fits no formula that no source-to-sink rate reads.
     assert scans == []
+
+
+def test_a_historical_read_bisects_the_definitions_without_copying_their_times():
+    source = """scenario "Many definitions"
+    horizon 64 h
+yard:
+    amount = formula(0 L)
+    change = event():
+"""
+    source += ''.join(f'        after 1 h:\n            this.amount = formula({i} L)\n' for i in range(1, 65))
+    model = compile_text(source + 'yard.change.start()\n', UNITS)
+    record = run(model.program, model.configuration)
+    assert record.failure is None
+    reader = Reader(record, model.program)
+    probes = 0
+
+    class Definitions(list):
+        def __iter__(self):
+            return (self[i] for i in range(len(self)))
+
+        def __getitem__(self, item):
+            nonlocal probes
+            probes += 1
+            return super().__getitem__(item)
+
+    entries = reader.definitions['yard.amount'] = Definitions(reader.definitions['yard.amount'])
+    times = (63, 1.5, 0, 12, 48.75)
+    assert [reader.at('yard.amount', t) for t in times] == [63, 1, 0, 12, 48]
+    assert probes <= len(times) * (len(entries).bit_length() + 1)
 
 
 @pytest.mark.parametrize('n', SIZES)
