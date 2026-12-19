@@ -68,8 +68,9 @@ from ...program.canonical import Malformed, decode, named, value_bytes
 from ..continuous.transfers import ClockLeg, HeldAmounts, MovingAmounts
 from ..failures import SimulationError
 from ..solve.solver import Basis
+from .moment import Defined
 from .network import Asked
-from .occurrences import Live
+from .occurrences import Delay, Live
 from .plan import Connected
 from .reads import Held
 from .ways import WAYS
@@ -89,8 +90,8 @@ _ERRORS = {
 # a way holds by their attributes: a restored one has the same attributes.
 OBJECTS = (HeldAmounts, MovingAmounts, ClockLeg)
 # The classes that the saved state holds: the records of the program's contract, the connected sets
-# and the asks of the ways, and the objects above.
-KINDS = named(*RECORDS.values(), Connected, Asked, *OBJECTS)
+# and the asks of the ways, captured delays and definitions, and the objects above.
+KINDS = named(*RECORDS.values(), Connected, Asked, Delay, Defined, *OBJECTS)
 
 
 def _bytes(value):
@@ -187,25 +188,15 @@ def _unpublished(data):
 
 
 def _captured(found):
-    """A value that a delay captured, or the error that reading it raised, as data (a failure with its
-    kind)."""
-    if isinstance(found, SimulationError):
-        return ('error', type(found).__name__, str(found), found.kind)
-    if isinstance(found, Exception):
-        return ('error', type(found).__name__, str(found))
-    return ('value', found)
+    """A published failure as data, including its kind."""
+    kind = found.kind if isinstance(found, SimulationError) else 'evaluation'
+    return type(found).__name__, str(found), kind
 
 
 def _uncaptured(data):
-    """What `_captured` saved. An error of a type that `_ERRORS` does not name is a failure: of its
-    kind, or `evaluation`."""
-    if data[0] != 'error':
-        return data[1]
-    if data[1] in _ERRORS:
-        return _ERRORS[data[1]](data[2])
-    if len(data) > 3:
-        return SimulationError(data[2], kind=data[3])
-    return SimulationError(data[2], kind='evaluation')
+    """What `_captured` saved. Restore any type outside `_ERRORS` as a failure of its saved kind."""
+    name, message, _ = data
+    return _ERRORS[name](message) if name in _ERRORS else SimulationError(message, kind=data[2])
 
 
 # ---- save ---------------------------------------------------------------------------------------------
@@ -384,12 +375,6 @@ def _state(run, recorder, arrival):
                     ),
                 ),
                 ('schedule', tuple(occurrences.schedule)),
-                (
-                    'of_event',
-                    tuple(
-                        (key, tuple(live.id for live in found)) for key, found in occurrences.of_event.items()
-                    ),
-                ),
                 ('gates', tuple(occurrences.gates)),
                 (
                     'awaiting',
@@ -398,7 +383,7 @@ def _state(run, recorder, arrival):
                             live.id,
                             version,
                             next(k for k, each in enumerate(live.plan.event.steps) if each is step),
-                            tuple((leaf, _captured(found)) for leaf, found in captured.items()),
+                            captured,
                         )
                         for live, version, _, step, captured in occurrences.awaiting
                     ),
@@ -571,24 +556,17 @@ def _occurrences(run, found, made):
     occurrences = run.occurrences
     occurrences.made = found['made']
     occurrences.transferred = dict(found['transferred'])
-    occurrences.live = {}
     for name, _, _, number, started, step, due, version, waiting, active, met in found['live']:
-        occurrences.live[name] = Live(
-            made[name], number, started, step, due, version, waiting, active, set(met)
-        )
+        occurrences.add(Live(made[name], number, started, step, due, version, waiting, active, set(met)))
     occurrences.schedule = [tuple(entry) for entry in found['schedule']]
     heapq.heapify(occurrences.schedule)
-    occurrences.of_event = {
-        tuple(key): [occurrences.live[name] for name in names] for key, names in found['of_event']
-    }
     occurrences.gates = {name: occurrences.live[name] for name in found['gates']}
     occurrences.awaiting = []
     for name, version, k, captured in found['awaiting']:
         live = occurrences.live[name]
         step = live.plan.event.steps[k]
         node = run.plan.bound(step.delay, live.plan.scope, step.origin)
-        values = {leaf: _uncaptured(value) for leaf, value in captured}
-        occurrences.awaiting.append((live, version, node, step, values))
+        occurrences.awaiting.append((live, version, node, step, captured))
 
 
 def _restore_ways(run, found):

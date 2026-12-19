@@ -26,6 +26,9 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
+from napkin.engine.timeline import Plan, Run, dumps
+from napkin.engine.timeline import loads as load_checkpoint
+from napkin.engine.timeline.occurrences import Live
 from napkin.program.artifact import Artifact, loads, value_of
 from napkin.program.build import (
     BOOL,
@@ -43,6 +46,7 @@ from napkin.program.build import (
     local,
     move,
     named,
+    param,
     priority,
     proportional,
     q,
@@ -58,6 +62,7 @@ from napkin.program.build import (
     when,
 )
 from napkin.program.canonical import value_bytes
+from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Limits, Request
 from napkin.program.record import Key
 from tests.program.examples import EXAMPLES, At
@@ -261,6 +266,45 @@ def test_the_limit_of_active_occurrences_names_the_oldest_and_where_it_waits():
 def test_the_limit_of_starts_of_one_event_counts_finished_occurrences_too():
     record = limited(Limits(max_occurrences=3), after(q(0, 'h')))
     assert record.failure.t == 4 and record.failure.detail('kind') == 'occurrence_limit'
+
+
+def test_the_active_limit_keeps_start_order_across_a_restore_and_a_failed_commit():
+    b = Builder(UNITS)
+    plant = b.entity(
+        'plant',
+        event('job', param('duration', 'h'), after(local.duration)),
+        event('more', after(q(2, 'h'), *(start(this.job, q(4, 'h')) for _ in range(3)))),
+    )
+    b.setup(*(start(plant.job, q(d, 'h')) for d in (1, 5, 1)), start(plant.more))
+    plan = Plan.of(b.finish(), Configuration(Request(8), limits=Limits(max_active=3)))
+    live = Run(plan, (Breakpoint('plant.more'),))
+    checkpoint = load_checkpoint(dumps(live.run()))
+    for machine in (live, Run.restored(plan, checkpoint)):
+        record = machine.resume()
+        assert record.failure.t == 2
+        assert record.failure.detail('kind') == 'occurrence_limit'
+        assert len(record.entries('start', 'plant.job')) == 3
+        assert list(machine.occurrences.active['plant', 'job']) == ['plant.job#1']
+
+
+def test_a_start_does_not_scan_the_finished_occurrences(monkeypatch):
+    reads = 0
+    get = Live.__getattribute__
+
+    def counted(live, name):
+        nonlocal reads
+        if name == 'active':
+            reads += 1
+        return get(live, name)
+
+    monkeypatch.setattr(Live, '__getattribute__', counted)
+    count = 64
+    b = Builder(UNITS)
+    plant = b.entity('plant', event('job', after(q(1, 'h'), start(this.job))))
+    b.setup(start(plant.job))
+    record = run(b.finish(), Configuration(Request(count), limits=Limits(max_active=2)))
+    assert record.failure is None and len(record.entries('finish')) == count
+    assert reads < count * 6
 
 
 def test_the_limit_of_rounds_at_one_time_names_the_events_that_started_then():

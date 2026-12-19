@@ -101,6 +101,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from copy import copy
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import partial
@@ -184,7 +185,7 @@ class Clock:
         the oracle's reading of a number)."""
         return rational(x)
 
-    def value(self, node, read, t):
+    def value(self, node, read, t, *, comparisons=None):
         """The value of an expression at time t in exact arithmetic (see the module): of a duration,
         or of a side of a comparison of the time. A fraction, or a float where it computes what no
         fraction holds (a square root); `read(name)` gives the value of an engine name as the engine
@@ -198,7 +199,12 @@ class Clock:
                 rational(found) if isinstance(found, int | float) and not isinstance(found, bool) else found
             )
 
-        return lazily(node, exact, self.units)
+        units = self.units
+        if comparisons is not None and comparisons is not units.comparisons:
+            # A delay can outlive the formula bindings of the stage that reached it.
+            units = copy(units)
+            units.comparisons = comparisons
+        return lazily(node, exact, units)
 
     def later(self, t, duration):
         """The time `duration` after t: their exact sum, rounded once."""
@@ -298,8 +304,8 @@ class _Savepoint:
     the trace from the end of the stage's statements (its commit or firing entry, its edits, moves
     and starts, the draws of its children's entries), the pieces of what it writes, its values and
     their times of change (through the doors of the run, `Run.savepoint` and `Run.take_back`), the
-    definitions that it gives, and the transfers of its edits. The children that it
-    started stay in the plan, and the record holds only the occurrences that its trace starts
+    definitions that it gives, and the transfers of its edits. The children that it started leave
+    the active index but stay in the plan. The record holds only the occurrences that its trace starts
     (`Recorder.record`).
 
     Why a savepoint, and not a snapshot of the declared state of the run (`saved.py`, what a
@@ -317,6 +323,7 @@ class _Savepoint:
         recorder, plan = run.recorder, run.plan
         self.run = run
         self.wanted = recorder._wanted
+        self.before_starts = run.occurrences.made
         self.entries = len(recorder.trace) if tx.mark is None else tx.mark
         names = set(tx.writes)
         for name in tx.writes:
@@ -341,6 +348,7 @@ class _Savepoint:
         """Take back what the commit changed of the record."""
         run, recorder, plan = self.run, self.run.recorder, self.run.plan
         recorder._wanted = self.wanted
+        run.occurrences.discard_starts(self.before_starts)
         run.take_back(self.values)
         recorder.take_back(self.entries)
         for (store, side), before in self.rankings.items():

@@ -63,10 +63,10 @@ from ...core.errors import ExpressionError, digits
 from ...core.units import rational
 from ...program import parts as p
 from ...program.record import Unavailable
-from ..failures import SimulationError
+from ..failures import NeedsSettlement, SimulationError
 from ..locate import first_change
-from .moment import in_unit, quantity, span
-from .plan import DESCRIBED, FORMULA, RATE, RESULT, SIDES
+from .moment import Defined, in_unit, quantity, span
+from .plan import CAPTURE, CHANGED, DESCRIBED, FORMULA, SIDES, STATE
 from .reads import lazily
 
 
@@ -97,6 +97,77 @@ class Live:
         return self.plan.id
 
 
+@dataclass
+class Delay:
+    """The bindings of a delay while it waits for a result.
+
+    The delay uses the same reads as a stage: its captured values and definitions stand in for
+    the stage's writes. The first read stops only if it actually asks for an unsettled result.
+    Keep any draws made on the way. The next read sees the new share through those same bindings.
+    """
+
+    writes: dict = field(default_factory=dict)
+    defined: set = field(default_factory=set)
+    members: dict = field(default_factory=dict)
+    rate_sides: dict = field(default_factory=dict)
+    units: object = field(default=None, compare=False)  # derived by Run.units_for
+
+    def value(self, run, node):
+        def read(name):
+            value = run.value(name, tx=self)
+            if name in run.plan.draws:
+                self.writes[name] = value
+            return value
+
+        return run.clock.value(node, read, run.now, comparisons=run.units_for(self).comparisons)
+
+    def capture(self, run, node):
+        """Keep the bindings the delay may read, without evaluating its formulas or draws.
+        Follow collections directly: the expansion used for scheduling omits keys that are
+        fixed under the current definitions, but a sibling stage can replace those definitions."""
+        plan = run.plan
+        pending, seen = sorted(nodes.names(node)), {'t'}
+        while pending:
+            name = pending.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            if name in plan.shared:
+                continue  # the result as a whole comes from the new share
+            if name in plan.draws:
+                source = plan.draws[name].source
+                if isinstance(source, str):
+                    self.writes[source] = run.chance.distribution(source)
+                continue
+            value = plan.values[name]
+            if name in run.frozen:
+                self.writes[name] = run.frozen[name]
+            elif value.kind == FORMULA:
+                self.writes[name] = Defined(value.node)
+                self.defined.add(name)
+                sided = run._sides_of(name, run.now)
+                if sided is not None:
+                    self.rate_sides[name] = dict(sorted(sided.sides.items())), sided.arriving
+                pending.extend(sorted(plan.reads(name)))
+            elif value.kind in (STATE, CAPTURE, CHANGED):
+                self.writes[name] = run.value(name)
+                if value.kind == CAPTURE:
+                    self.defined.add(name)
+            elif value.kind == DESCRIBED:
+                source, _ = plan.described[name]
+                self.writes[source] = run.chance.distribution(source)
+            elif name in plan.collections:
+                collection = plan.collections[name]
+                source = collection.source
+                if source is None:
+                    pending.extend(sorted(collection.reads(plan)))
+                else:
+                    if source not in self.members:
+                        members = plan.members(source)
+                        self.members[source] = len(members) if source[0] == 'occurrences' else tuple(members)
+                    pending.extend(sorted(collection.consulted(plan)))
+
+
 class Occurrences:
     """The occurrences of one run (see the module)."""
 
@@ -105,10 +176,9 @@ class Occurrences:
         self.live = {}  # id -> Live
         self.made = 0
         self.schedule = []  # (due, number, id, version) of the steps that wait for their time
-        self.of_event = {}  # (member, event) -> its occurrences, in order
+        self.active = {}  # (member, event) -> id -> active occurrence, in creation order
         self.gates = {}  # id -> an occurrence that waits at a gate
         self.awaiting = []  # delays that wait for the round's settling (`delays`)
-        self._delays = {}  # a delay's node -> the rates and results that it reads
         # The stores of finished occurrences that a present connection may meet (`carried`), found
         # when first asked from the occurrences that the run holds (`watched`).
         self._watched = None
@@ -116,12 +186,31 @@ class Occurrences:
 
     # ---- starts -----------------------------------------------------------------------------------
 
+    def add(self, live):
+        """Index a new or restored occurrence. The plan's occurrence history counts all starts."""
+        self.live[live.id] = live
+        if live.active:
+            key = live.plan.member, live.plan.event.name
+            self.active.setdefault(key, {})[live.id] = live
+
+    def discard_starts(self, before):
+        """A failed commit ends the run. Its declarations remain in the plan, but no child stays active."""
+        for live in reversed(self.live.values()):
+            if live.number <= before:
+                break
+            if live.active:
+                self._retire(live)
+
+    def _retire(self, live):
+        live.active = False
+        del self.active[live.plan.member, live.plan.event.name][live.id]
+
     def register(self, member, event, args, evidence=None):
         """A start becomes an occurrence (see the module); gives it."""
         run, plan = self.run, self.plan
         t = run.now
-        found = self.of_event.setdefault((member, event), [])
-        self._limits(member, event, found)
+        index = len(plan.members(('occurrences', member, event)))
+        self._limits(member, event, index)
         early = {}
 
         def read_entry(name, scope):
@@ -149,12 +238,11 @@ class Occurrences:
             return number
 
         named = len(plan.structure)
-        made = plan.occurrence(member, event, len(found), args, t, read_entry=read_entry)
+        made = plan.occurrence(member, event, index, args, t, read_entry=read_entry)
         run.opened(plan.structure[named:])  # what it opened of what was there before
         self.made += 1
         live = Live(made, self.made, t)
-        self.live[made.id] = live
-        found.append(live)
+        self.add(live)
         for name in made.initial:
             self._enter(name, made, early)
         for name in made.stores:
@@ -247,19 +335,19 @@ class Occurrences:
             )
         return kept
 
-    def _limits(self, member, event, found):
+    def _limits(self, member, event, starts):
         """`max_occurrences` and `max_active` (D6), before one more start."""
         limits, t = self.run.plan.configuration.limits, self.run.now
         name = f'{member}.{event}'
-        if len(found) >= limits.max_occurrences:
+        if starts >= limits.max_occurrences:
             raise SimulationError(
-                f'{name} would start {len(found) + 1} times by t = {digits(t)} h: the limit max_occurrences '
+                f'{name} would start {starts + 1} times by t = {digits(t)} h: the limit max_occurrences '
                 f'is {limits.max_occurrences} starts of one event',
                 kind='occurrence_limit',
             )
-        active = [live for live in found if live.active]
+        active = self.active.get((member, event), {})
         if len(active) >= limits.max_active:
-            oldest = active[0]
+            oldest = next(iter(active.values()))
             raise SimulationError(
                 f'{len(active)} occurrences of {name} are active at once (max_active = '
                 f'{limits.max_active}) and one more starts at t = {digits(t)} h. The oldest, {oldest.id}, '
@@ -296,13 +384,14 @@ class Occurrences:
             self.gates[live.id] = live  # its condition is watched from the end of the moment
             return
         node = self.plan.bound(step.delay, live.plan.scope, step.origin)
-        computed = self._computed(node)
-        if computed and run.moment.phase in ('stages', 'conditions'):
-            # The rates and results that it reads settle after the stages of the round (D5), and
-            # after the firings and releases of its conditions, at the next round's settling.
-            self.awaiting.append((live, live.version, node, step, self._captured(node, computed)))
-            return
-        self._schedule(live, run.clock.value(node, run.value, run.now), step)
+        delay = Delay()
+        try:
+            duration = delay.value(run, node)
+        except NeedsSettlement:
+            delay.capture(run, node)
+            self.awaiting.append((live, live.version, node, step, delay))
+        else:
+            self._schedule(live, duration, step)
 
     def _schedule(self, live, delay, step):
         """A step is due `delay` after now, by the clock (`moment.Clock`)."""
@@ -322,66 +411,13 @@ class Occurrences:
         live.due = run.clock.later(run.now, delay)
         heapq.heappush(self.schedule, (live.due, live.number, live.id, live.version))
 
-    def _computed(self, node):
-        """The rates and results that a delay reads, through formulas, reductions and dynamic reads."""
-        plan = self.plan
-        key = (node, plan.version)  # a definition that a commit gives changes what a node reads
-        found = self._delays.get(key)
-        if found is None:
-            expanded = plan.reads_now(plan.expansion(node))
-            leaves = expanded.leaves
-            found = frozenset(
-                leaf for leaf in leaves if leaf in plan.values and plan.values[leaf].kind in (RATE, RESULT)
-            ) | (plan.shared & (leaves | expanded.formulas))
-            self._delays[key] = found
-        return found
-
-    def _captured(self, node, computed):
-        """The values now of what a delay reads other than rates and results: each value that it
-        reads, or the error that reading it raises, in the order of their names. So a checkpoint
-        saves them, and the trace gives the entries of the draws that they make, in that order. A
-        dynamic read of the rates of an endpoint's flows is read with them, after the settling
-        (`delays`)."""
-        run, plan = self.run, self.plan
-        found = {}
-        for leaf in sorted(plan.reads_now(plan.expansion(node)).leaves - computed):
-            collection = plan.collections.get(leaf)
-            if collection is not None and collection.reads_rates:
-                continue
-            try:
-                found[leaf] = run.value(leaf)
-            except (ExpressionError, ArithmeticError, SimulationError) as problem:
-                found[leaf] = problem
-        return found
-
     def delays(self):
         """After the settling of a round: each delay that waits for rates and results takes its
         value, from what it captured and what settled, and its stage is due that much later."""
-        run, plan = self.run, self.plan
         waiting, self.awaiting = self.awaiting, []
-        for live, version, node, step, captured in waiting:
-            if live.version != version:
-                continue
-
-            def read(name, captured=captured):
-                if name in captured:
-                    found = captured[name]
-                    if isinstance(found, Exception):
-                        raise found
-                    return found
-                if name in run.published:
-                    return run.ways.shared_value(name)
-                value = plan.values.get(name)
-                if (
-                    value is not None
-                    and value.kind == FORMULA
-                    and name not in run.frozen
-                    and name not in plan.shared
-                ):
-                    return lazily(value.node, read, plan.units, run.now)
-                return run.value(name)
-
-            self._schedule(live, run.clock.value(node, read, run.now), step)
+        for live, version, node, step, delay in waiting:
+            if live.version == version:
+                self._schedule(live, delay.value(self.run, node), step)
 
     def next_due(self):
         """The time of the next step that waits for its time, or None."""
@@ -583,7 +619,7 @@ class Occurrences:
         for flow in made.flows:
             run.flow_leaves(flow)
         plan.finished(made.id)
-        live.active = False
+        self._retire(live)
         # A flow of another occurrence that still meets one of its stores writes it where it carries
         # a rate, from the settling of this round on (`carried`).
         self.watched().update(

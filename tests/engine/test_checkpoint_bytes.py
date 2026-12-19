@@ -34,7 +34,7 @@ record or the failure:
 - a lookup selects a formula with a test of constants (`Vector._fixed`);
 - a pipe holds an arm of a test that a constant fixes, and the other arm reads a keyed read by the time
   (`Sparse._holds`);
-- a delay reads a rate and three draws, and waits for the settling at a stop (`Occurrences._captured`);
+- a delay reads a rate and three draws, and waits for the settling at a stop (`Delay.capture`);
 - a pipe reads the rates of two sets that fail in one moment (`Sparse._prepare_step`);
 - sets that read one another's rates, and a set of stocks that reads two rates of a moving solver
   (`Ways.integration`): the failure names one of them;
@@ -459,7 +459,7 @@ def held_arm():
 def captured_delay():
     """A tank that fills at 3 L/h. An event waits 1 h, then a delay that reads the rate of the fill, three
     values and three draws: a delay that a stage reaches waits for the settling of the round, with the
-    values that it captured (`Occurrences._captured`), and its draws are entries of the trace. A second
+    values that it captured (`Delay.capture`), and its draws are entries of the trace. A second
     event stops the run at 1 h, while the delay waits."""
     b = Builder(UNITS)
     b.entity('tank', value('water', 'L', 0, lower=0), flow('fill', SOURCE, this.water, request=q(3, 'L/h')))

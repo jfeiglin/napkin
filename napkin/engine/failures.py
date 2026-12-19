@@ -214,6 +214,10 @@ class InternalFault(Exception):
         return InternalFault, (str(self),), self.__dict__
 
 
+class NeedsSettlement(Exception):
+    """A delay reached a rate or a result. Finish reading it after the round settles."""
+
+
 class SearchTooLarge(Exception):
     """A signal of local sharing, which it catches itself: the exact search of a part of rule E takes
     more steps than SHARING_SEARCH (`sharing._Search`)."""

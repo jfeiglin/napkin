@@ -88,14 +88,14 @@ from ...program.checkpoint import CheckpointError
 from ...program.config import ConfigurationError
 from ...program.record import Entry, Manifest, Record, Unavailable
 from ..continuous.system import step_cap
-from ..failures import InternalFault, Outside, SimulationError, kind_of
+from ..failures import InternalFault, NeedsSettlement, Outside, SimulationError, kind_of
 from .books import Books
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
 from .collections import Members, band_entry, key_node, none_selected, selected
 from .contacts import Placements, contact_batch
 from .moment import Arrival, Clock, Defined, Moment, quantity, span
-from .occurrences import Occurrences
+from .occurrences import Delay, Occurrences
 from .plan import (
     CHANGED,
     DESCRIBED,
@@ -704,7 +704,8 @@ class Run:
 
     def value(self, name, t=None, tx=None, *, observations=None, at_keys=False):
         """The value of an engine name now, or at a time t inside the present window of the ways (see
-        the module); a stage's own writes (`tx`) first. `at_keys`: a read of the step of a way, which
+        the module); a stage's writes or a delay's captured bindings (`tx`) first.
+        `at_keys`: a read of the step of a way, which
         reads a keyed read at its keys, as a rate does (`_derived`)."""
         t = self.now if t is None else float(t)
         plan = self.plan
@@ -728,9 +729,11 @@ class Run:
             reading.add(THE_WAYS)
         if (
             t == self.now
-            and self.moment.phase in UNSETTLED
             and (kind in (RATE, RESULT) or name in plan.shared)
+            and (self.moment.phase in UNSETTLED or isinstance(tx, Delay))
         ):
+            if isinstance(tx, Delay) and self.moment.phase in UNSETTLED:
+                raise NeedsSettlement
             if self.moment.phase == 'stages' and self.moment.round == 0:
                 first = (
                     'its first solve'
@@ -832,7 +835,7 @@ class Run:
         reduction, a keyed or a dynamic read, or a calculation that a stage gave it."""
         if tx is not None and name in tx.writes:
             return isinstance(tx.writes[name], Defined)
-        if self.moment.phase in UNSETTLED and name in self.plan.shared:
+        if name in self.plan.shared and (self.moment.phase in UNSETTLED or isinstance(tx, Delay)):
             return False
         if name in self.plan.collections:
             return True
@@ -868,7 +871,7 @@ class Run:
         on its region (`region`, `in_region`) reads none. The step of a way reads what it reads at its
         keys (`at_keys`), as a rate does: on no side, where it is no rate that reads sides."""
         if region is None and sided is None:
-            sided = self._sides_of(name, t)
+            sided = self._sides_of(name, t, tx)
             if sided is None and at_keys:
                 sided = _Sided({}, False)
             if sided is not None:
@@ -952,7 +955,11 @@ class Run:
         # can already have changed a key before the commit advances the version.
         fresh = tx is not None and bool(tx.writes) and (bool(tx.defined) or not plan.stepped(name))
         at_keys = sided is not None or region is not None
-        members = collection.present(self, read, units, fresh=fresh, at_keys=at_keys)
+        if isinstance(tx, Delay) and collection.source in tx.members:
+            held = tx.members[collection.source]
+            members = Members(plan.members(collection.source).prefix(held) if isinstance(held, int) else held)
+        else:
+            members = collection.present(self, read, units, fresh=fresh, at_keys=at_keys)
         self._ask(collection.asked(members, plan), tx, known)
         return collection.value(read, units, t, members, plan, at_keys)
 
@@ -964,7 +971,7 @@ class Run:
         if missing:
             raise Pending(*missing)
 
-    def _sides_of(self, name, t):
+    def _sides_of(self, name, t, tx=None):
         """The sides that the step in force at time t reads in the rate `name`, for a read of the run
         (`_Sided`), or None: a request or a capacity that a way that moves reads on the sides of its
         switches (`Ways.rater`, `Way.rated`) gives at each time the value that the step of the way uses
@@ -978,6 +985,11 @@ class Run:
         on any method, reads a keyed read by the time at its key times, and a keyed read of members
         that change in a run by their natural keys with no band, as its step does, also after the
         writes of a stage (`Plan.reads_at_keys`, `_evaluated`)."""
+        if isinstance(tx, Delay) and name in tx.defined:
+            # A sibling may have replaced the rate or one of its dependencies. The captured
+            # formula keeps the incoming step's decisions, including exact keys with no switches.
+            captured = tx.rate_sides.get(name)
+            return None if captured is None else _Sided(*captured)
         plan = self.plan
         found = plan.values.get(name)
         if found is None or found.kind != FORMULA or name in self._frozen or not plan.is_rate(name):
