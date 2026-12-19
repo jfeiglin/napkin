@@ -35,12 +35,11 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
-from .engine.digest import engine_digest
-from .engine.timeline import Plan, Run, dumps, loads, read
+from .engine.timeline import Plan, Run, dumps, loads, read, validate_checkpoint
 from .engine.timeline.plan import name_of
 from .engine.timeline.record import declaration, key_of, unit_of
 from .program import parts as p
-from .program.artifact import Location, SideTable, program_digest
+from .program.artifact import Location, SideTable
 from .program.checkpoint import Checkpoint, CheckpointError, Edit, Stop
 from .program.record import Entry
 
@@ -114,14 +113,7 @@ class Session:
         another program or of another version of the engine is refused by name (`CheckpointError`),
         as `napkin.engine.resume` refuses it, and so is one of another configuration than
         `configuration` (when it is given), with the fields that differ."""
-        if program_digest(program) != program_digest(checkpoint.program):
-            raise CheckpointError('the checkpoint is of another program: the SHA-256 of its bytes differs')
-        if engine_digest() != checkpoint.engine:
-            raise CheckpointError(
-                'the checkpoint was made by another version of the engine: resume it with that version'
-            )
-        if not checkpoint.saved:
-            raise CheckpointError('the checkpoint holds no saved state of the engine')
+        validate_checkpoint(program, checkpoint)
         if configuration is not None and configuration != checkpoint.configuration:
             differ = [
                 item.name

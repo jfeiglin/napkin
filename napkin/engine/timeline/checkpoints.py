@@ -227,8 +227,6 @@ class Breaks:
         run = self.run
         name, value = self.checked(edit)
         old = run.value(name, tx=tx)
-        if name in run.plan.stocks:
-            value = float(value)  # the one level of a stock (`books.py`)
         delta = run.books.external(name, value, tx)
         details = {'breakpoint': stop.breakpoint.at, 'target': name, 'old': old, 'new': value}
         if tx is not None:
@@ -251,24 +249,8 @@ class Breaks:
         hold: a stored value, not of a finished occurrence, of its type (a member of its enum),
         within its bounds."""
         run, plan = self.run, self.run.plan
-        name, value = edit.target, edit.value
-        if isinstance(value, Decimal):
-            if not value.is_finite():
-                raise CheckpointError(f'{name} takes a finite number, not {value}')
-            value = Fraction(value)
-        if isinstance(name, Key):
-            # A value as the model names it, in its declared unit: the engine's name, in canonical units.
-            key, name = name, name_of(name)
-            if (
-                name in plan.values
-                and isinstance(value, int | float | Fraction)
-                and not isinstance(value, bool)
-            ):
-                _, scale = declared(plan.program, key)
-                if name in plan.stocks:
-                    value = rational(value) * scale
-                else:
-                    value *= scale if isinstance(value, Fraction) else float(scale)
+        name = name_of(edit.target) if isinstance(edit.target, Key) else edit.target
+        value = edit.value
         found = plan.values.get(name)
         if found is None or found.kind != STATE:
             what = 'no value of the run' if found is None else f'a value of kind {found.kind}'
@@ -294,10 +276,18 @@ class Breaks:
                 allowed = f'a member of {", ".join(members)}' if members is not None else 'a text'
                 raise CheckpointError(f'{name} takes {allowed}, not {value!r}')
             return name, value
+        if isinstance(value, Decimal):
+            if not value.is_finite():
+                raise CheckpointError(f'{name} takes a finite number, not {value}')
+            value = Fraction(value)
         if not isinstance(value, int | float | Fraction) or (
             isinstance(value, float) and not math.isfinite(value)
         ):
             raise CheckpointError(f'{name} takes a finite number, not {value!r}')
+        if isinstance(edit.target, Key):
+            # Convert in the declared unit exactly before checking literal bounds or rounding.
+            _, scale = declared(plan.program, edit.target)
+            value = rational(value) * scale
         lower, upper = run.bounds.get(name, (-math.inf, math.inf))
         if name in plan.stocks:
             value = rational(value)
@@ -309,23 +299,24 @@ class Breaks:
             hi = run.range_endpoint(found.upper, lambda _: upper)
             if lo <= hi:
                 lower, upper = lo, hi
-        if not lower <= value <= upper:
+        try:
+            number = float(value)
+        except OverflowError:
+            raise CheckpointError(f'{name} takes a finite number') from None
+        # Compare literal bounds exactly and snapshots at their own precision. For example,
+        # 9/1000 lies just above the float that a 9 mL input gives its upper bound.
+        below = (value if isinstance(lower, Fraction) else number) < lower
+        above = (value if isinstance(upper, Fraction) else number) > upper
+        if below or above:
             # In the value's declared unit, in which the edit is given (`moment.quantity`).
-            if isinstance(edit.value, Decimal) and isinstance(edit.target, Key):
+            if isinstance(edit.target, Key):
                 shown = f'{edit.value} {found.unit}'.rstrip()
-            elif isinstance(value, Fraction):
-                amount = value / plan.units.exact_scale(found.unit) if found.unit else value
-                shown = f'{amount} {found.unit}'.rstrip()
             else:
                 shown = quantity(plan, name, value)
             raise CheckpointError(
                 f'{name} = {shown} is outside its range {span(plan, name, float(lower), float(upper))}'
             )
-        try:
-            number = float(value)
-            return name, value if name in plan.stocks else number
-        except OverflowError:
-            raise CheckpointError(f'{name} takes a finite number') from None
+        return name, number
 
     # ---- checkpoints ----------------------------------------------------------------------------
 

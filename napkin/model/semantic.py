@@ -216,7 +216,7 @@ from ..program.check import (
     unitless_rate,
     values_cycle,
 )
-from ..program.config import Numerics
+from ..program.config import ConfigurationError, Numerics, checked_hours
 from ..program.refs import MemberOrder, numeric_support
 from .language import nodes as n
 from .language import tables
@@ -4612,13 +4612,22 @@ class Resolver:
             try:
                 found = self.expression(value, TOP)
             except Refused:
-                self.report('scenario', f'{key} is a time, such as 30 days', node.line)
+                self.report('scenario', f'{key} is a time, such as 30 days', value.line, value.column)
                 return None
-            if not isinstance(found, Const) or found.type.dimension != (('time', 1),):
-                self.report('scenario', f'{key} is a time, such as 30 days', node.line)
+            if (
+                not isinstance(found, Const)
+                or not isinstance(found.type, Num)
+                or found.type.dimension != (('time', 1),)
+            ):
+                self.report('scenario', f'{key} is a time, such as 30 days', value.line, value.column)
                 return None
             # Exact hours, however the time is spelled: `0.15 day` and `216 min` are both 18/5 h.
             hours = self.exact(found)
+            try:
+                checked_hours(hours, key)
+            except ConfigurationError as error:
+                self.report('scenario', str(error), value.line, value.column)
+                return None
             return int(hours) if hours.denominator == 1 else hours
 
         return Scenario(

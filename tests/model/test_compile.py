@@ -88,3 +88,15 @@ def test_the_fixture_itself_is_accepted_and_a_text_with_no_horizon_has_no_run():
     with pytest.raises(LanguageError) as raised:
         bare.configure()
     assert raised.value.codes == ['scenario']
+
+
+@pytest.mark.parametrize(
+    'setting',
+    ['horizon -1 h', 'horizon true', 'horizon 1e308 year', 'resolution 0 h', 'resolution 1e308 year'],
+)
+def test_an_invalid_time_is_reported_at_the_setting_in_the_model(setting):
+    with pytest.raises(LanguageError) as raised:
+        compile_text(f'scenario "Clock"\n    {setting}\n', UNITS, 'clock.scn')
+    (problem,) = raised.value.problems
+    assert (problem.code, problem.file, problem.line) == ('scenario', 'clock.scn', 2)
+    assert setting.split()[0] in problem.message

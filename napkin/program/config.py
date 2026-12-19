@@ -42,6 +42,7 @@ from collections import Counter
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING
 
+from ..core.units import finite_number
 from .parts import Unit
 from .refs import Distribution, EnumValue, Number
 
@@ -55,6 +56,19 @@ METHODS = ('family', 'lines', 'component', 'sparse', 'declared', 'moving_declare
 
 class ConfigurationError(ValueError):
     """A configuration that no run can take."""
+
+
+def checked_hours(value, setting):
+    """The time in hours as the run holds it. Only a horizon may be zero."""
+    if (
+        not isinstance(value, Number)
+        or not finite_number(value)
+        or value < 0
+        or (setting == 'resolution' and float(value) == 0)
+    ):
+        sign = 'positive' if setting == 'resolution' else 'nonnegative'
+        raise ConfigurationError(f'the {setting} must be a finite {sign} number of hours')
+    return float(value)
 
 
 @dataclass(frozen=True)
@@ -164,9 +178,7 @@ class Request:
     pieces: int = 10_000_000
 
     def __post_init__(self):
-        if isinstance(self.horizon, bool) or not isinstance(self.horizon, Number) or self.horizon < 0:
-            raise ConfigurationError(f'the horizon must be a number of hours, not {self.horizon!r}')
-        object.__setattr__(self, 'horizon', float(self.horizon))
+        object.__setattr__(self, 'horizon', checked_hours(self.horizon, 'horizon'))
         if isinstance(self.pieces, bool) or not isinstance(self.pieces, int) or self.pieces < 1:
             raise ConfigurationError(
                 f'the budget of pieces must be a whole number from 1, not {self.pieces!r}'

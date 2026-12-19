@@ -189,8 +189,6 @@ class Checkpoint:
                 )
         if _kind(old) != _kind(value):
             raise CheckpointError(f'{name} holds {_kind(old)}, and {value!r} is {_kind(value)}')
-        if isinstance(value, int) and not isinstance(value, bool):
-            value = float(value)
         return replace(self, edits=(*self.edits, Edit(self.stop.hit, target, value)))
 
 

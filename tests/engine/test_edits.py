@@ -10,6 +10,9 @@ resumed with its order changed from WAIT to SEND. The expected values are worked
 
 from __future__ import annotations
 
+from decimal import Decimal
+from fractions import Fraction
+
 import pytest
 
 from napkin.engine.report import Lag, report
@@ -36,6 +39,7 @@ from napkin.program.build import (
 from napkin.program.checkpoint import Breakpoint, Checkpoint, CheckpointError
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
+from napkin.session import Session
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_checkpoints import SCENARIOS, UNITS, in_a_fresh_process, ticks
 from tests.program.examples import DISPATCH_SWITCH, PAUSES, At, pump_dispatch
@@ -282,6 +286,44 @@ def test_an_edit_of_a_store_is_a_transfer_from_or_to_outside_in_its_books():
     water, external = read(final, case.program, ['tank.water', 'tank.water.external'], [1, 2, 3, 4, 4.5])
     assert water.values == pytest.approx([8, 9, 7, 1, 0], abs=1e-12)
     assert external.values == pytest.approx([0, 3, 3, -1, -1])
+
+
+@pytest.mark.parametrize('amount', [9, 9.0, Fraction(9), Decimal('9')])
+@pytest.mark.parametrize('literal', [True, False], ids=['literal', 'input'])
+def test_session_edits_use_the_exact_declared_unit_at_a_bound(amount, literal):
+    """9 mL rounds to 0.009 L. Multiplying 9 by the float 0.001 exceeds that upper bound."""
+    b = Builder({'h': {'time': 1}, 'mL': ({'volume': 1}, Fraction(1, 1000))})
+    b.entity(
+        'tank',
+        input_('ceiling', 'mL', 9),
+        value('limit', 'mL', 2, lower=0, upper=9 if literal else this.ceiling),
+        value('ticks', '', 0),
+        ticks(1),
+    )
+    b.setup(start(named('tank').tick))
+    program = b.finish()
+    session = Session(program, Configuration(Request(2)), (Breakpoint('tank.tick.step[0]'),))
+    session.advance()
+    with pytest.raises(CheckpointError, match='outside its range'):
+        session.edit('tank.limit', Decimal('9.00000000000000001') if literal else 9.01)
+    edited = session.edit('tank.limit', amount)
+    assert session.advance() is None
+    restored = resume(program, loads(dumps(edited)))
+    for record in (session.record, restored):
+        (entry,) = record.entries('edit')
+        assert entry.detail('new') == 0.009
+
+
+def test_an_integer_edit_above_the_bound_is_refused_even_if_it_rounds_to_the_bound():
+    limit = 2**53
+    b = Builder(UNITS)
+    b.entity('tank', value('amount', '', 0, upper=limit), value('ticks', '', 0), ticks(1))
+    b.setup(start(named('tank').tick))
+    session = Session(b.finish(), Configuration(Request(2)), (Breakpoint('tank.tick.step[0]'),))
+    session.advance()
+    with pytest.raises(CheckpointError, match='outside its range'):
+        session.edit('tank.amount', limit + 1)
+    assert session.checkpoint.edits == ()
 
 
 def test_an_edit_withdraws_the_proof_that_an_event_cannot_start():

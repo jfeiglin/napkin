@@ -7,6 +7,7 @@ other numerical settings finite numbers above zero; the horizon is a number of h
 
 import math
 from dataclasses import fields
+from fractions import Fraction
 
 import pytest
 
@@ -54,6 +55,12 @@ def test_a_configuration_that_no_run_can_take_is_refused(settings):
     [
         lambda: Request(-1),
         lambda: Request('2 h'),
+        lambda: Request(True),
+        lambda: Request(math.nan),
+        lambda: Request(math.inf),
+        lambda: Request(-math.inf),
+        lambda: Request(10**400),
+        lambda: Request(Fraction(10**400, 3)),
     ],
 )
 def test_a_setting_out_of_its_range_is_refused(make):
@@ -111,10 +118,6 @@ def test_a_requests_horizon_is_held_as_the_run_holds_a_time():
     value rounded once to a float, whoever made the request. So the exact 36/5 h of `0.3 days` is the
     float 7.2, the time that a caller writes as `7.2 h`, and the record of the run, whose manifest
     takes the request's horizon, holds a value at it."""
-    from fractions import Fraction
-
-    from napkin.program.config import Request
-
-    for given, held in ((Fraction(36, 5), 7.2), (10, 10.0), (7.2, 7.2), (Fraction(1, 3), 1 / 3)):
+    for given, held in ((0, 0.0), (Fraction(36, 5), 7.2), (10, 10.0), (7.2, 7.2), (Fraction(1, 3), 1 / 3)):
         horizon = Request(given).horizon
         assert type(horizon) is float and horizon == held

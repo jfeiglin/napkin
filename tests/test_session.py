@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pytest
 
-from napkin import session as session_module
+from napkin.engine import timeline
 from napkin.engine.timeline import dumps, read, run
 from napkin.model.compile import compile_text
 from napkin.program.artifact import Artifact, value_of
@@ -409,7 +409,7 @@ def test_a_saved_stop_goes_on_only_with_its_program_its_engine_and_its_run(tmp_p
     (tmp_path / 'other').write_bytes(b'napkin program 2\n')
     with pytest.raises(CheckpointError, match='not a napkin checkpoint'):
         Session.load(tmp_path / 'other', program)
-    monkeypatch.setattr(session_module, 'engine_digest', lambda: '0' * 64)
+    monkeypatch.setattr(timeline, 'engine_digest', lambda: '0' * 64)
     with pytest.raises(CheckpointError, match='another version of the engine'):
         Session.load(path, program)
 

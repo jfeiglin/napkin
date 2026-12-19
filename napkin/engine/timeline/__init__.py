@@ -134,6 +134,12 @@ def resume(program, checkpoint):
     the record of the run that did not stop, bit for bit (`docs/language/numerics.md`,
     "Reproducibility"). A checkpoint of another program or of another version of the engine is refused
     (`CheckpointError`), and so is one whose saved state does not make its state again."""
+    validate_checkpoint(program, checkpoint)
+    return Run.restored(Plan.of(program, checkpoint.configuration), checkpoint).resume()
+
+
+def validate_checkpoint(program, checkpoint):
+    """Common identity and saved-state checks before rebuilding a run or a session."""
     if program_digest(program) != program_digest(checkpoint.program):
         raise CheckpointError('the checkpoint is of another program: the SHA-256 of its bytes differs')
     if engine_digest() != checkpoint.engine:
@@ -142,4 +148,3 @@ def resume(program, checkpoint):
         )
     if not checkpoint.saved:
         raise CheckpointError('the checkpoint holds no saved state of the engine')
-    return Run.restored(Plan.of(program, checkpoint.configuration), checkpoint).resume()
