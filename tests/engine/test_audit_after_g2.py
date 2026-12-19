@@ -226,7 +226,7 @@ def test_a_failed_commit_preserves_the_previous_round_at_the_same_time():
         mark = len(own.structure)
         before = own.values['depot.shown']
         record = machine.resume()
-        assert record.failure.t == 1 and 'outside its range' in record.failure.detail('message')
+        assert record.failure.t == 1 and record.failure.detail('kind') == 'outside_range'
         assert len(record.entries('edit')) == len(record.entries('start', 'depot.child')) == 1
         assert list(machine.occurrences.active['depot', 'child']) == ['depot.child#0']
         assert own.values['depot.shown'] is before and own.version == 3

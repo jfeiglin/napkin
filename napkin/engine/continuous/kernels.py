@@ -635,6 +635,7 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
         return None
     matrix, leg_terms, coupled = found
     dimension = len(state)
+
     # A store that the segment holds on a bound stays there, or no closed form holds: a row of the
     # matrix moves it, and so does a constant rate. And the flows at it keep their own forms, or
     # local sharing gives them rates that move, which the frozen shares of the start do not.
