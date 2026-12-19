@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Asheville, North Carolina
 
 The people that the water system of Asheville, North Carolina serves, the hospitals that it supplies and the businesses that need public water there.
 
-Model revision `21466eaf011b5af3e161a19a36815878a630f42bb575a1d36aa8cbf55bc757c2`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `33f35df63896c78c3d4c039fa2d1dc3012a324166c95f5a9e53c2f150edebea7`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 

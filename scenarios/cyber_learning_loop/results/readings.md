@@ -4,7 +4,7 @@ How do AI uptake, staffing and retained institutional knowledge change the capac
 
 One hypothetical national workforce from 2026 for 25 years. Capacity is expressed in baseline-equivalent staff, and spending in constant 2025 dollars.
 
-Model revision `ea1c53d1cfaad7a008e26781a25f2348029181d5c6301d090cc69521434bbc47`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `81cb8fea7f8ed55dee5a2b13abd4d92890c561840e86e9d1358d6a8b01f8ebac`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## no_ai
 

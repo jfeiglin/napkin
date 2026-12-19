@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Jamestown, North Carolina
 
 The people that the water systems of Jamestown, North Carolina serve, the hospitals that those systems supply and the businesses that need public water there.
 
-Model revision `ddfa4cb3e6fed78ba57225e2a7cfaf28d255a8f6f4e273f2f29f0a50103a560b`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `00ac9024081de6d64bd2024325d86cb88f42e6a6d0ed924698a2631cc0d60c32`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 

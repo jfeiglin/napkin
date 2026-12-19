@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Clayton County, Georgia a
 
 The people that the water system of Clayton County, Georgia serves, the hospitals that it supplies and the businesses that need public water there.
 
-Model revision `f782b780ca61dc46822edcf9cc35857fc798c2568df6dd73259a7ee381bbd173`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `b34fd7a54c9042cfb98b94ae00bf94fff59d34cfadbfd45087df03f8a6759b67`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 

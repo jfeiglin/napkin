@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Lumberton, North Carolina
 
 The people that the water system of Lumberton, North Carolina serves, the hospitals that it supplies and the businesses that need public water there.
 
-Model revision `e743fa6fc7f32ff1d5cc55b684cd84f96490a72829aa6748bb55d3f0ca2a2365`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `de54ce4a571edb749e2421efb0d96e516f8f7f45353e8190c7727dda6e1a0526`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 

@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Austin, Texas after an ob
 
 The people that the water system of Austin, Texas serves, the hospitals that it supplies and the businesses that need public water there.
 
-Model revision `8d1e49b9c4b28b881a3264edc8391f2bc6ccf1c556fec00a5da7d7cc396e62e2`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `ee81e35b9ae71f8fdbc746af4f41cfb1594f8a9420f3a30a1debef379065bffa`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 

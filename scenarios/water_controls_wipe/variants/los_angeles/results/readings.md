@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Los Angeles, California a
 
 The people that the water system of Los Angeles, California serves, the hospitals that it supplies and the businesses that need public water there.
 
-Model revision `5d6975b2001cf630cb54f597d66940da00270a0b6763e1ea5bc22808916f4a9a`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `ed02e0dead757c5b33195a67771c70c58c7a1b846af871584e2f10050a31b43a`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 

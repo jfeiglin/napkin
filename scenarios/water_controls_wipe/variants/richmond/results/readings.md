@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Richmond, Virginia after 
 
 The people that the water system of Richmond, Virginia serves, the hospitals that it supplies and the businesses that need public water there.
 
-Model revision `9605443e9257cc315e4959eb8e2cc66f487156f48eddea69fc415df37ea094ed`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `8e0c543949e1df50eaf668367513a6c9071cb1e98efc62a46fc066e9bba96d1d`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 

@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Cape May County, New Jers
 
 The people that the water systems of Cape May County, New Jersey serve, the hospitals that those systems supply and the businesses that need public water there.
 
-Model revision `48db314bddfccd12a558af68f520e3a213172c2ef089714c5f8f7d08e085129d`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `74417eafe455ba2cd56d763c2430e1daace2e8858ed12a74861ae6a7deb9c66b`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 

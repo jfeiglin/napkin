@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Lehigh County and Erie, P
 
 The people that the water systems of Lehigh County and Erie, Pennsylvania serve, the hospitals that those systems supply and the businesses that need public water there.
 
-Model revision `21ef6e7c65dbbb9237b2b58ddba4426d7eaaaaf593406948d4e225aa6ecf79e8`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `42b0ab6a11dfc2d1452a34835ebd691468682d9880d9727cd968287e243aed8d`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 

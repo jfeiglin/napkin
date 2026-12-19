@@ -61,8 +61,8 @@ Readings at 1800 h. [Run readings and evidence](readings.md).
 
 | Reading | Unit | delayed_cooling | delayed_cooling_with_power | Change (run − baseline) | Change (%) |
 |---|---|---:|---:|---:|---:|
-| deaths | people | 34.0916 | 34.0888 | -0.00274851 | -0.00806213 |
-| casualties | people | 63.2683 | 63.2588 | -0.00956621 | -0.0151201 |
+| deaths | people | 34.0916 | 34.0888 | -0.00274855 | -0.00806225 |
+| casualties | people | 63.2683 | 63.2588 | -0.00956625 | -0.0151201 |
 | late_deaths | people | 0.816949 | 0.816758 | -0.000190896 | -0.0233669 |
 | economic_loss | USD2025_bn | 0.0517995 | 0.0518006 | 1.10651e-06 | 0.00213613 |
 | supply.resident_hours | person*hours | 1.95e+06 | 1.95e+06 | 0 | 0 |

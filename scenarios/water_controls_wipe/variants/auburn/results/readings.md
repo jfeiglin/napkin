@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Auburn, Washington after 
 
 The people that the water system of Auburn, Washington serves, the hospitals that it supplies and the businesses that need public water there.
 
-Model revision `90202503177b113884010269fcd43bb5155b088b30075075039f954db0f74709`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `2e76eab858ef6e5c04e3817ff0b96dee561c948b003d72fa1acc54345f7d9206`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 

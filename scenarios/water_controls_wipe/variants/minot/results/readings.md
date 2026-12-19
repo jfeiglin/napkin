@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Minot, North Dakota after
 
 The people that the water systems of Minot, North Dakota serve, the hospitals that those systems supply and the businesses that need public water there.
 
-Model revision `2cc0627131d4b625d387db37e0daecd76f5a4891866017dc1dc23a2e721cbfa0`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `a9ae1ebc16b432be25783c1abb844ad6fb743286f8b3a672b0994b0055dfe019`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 

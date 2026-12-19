@@ -4,7 +4,7 @@ A manufacturer pauses IV-fluid shipments. Hospital reserves, procurement and out
 
 One hypothetical manufacturer and a network of 100 hospitals.
 
-Model revision `c61ccb66ea1b163ee5aa502990107e83475c953a5a048e8e99e5bd763ac10971`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `4bc49178f99cd287d9a79d19adcbdea02f4363bcaa3f160599c47b467b01d756`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## subpar_persistent
 

@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Juneau, Alaska after an o
 
 The people that the water system of Juneau, Alaska serves, the hospitals that it supplies and the businesses that need public water there.
 
-Model revision `e21fe712197e05279c612383b6269ca7056c83095009bdee9487a52ab1a238ab`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `773d3dcdc8197de6eb76f5a71482239bfa2a7af1082a6abdd52b68af9b1624b4`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 

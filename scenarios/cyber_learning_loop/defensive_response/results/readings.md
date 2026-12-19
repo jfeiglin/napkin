@@ -4,7 +4,7 @@ How quickly does a security team’s attention respond to changes in observed wo
 
 Aggregate defensive monitoring and remediation over 25 years.
 
-Model revision `2b2611783c215b3c3fab16e5984b5a90098ef0f182794e4800de5bcd7b8bbde8`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `b8de9b0224820091f5965c9b16871623fa0cde11ea0d3456a7a13de375bb8eb1`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## Default run
 

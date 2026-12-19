@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in El Dorado County, Califor
 
 The people that the water systems of El Dorado County, California serve, the hospitals that those systems supply and the businesses that need public water there.
 
-Model revision `f220fb50d68ab6cf532e09897351d108fc5d3967f1e12bc36b7264d2506444a7`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `743a2962ba0e42392326c81181df27f8b49aa74a46b0f5ef72087afb83f08f72`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 

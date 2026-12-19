@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Camden, New Jersey after 
 
 The people that the water system of Camden, New Jersey serves, the hospitals that it supplies and the businesses that need public water there.
 
-Model revision `bc1a136fe698d9d8b60ba30ff7e30ab3aaafdbfcd0687fc66301339252342a31`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `005bdf2bc5726d71252f038aa38ec32798f1640b9c1170c499d68ab106a5539b`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 

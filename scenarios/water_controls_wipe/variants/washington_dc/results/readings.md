@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Washington, DC after an o
 
 The people that the water systems of Washington, DC serve, the hospitals that those systems supply and the businesses that need public water there.
 
-Model revision `57ea5cce4b290f2a60f8192df0d86cff4fd7172eaa62cab84a83f539c4249cdc`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `4058b84ad0b4a92843c9fcc8b8ee9d1813b5766573d945abc55d79b720e9a2ae`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 

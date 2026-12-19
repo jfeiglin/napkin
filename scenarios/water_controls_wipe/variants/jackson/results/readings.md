@@ -4,7 +4,7 @@ Water service, stored supplies and restoration work in Jackson, Mississippi afte
 
 The people that the water system of Jackson, Mississippi serves, the hospitals that it supplies and the businesses that need public water there.
 
-Model revision `749ed000cd45648087d2c7d723113d6255c05394c45ce37e0006acf040d07039`. Readings are instantaneous, without reporting lags. All times are in hours.
+Model revision `fadfc7f945413cbd7b793602a32ac697bf7b76fc1817dce4c678d66828060afb`. Readings are instantaneous, without reporting lags. All times are in hours.
 
 ## early
 
