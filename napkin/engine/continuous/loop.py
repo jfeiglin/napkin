@@ -40,6 +40,7 @@ events of a step) and its booking. The loop owns what is the same for every meth
 """
 
 import math
+from itertools import pairwise
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -47,7 +48,7 @@ import numpy as np
 from ...core.errors import ExpressionError, digits
 from ...program.config import Numerics
 from ..failures import SimulationError, is_budget
-from ..locate import OUTSIDE, first_change
+from ..locate import CROSSING, OUTSIDE, first_change
 from ..numerics import (
     STALLED_STEPS,
     STEP_AIM,
@@ -312,6 +313,34 @@ def reads(start, end, cap):
         k += 1
     times.append(end)
     return times
+
+
+def first_breach(sample, start, end, cap, crossing):
+    """The first negative request past its band on a trial step. Each method samples its held
+    branches and gives the connection name, or None. A failed observation cannot establish a
+    breach. The accepted state at the start stands. An earlier switch ends the step first."""
+    found = {}
+
+    def breached(t):
+        if t not in found:
+            try:
+                found[t] = sample(t)
+            except FAILED:
+                found[t] = None
+        return found[t]
+
+    def kept(t):
+        return 1.0 if breached(t) is None else -1.0
+
+    if breached(start) is not None:
+        return
+    for before, after in pairwise(reads(start, end, cap)):
+        if breached(after) is not None:
+            at = first_change(kept, before, after, place=CROSSING, crossing=crossing, accepted=(1.0, -1.0))
+            if at is None or breached(at) is None:
+                at = after
+            yield at, breached(at), 'request'
+            return
 
 
 def rate_failure(at, problem):

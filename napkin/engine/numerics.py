@@ -230,7 +230,7 @@ OPEN_DIRECTION_STEP = 1000
 CLAIM_FLOOR = float(np.finfo(float).tiny)
 """A request at or below this, the smallest normal float, is no claim (`network.is_claim`)."""
 REQUEST_MOST = np.finfo(float).max
-"""The upper end of the range of the request of an end, which is finite: the largest float (`Sparse`)."""
+"""The largest finite endpoint request (`requests.zero_or_more`)."""
 
 # The solve library (`solve`).
 

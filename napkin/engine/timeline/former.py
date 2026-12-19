@@ -74,6 +74,7 @@ from ...core.errors import ExpressionError, digits
 from ...core.fold import PARTS
 from ...program.proofs import always
 from ..failures import UNREAD, InternalFault, SimulationError
+from ..numerics import REQUEST_MOST
 from ..requests import breach, within_band, zero_or_more
 from ..solve import FLOW, OTHER, Problem
 from .collections import none_selected, selected
@@ -151,7 +152,7 @@ class Sharing:
     rest on a bound, the claims in their tiers, and the preferred classes. `Sharing` is only the base
     class of `Former`, which adds the results, the constraints and the objectives between the steps,
     and gives what the steps read of the solver: `where`, the name of the problem in a diagnostic,
-    `_route_request`, `_place` and `_no_request`. Local sharing makes no problem (rule E,
+    `_place` and `_no_request`. Local sharing makes no problem (rule E,
     `engine/sharing.py`): it gives the values of the flows that the solver does not name, and
     `_flows` fixes their unknowns at them (`kept`)."""
 
@@ -209,7 +210,9 @@ class Sharing:
                 if asks:
                     claims.append(({column: 1.0}, 1.0, layer))
             elif kind == ROUTE:
-                signed = self._route_request(f, mine)
+                # The two validated legs carry the positive and negative parts of the same request.
+                forward, backward = mine
+                signed = float(requests[forward] - requests[backward])
                 cap = capacity[mine[0]]
                 column = problem.unknown(('flow', flow), -cap, cap, FLOW, signed)
                 if is_claim(abs(signed)):
@@ -679,15 +682,7 @@ class Former(Sharing):
             # [-capacity, capacity] of a route, are then one point.
             names = [self.connections[k].capacity for k in capped]
             capacity[capped] = zero_or_more(
-                self._settings(names, t),
-                within=within_band(self.plan.units.comparisons, [nodes.ref(name) for name in names]),
-            )
-        bad = np.isnan(capacity) | (capacity < 0)
-        if bad.any():
-            k = int(np.flatnonzero(bad)[0])
-            raise SimulationError(
-                f'{self.connections[k].name}: a capacity that is {digits(capacity[k])} at {digits(t)} h',
-                kind='bad_setting',
+                self._settings(names, t), t, names, within=within_band(self.plan.units.comparisons, names)
             )
         self.requests = requests
         ends = self._ends(t)
@@ -781,16 +776,6 @@ class Former(Sharing):
             'name them in its solve_for to decide them'
         )
 
-    def _route_request(self, f, mine):
-        """The signed request of route f, as the program writes it."""
-        flow = self.net.flows[f]
-        signed = float(self._settings([self.plan.flows[flow].request], self.t)[0])
-        if not math.isfinite(signed):
-            raise SimulationError(
-                f'{flow}: a request that is {digits(signed)} at {digits(self.t)} h', kind='bad_setting'
-            )
-        return signed
-
     def _place(self, s):
         """The place of a store in the order in which the oracle meets the stores of a problem: by
         the first connection that meets it, its flows in their order of creation, a connection's
@@ -857,24 +842,20 @@ class Former(Sharing):
                 names.append(((SIDES.index(side), place[store]), end))
         if not names:
             return found
-        settings = [end.request for _, end in names]
-        settings += [end.capacity for _, end in names if end.capacity is not None]
-        # A request or a capacity below zero inside the band of `request >= 0` or `capacity >= 0` counts
-        # as zero, and one below it by more stops the run (changes 48 and 50).
+        fields = [end.request for _, end in names]
+        fields += [end.capacity for _, end in names if end.capacity is not None]
+        upper = np.full(len(fields), math.inf)
+        upper[: len(names)] = REQUEST_MOST
         values = zero_or_more(
-            self._settings(settings, t),
-            within=within_band(self.plan.units.comparisons, [nodes.ref(name) for name in settings]),
+            self._settings(fields, t),
+            t,
+            fields,
+            within=within_band(self.plan.units.comparisons, fields),
+            upper=upper,
         ).tolist()
         requests, caps = values[: len(names)], iter(values[len(names) :])
         for (where, end), wanted in zip(names, requests):
             cap = next(caps) if end.capacity is not None else None
-            if not math.isfinite(wanted) or wanted < 0 or (cap is not None and (math.isnan(cap) or cap < 0)):
-                limit = 'no capacity' if cap is None else f'the capacity {digits(cap)}'
-                raise SimulationError(
-                    f'{end.store}.{end.side}: the request {digits(wanted)} and {limit} at {digits(t)} h: '
-                    'a request and a capacity must be finite and not below zero by more than their band',
-                    kind='bad_setting',
-                )
             found[where] = (wanted, cap)
         return found
 
@@ -932,8 +913,7 @@ class Former(Sharing):
         within = authored = None
         if np.any((raw < 0) & ~self.exempt):
             if self.accepted:
-                of = [nodes.ref(c.request) for c in self.connections]
-                within = within_band(self.plan.units.comparisons, of)
+                within = within_band(self.plan.units.comparisons, [c.request for c in self.connections])
                 if self.region is not None and self.region.signs:
                     # A held branch can continue below zero past its switch: the request that the
                     # program writes decides there.
@@ -952,8 +932,8 @@ class Former(Sharing):
             raw = np.array(self._settings([c.request for c in self.connections], t), float)
         finally:
             self.t = before
-        of = [nodes.ref(c.request) for c in self.connections]
-        return breach(raw, within=within_band(self.plan.units.comparisons, of), exempt=self.exempt)
+        within = within_band(self.plan.units.comparisons, [c.request for c in self.connections])
+        return breach(raw, within=within, exempt=self.exempt)
 
     def _settings(self, names, t):
         if self.region is None:

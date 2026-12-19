@@ -2,7 +2,7 @@
 closed forms (docs/engine/methods.md, "How the plan chooses a method").
 
 - `Network`: what the closed forms read of a set (`continuous/kernels.py`): its stores and their
-  kinds and bounds, its flows with their rates, capacities and ends, the settings of the endpoints
+  bounds, its flows with their rates, capacities and ends, the settings of the endpoints
   that its flows meet, and the formulas that these read.
 - `ComponentWay`: the set as a way of a run. It is Sparse (`sparse.py`), with one difference: at the
   start of each segment, where the structure of the segment proves a closed form, the constant rates
@@ -15,7 +15,6 @@ closed forms (docs/engine/methods.md, "How the plan chooses a method").
 from __future__ import annotations
 
 import contextlib
-import copy
 import math
 from dataclasses import dataclass
 
@@ -41,27 +40,23 @@ class NetFlow:
     capacity: object = None
 
 
-@dataclass(frozen=True)
-class NetQuantity:
-    kind: str
-
-
 class Network:
-    """See the module. `kinds` gives each store the kind that the closed forms read: `stock` (a store
-    with a lower bound of zero that flows draw on), `cumulative` (a store that flows only fill: it
-    never falls) or `state`. `ends` gives the request and the capacity (None when it has none) of each
+    """See the module. `monotone` marks the stores that flows only fill. `ends` gives
+    the request and the capacity (None when it has none) of each
     endpoint (store, side) that a flow meets and that has a setting (`Plan.settled`)."""
 
-    def __init__(self, names, kinds, lower, upper, flows, computed, ends=None):
+    def __init__(self, names, lower, upper, flows, computed, ends, *, numerics, units, faces):
+        self.cfg, self.units, self.faces = numerics, units, faces
+        self.analysis = {}
         self.state_ids = tuple(names)
         self.index = {name: i for i, name in enumerate(self.state_ids)}
-        self.quantities = {name: NetQuantity(kinds[name]) for name in names}
         self.lower, self.upper = np.array(lower, dtype=float), np.array(upper, dtype=float)
-        self.monotone = np.array([kinds[name] == 'cumulative' for name in names], dtype=bool)
+        fill_only = {flow.target for flow in flows.values()} - {flow.source for flow in flows.values()}
+        self.monotone = np.array([name in fill_only for name in names], dtype=bool)
         self.flows = dict(flows)
         self.flow_ids = tuple(self.flows)
         self.computed = dict(computed)
-        self.ends = dict(ends or {})
+        self.ends = dict(ends)
         self.endpoint_settings = tuple(
             setting for pair in self.ends.values() for setting in pair if setting is not None
         )
@@ -73,14 +68,6 @@ class Network:
                     self.flows_of[end].append((key, flow))
         # The names that each expression reads are found once.
         self._expanded, self._reads = {}, {}
-
-    def of(self, numerics, units, atol):
-        """The system of one run: its numerical settings and the absolute tolerance of each store."""
-        own = copy.copy(self)
-        own.cfg, own.units = numerics, units
-        own.atol = np.array(atol, dtype=float)
-        own.analysis = {}
-        return own
 
     def expanded_frozen(self, expr):
         """The names other than formulas that an expression reads, through formulas, as one shared
@@ -179,16 +166,6 @@ class ComponentWay(Sparse):
         plan, numerics = run.plan, run.plan.numerics
         (connected,) = self.sets
         stores = list(connected.stores)
-        sources = {plan.flows[flow].source for flow in connected.flows}
-        sinks = {plan.flows[flow].sink for flow in connected.flows}
-        kinds = {}
-        for name in stores:
-            if name in sinks and name not in sources:
-                kinds[name] = 'cumulative'
-            elif run.bounds[name][0] == 0:
-                kinds[name] = 'stock'
-            else:
-                kinds[name] = 'state'
         flows = {}
         ends = {}
         for name in connected.flows:
@@ -234,18 +211,17 @@ class ComponentWay(Sparse):
             known, missing = dict(captured[0]), dict(captured[1])  # what it had (`saved.py`)
         # What it read when it was built, which holds while it lasts and a checkpoint saves.
         self.captured = (known, missing)
-        network = Network(
+        self.system = Network(
             stores,
-            kinds,
             [run.bounds[name][0] for name in stores],
             [run.bounds[name][1] for name in stores],
             flows,
             computed,
             ends,
+            numerics=numerics,
+            units=plan.units,
+            faces=self.faces,
         )
-        atol = [numerics.atol_factor * run.own_scale(name) for name in stores]
-        self.system = network.of(numerics, plan.units, atol)
-        self.system.faces = self.faces
         self.context = Context(
             stores,
             {name: known[name] for name in sorted(known)},

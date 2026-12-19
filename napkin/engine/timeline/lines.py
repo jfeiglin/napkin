@@ -43,12 +43,12 @@ import math
 
 import numpy as np
 
-from ...core import expr as nodes
 from ...core.errors import digits
 from .. import sharing
 from ..allocation import StockFaces
 from ..continuous.transfers import HeldAmounts
 from ..failures import SimulationError
+from ..numerics import REQUEST_MOST
 from ..requests import requests, within_band, zero_or_more
 from ..surfaces import held_net
 from .contacts import continued_lines, put_lines
@@ -135,7 +135,7 @@ class Lines(HeldLines):
         'instant.selected stale selected closed members flows_of dead dead_flows alive amounts'
     )
     derived = (
-        't0 sets keys plan recorder columns net recorded flows stores requests request_nodes capped '
+        't0 sets keys plan recorder columns net recorded flows stores requests capped '
         'capacities end_settings stepped y lines lower upper faces instant place row leg_rows owner '
         'flow_owner stopped'
     )
@@ -151,7 +151,6 @@ class Lines(HeldLines):
         self.net, connections, self.recorded = network_of(run, sets, stores)
         self.flows, self.stores = self.net.flows, stores
         self.requests = [connection.request for connection in connections]
-        self.request_nodes = [nodes.ref(name) for name in self.requests]  # for the band of each request
         self.capped = [k for k, connection in enumerate(connections) if connection.capacity is not None]
         self.capacities = [connections[k].capacity for k in self.capped]
         self.end_settings = []  # (side, store, which, engine name)
@@ -217,46 +216,27 @@ class Lines(HeldLines):
     def _asked(self, t):
         """What the connections and the endpoints ask at time t, a moment, which the lines accept."""
         columns, count = self.columns, len(self.stores)
-        within = within_band(self.plan.units.comparisons, self.request_nodes)
-        raw = np.array(columns.at(self.requests, t), dtype=float)
-        request = asked_of(self.net, raw, t, accepted=True, within=within)
-        capacity = np.full(len(self.rate), math.inf)
-        # A capacity or the request of an end below zero inside the band of `capacity >= 0` or
-        # `request >= 0` counts as zero (changes 48 and 50).
         comparisons = self.plan.units.comparisons
+        raw = np.asarray(columns.at(self.requests, t), dtype=float)
+        request = asked_of(self.net, raw, t, accepted=True, within=within_band(comparisons, self.requests))
+        capacity = np.full(len(self.rate), math.inf)
         if self.capped:
             capacity[self.capped] = zero_or_more(
                 columns.at(self.capacities, t),
-                within=within_band(comparisons, [nodes.ref(name) for name in self.capacities]),
+                t,
+                self.capacities,
+                within=within_band(comparisons, self.capacities),
                 exempt=self.net.free_pipe[self.capped],
             )
         end_request, end_capacity = np.zeros((2, count)), np.full((2, count), math.inf)
         if self.end_settings:
-            found = columns.at([name for *_, name in self.end_settings], t).tolist()
-            for (side, s, which, name), number in zip(self.end_settings, found):
-                setting = number
-                if number < 0:
-                    setting = zero_or_more([number], within=within_band(comparisons, [nodes.ref(name)]))[0]
-                (end_request if which == 'request' else end_capacity)[side, s] = setting
-        for what, numbers, finite in (
-            ('capacity', capacity, False),
-            ('outflow or inflow request', end_request, True),
-            ('outflow or inflow capacity', end_capacity, False),
-        ):
-            bad = np.isnan(numbers) | (numbers < 0) | (np.isinf(numbers) if finite else False)
-            if numbers is capacity:
-                bad &= ~self.net.free_pipe
-            if bad.any():
-                where = np.argwhere(bad)[0]
-                part = (
-                    self.net.connections[where[0]]
-                    if numbers.ndim == 1
-                    else f'{self.stores[where[1]]}.{SIDES[where[0]]}'
-                )
-                raise SimulationError(
-                    f'{part}: a {what} that is {digits(numbers[tuple(where)])} at {digits(t)} h',
-                    kind='bad_setting',
-                )
+            names = [name for *_, name in self.end_settings]
+            upper = [REQUEST_MOST if which == 'request' else math.inf for _, _, which, _ in self.end_settings]
+            found = zero_or_more(
+                columns.at(names, t), t, names, within=within_band(comparisons, names), upper=upper
+            )
+            for (side, s, which, _), number in zip(self.end_settings, found.tolist()):
+                (end_request if which == 'request' else end_capacity)[side, s] = number
         return Asked(request, capacity, end_request, end_capacity)
 
     # ---- lines ------------------------------------------------------------------------------------
@@ -608,11 +588,6 @@ def asked_of(net, raw, t, *, accepted, within=None, authored=None):
     route reads the positive part of the route's signed request in its direction, and any other
     request follows the rule of its sign at a state that the method accepts or at a trial state
     (`engine.requests.requests`, which gives `within` and `authored`)."""
-    if not np.isfinite(raw).all():
-        k = int(np.flatnonzero(~np.isfinite(raw))[0])
-        raise SimulationError(
-            f'{net.connections[k]}: a request that is {digits(raw[k])} at {digits(t)} h', kind='bad_setting'
-        )
     request = requests(
         raw, t, net.connections, accepted=accepted, within=within, exempt=exempt_of(net), authored=authored
     )

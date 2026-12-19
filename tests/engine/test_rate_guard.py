@@ -239,21 +239,23 @@ yard:
         )
 
 
-def test_a_time_test_keeps_a_named_inputs_comparison_scale():
-    model = compiled("""scenario "A time threshold inside its declared band"
+@pytest.mark.parametrize('test', ['t <= this.threshold', 'this.gate'])
+def test_a_time_test_keeps_a_named_inputs_comparison_scale(test):
+    model = compiled(f"""scenario "A time threshold inside its declared band"
     horizon 3 h
 yard:
     input threshold: h = 1 h scale 1000000000 h
+    gate = formula(t <= this.threshold)
     water: L = 0 L scale 1 L
     flow fill: SOURCE -> this.water
-        request = formula(10 L/h if t <= this.threshold else 0 L/h)
+        request = formula(10 L/h if {test} else 0 L/h)
 """)
     run = Run(Plan.of(model.program, model.configuration))
     at_start(run)
     name = 'yard.fill.request'
     guard = rate_guard.RateGuard(run, {name: ('yard.water',)}, {'yard.water': 0}, rate_node)
     _, node, _ = guard.rates[0]
-    condition = run.plan.values[name].node.test
+    condition = run.plan.values['yard.gate'].node
     band = run.plan.units.comparisons.band(*condition.operands, 1, 1)
     edge = 1 + band
 

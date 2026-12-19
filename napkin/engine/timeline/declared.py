@@ -67,7 +67,6 @@ from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop
 from ..continuous.transfers import HeldAmounts, MovingAmounts
 from ..failures import InternalFault, SimulationError
-from ..locate import CROSSING, first_change
 from ..numerics import HIGHS_FEASIBILITY
 from ..solve import INFEASIBLE, SolveFailure
 from ..surfaces import (
@@ -1170,47 +1169,21 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     # the step.
 
     def _breaches(self, solution, start, end, y):
-        """The first time on the step at which a request is below zero by more than its band (the rule of
-        its sign, `engine.requests`), where a trial state of the step had a request below zero
-        (`Former.below`): read at each time of `loop.reads` and located between two reads to the
-        crossing tolerance (`locate.first_change`), as `Sparse._breaches` does. Each read is of the
-        request that the segment holds (`Former.breach`), at the state that the problem reads there
-        (`_held`), and is an observation: it charges no evaluation. A switch that changes before it ends
-        the step first. Else the step ends at that time, and so does the segment: the next segment,
-        which starts there, stops the run there with the kind `bad_setting` (`_test_requests`;
-        docs/design/decisions.md, change 48)."""
+        """Sample the held state of the solver's problem for the request watch."""
         former = self.former
         if not former.below:
             return
-        found = {}
 
-        def breached(t):
-            """The place of the first request that stops the run at time t, or None."""
-            if t not in found:
-                trial = self.trial
-                try:
-                    self.trial = self._held(solution(t))
-                    found[t] = former.breach(t)
-                except loop.FAILED:
-                    found[t] = None  # a read that fails, as an evaluation of the step can, finds none
-                finally:
-                    self.trial = trial
-            return found[t]
+        def sample(t):
+            trial = self.trial
+            try:
+                self.trial = self._held(solution(t))
+                k = former.breach(t)
+                return None if k is None else former.connections[k].name
+            finally:
+                self.trial = trial
 
-        def kept(t):
-            return 1.0 if breached(t) is None else -1.0
-
-        if breached(start) is not None:
-            return  # the test of the state that the step starts from stands
-        crossing = self.plan.numerics.crossing
-        for before, after in pairwise(loop.reads(start, end, self.run.cap)):
-            if breached(after) is not None:
-                at = first_change(
-                    kept, before, after, place=CROSSING, crossing=crossing, accepted=(1.0, -1.0)
-                )
-                at = after if at is None or breached(at) is None else at
-                yield at, former.connections[breached(at)].name, 'request'
-                return
+        yield from loop.first_breach(sample, start, end, self.run.cap, self.plan.numerics.crossing)
 
     def _bounds(self, solution, start, end, y):
         """The stores that reach a bound, and the held stores that leave the band of theirs (`armed`)."""

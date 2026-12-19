@@ -229,11 +229,14 @@ that meets it can carry (`Classifier.carriers`). A flow whose rate is proved zer
 unless local sharing raises it: an empty stock passes on what its outflows ask, a full stock what its
 inflows ask, and the request of an endpoint raises the flows that it meets.
 
-The exponential of n stocks costs about n³, and the record reads it at each point of each fit. Over
-24 h, a chain of linear compartments ran faster on the loop than in closed form from about 140
-stocks, and a fan of stocks that all read one from about 100. So a segment whose exponential would
-move more than 100 stocks runs on the loop. The size of the set does not matter: a segment of a large
-set whose moving stocks are few takes its closed form.
+A stock on a straight line can drive the rate of another stock. The sign check includes those
+drivers, even when their own rates are constant. A descending driver without a bound at zero can
+make a directed request negative. Where the sign cannot be proved for the segment the integration
+loop checks the request along the trajectory. The proof of a zero lower bound also requires an
+inward or zero rate at zero, whatever the inventory tolerance.
+
+The exponential uses a scaled constant column and the corresponding weight in the initial vector.
+A block with zero initial velocity keeps its initial levels exactly.
 
 A closed form moves no stock that the segment holds on a bound (`kernels._moves_held`). A segment
 holds a stock with a flag, and local sharing reads the flags at each time of the segment: they give

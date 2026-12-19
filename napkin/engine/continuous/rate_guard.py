@@ -51,9 +51,24 @@ def _bind(run, name, definition, fixed, aliases, operands, sides):
             raise ExpressionError('uncaptured draw in a rate input')
         return run.initial(part)
 
+    def resolve(part):
+        """Follow a chain of aliases to the expression selected for this segment."""
+        while isinstance(part, expr.Ref) and part.name != 't' and moving(part):
+            replacement = definition(run, part.name)
+            if replacement is None:
+                raise ExpressionError(f'no expression for {part.name}')
+            part = replacement
+        return part
+
+    @lru_cache(None)
     def predicate(part):
         if not moving(part):
             return expr.const(bool(value(part)))
+        if isinstance(part, expr.Ref) and part.name != 't':
+            # A named test has the same branches as its definition, including a constant
+            # selected by the segment. The prover can narrow a comparison, but cannot narrow
+            # a bare Boolean reference. Keep the names of numeric operands in the comparison.
+            return predicate(resolve(part))
         if isinstance(part, expr.BoolOp):
             kept = []
             for child in part.values:
@@ -108,10 +123,7 @@ def _bind(run, name, definition, fixed, aliases, operands, sides):
         if isinstance(part, expr.Ref):
             if part.name == 't':
                 return part
-            replacement = definition(run, part.name)
-            if replacement is None:
-                raise ExpressionError(f'no expression for {part.name}')
-            return bind(replacement)
+            return bind(resolve(part))
         if isinstance(part, expr.IfElse):
             test = predicate(part.test)
             if isinstance(test, expr.Const):

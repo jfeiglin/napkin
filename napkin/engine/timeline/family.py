@@ -35,7 +35,6 @@ import math
 import numpy as np
 
 from ...core import arrays
-from ...core import expr as nodes
 from ...core.errors import ExpressionError, digits
 from ...core.fold import walked
 from .. import sharing
@@ -126,14 +125,15 @@ class Columns:
             return found
 
         waiting.add(name)
-        while True:
-            try:
-                found = evaluate(read)
-            except Pending as pending:
-                yield from self._found(pending.names, t, known, waiting)
-                continue
+        try:
+            while True:
+                try:
+                    return evaluate(read)
+                except Pending as pending:
+                    yield from self._found(pending.names, t, known, waiting)
+        finally:
+            # A failed column can be retried one row at a time in the same evaluation.
             waiting.discard(name)
-            return found
 
     def _found(self, names, t, known, waiting):
         """Find each of `names` that this read has not, or the error that it raises (`_Failed`)."""
@@ -260,7 +260,7 @@ class Family(HeldLines):
     method, gathers, holds_rates = FAMILY, True, True
     # Its state (`Way.state`): the lines of its stores and the rates of its rows, those of the sets that
     # left it too, as they are; the constructor makes the rest from its arguments.
-    saved = 'y since slope asked wanted rate version due settings dead alive amounts'
+    saved = 'y since slope asked rate version due settings dead alive amounts'
     derived = (
         't0 sets keys set_rows plan recorder columns flows stores source sink lower upper faces requests '
         'capped capacities recorded stepped place row lines'
@@ -292,15 +292,13 @@ class Family(HeldLines):
         self.capacities = [flows[k].capacity for k in self.capped]
         # A request or a capacity that is a formula has its pieces from the family.
         self.recorded = [
-            (k, name) for k, name in enumerate(self.requests) if plan.values[name].kind == FORMULA
-        ]
-        self.recorded += [
-            (k, name) for k, name in zip(self.capped, self.capacities) if plan.values[name].kind == FORMULA
+            (k, name)
+            for k, name in enumerate(self.requests + self.capacities)
+            if plan.values[name].kind == FORMULA
         ]
         self.recorder.formulas.update(name for _, name in self.recorded)
         self.stepped = frozenset(name for connected in sets for name in connected.stepped)
         self.asked = np.full(len(flows), np.nan)
-        self.wanted = np.zeros(len(flows))  # the request of each flow, before its capacity
         self.amounts = HeldAmounts(t, len(flows))
         self.rate = np.zeros(len(flows))
         self.version = np.zeros(len(flows), dtype=np.int64)
@@ -324,42 +322,33 @@ class Family(HeldLines):
     def _asked(self, t):
         """What each flow asks at time t, a moment, which the family accepts: its request, within its
         capacity, by the rule of the sign of a request (`engine.requests`)."""
-        asked = np.array(self.columns.at(self.requests, t), dtype=float)
-        self.wanted = asked.copy()
+        comparisons = self.plan.units.comparisons
+        free = (self.source < 0) & (self.sink < 0)
+        # One read for both the checked rates and the record of the raw formulas.
+        raw = self.columns.at(self.requests + self.capacities, t)
+        size = len(self.requests)
+        asked = requests(
+            raw[:size],
+            t,
+            self.flows,
+            accepted=True,
+            within=within_band(comparisons, self.requests),
+            exempt=free,
+        )
         if self.capped:
-            # A capacity below zero inside the band of `capacity >= 0` counts as zero (change 50); a
-            # free pipe keeps any capacity.
-            capped = np.array(self.capped, dtype=np.int64)
-            free = (self.source[capped] < 0) & (self.sink[capped] < 0)
             found = zero_or_more(
-                self.columns.at(self.capacities, t),
-                within=within_band(
-                    self.plan.units.comparisons, [nodes.ref(name) for name in self.capacities]
-                ),
-                exempt=free,
+                raw[size:],
+                t,
+                self.capacities,
+                within=within_band(comparisons, self.capacities),
+                exempt=free[self.capped],
             )
-            bad = (found < 0) & ~free
-            if bad.any():
-                j = int(np.flatnonzero(bad)[0])
-                raise SimulationError(
-                    f'{self.flows[int(capped[j])]}: a capacity that is {digits(found[j])} at {digits(t)} h',
-                    kind='bad_setting',
-                )
             asked[self.capped] = np.minimum(asked[self.capped], found)
-        if not np.all(np.isfinite(asked)):
-            bad = [self.flows[k] for k in np.flatnonzero(~np.isfinite(asked))]
-            raise SimulationError(f'Nonfinite flow rates at {digits(t)} h: {bad}', kind='bad_setting')
-        if np.any(asked < 0):
-            plan = self.plan
-            of = [plan.flows[name].rate for name in self.flows]
-            within = within_band(plan.units.comparisons, of)
-            asked = requests(asked, t, self.flows, accepted=True, within=within)
-        if self.recorded:
-            names = [name for _, name in self.recorded]
-            for name, number in zip(names, self.columns.at(names, t).tolist()):
-                if self.settings.get(name) != number:
-                    self.settings[name] = number
-                    self.recorder.add(name, t, number, 0.0)
+        for k, name in self.recorded:
+            number = float(raw[k])
+            if self.settings.get(name) != number:
+                self.settings[name] = number
+                self.recorder.add(name, t, number, 0.0)
         return asked
 
     def _start(self, k, t):

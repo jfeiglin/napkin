@@ -864,7 +864,7 @@ class Sparse(MovingTransfers, Way):
         'sets keys set_levels key alive solver step_cap _history_end _history_rows _drift '
         'plan run recorder stores place net recorded flows leg_rows capture stepped capped end_settings '
         'following vector outputs decided decision_cost unpaid cap_turns setting_names settings '
-        'size request_nodes exempt setting_ranges setting_within unbanded below constant_requests identifiable levels lower upper faces atol '
+        'size exempt setting_upper setting_within unbanded below constant_requests identifiable levels lower upper faces atol '
         'incidence traffic reads timeless key_times through_stores held_levels '
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
@@ -967,10 +967,9 @@ class Sparse(MovingTransfers, Way):
         self.setting_names = tuple(names)
         self.settings = vector.compiled(names)
         self.size = len(names)
-        # The rule of the sign of a request (`engine.requests`): the node of each request, for its
-        # band, the connections that it exempts, and whether a request was below zero at an
+        # The rule of the sign of a request (`engine.requests`): the connections that it exempts,
+        # and whether a request was below zero at an
         # evaluation since the last accepted state (`_test_requests`).
-        self.request_nodes = [nodes.ref(name) for name in names[: len(connections)]]
         self.exempt = exempt_of(self.net)
         self.below = False
         # The range of each other setting (`_asked`), out of which it stops the run, as nan does: a
@@ -981,13 +980,8 @@ class Sparse(MovingTransfers, Way):
         # which keep any value.
         free = self.net.free_pipe[np.array(self.capped, dtype=np.intp)]
         of_ends = np.array([which == 'request' for _, _, which in self.end_settings], dtype=bool)
-        self.setting_ranges = (
-            np.r_[np.where(free, -math.inf, 0.0), np.zeros(len(of_ends))],
-            np.r_[np.full(len(free), math.inf), np.where(of_ends, REQUEST_MOST, math.inf)],
-        )
-        self.setting_within = within_band(
-            plan.units.comparisons, [nodes.ref(name) for name in names[len(connections) :]]
-        )
+        self.setting_upper = np.r_[np.full(len(free), math.inf), np.where(of_ends, REQUEST_MOST, math.inf)]
+        self.setting_within = within_band(plan.units.comparisons, names[len(connections) :])
         self.unbanded = np.r_[free, np.zeros(len(of_ends), dtype=bool)]
         if self.stores:
             self.amounts.clock_legs(self.net.connections, place, plan, run.env)
@@ -1306,7 +1300,7 @@ class Sparse(MovingTransfers, Way):
             # the band of zero by the rule of its sign (`engine.requests.zero_or_more`).
             with self._authored():
                 trial = _Evaluation(self.vector, t, y, rates)
-                for k in np.flatnonzero(found[size:] < 0) + size:
+                for k in np.flatnonzero((found[size:] < 0) & ~self.unbanded) + size:
                     if self.setting_within(k - size, float(trial.value(self.setting_names[k]))):
                         found[k] = 0.0
         within = authored = None
@@ -1316,17 +1310,18 @@ class Sparse(MovingTransfers, Way):
             else:
                 self.below = True
         request = asked_of(self.net, found[:size], t, accepted=accepted, within=within, authored=authored)
-        if np.any(found[size:] < 0):
-            found[size:] = zero_or_more(found[size:], within=self.setting_within, exempt=self.unbanded)
-        low, high = self.setting_ranges
-        if not ((low <= found[size:]) & (found[size:] <= high)).all():
-            raise SimulationError(
-                f'{self.stores[0]}: a capacity or a request below zero at {digits(t)} h', kind='bad_setting'
-            )
+        limits = zero_or_more(
+            found[size:],
+            t,
+            self.setting_names[size:],
+            within=self.setting_within,
+            exempt=self.unbanded,
+            upper=self.setting_upper,
+        )
         capacity = np.full(size, math.inf)
-        capacity[self.capped] = found[size : size + len(self.capped)]
+        capacity[self.capped] = limits[: len(self.capped)]
         end_request, end_capacity = np.zeros((2, count)), np.full((2, count), math.inf)
-        for (side, s, which), number in zip(self.end_settings, found[size + len(self.capped) :].tolist()):
+        for (side, s, which), number in zip(self.end_settings, limits[len(self.capped) :].tolist()):
             (end_request if which == 'request' else end_capacity)[side, s] = number
         return Asked(request, capacity, end_request, end_capacity)
 
@@ -1346,7 +1341,7 @@ class Sparse(MovingTransfers, Way):
         (`engine.requests`): the band of zero of each request, and the request that the program
         writes, where the segment holds a branch."""
         units = self.plan.units
-        within = within_band(units.comparisons, self.request_nodes)
+        within = within_band(units.comparisons, self.setting_names)
         authored = None
         if self.vector.nodes:
 
@@ -3154,45 +3149,18 @@ class Sparse(MovingTransfers, Way):
                 return
 
     def _breaches(self, solution, start, end, y):
-        """The first time on the step at which a request is below zero by more than its band (the rule of
-        its sign, `engine.requests`), where an evaluation of the step found a request below zero
-        (`below`): read at each time of `loop.reads` and located between two reads to the crossing
-        tolerance (`locate.first_change`). The reads are observations: they charge no evaluation. Each
-        read is of the request that the segment holds: up to the first change of a switch or a key on
-        the step, which ends the step first (`loop.accept_step`), that is the request in force. Where no
-        change comes first, the step ends at that time, and the next segment, which starts there, stops
-        the run there with the kind `bad_setting` (`_test_requests`; docs/design/decisions.md, change
-        48). On a rest, each read is that of the test at the end of a step (`_test_requests`)."""
+        """Observe the held requests of the network without charging evaluations."""
         if not self.below:
             return
-        within = within_band(self.plan.units.comparisons, self.request_nodes)
-        found = {}
+        within = within_band(self.plan.units.comparisons, self.setting_names)
 
-        def breached(t):
-            """The place of the first request that stops the run at time t (`requests.breach`), or None."""
-            if t not in found:
-                try:
-                    with self._reading_rates():
-                        values = self._requests_at(*self._held(t, solution(t)))
-                    found[t] = breach(values, within=within, exempt=self.exempt)
-                except loop.FAILED:
-                    found[t] = None  # a read that fails, as an evaluation of the step can, finds none
-            return found[t]
+        def sample(t):
+            with self._reading_rates():
+                values = self._requests_at(*self._held(t, solution(t)))
+            k = breach(values, within=within, exempt=self.exempt)
+            return None if k is None else self.net.connections[k]
 
-        def kept(t):
-            return 1.0 if breached(t) is None else -1.0
-
-        if breached(start) is not None:
-            return  # the test of the state that the step starts from stands
-        crossing = self.plan.numerics.crossing
-        for before, after in pairwise(loop.reads(start, end, self.run.cap)):
-            if breached(after) is not None:
-                at = first_change(
-                    kept, before, after, place=CROSSING, crossing=crossing, accepted=(1.0, -1.0)
-                )
-                at = after if at is None or breached(at) is None else at
-                yield at, self.net.connections[breached(at)], 'request'
-                return
+        yield from loop.first_breach(sample, start, end, self.run.cap, self.plan.numerics.crossing)
 
     def _requests_at(self, t, y):
         """The requests of the connections at time t and state y, as their settings give them, before

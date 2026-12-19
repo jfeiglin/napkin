@@ -92,6 +92,27 @@ class MatrixExponential:
     rows: np.ndarray
     block: np.ndarray
 
+    def __post_init__(self):
+        self._velocity = self.block[:-1, :-1] @ self.initial[self.columns] + self.block[:-1, -1]
+
+    def _exponential(self, elapsed, column, *, twice=False):
+        """The last column gives the integral of exp(A t) column, once or twice, divided
+        by the returned factor. Scale *after* multiplying by elapsed so neither large rates
+        nor long steps force extra squarings. A factor of 10^12 would add 40 squarings,
+        amplifying roundoff at each one. The physical block remains intact for checkpoints."""
+        n = len(column)
+        width = n + (2 if twice else 1)
+        matrix = np.zeros((width, width))
+        matrix[:n, :n] = self.block[:-1, :-1] * elapsed
+        source = column * elapsed
+        scale = float(np.max(np.abs(source), initial=1.0))
+        matrix[:n, n] = source / scale
+        if twice:
+            # The second integral also scales linearly in its own time column.
+            matrix[n, n + 1] = 1
+            scale *= elapsed
+        return expm(matrix), scale
+
     @staticmethod
     def moved(linear):
         """The quantities whose rates read quantities, and those with the quantities that they read (the
@@ -112,38 +133,27 @@ class MatrixExponential:
     def amounts(self, elapsed, single):
         """Integrate the certified affine leg rates on the same compartment trajectory. The integrals
         of the velocity v of the start are columns of the exponential of an augmented matrix, linear in
-        v: the matrix holds v divided by its largest size, and the integral is multiplied back by it.
-        So the norm of the matrix is that of the linear part, and the scaling and squaring of `expm`
-        squares no more than the linear part needs (a velocity of 10^12 L/h beside a rate of 2/h
-        otherwise costs it 40 squarings and the integral its accuracy)."""
-        columns, block = self.columns, self.block
-        linear = block[:-1, :-1]
-        velocity = linear @ self.initial[columns] + block[:-1, -1]
-        size = float(np.max(np.abs(velocity))) if len(velocity) else 0.0
-        unit = velocity / size if size else velocity
+        v (`_exponential`)."""
+        columns, velocity = self.columns, self._velocity
         if single is not None:
             row, sign = single
             k = np.searchsorted(columns, row)
             if k == len(columns) or columns[k] != row:
                 return sign * self.slope[row] * elapsed
             if len(velocity) == 1:
-                slope = linear[0, 0]
+                slope = self.block[0, 0]
                 span = math.expm1(slope * elapsed) / slope if slope else elapsed
                 return sign * velocity[0] * span
             # Integrating y' = exp(A t) v directly avoids subtracting two large inventories.
-            shifted = block.copy()
-            shifted[:-1, -1] = unit
-            return sign * size * expm(shifted * elapsed)[k, -1]
+            shifted, scale = self._exponential(elapsed, velocity)
+            return sign * scale * shifted[k, -1]
         amounts = self.initial_rates * elapsed
         if self.leg_terms:
             # Integrate displacement from y(0) for r(t) = r(0) + F (y(t) - y(0)).
             # The final column of this exponential is the double integral of exp(A t) v.
-            augmented = np.zeros((len(velocity) + 2, len(velocity) + 2))
-            augmented[:-2, :-2] = linear
-            augmented[:-2, -2] = unit
-            augmented[-2, -1] = 1
+            augmented, scale = self._exponential(elapsed, velocity, twice=True)
             integrated = self.slope * (elapsed * elapsed / 2)
-            integrated[columns] = size * expm(augmented * elapsed)[:-2, -1]
+            integrated[columns] = scale * augmented[:-2, -1]
             for leg, terms in self.leg_terms:
                 amounts[leg] += sum(rate * integrated[k] for k, rate in terms.items())
         return amounts
@@ -152,7 +162,11 @@ class MatrixExponential:
         elapsed = at - self.start
         state = self.initial + self.slope * elapsed
         if len(self.rows):
-            moved = expm(self.block * elapsed) @ np.append(self.initial[self.columns], 1.0)
+            # A balanced block stays exactly at its initial levels, including through a restart.
+            moved = self.initial[self.columns]
+            if self._velocity.any():
+                matrix, scale = self._exponential(elapsed, self.block[:-1, -1])
+                moved = matrix @ np.append(moved, scale)
             state[self.columns[self.rows]] = moved[self.rows]
         return state
 
@@ -614,8 +628,8 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
         # endpoint too, and its capacity or its request can change a rate inside the segment.
         return None
     start, state = run.time, run.y
-    units, index, lower, upper, atol = s.units, s.index, s.lower, s.upper, s.atol
-    flows, definitions = s.flows, s.quantities
+    units, index, lower, upper = s.units, s.index, s.lower, s.upper
+    flows = s.flows
     proven_zero, dynamic_dependencies = classifier.proven_zero, classifier.dynamic_dependencies
     env = field.environment(start, state)
     aliases = dict(s.computed)
@@ -742,28 +756,16 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
         if form is None:
             return None
         constant, coefficients = form
+        if constant < 0 or any(v < 0 for v in coefficients.values()):
+            return None
+        if coefficients:
+            leg_terms.append((j, coefficients))
         for endpoint, sign in ((flow.source, -1), (flow.target, 1)):
             if endpoint:
-                nominal_constant[index[endpoint]] += sign * constant
-        if not coefficients:
-            continue
-        leg_terms.append((j, coefficients))
-        source = flow.source
-        if source:
-            if constant < 0 or any(v < 0 for v in coefficients.values()):
-                return None
-            if definitions[source].kind == 'cumulative':
-                return None
-            for column, coefficient in coefficients.items():
-                matrix[index[source], column] -= coefficient
-                if flow.target:
-                    matrix[index[flow.target], column] += coefficient
-        else:
-            if constant < 0 or any(c < 0 for c in coefficients.values()):
-                return None
-            if flow.target:
-                for column, c in coefficients.items():
-                    matrix[index[flow.target], column] += c
+                row = index[endpoint]
+                nominal_constant[row] += sign * constant
+                for column, coefficient in coefficients.items():
+                    matrix[row, column] += sign * coefficient
     linear_part = matrix[:dimension, :dimension]
     matrix[:dimension, dimension] = field.rates(start, state) - linear_part @ state
     # When the aggregate field of the requested linear transactions points
@@ -787,6 +789,14 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
     )
     if nominal_positive:
         matrix[:dimension, dimension] = nominal_constant
+    # A nonnegative coefficient guarantees a nonnegative contribution only while its driver
+    # stays nonnegative. Check each leg, including terms that cancel in the aggregate field.
+    # A driver on a descending line needs a bound that stops it before it can go negative.
+    drivers = {k for _, terms in leg_terms for k in terms}
+    drivers.update(k for _, terms in decreasing_caps.values() for k in terms)
+    for k in drivers:
+        if state[k] < 0 or (not linear_part[k].any() and matrix[k, dimension] < 0 and lower[k] < 0):
+            return None
     for _constant, coefficients in decreasing_caps.values():
         weights = np.zeros(dimension)
         for column, coefficient in coefficients.items():
@@ -803,7 +813,7 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
             pending = list(ancestors)
             while pending:
                 i = pending.pop()
-                if definitions[s.state_ids[i]].kind != 'stock' or lower[i] != 0:
+                if s.monotone[i] or lower[i] != 0:
                     return None
                 if matrix[i, dimension] < 0 or any(linear_part[i, k] < 0 for k in range(dimension) if k != i):
                     return None
@@ -823,13 +833,12 @@ def compartment_solution(system, run, field, classifier, end, descriptors):
             continue
         if math.isfinite(upper[i]) or (math.isfinite(lower[i]) and lower[i] != 0):
             return None
-        # Positive compartments: nonnegative inputs and off-diagonal couplings keep stocks nonnegative.
+        # An outward constant, however small, can empty a stock over a long segment. Only a
+        # genuinely inward or zero field at zero justifies skipping the contact below.
         allowed_negative = index[coverage[s.state_ids[i]]] if s.state_ids[i] in coverage else i
-        if matrix[i, dimension] < -atol[i] or any(
+        if matrix[i, dimension] < 0 or any(
             row[k] < 0 for k in range(dimension) if k not in (i, allowed_negative)
         ):
-            return None
-        if definitions[s.state_ids[i]].kind == 'cumulative' and row[i] < 0:
             return None
     exact_targets = []
     # A store that the segment holds on a bound stays there, or no closed form holds: a row of the

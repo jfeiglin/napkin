@@ -11,7 +11,7 @@ the node of the request against zero (`within_band`).
 A method tests what its flows ask at each state that it accepts: the start of a segment, a moment, and
 the end of each step of its solver (`requests`). Where a step of its solver had a request below zero
 at a trial state, a watch of the step finds the first time on it at which a request breaches, with the
-branches that the segment holds (`breach`; `Sparse._breaches`, `MovingDeclared._breaches`): the step
+branches that the segment holds (`breach`, `loop.first_breach`): the step
 ends there, and the test at the start of the next segment stops the run there. A held branch
 (`integrate.branch_expression`) can continue below zero past its switch, where the request that the
 program writes is zero or more: at a state that the method accepts, that request decides (`authored`).
@@ -37,23 +37,33 @@ keeps any capacity: its rate is the least of its request and its capacity.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from ..core import expr as nodes
 from ..core.comparisons import against
+from ..core.errors import digits
 from .failures import UNREAD, SimulationError
 
 ZERO = nodes.const(0.0)
 
 
-def within_band(comparisons, of):
-    """`within(k, value)`: whether `value`, a value of the node `of[k]`, is in the comparison band of
-    zero, or above it."""
+def within_band(comparisons, names):
+    """Compare each raw setting to zero in its own band. Applying the capacity first could
+    give a request the wider band of the minimum."""
 
     def within(k, value):
-        return value >= 0 or against('ge', *comparisons.gap_band(of[k], ZERO, value, 0.0))
+        return value >= 0 or against('ge', *comparisons.gap_band(nodes.ref(names[k]), ZERO, value, 0.0))
 
     return within
+
+
+def _negative(values, exempt):
+    below = values < 0
+    if exempt is not None:
+        below &= ~exempt
+    return below
 
 
 def requests(values, at, names, *, accepted, within=None, exempt=None, authored=None):
@@ -63,10 +73,14 @@ def requests(values, at, names, *, accepted, within=None, exempt=None, authored=
     stops the run unless `within(k, value)` holds for it, or for `authored(k)`, the value of the
     request that the program writes, where a held branch gives the request."""
     found = np.array(values, dtype=float)
-    below = found < 0
-    if exempt is not None:
-        below &= ~exempt
-    k = breach(found, within=within, exempt=exempt, authored=authored) if accepted else None
+    finite = np.isfinite(found)
+    if not finite.all():
+        k = int(np.flatnonzero(~finite)[0])
+        raise SimulationError(
+            f'{names[k]}: a request that is {digits(found[k])} at {digits(at)} h', kind='bad_setting'
+        )
+    below = _negative(found, exempt)
+    k = _breach(found, below, within, authored) if accepted else None
     if k is not None:
         raise SimulationError(
             f'Negative flow rates: {names[k]} asks {float(found[k])!r} at {float(at)!r} h', kind='bad_setting'
@@ -75,13 +89,12 @@ def requests(values, at, names, *, accepted, within=None, exempt=None, authored=
     return found
 
 
-def breach(values, *, within, exempt=None, authored=None):
-    """The place of the first request of `values` that stops the run at a state that the method accepts
-    (`requests`): below zero by more than its band, where the request that the program writes is too;
-    or None."""
-    below = np.asarray(values) < 0
-    if exempt is not None:
-        below &= ~exempt
+def breach(values, *, within, exempt=None):
+    """The first held request that breaches on a trial step, or None."""
+    return _breach(values, _negative(np.asarray(values), exempt), within, None)
+
+
+def _breach(values, below, within, authored):
     return next(
         (
             k
@@ -103,14 +116,19 @@ def _authored(k, within, authored):
     return value == value and within(k, value)
 
 
-def zero_or_more(values, *, within, exempt=None):
-    """The settings `values` that are zero or more, a capacity or the request of an endpoint, by the rule
-    of their sign (see the module): a new array in which each one below zero inside the band of
-    `setting >= 0` (`within(k, value)`) counts as zero, except those of `exempt` (a boolean array, or
-    None), which keep their values. One below zero by more than its band keeps its value, and its reader
-    stops the run there, as for a value that is not a number."""
-    found = np.array(values, dtype=float)
-    for k in np.flatnonzero(found < 0).tolist():
-        if (exempt is None or not exempt[k]) and within(k, float(found[k])):
-            found[k] = 0.0
+def zero_or_more(values, at, names, *, within, exempt=None, upper=math.inf):
+    """Check capacities and endpoint requests at each read. An unlimited capacity can be
+    infinite. Endpoint requests have a finite upper bound. Free pipes keep signed capacities."""
+    found = np.asarray(values, dtype=float)
+    below = _negative(found, exempt)
+    if below.any():
+        found = found.copy()
+        for k in np.flatnonzero(below).tolist():
+            if math.isfinite(found[k]) and within(k, float(found[k])):
+                found[k] = 0.0
+                below[k] = False
+    bad = below | ~(found <= upper)
+    if bad.any():
+        k = int(np.flatnonzero(bad)[0])
+        raise SimulationError(f'{names[k]} is {digits(found[k])} at {digits(at)} h', kind='bad_setting')
     return found
