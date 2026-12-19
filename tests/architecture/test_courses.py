@@ -26,7 +26,7 @@ an attribute assigned or deleted, a call that changes its container (`test_state
 A function that grows the course on one of its paths counts as one that grows it: the checked run
 (`failures.FAST_PATHS_CHECKED`) makes each kept prediction again and compares, and finds a path that
 changes an answer and keeps the course (`tests/engine/test_kept_predictions.py`). The constructor
-makes the first state, at course 0.
+and the helpers called only during construction make the first state, at course 0.
 
 A run also does not grow the course where it reads or restores: a restored instance has the course
 that it had, and a stop and a look ahead change no course (`test_reads_and_a_restore_keep_the_course`).
@@ -186,7 +186,8 @@ def _key(function):
 
 def _functions(cls):
     """{name: (the class that defines it, its node)}: the first definition of each function of the
-    instances of `cls` through the classes that it inherits."""
+    instances of `cls` through the classes that it inherits. Include base constructors too,
+    since a subclass can delegate initialization to them."""
     found = {}
     for klass in cls.__mro__[:-1]:
         try:
@@ -196,7 +197,10 @@ def _functions(cls):
         (node,) = ast.parse(source).body
         for child in node.body:
             if isinstance(child, ast.FunctionDef):
-                found.setdefault(_key(child), (klass.__name__, child))
+                key = _key(child)
+                if key == '__init__':
+                    key = f'__init__.{klass.__name__}'
+                found.setdefault(key, (klass.__name__, child))
     return found
 
 
@@ -247,7 +251,8 @@ def unguarded(functions, reads, changing, undone=frozenset(), scratch=frozenset(
         before = len(grows)
         grows |= {key for key in functions if calls[key] & grows}
         changed = len(grows) != before
-    excused = grows | (functions.keys() & undone)
+    constructors = {key for key in functions if key.partition('.')[0] == '__init__'}
+    excused = grows | constructors | (functions.keys() & undone)
     callers = {}
     for key, called in calls.items():
         for name in called:
@@ -263,7 +268,7 @@ def unguarded(functions, reads, changing, undone=frozenset(), scratch=frozenset(
         changed = len(excused) != before
     found = {}
     for key, (owner, node) in functions.items():
-        if key == '__init__' or key in excused:
+        if key in excused:
             continue
         writes = [
             (line, attribute, what)
@@ -299,11 +304,21 @@ def test_each_excuse_names_a_function_or_an_attribute_of_each_method_that_it_nam
 
 SCAN = """
 class Held:
+    def __init__(self):
+        self._initial()
+        self.moved(0)
+
+    def _initial(self):
+        self.offset = 0
+
     def level_at(self, store, t):
         return self.lines.value(store, t) + self.offset
 
     def peek(self):
         return self.due[0]
+
+    def update(self, t):
+        self.moved(t)
 
     def moved(self, t):
         self.offset = t
@@ -328,6 +343,7 @@ def test_the_scan_finds_a_function_that_changes_a_read_and_keeps_the_course():
     (node,) = ast.parse(SCAN).body
     functions = {child.name: ('Held', child) for child in node.body}
     found = unguarded(functions, ('level_at', 'peek'), frozenset({'start'}))
+    # Only the constructor calls `_initial`, but `moved` also runs during an update.
     # `bumped` grows the course, `_shift` is called only by it, and `booked` writes what no read reads.
     assert {name: [what for _, _, what in writes] for name, writes in found.items()} == {
         'Held.moved': ['self.offset'],

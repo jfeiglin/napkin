@@ -903,6 +903,7 @@ GUARDS = {
         'tests/architecture/test_ways.py',
     ],
     'napkin/engine/timeline/sparse.py': [
+        'tests/architecture/test_courses.py',
         'tests/engine/test_pulse_methods.py',
         'tests/engine/test_frozen_numerical_prefix.py',
         'tests/engine/test_frozen_mixed_integrals.py',
@@ -952,6 +953,7 @@ GUARDS = {
         'tests/engine/test_rearm.py',
     ],
     'napkin/engine/timeline/way.py': [
+        'tests/architecture/test_courses.py',
         'tests/architecture/test_rate_settings.py',
         'tests/engine/test_rate_method_parity.py',
         'tests/engine/test_lazy_stock_posting.py',
