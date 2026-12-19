@@ -1060,7 +1060,12 @@ class Run:
         (docs/language/events.md, "Edits"; `checkpoints.Breaks.apply`)."""
         plan = self.plan
         found = plan.values.get(name)  # none for a distribution-valued value
-        if isinstance(value, Defined) or (found is not None and found.kind == FORMULA):
+        if (
+            isinstance(value, Defined)
+            or (found is not None and found.kind == FORMULA)
+            # Its first ceiling changes the rate expression even when the write is a number.
+            or (found is not None and name not in plan.defined and plan.opened_pipe(name) is not None)
+        ):
             self.define(name, value.node if isinstance(value, Defined) else None)
             if isinstance(value, Defined):
                 return

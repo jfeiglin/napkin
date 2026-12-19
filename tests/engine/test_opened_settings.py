@@ -26,9 +26,11 @@ plan is made before the member of the parameter is known.
 import pytest
 
 from napkin.engine.failures import Outside
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.model.compile import compile_text
 from napkin.model.language.problems import LanguageError
+from napkin.program.checkpoint import Breakpoint
+from napkin.session import Session
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 PROGRAM = """scenario "A setting written through a parameter"
@@ -215,3 +217,51 @@ def test_a_formula_reads_a_capacity_left_out_only_where_a_path_of_its_member_set
                 Plan.of(model.program, model.configuration)
         else:
             assert run(model).failure is None
+
+
+@pytest.mark.parametrize('member', ['a', 'target'])
+def test_a_direct_rate_follows_a_capacity_formula_opened_by_a_stage(member):
+    model = program(
+        """    flow use: SOURCE -> SINK
+        request = 2 L/h
+""",
+        ['X.use.capacity = formula((5 - t / (1 h)) * (1 L/h))'],
+        member,
+        '0.5 h',
+    )
+    record = run(model)
+    assert record.failure is None
+    rates = levels_and_rates(record, model)
+    assert rates['a.use.actual_rate'] == pytest.approx([min(2, 5 - t) for t in TIMES])
+    assert rates['b.use.actual_rate'] == [2] * len(TIMES)
+
+
+@pytest.mark.parametrize('capacity', ['3 L/h', 'formula((5 - t / (1 h)) * (1 L/h))'])
+def test_a_direct_rate_keeps_its_unlimited_prefix_through_a_restore(capacity):
+    model = compile_text(
+        f"""scenario "A moving request before a new limit"
+    horizon 4 h
+plant:
+    flow meter: SOURCE -> SINK
+        request = 2 L/h
+    change = event():
+        after 0.5 h:
+            this.meter.request = formula((2 + t / (1 h)) * (1 L/h))
+        after 1 h:
+            this.meter.capacity = {capacity}
+        after 1 h
+plant.change.start()
+""",
+        UNITS,
+    )
+    live = Session(model.program, model.configuration, [Breakpoint('plant.change.step[2]')])
+    checkpoint = live.advance()
+    assert checkpoint.stop.t == 2.5
+    restored = Session.restored(model.program, loads(dumps(checkpoint)))
+    expected = [2 if t < 0.5 else 2 + t for t in TIMES if t < 1.5]
+    expected.extend(3 if capacity == '3 L/h' else 5 - t for t in TIMES if t >= 1.5)
+    for session in (live, restored):
+        assert session.advance() is None
+        assert session.record.failure is None
+        rates = levels_and_rates(session.record, model)
+        assert rates['plant.meter.actual_rate'] == pytest.approx(expected)

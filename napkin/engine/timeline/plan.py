@@ -3609,6 +3609,27 @@ class RunPlan(Plan):
 
     # ---- definitions that commits give ----------------------------------------------------------
 
+    def opened_pipe(self, name):
+        """The locally shared pipe whose capacity was omitted at declaration, if any."""
+        if not name.endswith('.capacity'):
+            return None
+        flow = self.flows.get(name.removesuffix('.capacity'))
+        if flow is None or flow.kind != DIRECTED or flow.capacity != name:
+            return None
+        if self.values[f'{flow.name}.actual_rate'].node is None:
+            return None
+        initial = self.original(name).node
+        return flow if isinstance(initial, nodes.Const) and initial.value == math.inf else None
+
+    def composed_rate(self, name, at):
+        """The rate expression in force at a settled anchor. Before its first assignment,
+        an opened capacity is infinite and cannot be an operand of the expression."""
+        flow = self.flows[name.removesuffix('.actual_rate')]
+        history = self.defined.get(flow.capacity)
+        if history and self.opened_pipe(flow.capacity) and history.replacement((at, math.inf)) is None:
+            return nodes.ref(flow.request)
+        return self.values[name].node
+
     def define(self, name, node, t, start):
         """A commit gives a value a new definition from time t on: a `formula(...)` (its node over
         engine names), or for a request or a capacity that was a formula, a captured number (node
@@ -3622,6 +3643,12 @@ class RunPlan(Plan):
     def _definitions_changed(self, name, count=1):
         """Invalidate reads after a write, an undo or a restore (all names). Undo advances the
         version too, so that no read made during a failed commit survives it."""
+        # Rebuild the arithmetic seen by stock fields and the recorder together.
+        for key in self.defined if name is None else (name,):
+            if (flow := self.opened_pipe(key)) is not None:
+                rate = f'{flow.name}.actual_rate'
+                node = flow.rate if key in self.defined else nodes.ref(flow.request)
+                self.values[rate] = replace(self.values[rate], node=node)
         self._version += count
         self._expanded.clear()
         self._expansions.clear()

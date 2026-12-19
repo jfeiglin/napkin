@@ -1320,12 +1320,17 @@ class Recorder:
 
     def _rate_interval(self, name, histories, start, end):
         """An allocated rate follows its last settled anchor until it receives another."""
+
+        def composed(at, stop, anchor=None):
+            node = self.plan.composed_rate(name, at)
+            return self.formula(name, histories, stop, start=at, anchor=anchor, node=node)
+
         raw = _window(self.pieces.get(name, ()), start, end, key=itemgetter(0))
         anchors = {at: (amount, slope) for at, amount, slope in raw}
         pieces = []
         if not anchors or start < next(iter(anchors)):
             stop = min(anchors, default=end)
-            pieces = self.formula(name, histories, stop, start=start)
+            pieces = composed(start, stop)
             if anchors:
                 pieces = [piece for piece in pieces if piece[0] < stop]
         for at, following in pairwise([*anchors, None]):
@@ -1336,7 +1341,7 @@ class Recorder:
             opening = max(at, start)
             stop = end if following is None else following
             anchor = amount if opening == at else None
-            found = self.formula(name, histories, stop, start=opening, anchor=anchor)
+            found = composed(opening, stop, anchor)
             pieces.extend(piece for piece in found if following is None or piece[0] < stop)
         return pieces
 

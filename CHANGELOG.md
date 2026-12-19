@@ -23,6 +23,8 @@ Use the original engine to resume a checkpoint from an older build.
 - A stage can give an endpoint its first capacity while its flow follows a changing request.
   The run now treats that endpoint as unlimited until the assignment. Previously it could
   fail at startup when converting the missing capacity to a fraction.
+- Direct flows now follow a capacity introduced by a stage. Before the assignment they
+  remain unlimited. Previously the recorded rate could ignore the new limit.
 - A declared solver now reads a changing stock at each trial time when that stock sets the
   request or capacity of a direct flow. A rate falling from 3 to 1 L/h over two hours could
   previously be recorded as 1 L/h throughout.
