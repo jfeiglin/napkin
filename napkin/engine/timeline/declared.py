@@ -1138,22 +1138,16 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     # The watches of a step (`loop.accept_step`): each gives (time, owner, kind) on the dense solution of
     # the step.
 
-    def _breaches(self, solution, start, end, y):
-        """Sample the held state of the solver's problem for the request watch."""
-        former = self.former
-        if not former.below:
-            return
+    def _request_state(self):
+        return self.former
 
-        def sample(t):
-            trial = self.trial
-            try:
-                self.trial = self._held(solution(t))
-                k = former.breach(t)
-                return None if k is None else self.net.connections[k]
-            finally:
-                self.trial = trial
-
-        yield from loop.first_breach(sample, start, end, self.run.cap, self.plan.numerics.crossing)
+    def _held_requests(self, t, y):
+        trial = self.trial
+        try:
+            self.trial = self._held(y)
+            return self.former.held_requests(t)
+        finally:
+            self.trial = trial
 
     def _bounds(self, solution, start, end, y):
         """The stores that reach a bound, and the held stores that leave the band of theirs (`armed`)."""

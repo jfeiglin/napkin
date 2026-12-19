@@ -68,7 +68,7 @@ import numpy as np
 
 from .. import sharing
 from ..numerics import CLAIM_FLOOR, REQUEST_MOST
-from ..requests import requests
+from ..requests import requests, within_band, zero_or_more
 from ..surfaces import held_net
 from . import plan as plans
 from .pools import Csr
@@ -278,7 +278,7 @@ class Network:
         self.kinds = (
             np.full(len(self.flows), DIRECTED, dtype=np.int64) if kinds is None else np.asarray(kinds)
         )
-        self.free_pipe = (self.roles == DIRECT) & (self.source < 0) & (self.sink < 0)
+        self.free_pipe = (self.roles == DIRECT) & _pipes(self.source, self.sink)
         self.connections = self.flows if connections is None else tuple(connections)
         self.conns = Csr(self.of, len(self.flows))  # the connections of each flow
         self.first = self.conns.items[self.conns.start[:-1]] if size else np.zeros(0, dtype=np.int64)
@@ -337,55 +337,107 @@ KINDS = {plans.DIRECTED: DIRECTED, plans.ROUTE: ROUTE, plans.LEGS: LEGS}
 ROLES = {plans.DIRECT: DIRECT, plans.FORWARD: FORWARD, plans.BACKWARD: BACKWARD, plans.LEG: LEG}
 
 
-def endpoints(plan, place):
-    """The plan's endpoints on these stores, in plan order. A declared problem reads them afresh."""
+def _pipes(source, sink):
+    return (source < 0) & (sink < 0)
+
+
+def _endpoints(plan, place, *, settled=False):
+    """Endpoint columns in plan order. A solver reads current settled requests before capacities."""
+    rows, configured = [], False
     for (store, side), end in plan.ends.items():
-        if store in place:
-            yield (SIDES.index(side), place[store]), end
+        if store not in place:
+            continue
+        if plan.settled(end):
+            configured = True
+        elif settled:
+            continue
+        key = SIDES.index(side), place[store]
+        rows.append((key, True, end.request))
+        if end.capacity is not None:
+            rows.append((key, False, end.capacity))
+    if settled:
+        rows.sort(key=lambda row: not row[1])
+    return configured, rows
 
 
-@dataclass(frozen=True, eq=False)
-class Settings:
-    """The columns of a network in evaluation order. Connection requests come first, then
-    capacities of capped connections, then each endpoint's request and optional capacity.
-    `upper` and `unbanded` apply only to the latter two groups (`limits`)."""
+def _upper(ends, capacities=0):
+    """Only endpoint requests require a finite upper bound."""
+    upper = np.full(capacities + len(ends), math.inf)
+    for k, (_, wanted, _) in enumerate(ends, capacities):
+        if wanted:
+            upper[k] = REQUEST_MOST
+    return upper
 
-    net: Network
-    place: dict
-    requests: tuple
-    capped: np.ndarray
-    limits: tuple
-    ends: tuple  # (side, store, is request) of each endpoint column
-    configured: bool
-    exempt: np.ndarray
-    unbanded: np.ndarray
-    upper: np.ndarray
+
+class ConnectionSettings:
+    """The request and capacity columns shared by the vectorised family and network methods."""
+
+    def __init__(self, plan, connections, free, roles=None):
+        self.comparisons = plan.units.comparisons
+        self.connections = tuple(c.name for c in connections)
+        self.requests = tuple(c.request for c in connections)
+        self.capped = np.array(
+            [k for k, c in enumerate(connections) if c.capacity is not None], dtype=np.intp
+        )
+        self.capacities = tuple(connections[k].capacity for k in self.capped)
+        self.exempt = free if roles is None else free | (roles == FORWARD) | (roles == BACKWARD)
+        self.roles = roles
+        self.free_caps = free[self.capped]
+        self.within = within_band(self.comparisons, self.requests)
 
     @classmethod
-    def of(cls, plan, net, connections, place):
-        configured = False
-        capped = np.array([k for k, c in enumerate(connections) if c.capacity is not None], dtype=np.intp)
-        limits = [connections[k].capacity for k in capped]
-        ends = []
-        for (side, s), end in endpoints(plan, place):
-            configured = configured or plan.settled(end)
-            for request, name in ((True, end.request), (False, end.capacity)):
-                if name is not None:
-                    ends.append((side, s, request))
-                    limits.append(name)
-        # A route carries a signed request but has a nonnegative magnitude limit.
-        # Only a direct SOURCE -> SINK pipe keeps a signed capacity.
-        exempt = net.free_pipe
-        if not net.plain:
-            exempt = (net.roles == FORWARD) | (net.roles == BACKWARD) | exempt
-        unbanded = np.zeros(len(limits), dtype=bool)
-        unbanded[: len(capped)] = net.free_pipe[capped]
-        upper = np.full(len(limits), math.inf)
-        for k, (_, _, request) in enumerate(ends, len(capped)):
-            if request:
-                upper[k] = REQUEST_MOST
-        names = tuple(c.request for c in connections)
-        return cls(net, place, names, capped, tuple(limits), tuple(ends), configured, exempt, unbanded, upper)
+    def family(cls, plan, flows, source, sink):
+        return cls(plan, flows, _pipes(source, sink))
+
+    def asked(self, raw, t, *, accepted=True, authored=None):
+        """Check each request in its own band before clipping or splitting signed routes."""
+        request = requests(
+            raw,
+            t,
+            self.connections,
+            accepted=accepted,
+            within=self.within,
+            exempt=self.exempt,
+            authored=authored,
+        )
+        if self.roles is not None:
+            forward, backward = self.roles == FORWARD, self.roles == BACKWARD
+            request[forward] = np.maximum(raw[forward], 0.0)
+            request[backward] = np.maximum(-raw[backward], 0.0)
+        return request
+
+    def _capacities(self, raw, t, *, declared=False):
+        # A declared solver bounds every directed decision variable from below by zero.
+        return zero_or_more(
+            raw,
+            t,
+            self.capacities,
+            within=within_band(self.comparisons, self.capacities),
+            exempt=None if declared else self.free_caps,
+        )
+
+    def direct(self, raw, t):
+        """One independent connection per row, without constructing a network."""
+        size = len(self.requests)
+        asked = self.asked(raw[:size], t)
+        if len(self.capped):
+            asked[self.capped] = np.minimum(asked[self.capped], self._capacities(raw[size:], t))
+        return asked
+
+
+class Settings(ConnectionSettings):
+    """A network also reads the request and optional capacity of each endpoint."""
+
+    def __init__(self, plan, net, connections, place):
+        super().__init__(plan, connections, net.free_pipe, None if net.plain else net.roles)
+        self.net, self.place = net, place
+        self.configured, ends = _endpoints(plan, place)
+        self.ends = tuple((*key, wanted) for key, wanted, _ in ends)
+        self.limits = self.capacities + tuple(name for _, _, name in ends)
+        self.unbanded = np.zeros(len(self.limits), dtype=bool)
+        self.unbanded[: len(self.capped)] = self.free_caps
+        self.upper = _upper(ends, len(self.capped))
+        self.limit_within = within_band(self.comparisons, self.limits)
 
     def levels(self, levels):
         """Each setting takes the level of its connection's set or its endpoint's store's set."""
@@ -394,25 +446,46 @@ class Settings:
         found.extend(levels[self.net.store_sets[s]] for _, s, _ in self.ends)
         return found
 
-    def asked(self, raw, t, *, accepted, within=None, authored=None):
-        """Check request signs and split signed routes into their two directed legs."""
-        net = self.net
-        request = requests(
-            raw, t, net.connections, accepted=accepted, within=within, exempt=self.exempt, authored=authored
-        )
-        if not net.plain:
-            forward, backward = net.roles == FORWARD, net.roles == BACKWARD
-            request[forward] = np.maximum(raw[forward], 0.0)
-            request[backward] = np.maximum(-raw[backward], 0.0)
-        return request
-
     def capacity(self, values):
         capacity = np.full(len(self.requests), math.inf)
         if len(self.capped):
             capacity[self.capped] = values
         return capacity
 
-    def pack(self, request, capacities, ends):
+    def _read_ends(self, read, t, names, upper):
+        if not names:
+            return ()
+        return zero_or_more(
+            read(names, t), t, names, within=within_band(self.comparisons, names), upper=upper
+        )
+
+    def declared_limits(self, plan, t, read):
+        """Resolve the current endpoints afresh, through the solver's logged read."""
+        capacities = self._capacities(read(self.capacities, t), t, declared=True) if self.capacities else ()
+        capacity = self.capacity(capacities)
+        _, ends = _endpoints(plan, self.place, settled=True)
+        if not ends:
+            return capacity, {}
+        names = [name for _, _, name in ends]
+        values = self._read_ends(read, t, names, _upper(ends)).tolist()
+        found = {}
+        for (key, wanted, _), number in zip(ends, values, strict=True):
+            found[key] = (number, None) if wanted else (found[key][0], number)
+        return capacity, found
+
+    def checked(self, raw, t, *, read=None, accepted=True, authored=None):
+        """Check and pack network settings. Lines needs each group checked before reading the
+        next. A moving field has evaluated the whole vector, including any trial corrections."""
+        size, n = len(self.requests), len(self.capped)
+        request = self.asked(raw[:size], t, accepted=accepted, authored=authored)
+        if read is None:
+            limits = zero_or_more(
+                raw[size:], t, self.limits, within=self.limit_within, exempt=self.unbanded, upper=self.upper
+            )
+            capacities, ends = limits[:n], limits[n:]
+        else:
+            capacities = self._capacities(read(self.capacities, t), t) if n else ()
+            ends = self._read_ends(read, t, self.limits[n:], self.upper[n:])
         shape = (2, len(self.net.stores))
         end_request, end_capacity = np.zeros(shape), np.full(shape, math.inf)
         for (side, s, wanted), number in zip(self.ends, ends, strict=True):
@@ -453,7 +526,7 @@ def network_of(run, sets, stores):
         for flow in flows
     ]
     network = Network(flows, stores, source, sink, classes, flow_sets, store_sets, **extra)
-    return network, Settings.of(plan, network, connections, place), recorded
+    return network, Settings(plan, network, connections, place), recorded
 
 
 class Instant:

@@ -40,9 +40,9 @@ from ...core.fold import walked
 from .. import sharing
 from ..continuous.transfers import HeldAmounts
 from ..failures import InternalFault, SimulationError
-from ..requests import requests, within_band, zero_or_more
 from .contacts import put_bounds
 from .held import HeldLines, HeldState, due_through
+from .network import ConnectionSettings
 from .plan import FAMILY, FORMULA, Pending
 from .reads import Reads, lazily
 
@@ -261,8 +261,8 @@ class Family(HeldLines):
     # left it too, as they are; the constructor makes the rest from its arguments.
     saved = 'y since slope asked rate version due settings dead alive amounts'
     derived = (
-        't0 sets keys set_rows plan recorder columns flows stores source sink lower upper faces requests '
-        'capped capacities recorded stepped place row lines'
+        't0 sets keys set_rows plan recorder columns flows stores source sink lower upper faces layout '
+        'recorded stepped place row lines'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -283,13 +283,11 @@ class Family(HeldLines):
         self.since = np.zeros(len(stores))  # the time at which the line of each store starts
         self.slope = np.zeros(len(stores))
         self.lines = _RowLines(self)  # the lines, as the interface of a method reads them
-        self.requests = [flow.request for flow in flows]
-        self.capped = [k for k, flow in enumerate(flows) if flow.capacity is not None]
-        self.capacities = [flows[k].capacity for k in self.capped]
+        self.layout = ConnectionSettings.family(plan, flows, self.source, self.sink)
         # A request or a capacity that is a formula has its pieces from the family.
         self.recorded = [
             (k, name)
-            for k, name in enumerate(self.requests + self.capacities)
+            for k, name in enumerate(self.layout.requests + self.layout.capacities)
             if plan.values[name].kind == FORMULA
         ]
         self.recorder.formulas.update(name for _, name in self.recorded)
@@ -318,28 +316,9 @@ class Family(HeldLines):
     def _asked(self, t):
         """What each flow asks at time t, a moment, which the family accepts: its request, within its
         capacity, by the rule of the sign of a request (`engine.requests`)."""
-        comparisons = self.plan.units.comparisons
-        free = (self.source < 0) & (self.sink < 0)
         # One read for both the checked rates and the record of the raw formulas.
-        raw = self.columns.at(self.requests + self.capacities, t)
-        size = len(self.requests)
-        asked = requests(
-            raw[:size],
-            t,
-            self.flows,
-            accepted=True,
-            within=within_band(comparisons, self.requests),
-            exempt=free,
-        )
-        if self.capped:
-            found = zero_or_more(
-                raw[size:],
-                t,
-                self.capacities,
-                within=within_band(comparisons, self.capacities),
-                exempt=free[self.capped],
-            )
-            asked[self.capped] = np.minimum(asked[self.capped], found)
+        raw = self.columns.at(self.layout.requests + self.layout.capacities, t)
+        asked = self.layout.direct(raw, t)
         for k, name in self.recorded:
             number = float(raw[k])
             if self.settings.get(name) != number:

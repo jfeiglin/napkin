@@ -74,8 +74,6 @@ from ...core.errors import ExpressionError, digits
 from ...core.fold import PARTS
 from ...program.proofs import always
 from ..failures import UNREAD, InternalFault, SimulationError
-from ..numerics import REQUEST_MOST
-from ..requests import breach, within_band, zero_or_more
 from ..solve import FLOW, OTHER, Problem
 from .collections import none_selected, selected
 from .family import Columns
@@ -92,7 +90,6 @@ from .network import (
     Asked,
     Instant,
     carrying,
-    endpoints,
     is_claim,
     no_request,
     physical_capacities,
@@ -674,18 +671,8 @@ class Former(Sharing):
         self.consulted.clear()
         self._names = {}  # what each name that reads an unknown gives at this instant (`_name`)
         requests = self.asked(t)
-        names = self.layout.limits[: len(self.layout.capped)]
-        # The solver bounds the magnitude of a route and the rate of every directed pipe.
-        capacities = (
-            zero_or_more(
-                self._settings(names, t), t, names, within=within_band(self.plan.units.comparisons, names)
-            )
-            if names
-            else ()
-        )
-        capacity = self.layout.capacity(capacities)
+        capacity, ends = self.layout.declared_limits(self.plan, t, self._settings)
         self.requests = requests
-        ends = self._ends(t)
         # The connections that can carry flow at t: the structure that the order of the claims reads.
         end_capacity = None
         for (side, s), (_, cap) in ends.items():
@@ -832,29 +819,6 @@ class Former(Sharing):
         key = self.plan.values[name].key
         return len(key.steps) == 2 and f'{key.owner}.{key.steps[0]}' == self.declared.id
 
-    def _ends(self, t):
-        """{(side, store): (request, capacity)} of the endpoints of the set's stores that have one."""
-        plan = self.plan
-        names = [(key, end) for key, end in endpoints(plan, self.layout.place) if plan.settled(end)]
-        if not names:
-            return {}
-        fields = [end.request for _, end in names]
-        fields += [end.capacity for _, end in names if end.capacity is not None]
-        upper = np.full(len(fields), math.inf)
-        upper[: len(names)] = REQUEST_MOST
-        values = zero_or_more(
-            self._settings(fields, t),
-            t,
-            fields,
-            within=within_band(self.plan.units.comparisons, fields),
-            upper=upper,
-        ).tolist()
-        caps = iter(values[len(names) :])
-        return {
-            where: (wanted, next(caps) if end.capacity is not None else None)
-            for (where, end), wanted in zip(names, values)
-        }
-
     # ---- expressions with unknowns ----------------------------------------------------------------
 
     def _of_run(self, door, what, t):
@@ -906,10 +870,9 @@ class Former(Sharing):
         tested where the problem is made at a state that the way accepts (`accepted`)."""
         self.t = t
         raw = np.array(self._settings(self.layout.requests, t), float)
-        within = authored = None
+        authored = None
         if np.any((raw < 0) & ~self.layout.exempt):
             if self.accepted:
-                within = within_band(self.plan.units.comparisons, self.layout.requests)
                 if self.region is not None and self.region.signs:
                     # A held branch can continue below zero past its switch: the request that the
                     # program writes decides there.
@@ -917,19 +880,15 @@ class Former(Sharing):
                         return self._of_run(VALUE, self.layout.requests[k], t)
             else:
                 self.below = True
-        return self.layout.asked(raw, t, accepted=self.accepted, within=within, authored=authored)
+        return self.layout.asked(raw, t, accepted=self.accepted, authored=authored)
 
-    def breach(self, t):
-        """The place of the first request at time t, with the branches that the segment holds, that is
-        below zero by more than its band (`requests.breach`), or None: a read for a watch of a step
-        (`MovingDeclared._breaches`), which changes nothing that the problem holds."""
+    def held_requests(self, t):
+        """Observe the requests on the branches of the segment, leaving the problem's clock alone."""
         before, self.t = self.t, t
         try:
-            raw = np.array(self._settings(self.layout.requests, t), float)
+            return np.array(self._settings(self.layout.requests, t), float)
         finally:
             self.t = before
-        within = within_band(self.plan.units.comparisons, self.layout.requests)
-        return breach(raw, within=within, exempt=self.layout.exempt)
 
     def _settings(self, names, t):
         if self.region is None:

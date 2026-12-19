@@ -46,7 +46,6 @@ from ...core.errors import digits
 from .. import sharing
 from ..continuous.transfers import HeldAmounts
 from ..failures import SimulationError
-from ..requests import within_band, zero_or_more
 from ..surfaces import held_net
 from .contacts import continued_lines, put_lines
 from .family import Columns
@@ -193,31 +192,6 @@ class Lines(HeldLines):
 
     def __len__(self):
         return len(self.flows)
-
-    # ---- what is asked --------------------------------------------------------------------------
-
-    def _asked(self, t):
-        """What the connections and the endpoints ask at time t, a moment, which the lines accept."""
-        layout, comparisons = self.layout, self.plan.units.comparisons
-        raw = np.asarray(self.columns.at(layout.requests, t), dtype=float)
-        request = layout.asked(raw, t, accepted=True, within=within_band(comparisons, layout.requests))
-
-        def limits(rows):
-            names = layout.limits[rows]
-            if not names:
-                return ()
-            return zero_or_more(
-                self.columns.at(names, t),
-                t,
-                names,
-                within=within_band(comparisons, names),
-                exempt=layout.unbanded[rows],
-                upper=layout.upper[rows],
-            )
-
-        # Check capacities before evaluating the endpoint columns.
-        n = len(layout.capped)
-        return layout.pack(request, limits(slice(n)), limits(slice(n, None)))
 
     # ---- lines ------------------------------------------------------------------------------------
 
@@ -376,7 +350,8 @@ class Lines(HeldLines):
         """Every set from its start."""
         self.next_course()
         t = self.t0
-        self.asked = self._asked(t)
+        raw = np.asarray(self.columns.at(self.layout.requests, t), dtype=float)
+        self.asked = self.layout.checked(raw, t, read=self.columns.at)
         count = len(self.stores)
         self.instant = Instant(self.net, self.asked, np.zeros(count, dtype=bool), np.zeros(count, dtype=bool))
         while True:

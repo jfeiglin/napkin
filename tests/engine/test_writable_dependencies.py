@@ -233,8 +233,9 @@ owner.change.start()
     assert result.lag is None and result.values == (2,)
 
 
-def test_the_clock_and_prediction_walk_each_watch_once_per_definition(monkeypatch):
-    source = SCHEDULE.format(solver='') + 'assert Table.instances.by(hour).at(t).pace < 11 L/h\n'
+@pytest.mark.parametrize('key, moving', [('t', False), ('t + 1 h', True)])
+def test_the_clock_and_prediction_walk_each_watch_once_per_definition(monkeypatch, key, moving):
+    source = SCHEDULE.format(solver='') + f'assert Table.instances.by(hour).at({key}).pace < 11 L/h\n'
     model = compile_text(source, UNITS)
     walk = Plan.watched_keys
     visits = []
@@ -246,8 +247,11 @@ def test_the_clock_and_prediction_walk_each_watch_once_per_definition(monkeypatc
     monkeypatch.setattr(Plan, 'watched_keys', counted)
     live = Run(Plan.of(model.program, model.configuration))
     assert live.run().failure is None
-    watch = {'|Table.instances.by(hour).at(t).pace'}
-    assert [version for version, roots in visits if roots == watch] == [0, 1]
+    _, _, condition = live.plan.checks[0]
+    roots = nodes.names(condition)
+    assert bool(live.triggers.banded(again=True)) != moving
+    assert bool(live.triggers._keyed(condition)) == moving
+    assert visits == [(0, roots), (1, roots)]
 
 
 def test_a_watch_classifies_shared_keys_once_and_stops_at_a_rate(monkeypatch):

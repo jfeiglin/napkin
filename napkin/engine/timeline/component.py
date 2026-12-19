@@ -30,6 +30,7 @@ from ..continuous.system import Context
 from ..failures import SimulationError
 from .plan import COMPONENT
 from .sparse import Sparse
+from .way import flow_endpoints
 
 
 @dataclass(frozen=True)
@@ -173,9 +174,8 @@ class ComponentWay(Sparse):
             capacity = None if flow.capacity is None else nodes.ref(flow.capacity)
             flows[name] = NetFlow(flow.rate, flow.source, flow.sink, capacity)
             # The endpoints that it meets with a setting, which local sharing reads (`kernels`).
-            for key in ((flow.source, 'outflow'), (flow.sink, 'inflow')):
-                end = plan.ends.get(key)
-                if end is not None and key not in ends and plan.settled(end):
+            for key, end in flow_endpoints(plan, flow):
+                if key not in ends and plan.settled(end):
                     ends[key] = (
                         nodes.ref(end.request),
                         None if end.capacity is None else nodes.ref(end.capacity),

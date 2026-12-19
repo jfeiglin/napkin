@@ -86,7 +86,6 @@ from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
 from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, OUTSIDE, Line, first_change, rule
 from ..numerics import FIT_LEAST_TOLERANCE, FIT_RATE_TOLERANCE, SUM_ROUNDOFF, bound_band
-from ..requests import breach, within_band, zero_or_more
 from ..surfaces import (
     REPEL,
     REST,
@@ -862,7 +861,7 @@ class Sparse(MovingTransfers, Way):
         'sets keys set_levels key alive solver step_cap _history_end _history_rows _drift '
         'plan run recorder stores place net recorded flows leg_rows capture stepped layout '
         'following vector outputs decided decision_cost unpaid cap_turns setting_names settings '
-        'setting_within below constant_requests identifiable levels lower upper faces atol '
+        'below constant_requests identifiable levels lower upper faces atol '
         'incidence traffic reads timeless key_times through_stores held_levels '
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
@@ -951,7 +950,6 @@ class Sparse(MovingTransfers, Way):
         scale = [run.own_scale(f'{name}.actual_rate') for name in self.net.connections]
         self.limits = sharing.Limits(self.net, ends, scale) if stores else None
         self.settings = vector.compiled(names)
-        self.setting_within = within_band(plan.units.comparisons, layout.limits)
         self.below = False  # A negative trial request since the last accepted state.
         if stores:
             self.amounts.clock_legs(self.net.connections, place, plan, run.env)
@@ -1250,25 +1248,19 @@ class Sparse(MovingTransfers, Way):
             with self._authored():
                 trial = _Evaluation(self.vector, t, y, rates)
                 for k in np.flatnonzero((found[size:] < 0) & ~layout.unbanded) + size:
-                    if self.setting_within(k - size, float(trial.value(self.setting_names[k]))):
+                    if layout.limit_within(k - size, float(trial.value(self.setting_names[k]))):
                         found[k] = 0.0
-        within = authored = None
+        authored = None
         if np.any((found[:size] < 0) & ~layout.exempt):
-            if accepted:
-                within, authored = self._rule(t, y, rates)
-            else:
+            if not accepted:
                 self.below = True
-        request = layout.asked(found[:size], t, accepted=accepted, within=within, authored=authored)
-        limits = zero_or_more(
-            found[size:],
-            t,
-            layout.limits,
-            within=self.setting_within,
-            exempt=layout.unbanded,
-            upper=layout.upper,
-        )
-        n = len(layout.capped)
-        return layout.pack(request, limits[:n], limits[n:])
+            elif self.vector.nodes:
+
+                def authored(k):
+                    with self._authored():
+                        return _Evaluation(self.vector, t, y, rates).value(self.setting_names[k])
+
+        return layout.checked(found, t, accepted=accepted, authored=authored)
 
     @contextmanager
     def _authored(self):
@@ -1280,21 +1272,6 @@ class Sparse(MovingTransfers, Way):
             yield
         finally:
             vector.nodes, vector._schedules = held
-
-    def _rule(self, t, y, rates):
-        """(within, authored) of the rule of the sign of a request at time t and state y
-        (`engine.requests`): the band of zero of each request, and the request that the program
-        writes, where the segment holds a branch."""
-        units = self.plan.units
-        within = within_band(units.comparisons, self.setting_names)
-        authored = None
-        if self.vector.nodes:
-
-            def authored(k):
-                with self._authored():
-                    return _Evaluation(self.vector, t, y, rates).value(self.setting_names[k])
-
-        return within, authored
 
     def _test_requests(self, t, y):
         """Test what the connections ask at a state that the set accepts, at time t: the rule of the
@@ -3068,29 +3045,15 @@ class Sparse(MovingTransfers, Way):
                 yield min(located, key=itemgetter(0))
                 return
 
-    def _breaches(self, solution, start, end, y):
-        """Observe the held requests of the network without charging evaluations."""
-        if not self.below:
-            return
-        within = within_band(self.plan.units.comparisons, self.setting_names)
-
-        def sample(t):
-            with self._reading_rates():
-                values = self._requests_at(*self._held(t, solution(t)))
-            k = breach(values, within=within, exempt=self.layout.exempt)
-            return None if k is None else self.net.connections[k]
-
-        yield from loop.first_breach(sample, start, end, self.run.cap, self.plan.numerics.crossing)
-
-    def _requests_at(self, t, y):
-        """The requests of the connections at time t and state y, as their settings give them, before
-        the rule of their sign (`asked`)."""
-        if not self.levels:
-            return self.settings(t, y)[: len(self.net.source)]
-        found, rates = self._prefix(t, y)
-        at, settings, _ = self.levels[-1]
-        found[at] = settings(t, y, rates)
-        return found[: len(self.net.source)]
+    def _held_requests(self, t, y):
+        with self._reading_rates():
+            t, y = self._held(t, y)
+            if not self.levels:
+                return self.settings(t, y)[: len(self.net.source)]
+            found, rates = self._prefix(t, y)
+            at, settings, _ = self.levels[-1]
+            found[at] = settings(t, y, rates)
+            return found[: len(self.net.source)]
 
     def _kinks(self, solution, start, end, y):
         """The first kink of the sharing on the step (`loop.KINK`): a time at which the sharing changes

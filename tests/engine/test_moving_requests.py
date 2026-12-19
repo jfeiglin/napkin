@@ -1,0 +1,110 @@
+"""A moving set watches its raw requests and follows the endpoints of each pipe."""
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from napkin.engine import read
+from napkin.engine.timeline import Plan, Run
+from napkin.model.compile import compile_text
+from napkin.program.checkpoint import Breakpoint, Checkpoint
+
+UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
+
+
+def stopped(source, method, *events):
+    model = compile_text(source, UNITS)
+    plan = Plan.of(model.program, replace(model.configuration, method=method))
+    run = Run(plan, tuple(Breakpoint(f'yard.{name}.step[0]') for name in events))
+    assert isinstance(run.run(), Checkpoint)
+    return run, model.program
+
+
+DRAIN = """scenario "Watch a second flow"
+    horizon 6 h
+yard:
+    tank: L = 30 L
+    flow feed: SOURCE -> this.tank
+        request = 1 L/h
+    flow drain: this.tank -> SINK
+        request = formula((5 - t / (1 h)) * (1 L/h))
+    pause = event():
+        after 1 h
+yard.pause.start()
+"""
+SOLVER = """owner:
+    plan = solver:
+        inputs:
+            a = yard.feed
+            b = yard.drain
+        solve_for:
+            a.actual_rate
+            b.actual_rate
+"""
+
+
+@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+def test_the_request_watch_observes_the_first_breach_without_advancing_the_solver(method):
+    declared = method == 'moving_declared'
+    run, _ = stopped(DRAIN + (SOLVER if declared else ''), method, 'pause')
+    way = run.ways.instance_of('yard.tank')
+    state = way.former if declared else way
+    budget = way.evaluations = way.plan.numerics.max_evaluations
+    if declared:
+        clock = way.former.t
+        way.trial = trial = np.array([26.5])
+    times = set()
+
+    def solution(t):
+        assert t not in times
+        times.add(t)
+        return np.array([30.0 - 4 * t + t * t / 2])
+
+    assert not state.below
+    assert list(way._breaches(solution, 1, 6, None)) == []
+    assert not times
+    state.below = True
+    ((at, flow, kind),) = way._breaches(solution, 1, 6, None)
+    assert (flow, kind) == ('yard.drain', 'request')
+    assert 5 + 1e-9 <= at <= 5 + 1e-9 + way.plan.numerics.crossing
+    assert way.evaluations == budget
+    assert state.below
+    if declared:
+        assert way.trial is trial and way.former.t == clock
+
+
+PUMP = """scenario "A single outflow and a shared inflow"
+    horizon 5 h
+yard:
+    donor: L = 20 L
+        outflow.capacity = 2 L/h
+    receiver: L = 0 L
+        inflow.capacity = 4 L/h
+    flow pump: this.donor -> this.receiver
+        request = formula(t / (1 h) * (1 L/h))
+    flow second: SOURCE -> this.receiver
+        request = 0 L/h
+    set_cap = event():
+        after 1 h:
+            this.donor.outflow.capacity = 3 L/h
+    pause = event():
+        after 2 h
+yard.set_cap.start()
+yard.pause.start()
+"""
+
+
+@pytest.mark.parametrize('method', ['component', 'sparse'])
+def test_an_exclusive_endpoint_sets_a_turn_and_a_shared_one_only_limits_sharing(method):
+    run, program = stopped(PUMP, method, 'set_cap', 'pause')
+    way = run.ways.instance_of('yard.pump')
+    assert way.cap_turns == [2.0]
+    if method == 'component':
+        assert tuple(way.system.ends) == (('yard.donor', 'outflow'), ('yard.receiver', 'inflow'))
+    assert isinstance(run.resume(), Checkpoint)
+    assert run.ways.instance_of('yard.pump').cap_turns == [3.0]
+    record = run.resume()
+    assert record.failure is None
+    (levels,) = read(record, program, ['yard.receiver'], [1, 2, 3, 4, 5])
+    assert levels.values == pytest.approx([0.5, 2, 4.5, 7.5, 10.5])

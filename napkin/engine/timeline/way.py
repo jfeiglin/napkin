@@ -19,10 +19,19 @@ from ..continuous import dense, integrate, loop, rate_guard
 from ..continuous.scipy_adapter import step_solution
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
 from ..failures import UNREAD, InternalFault, SimulationError, budget_spent
+from ..requests import breach
 from ..surfaces import case, motion, on_switch
-from .plan import FORMULA
+from .plan import FORMULA, flow_sides
 from .rate_scope import clock_rates, rate_node
 from .reads import Held
+
+
+def flow_endpoints(plan, flow):
+    """Declared endpoints met by a flow, in flow order. A setting can change during a run."""
+    for key in flow_sides(flow):
+        end = plan.ends.get(key)
+        if end is not None:
+            yield key, end
 
 
 def switch_texts(pair):
@@ -345,8 +354,7 @@ class Way(ABC):
         leg = self.amounts.clocks.get(row)
         flow = plan.flows.get(name)
         if leg is None and flow is not None and flow.kind == 'directed' and name not in plan.solved_flows:
-            ends = (flow.source, 'outflow'), (flow.sink, 'inflow')
-            local = not any(key in plan.ends and plan.settled(plan.ends[key]) for key in ends)
+            local = not any(plan.settled(end) for _, end in flow_endpoints(plan, flow))
             settings = [nodes.ref(n) for n in (flow.request, flow.capacity) if n]
             if local and not run.triggers.moving_reads(*settings):
                 speed = rational(run.value(rate, start))
@@ -657,6 +665,14 @@ class MovingTransfers(Way):
         reads in a rate of the way inside their bands (`Run.value`). A read: it keeps nothing."""
         return {switch_texts(pair): int(sign) for pair, sign in self._segment_signs().items() if sign}
 
+    def _request_state(self):
+        """The owner of the request layout and negative-trial flag, the way or its declared problem."""
+        return self
+
+    @abstractmethod
+    def _held_requests(self, t, y):
+        """Raw requests at the held state, without changing the solver or charging evaluations."""
+
     def _trial_reads(self):
         """A context for reads at a trial state (`held_sides`), after which the way is as it was."""
         return nullcontext()
@@ -713,6 +729,21 @@ class MovingTransfers(Way):
                 self.held_comparisons, self.faces.factor, solution, start, end
             ):
                 yield at, self._event_store(row), 'release'
+
+    def _breaches(self, solution, start, end, y):
+        """Watch a step only after a negative trial request. A breach ends the step at its first
+        crossing so the next segment can test the request on the authored branch."""
+        state = self._request_state()
+        if not state.below:
+            return
+        layout = state.layout
+
+        def sample(t):
+            raw = self._held_requests(t, solution(t))
+            k = breach(raw, within=layout.within, exempt=layout.exempt)
+            return None if k is None else self.net.connections[k]
+
+        yield from loop.first_breach(sample, start, end, self.run.cap, self.plan.numerics.crossing)
 
     def _compared(self, field):
         """The rows of the state that the step cap compares at a read, from the field there
@@ -1108,9 +1139,8 @@ class MovingTransfers(Way):
                 continue
             if flow.capacity is not None:
                 limits.append((flow.request, nodes.ref(flow.capacity)))
-            for key in ((flow.source, 'outflow'), (flow.sink, 'inflow')):
-                end = plan.ends.get(key)
-                if end and end.capacity is not None and len(plan.incident(*key)) == 1:
+            for key, end in flow_endpoints(plan, flow):
+                if end.capacity is not None and len(plan.incident(*key)) == 1:
                     limits.append((flow.request, nodes.ref(end.capacity)))
 
         def affine(node, expansion):

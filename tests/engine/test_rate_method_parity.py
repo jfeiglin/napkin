@@ -73,21 +73,39 @@ def test_a_capacity_cannot_change_the_band_of_a_request(method, ask, scale, fail
         assert rate.values == (0, 0)
 
 
-@pytest.mark.parametrize('method', [None, 'family', 'lines', 'sparse'])
-@pytest.mark.parametrize(('ask', 'cap'), [(-1, 2), (2, -1)])
-def test_a_free_pipe_keeps_its_signed_settings(method, ask, cap):
-    program, record = simulate(
-        f"""plant:
+FREE_METHODS = (None, 'family', 'lines', 'sparse', 'declared', 'moving_declared')
+FREE_SOLVER = """    plan = solver:
+        solve_for:
+            this.meter.actual_rate
+        constraints:
+            this.meter.actual_rate <= 3 L/h
+"""
+
+
+def free_pipe(method, request, capacity):
+    text = f"""plant:
     flow meter: SOURCE -> SINK
-        request = {ask} L/h
-        capacity = {cap} L/h
-""",
-        method,
-        1,
-    )
+        request = {request}
+        capacity = {capacity}
+"""
+    if method in ('declared', 'moving_declared'):
+        text += FREE_SOLVER
+    return compile_text(text, UNITS).program
+
+
+@pytest.mark.parametrize('method', FREE_METHODS)
+@pytest.mark.parametrize(('ask', 'cap'), [(-1, 2), (2, -1)])
+def test_the_known_split_on_signed_free_pipe_settings(method, ask, cap):
+    program = free_pipe(method, f'{ask} L/h', f'{cap} L/h')
+    record = run(program, Configuration(Request(1), method=method))
+    declared = method in ('declared', 'moving_declared')
+    if declared and cap < 0:
+        assert record.failure is not None and record.failure.detail('kind') == 'bad_setting'
+        assert record.failure.t == 0
+        return
     assert record.failure is None
     (rate,) = read(record, program, ['plant.meter.actual_rate'], [0, 1])
-    assert rate.values == (-1, -1)
+    assert rate.values == ((0, 0) if declared else (-1, -1))
 
 
 @pytest.mark.parametrize('method', MOVING)
