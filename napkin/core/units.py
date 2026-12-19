@@ -295,7 +295,7 @@ class UnitRegistry:
     def __copy__(self):
         """A registry of the same units, with a table of its own for what it finds (`literal`): what
         the copy finds does not change this one. Its holder gives it comparisons of its own
-        (`Comparisons.copied`)."""
+        (`Comparisons.rebound`)."""
         found = object.__new__(type(self))
         vars(found).update(vars(self))
         found.converted = dict(self.converted)

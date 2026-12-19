@@ -165,6 +165,80 @@ def test_a_masked_row_reuses_its_decisions_and_only_rechecks_literals_on_redefin
         assert len(seen) == (2, 0, 1)[step]  # floor and literal, cached, then just the literal
 
 
+def test_a_warm_batch_looks_up_its_binding_once_for_both_widths_and_exact_gaps():
+    import numpy as np
+
+    class Column(tuple):
+        lookups = 0
+
+        def __hash__(self):
+            self.lookups += 1
+            return super().__hash__()
+
+    column = Column(('a', 'b'))
+    policy = Comparisons(None, named=lambda _: Binding(1, 2, expr.const(3)))
+    nodes = expr.ref('x'), expr.const(0)
+
+    def check(limit):
+        column.lookups = 0
+        bands, exact = policy.rows(nodes, {'x': column}, 2, None, np.full)
+        assert bands.tolist() == [2 * policy.factor] * 2
+        assert exact[0][0] == exact[1][0] == 3
+        assert column.lookups <= limit
+
+    check(2)  # lookup and insertion
+    check(1)  # warm
+    policy.invalidate_definitions()
+    check(2)  # lookup and refresh
+
+
+def test_row_widths_and_exact_gaps_follow_the_same_mask_and_bindings():
+    import numpy as np
+
+    definitions = {'a': expr.const(1), 'b': expr.const(-2)}
+    widths = {'a': 1, 'b': 4}
+    bound, allocated = [], []
+
+    def bind(name):
+        bound.append(name)
+        return Binding(1, widths[name], definitions[name])
+
+    def allocate(count, fill):
+        allocated.append(count)
+        return np.full(count, fill)
+
+    policy = Comparisons(None, named=bind)
+    nodes = expr.ref('x'), expr.const(0)
+
+    def check(names, rows, gaps):
+        places = np.array(rows) if rows is not None else None
+        bands, exact = policy.rows(nodes, {'x': names}, len(names), places, allocate)
+        selected = names if rows is None else [names[i] for i in rows]
+        assert bands.tolist() == [widths[name] * policy.factor for name in selected]
+        assert {i: pair[0] for i, pair in exact.items()} == gaps
+
+    names = ('a', 'b')
+    check(names, [1], {1: -2})
+    assert set(bound) == {'b'}
+    check(names, None, {0: 1, 1: -2})
+    bound.clear()
+    check(names, [0], {0: 1, 1: -2})
+    assert not bound
+
+    # A captured value loses its exact gap. Neither row may keep an earlier decision.
+    definitions.update(a=None, b=expr.const(3))
+    policy.invalidate_definitions()
+    check(names, [0], {})
+    assert bound == ['a']
+    check(names, None, {1: 3})
+    assert allocated == [2]
+
+    check(names[::-1], None, {0: 3})
+    policy.factor /= 10
+    check(names, [1], {1: 3})
+    assert allocated == [2, 2, 2]
+
+
 def test_rebinding_a_partial_batch_never_shares_row_decisions_or_exact_sums():
     import numpy as np
 

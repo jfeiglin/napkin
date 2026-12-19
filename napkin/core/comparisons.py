@@ -5,7 +5,8 @@ from __future__ import annotations
 import math
 import operator
 import sys
-from dataclasses import dataclass
+from bisect import bisect_left
+from dataclasses import dataclass, field
 from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal
 from fractions import Fraction
 from itertools import product
@@ -212,6 +213,44 @@ def _combined(operation, found):
     return tuple(results)
 
 
+def _scale_candidates(operation, left, right, offsets):
+    """Exact extrema and nearest nonzero results of a pair of literal choices.
+
+    For a fixed right argument the four rational operations are monotone in the left
+    argument (or undefined for a zero divisor). Literal offsets preserve monotonicity.
+    The two ends also distinguish a signed singleton from several values of equal size.
+    """
+    ascending = sorted(left)
+    descending = ascending[::-1]
+    candidates = set()
+    for y in right:
+
+        def at(x, y=y):
+            result = operation(x, y)
+            if result is None:
+                return None  # division by zero
+            for shift, value, first in reversed(offsets):
+                # A nonfinite intermediate is discarded by _combined, even if an offset
+                # would put it back in range. Check the ends before searching this row.
+                if not math.isfinite(result):
+                    raise OverflowError
+                result = shift(value, result) if first else shift(result, value)
+            return result
+
+        low, high = at(ascending[0]), at(ascending[-1])
+        if low is None:
+            continue
+        if not math.isfinite(low) or not math.isfinite(high):
+            raise OverflowError
+        row = ascending if low <= high else descending
+        candidates.update((low, high))
+        if min(low, high) <= 0 <= max(low, high) and low != high:
+            i = bisect_left(row, 0, key=at)
+            # An exact zero contributes no divisor. Its two neighbours still can.
+            candidates.update(map(at, row[max(i - 1, 0) : i + 2]))
+    return tuple(candidates)
+
+
 def _arithmetic_sides(op, found, factor):
     """A later offset can make any candidate the smallest divisor. Keep each distinct value until
     the operation that needs its size, without multiplying out all combinations of a list."""
@@ -322,6 +361,16 @@ def _operand_walk(roots, walks):
     return compiled
 
 
+@dataclass(slots=True)
+class _Rows:
+    """One binding of a sum or comparison. Only the widths survive a change of definitions."""
+
+    widths: object | None
+    version: int
+    checked: set | None = field(default_factory=set)  # None once every row is known
+    values: dict = field(default_factory=dict)
+
+
 class Comparisons:
     """The scales and literal values of numeric operands in this evaluation.
 
@@ -332,6 +381,7 @@ class Comparisons:
 
     def __init__(self, units, factor=DEFAULT_FACTOR, named=None):
         self.units, self.named = units, named
+        self._version = 0
         self.factor = factor
         self._operand_walks = {}
         self.concrete_definitions = False
@@ -345,13 +395,14 @@ class Comparisons:
     def factor(self, factor):
         # Even a scale can depend on a comparison selecting a literal multiplier.
         self._factor = factor
-        self._floors, self._possible, self._row_widths = {}, {}, {}
+        self._floors, self._possible, self._rows = {}, {}, {}
         self._constants, self._constant_gaps = {}, {}
         self.invalidate_definitions()
 
     def invalidate_definitions(self):
         """Forget decisions made under the previous definitions, keeping floors and unnamed literals."""
-        self._values, self._gaps, self._rounded, self._rows = {}, {}, {}, {}
+        self._version += 1  # refresh only the batches that the new definitions read
+        self._values, self._gaps, self._rounded = {}, {}, {}
 
     def rebound(self, units, named, *, share_scales=False):
         """A fresh view of the same program under different definitions. Stages and history can
@@ -393,12 +444,13 @@ class Comparisons:
         if not bound:
             return None
         key = nodes, bound
-        if key not in self._rows:
-            self._rows[key] = set(), {}
-            if len(nodes) == 2 and key not in self._row_widths:
-                self._row_widths[key] = make_array(count, math.nan)
-        checked, values = self._rows[key]
-        widths = self._row_widths.get(key)
+        batch = self._rows.get(key)
+        if batch is None:
+            widths = make_array(count, math.nan) if len(nodes) == 2 else None
+            batch = self._rows[key] = _Rows(widths, self._version)
+        elif batch.version != self._version:
+            batch = self._rows[key] = _Rows(batch.widths, self._version)
+        widths, checked, values = batch.widths, batch.checked, batch.values
         if checked is not None:
             for i in range(count) if places is None else places:
                 if i in checked:
@@ -414,7 +466,7 @@ class Comparisons:
                     values[i] = found
                 checked.add(i)
             if len(checked) == count:
-                self._rows[key] = None, values
+                batch.checked = None
         return widths if widths is None or places is None else widths[places], values
 
     def _binding(self, name):
@@ -486,7 +538,7 @@ class Comparisons:
         if not any(scale.terms is not None for scale in scales):
             return _Scale(unit if unit is not None else 1.0, 0.0, None)
         sizes = [
-            scale.floor if scale.terms is not None else self._largest(self._sides(source))
+            scale.floor if scale.terms is not None else self._largest(self._scale_sides(source))
             for source, scale in zip(sources, scales, strict=True)
         ]
         size = max(sizes)
@@ -499,6 +551,43 @@ class Comparisons:
         """The size of a number that no quantity supplies: the largest of its values; one, the size of
         its unit, where the run gives it."""
         return 1.0 if values is None else max(map(_magnitude, values), default=0.0)
+
+    def _scale_sides(self, node):
+        """The choices needed only for a scale. Never cache this subset as all possible
+        values. Powers and further operations can need any interior value (`_sides`)."""
+        from .literals import EXACT
+
+        top, seen, offsets = node, set(), []
+        while top not in self._possible and top not in seen and expr.names(top):
+            seen.add(top)
+            if isinstance(top, expr.Ref):
+                source = self._sources(top)
+                if isinstance(source, Binding) or source[2]:
+                    break
+                top = source[0][0]
+                continue
+            op = ops.operation_of(top)
+            if op == 'sum' and len(top.children) == 2:
+                op = 'add'
+            if op not in ('add', 'sub', 'mul', 'div'):
+                break
+            left, right = top.children
+            if op in ('add', 'sub') and (not expr.names(left) or not expr.names(right)):
+                reverse = not expr.names(left)
+                top, literal = (right, left) if reverse else (left, right)
+                shift = self._sides(literal)
+                if not shift or len(shift) != 1 or not isinstance(shift[0], Fraction):
+                    break
+                offsets.append((EXACT[op], shift[0], reverse))
+                continue
+            a, b = self._sides(left), self._sides(right)
+            if a and b and len(a) > 1 and len(b) > 1 and all(isinstance(v, Fraction) for v in (*a, *b)):
+                try:
+                    return _scale_candidates(EXACT[op], a, b, offsets)
+                except OverflowError:
+                    pass  # an endpoint overflowed. Enumerate to discard only undefined values.
+            break
+        return self._sides(node)
 
     def _sides(self, node):
         """The values that a number that no quantity supplies can take, where it multiplies or divides a
@@ -544,7 +633,21 @@ class Comparisons:
             if isinstance(depends, Binding):
                 return (), lambda _: None
             sources, _, selects = depends
-            return sources, _union if selects else lambda found: found[0]
+            if not selects:
+                return sources, lambda found: found[0]
+            # Union a chain of choices once. A closed inner choice must still evaluate
+            # its test, so only flatten choices whose values depend on names.
+            leaves, seen, pending = [], set(), list(reversed(sources))
+            while pending:
+                source = pending.pop()
+                if source in seen:
+                    continue
+                seen.add(source)
+                if isinstance(source, expr.IfElse) and expr.names(source):
+                    pending.extend((source.orelse, source.body))
+                else:
+                    leaves.append(source)
+            return leaves, _union
         op, parts = _numeric_parts(node, scale=False)
         if op is None:
             return (), lambda _: None
@@ -577,14 +680,14 @@ class Comparisons:
                 unit = _arithmetic(operator.mul, a.unit, b.unit)
                 if len(quantities) == 1:
                     return self._times(
-                        node, first, unit, self._sides(node.left if a.terms is None else node.right)
+                        node, first, unit, self._scale_sides(node.left if a.terms is None else node.right)
                     )
             if node.op == 'div':
                 unit = _arithmetic(operator.truediv, a.unit, b.unit)
                 if a.terms is not None and b.terms is None:
-                    return self._divided(node, a, unit, self._sides(node.right))
+                    return self._divided(node, a, unit, self._scale_sides(node.right))
                 if b.terms is not None and a.terms is None:
-                    sizes = [self._largest(self._sides(node.left)), b.floor]
+                    sizes = [self._largest(self._scale_sides(node.left)), b.floor]
         elif isinstance(node, expr.Call):
             if node.function == 'sum' and quantities:
                 return _sum_scales(unit, args, False)
