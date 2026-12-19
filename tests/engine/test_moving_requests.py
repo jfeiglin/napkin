@@ -130,3 +130,35 @@ def test_a_future_capacity_has_no_turn_until_the_stage_sets_it(side, method):
     assert record.failure is None
     (levels,) = read(record, program, ['yard.receiver'], [1, 2, 3, 4, 5])
     assert levels.values == pytest.approx([0.5, 2, 4.5, 7.5, 10.5])
+
+
+@pytest.mark.parametrize('fill', ['1 L/h', 'formula(t * 1 L / (1 h) ** 2)'])
+@pytest.mark.parametrize('setting', ['request', 'capacity'])
+def test_a_declared_direct_flow_reads_the_producer_at_the_trial_time(setting, fill):
+    settings = {'request': '3 L/h', 'capacity': '3 L/h', setting: 'formula((3 L - tank.water) / (1 h))'}
+    model = compile_text(
+        f"""scenario "A solver follows a producer"
+    horizon 2 h
+tank:
+    water: L = 0 L
+    flow fill: SOURCE -> this.water
+        request = {fill}
+plant:
+    flow meter: SOURCE -> SINK
+        request = {settings['request']}
+        capacity = {settings['capacity']}
+    plan = solver:
+        solve_for:
+            this.meter.actual_rate
+        constraints:
+            this.meter.actual_rate <= 3 L/h
+""",
+        UNITS,
+    )
+    machine = Run(Plan.of(model.program, replace(model.configuration, method='moving_declared')))
+    record = machine.run()
+    assert record.failure is None
+    times = (0, 0.5, 1, 1.5, 2)
+    (rate,) = read(record, model.program, ['plant.meter.actual_rate'], times)
+    volumes = times if fill == '1 L/h' else [t**2 / 2 for t in times]
+    assert rate.values == pytest.approx([3 - value for value in volumes])

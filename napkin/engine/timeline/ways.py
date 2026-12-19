@@ -544,12 +544,18 @@ class Ways:
         return moves(self.sets[key][0]) or key in self.grouped
 
     def producers(self, names):
-        """{name: the instance that gives it}, in the order of the names, for each rate and result of
-        `names` that a set now gives (`_given`: a result, the rate of a flow, or of an endpoint of a
-        store) and whose rates move between moments: what a declared solver's set follows
-        (`MovingDeclared`)."""
+        """The installed trajectories supplying changing stocks, rates or results in name order.
+
+        Sparse pipes and declared solvers follow these producers through each trial step. A stock
+        can change even when the rates of its set are constant.
+        """
         found = {}
         for name in sorted(names):
+            if name in self.plan.moving:
+                key = self.set_of.get(name)
+                if key is not None and (instance := self.sets[key][1]) is not None:
+                    found[name] = instance
+                continue
             owners = {self.result_of.get(name), *(self.set_of.get(name.rsplit('.', n)[0]) for n in (1, 2))}
             for key in sorted(owners - {None}):
                 connected, instance = self.sets[key]

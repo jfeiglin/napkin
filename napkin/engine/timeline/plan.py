@@ -3290,10 +3290,10 @@ class Plan:
                 self.lookup_moves(leaf, moving) or self.dynamic_moves(leaf, moving)
                 for leaf in found.leaves | found.stepped
             )
-            if sid is None and not stores and members and members[0] in storeless:
+            if not storeless.isdisjoint(members):
                 # A pipe with no stock of its own follows the changing stores on their installed
                 # segments. Their levels are dependencies in the same order as moving rate reads.
-                rates.update(leaf for leaf in found.leaves if leaf in moving)
+                rates.update(leaf for leaf in found.leaves if leaf in moving and leaf not in stores)
             group = Group(
                 (members or (sid,))[0],
                 sid is not None,

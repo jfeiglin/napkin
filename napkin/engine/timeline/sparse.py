@@ -917,15 +917,7 @@ class Sparse(MovingTransfers, Way):
         flow_levels = [levels[k] for k in self.net.flow_sets[self.net.first].tolist()]
         earlier = [name for name, level in zip(self.recorded, flow_levels) if level < last]
         # A set without stores reads its producers' installed steps in rate-name order.
-        self.following = {}
-        if not stores:
-            ways = run.ways
-            for name in sorted(sets[0].rates):
-                key_of = ways.set_of.get(name, ways.result_of.get(name))
-                if key_of is None:
-                    key_of = ways.set_of.get(name.rsplit('.', 1)[0])
-                if key_of is not None and (name in plan.moving or ways.moving(key_of)):
-                    self.following[name] = ways.sets[key_of][1]
+        self.following = {} if stores else run.ways.producers(sets[0].rates)
         defined = [name for name in self.recorded if not stores and plan.values[name].node is not None]
         formulas = {name for connected in sets for name in connected.formulas}
         vector = self.vector = Vector(
