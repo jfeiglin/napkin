@@ -153,3 +153,17 @@ def test_a_row_keeps_its_policy_and_what_it_learned_until_a_definition_clears_th
     assert run.row_policy(0, key) is first
     policy.literals.clear()  # a new definition
     assert run.row_policy(0, key) is not first
+
+
+def test_changing_factor_recomputes_the_scale_of_a_literal_choice():
+    from napkin.core.evaluation import checked_value
+    from napkin.core.units import UnitSystem
+    from tests import texts
+
+    units = UnitSystem({})
+    test = texts.read('x * (2 if 1 > 0.9999999995 else 1) > 0')
+    # The factor selects the multiplier. The scale of x and its value both grow by that multiplier.
+    for factor, multiplier in [(1e-9, 1), (1e-10, 2), (1e-9, 1)]:
+        units.comparisons.factor = factor
+        assert not checked_value(test, {'x': 7.5e-11}, units)
+        assert units.comparisons.floor(*test.children) == multiplier

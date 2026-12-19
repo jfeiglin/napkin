@@ -316,12 +316,21 @@ class Comparisons:
 
     def __init__(self, units, factor=DEFAULT_FACTOR, named=None):
         self.units, self.factor, self.named = units, factor, named
-        self.floors = {}  # the floor of each comparison and the values of its numbers, found once
-        self.literals = {}  # the literal values of named operands: a new definition clears them
-        self.literal_gaps = {}
         self._operand_walks = {}
         self.concrete_definitions = False
         self._literal_reference = None
+
+    @property
+    def factor(self):
+        return self._factor
+
+    @factor.setter
+    def factor(self, factor):
+        # Even a scale can depend on a comparison selecting a literal multiplier.
+        self._factor = factor
+        self.floors = {}  # the floor of each comparison and the values of its numbers, found once
+        self.literals = {}  # the literal values of named operands: a new definition clears them
+        self.literal_gaps = {}
 
     def for_row(self, units, resolve):
         """Resolve template names on one row. A plan binds the names inside a retained definition
