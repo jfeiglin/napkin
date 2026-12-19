@@ -5,6 +5,8 @@ import inspect
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from napkin.engine import requests
 from napkin.engine.continuous import loop
 from napkin.engine.timeline.declared import MovingDeclared
@@ -49,14 +51,98 @@ def test_the_search_samples_each_time_once_and_names_the_first_breach():
     assert max(samples) == 2
 
 
+def _independent_settings(source, registry=False):
+    """A method can store request columns and read individual roles. The network owns
+    the validation, whole-column sign masks, free-pipe exemption and endpoint maxima."""
+    reserved = {'zero_or_more', 'within_band', 'REQUEST_MOST', 'free_pipe', 'free_caps'}
+    tree = ast.parse(source)
+    modules = {
+        name.asname or name.name
+        for statement in ast.walk(tree)
+        if isinstance(statement, (ast.Import, ast.ImportFrom))
+        for name in statement.names
+        if name.name.split('.')[-1] == 'requests'
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = (node.module or '').split('.')[-1]
+            for name in node.names:
+                if (
+                    name.name in reserved
+                    or (module == 'requests' and name.name in {'requests', '*'})
+                    or (module == 'lines' and not registry and name.name != 'LineState')
+                ):
+                    yield node.lineno
+        elif isinstance(node, (ast.Attribute, ast.Name)):
+            if getattr(node, 'attr', getattr(node, 'id', None)) in reserved or (
+                isinstance(node, ast.Attribute)
+                and node.attr == 'requests'
+                and ast.unparse(node.value) in modules
+            ):
+                yield node.lineno
+        elif isinstance(node, ast.Call):
+            if getattr(node.func, 'attr', getattr(node.func, 'id', None)) == 'requests':
+                yield node.lineno
+        elif isinstance(node, ast.Compare):
+            names = {ast.unparse(side).split('.')[-1] for side in (node.left, *node.comparators)}
+            if 'roles' in names and names & {'FORWARD', 'BACKWARD'}:
+                yield node.lineno
+
+
 def test_network_settings_do_not_come_from_a_method():
-    """Only the network interprets connection request signs for its three readers."""
     timeline = Path(requests.__file__).parent / 'timeline'
-    for reader in ('lines', 'sparse', 'former'):
-        tree = ast.parse((timeline / f'{reader}.py').read_text())
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                module = (node.module or '').split('.')[-1]
-                assert module != 'lines', reader
-                if module == 'requests':
-                    assert 'requests' not in {name.name for name in node.names}, reader
+    for path in timeline.rglob('*.py'):
+        if path != timeline / 'network.py':
+            assert not list(_independent_settings(path.read_text(), registry=path.stem == 'ways')), path.name
+
+
+@pytest.mark.parametrize(
+    'source',
+    [
+        'import napkin.engine.requests as checks; checks.requests(raw)',
+        'import napkin.engine.requests as checks; verify = checks.requests; verify(raw)',
+        'from ..requests import requests as verify; verify(raw)',
+        'from .. import requests as checks; checks.zero_or_more(limits)',
+        'from ..requests import within_band as make_band',
+        'from ..numerics import REQUEST_MOST as maximum',
+        'import napkin.engine.numerics as n; upper = n.REQUEST_MOST',
+        'exempt = net.free_pipe',
+        'positive = net.roles == FORWARD',
+        'negative = constants.BACKWARD == roles',
+    ],
+)
+def test_independent_validation_is_detected_even_behind_an_alias(source):
+    assert list(_independent_settings(source))
+    assert not list(_independent_settings('from .. import requests as r; r.breach(self.requests[k])'))
+
+
+@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+def test_every_method_checks_both_columns_through_the_network(method, monkeypatch):
+    """Catch a bypass even if a method inlines a replacement check under a different name."""
+    from unittest.mock import Mock
+
+    from napkin.engine import run
+    from napkin.engine.timeline import network
+    from napkin.model.compile import compile_text
+    from napkin.program.config import Configuration, Request
+
+    source = """plant:
+    water: L = 1 L in [0,]
+    flow fill: SOURCE -> this.water
+        request = 2 L/h
+        capacity = 1 L/h
+"""
+    if method in ('declared', 'moving_declared'):
+        source += """    plan = solver:
+        solve_for:
+            this.fill.actual_rate
+        constraints:
+            this.fill.actual_rate <= 3 L/h
+"""
+    program = compile_text(source, {'h': {'time': 1}, 'L': {'volume': 1}}).program
+    for check in ('requests', 'zero_or_more'):
+        monkeypatch.setattr(network, check, Mock(wraps=getattr(network, check)))
+    record = run(program, Configuration(Request(1), method=method))
+    assert record.failure is None
+    assert any('plant.fill' in call.args[2] for call in network.requests.call_args_list)
+    assert any('plant.fill.capacity' in call.args[2] for call in network.zero_or_more.call_args_list)

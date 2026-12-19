@@ -240,6 +240,8 @@ def _initializers(trees, owners):
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and node.attr.startswith('_'):
                 uses.setdefault(node.attr, set()).add(direct.get(node))
+            elif isinstance(node, ast.Name) and node.id.startswith('_'):
+                uses.setdefault(node.id, set()).add(None)  # a class alias, e.g. reset = _initial
             elif (
                 isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.startswith('_')
             ):
@@ -401,6 +403,7 @@ def test_the_scan_finds_a_function_that_changes_a_read_and_keeps_the_course():
     [
         'def update(held): held._initial()',
         'def update(held): getattr(held, "_initial")()',
+        '    reset = _initial',
         '    def reset(self): self._initial()',
         '    def later(self): return self._initial',
         '    def reset(self): other = self; other._initial()',
@@ -409,7 +412,9 @@ def test_the_scan_finds_a_function_that_changes_a_read_and_keeps_the_course():
 )
 def test_construction_does_not_excuse_a_write_reachable_by_a_live_instance(use):
     trees = [ast.parse(SCAN + use)] if use.startswith(' ') else [ast.parse(SCAN), ast.parse(use)]
-    functions = {child.name: ('Held', child) for child in trees[0].body[0].body}
+    functions = {
+        child.name: ('Held', child) for child in trees[0].body[0].body if isinstance(child, ast.FunctionDef)
+    }
     found = unguarded(functions, ('level_at',), frozenset(), initial=_initializers(trees, {'Held'}))
     assert 'Held._initial' in found
 

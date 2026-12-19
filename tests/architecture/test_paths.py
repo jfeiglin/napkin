@@ -160,8 +160,7 @@ def _branch_walks(module):
         bodies = [n.value for n in attributes if n.attr == 'body']
         if (
             any(n.attr == 'then' and n not in called for n in attributes)
-            or (forms & {'If', 'Switch'}
-            and forms & {'orelse', 'body'})
+            or (forms & {'If', 'Switch'} and forms & {'orelse', 'body'})
             or any(isinstance(n, ast.Name) and n.id in cases for n in bodies)
             or any(
                 isinstance(n, ast.Subscript)
