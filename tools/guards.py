@@ -213,7 +213,11 @@ GUARDS = {
         'tests/model/test_expression_programs.py',
         *ENGINE,
     ],
-    'napkin/core/comparisons.py': ['tests/test_brief_comparisons.py'],
+    'napkin/core/comparisons.py': [
+        'tests/test_brief_comparisons.py',
+        'tests/core/test_comparison_operands.py',
+        'tests/engine/test_comparison_bands.py',
+    ],
     # The one walk driver of the core and the engine.
     'napkin/core/fold.py': [
         'tests/architecture/test_fold.py',
@@ -292,6 +296,7 @@ GUARDS = {
         'tests/language/test_packages.py',
     ],
     'napkin/program/check.py': [
+        'tests/engine/test_writable_dependencies.py',
         'tests/architecture/test_paths.py',
         'tests/engine/test_firing_values.py',
         'tests/language/test_event_local_settings.py',
@@ -299,6 +304,8 @@ GUARDS = {
     ],
     'napkin/program/checkpoint.py': ['tests/test_restored_edit_stops.py', 'tests/engine/test_edits.py'],
     'napkin/program/config.py': ['tests/architecture/test_numerics.py', 'tests/test_api.py'],
+    'napkin/program/proofs.py': ['tests/engine/test_writable_dependencies.py'],
+    'napkin/program/reach.py': ['tests/engine/test_writable_dependencies.py'],
     'napkin/program/record.py': [
         'tests/engine/test_record_claims.py',
         'tests/engine/test_reader_history.py',
@@ -503,16 +510,22 @@ GUARDS = {
     ],
     # The one integration loop: who makes and steps a solver, the step cap, the resumed steps.
     'napkin/engine/continuous/loop.py': [
+        'tests/architecture/test_rate_settings.py',
+        'tests/engine/test_rate_method_parity.py',
         'tests/engine/test_checkpoints.py',
         'tests/engine/test_timeline_long_steps.py',
         'tests/engine/test_moving_reads.py',
         'tests/engine/test_step_books.py',
     ],
     'napkin/engine/continuous/kernels.py': [
+        'tests/engine/test_rate_method_parity.py',
         'tests/engine/test_timeline_long_steps.py',
         'tests/engine/test_turning_values.py',
     ],
-    'napkin/engine/continuous/rate_guard.py': ['tests/engine/test_rate_guard.py'],
+    'napkin/engine/continuous/rate_guard.py': [
+        'tests/engine/test_rate_guard.py',
+        'tests/engine/test_rate_method_parity.py',
+    ],
     # The private parts of SciPy: the contract of each, their one home, and the tests of their readers.
     'napkin/engine/continuous/scipy_adapter.py': [
         'tests/engine/test_scipy_adapter.py',
@@ -546,6 +559,14 @@ GUARDS = {
         *ENGINE,
     ],
     'napkin/engine/solve/__init__.py': ['tests/engine/test_moving_solver_bounds.py'],
+    'napkin/engine/requests.py': [
+        'tests/architecture/test_rate_settings.py',
+        'tests/engine/test_rate_method_parity.py',
+    ],
+    'napkin/engine/solve/fair.py': [
+        'tests/engine/solve/test_claim_scales.py',
+        'tests/engine/solve/test_failures.py',
+    ],
     'napkin/engine/solve/distance.py': ['tests/engine/test_contact_group_distance.py'],
     'napkin/engine/solve/failures.py': ['tests/engine/test_formula_failures.py'],
     'napkin/engine/solve/solver.py': [
@@ -594,6 +615,7 @@ GUARDS = {
         'tests/test_store.py',
     ],
     'napkin/engine/timeline/collections.py': [
+        'tests/engine/test_key_selection_rules.py',
         'tests/architecture/test_collections.py',
         'tests/engine/test_collection_model.py',
         'tests/engine/test_history_work.py',
@@ -646,6 +668,8 @@ GUARDS = {
         *SWITCH_SIDES,
     ],
     'napkin/engine/timeline/family.py': [
+        'tests/engine/test_key_selection_rules.py',
+        'tests/engine/test_rate_method_parity.py',
         'tests/commands/test_run.py',
         'tests/engine/test_firing_values.py',
         'tests/engine/test_timeline_bounds.py',
@@ -718,6 +742,7 @@ GUARDS = {
         'tests/architecture/test_sharing.py',
     ],
     'napkin/engine/timeline/occurrences.py': [
+        'tests/engine/test_deferred_delays.py',
         'tests/engine/test_occurrences.py',
         'tests/engine/test_frozen_occurrences.py',
         'tests/engine/test_historical_occurrence_reports.py',
@@ -725,6 +750,8 @@ GUARDS = {
         'tests/engine/test_selected_stage_writes.py',
     ],
     'napkin/engine/timeline/plan.py': [
+        'tests/engine/test_writable_dependencies.py',
+        'tests/engine/test_key_selection_rules.py',
         'tests/architecture/test_state.py',
         'tests/architecture/test_paths.py',
         'tests/engine/test_methods.py',
