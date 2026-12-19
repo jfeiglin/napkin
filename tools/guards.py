@@ -202,6 +202,7 @@ GUARDS = {
     ],
     # The core: expressions, units, intervals and their evaluation.
     'napkin/core/*.py': [
+        'tests/architecture/test_comparisons.py',
         'tests/core/',
         'tests/engine/test_comparison_bands.py',
         'tests/engine/test_canonical_range_endpoints.py',
@@ -253,6 +254,9 @@ GUARDS = {
         'tests/audit/test_reachable_code.py',
     ],
     # The compiler.
+    'napkin/model/semantic.py': [
+        'tests/program/test_constant_member_keys.py',
+    ],
     'napkin/model/*.py': MODEL,
     'napkin/model/__init__.py': ['tests/architecture/test_exports.py', 'tests/test_api.py'],
     'napkin/model/language/*.py': [*MODEL, 'scenarios/tests/test_scenario_files.py'],
@@ -271,6 +275,9 @@ GUARDS = {
         'tests/draw/test_references.py',
     ],
     # The program: what the compiler gives the engine, and the records and checkpoints of its runs.
+    'napkin/program/build.py': [
+        'tests/program/test_constant_member_keys.py',
+    ],
     'napkin/program/*.py': [
         'tests/program/',
         'tests/engine/test_program_units.py',
@@ -386,6 +393,7 @@ GUARDS = {
         'tests/commands/test_contract.py',
     ],
     'napkin/engine/report.py': [
+        'tests/architecture/test_history.py',
         'tests/commands/test_run_report.py',
         'tests/acceptance/test_rules_across_paths.py',
         'tests/language/test_collections.py',
@@ -615,6 +623,9 @@ GUARDS = {
         'tests/language/test_chance_and_actors.py',
     ],
     'napkin/engine/timeline/checkpoints.py': [
+        'tests/engine/test_audit_after_g2.py',
+        'tests/architecture/test_state.py',
+        'tests/architecture/test_structure.py',
         'tests/engine/test_checkpoints.py',
         'tests/engine/test_setup_stops.py',
         'tests/engine/test_edits.py',
@@ -723,6 +734,9 @@ GUARDS = {
         'tests/architecture/test_sharing.py',
     ],
     'napkin/engine/timeline/moment.py': [
+        'tests/engine/test_audit_after_g2.py',
+        'tests/architecture/test_state.py',
+        'tests/architecture/test_structure.py',
         'tests/engine/test_clock_moments.py',
         'tests/engine/test_stale_rates.py',
         'tests/engine/test_round_rate_reads.py',
@@ -739,6 +753,8 @@ GUARDS = {
         'tests/engine/test_port_invariance.py',
     ],
     'napkin/engine/timeline/network.py': [
+        'tests/architecture/test_rate_settings.py',
+        'tests/engine/test_rate_method_parity.py',
         'tests/engine/test_closed_connections.py',
         'tests/engine/test_sharing_plan.py',
         'tests/engine/test_local_sharing.py',
@@ -758,6 +774,11 @@ GUARDS = {
         'tests/engine/test_selected_stage_writes.py',
     ],
     'napkin/engine/timeline/plan.py': [
+        'tests/engine/test_changes_of_the_plan.py',
+        'tests/engine/test_audit_after_g2.py',
+        'tests/architecture/test_structure.py',
+        'tests/architecture/test_history.py',
+        'tests/architecture/test_comparisons.py',
         'tests/architecture/test_collections.py',
         'tests/engine/test_writable_dependencies.py',
         'tests/engine/test_key_selection_rules.py',
@@ -809,6 +830,12 @@ GUARDS = {
         'tests/engine/test_lazy_reads.py',
     ],
     'napkin/engine/timeline/record.py': [
+        'tests/engine/test_report_chains.py',
+        'tests/engine/test_audit_after_g2.py',
+        'tests/architecture/test_state.py',
+        'tests/architecture/test_structure.py',
+        'tests/architecture/test_history.py',
+        'tests/architecture/test_comparisons.py',
         'tests/test_record_publication.py',
         'tests/test_catalogue_records.py',
         'tests/engine/test_budget_rule.py',
@@ -841,6 +868,7 @@ GUARDS = {
         *SWITCH_SIDES,
     ],
     'napkin/engine/timeline/run.py': [
+        'tests/architecture/test_comparisons.py',
         'tests/architecture/test_state.py',
         'tests/engine/test_refusals.py',
         'tests/commands/test_run.py',
@@ -924,6 +952,8 @@ GUARDS = {
         'tests/engine/test_rearm.py',
     ],
     'napkin/engine/timeline/way.py': [
+        'tests/architecture/test_rate_settings.py',
+        'tests/engine/test_rate_method_parity.py',
         'tests/engine/test_lazy_stock_posting.py',
         'tests/engine/test_contact_batch.py',
         'tests/engine/test_horizon_reads.py',
