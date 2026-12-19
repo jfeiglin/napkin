@@ -449,6 +449,10 @@ def test_a_departed_moving_flow_counts_in_the_opening_total_and_its_next_delay(c
             record, program, [f'clinic.{name}' for name in ('before', 'inside', 'shared', 'done')], [5]
         )
         assert [row.values[0] for row in values] == [5, 5, 2, 4]
+        # The transient flow contributes 3 L/h until it leaves at 2 h. The copy
+        # follows the remaining member even between moments and through a restore.
+        (copy,) = read(record, program, ['tank.copy.actual_rate'], [1, 1.5, 2.5, 3, 5])
+        assert copy.values == pytest.approx([4, 4.5, 2.5, 3, 5])
 
 
 @pytest.mark.parametrize('capped', [False, True])

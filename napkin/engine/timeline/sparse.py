@@ -916,8 +916,9 @@ class Sparse(MovingTransfers, Way):
         last = max(levels)
         flow_levels = [levels[k] for k in self.net.flow_sets[self.net.first].tolist()]
         earlier = [name for name, level in zip(self.recorded, flow_levels) if level < last]
-        # A set without stores reads its producers' installed steps in rate-name order.
-        self.following = {} if stores else run.ways.producers(sets[0].rates)
+        # Follow the individual trajectories. A shared endpoint is a sum over the
+        # current membership. A leg also computes its rate from other rows.
+        self.following = {} if stores else run.ways.producers(sets[0].rates - plan.shared)
         defined = [name for name in self.recorded if not stores and plan.values[name].node is not None]
         formulas = {name for connected in sets for name in connected.formulas}
         vector = self.vector = Vector(
