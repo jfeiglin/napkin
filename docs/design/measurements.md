@@ -478,3 +478,56 @@ process of its own:
 The prototype at 0.5 years is a case of 1.3 s: its 10 pairs, these 3 and 7 more (whose median is
 1.07), go from 0.81 to 1.27. Its CPU time is that of the base: 8 cold runs of each build, one after the
 other, take a median of 2.32 s and 2.30 s, and the least of 5 warm runs is 1.34 s and 1.39 s.
+
+## Sharing decisions across the engine
+
+The comparison uses `a7fa7a6a` as the baseline and `19edf6cc` as the candidate.
+For Python files under `napkin/`, count each line where a statement starts once, omitting
+docstrings. Count branches as `if` statements and expressions, loops, comprehensions, `try`
+and `match`. These counts describe the source. The work counts below measure particular inputs.
+
+| Measure | Baseline | Candidate |
+| --- | ---: | ---: |
+| Lines containing the start of a statement | 47,845 | 47,725 |
+| Branches | 15,739 | 15,643 |
+| Walks of parent links to the root of a connected set, counted in the source | 8 | 1 |
+| Full placements and unit walks for a builder with 100 members and 100 value lookups | 2 each | 1 each |
+| Calls to spell expressions in that builder | 402 | 201 |
+| Collection visits in a selector query with two aliases of the same two reads | 4 | 2 |
+| Definition notifications for a write and its rollback | 3 | 2 |
+| Validations at an immediate edit | 2 | 1 |
+| Input history searches for a formula with 128 openings | 257 | 129 |
+| Additional reads of definition metadata in ten reports after the initial read | 20 | 0 |
+
+A structural path that resolves to a particular member can still require another placement
+to preserve draw numbering. A queued edit still needs validation in the restarted stage. A
+failed write and its undo each advance the version, so a result computed during the failed
+write cannot survive it. The recorder and reader share the fit boundaries while retaining
+their respective origins for the error tolerance.
+
+The [decision map](../engine/owners.md) names the checks for each mechanism. The builder
+checks are in `tests/program/test_constant_member_keys.py`. The watch test counts visits to
+`Collection.reads` and also checks that a request hides the keys of its rate. The rollback
+test in `tests/engine/test_audit_after_g2.py` exercises a live restart and a restored checkpoint
+at the same instant as an earlier successful commit.
+
+### Paired timings
+
+The paired benchmark ran on Python 3.12.14 with one linear algebra thread and the run
+store off. The seconds are medians for each build. The last column is the median of the
+ratios of individual pairs, so it can differ from the ratio of the two time columns.
+All pairs gave identical records.
+
+| Timing case | Pairs | Baseline (s) | Candidate (s) | Candidate / baseline per pair |
+| --- | ---: | ---: | ---: | ---: |
+| `heat_wave` | 3 | 6.727 | 6.758 | 0.959 |
+| `washington_dc` | 3 | 16.814 | 16.119 | 0.925 |
+| `juneau` | 3 | 2.700 | 2.690 | 0.964 |
+| `cyber_wartime` | 3 | 0.498 | 0.503 | 1.014 |
+| `prototype_0.5y` | 3 | 1.422 | 1.409 | 1.011 |
+| `prototype_1y` | 9 | 2.098 | 2.108 | 1.017 |
+| `prototype_5y` | 3 | 8.002 | 7.511 | 0.950 |
+
+The first three pairs for `prototype_1y` exceeded the 1.05 limit with a median of 1.117.
+The same campaign continued for six more pairs on the same builds. Those six ratios ranged
+from 0.868 to 1.018. The nine-pair median includes the original three samples.
