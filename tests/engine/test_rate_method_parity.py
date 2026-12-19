@@ -1,6 +1,7 @@
 """The method chosen for a flow must preserve the request, its sign and the stock bounds."""
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -10,9 +11,12 @@ from napkin.engine import read, run
 from napkin.engine.failures import SimulationError
 from napkin.engine.numerics import REQUEST_MOST
 from napkin.engine.requests import requests, zero_or_more
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.model.compile import compile_text
+from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Request
+from napkin.session import Session
+from tests.reference.from_program import run_of
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 HELD = (None, 'family', 'lines', 'component', 'sparse')
@@ -82,7 +86,7 @@ FREE_SOLVER = """    plan = solver:
 """
 
 
-def free_pipe(method, request, capacity):
+def free_pipe(method, request, capacity, switching=False):
     text = f"""plant:
     flow meter: SOURCE -> SINK
         request = {request}
@@ -90,22 +94,130 @@ def free_pipe(method, request, capacity):
 """
     if method in ('declared', 'moving_declared'):
         text += FREE_SOLVER
+    if switching:
+        text += """    setting: L/h = 2 L/h
+    pause = event():
+        after 1 h
+plant.pause.start()
+"""
     return compile_text(text, UNITS).program
 
 
 @pytest.mark.parametrize('method', FREE_METHODS)
-@pytest.mark.parametrize(('ask', 'cap'), [(-1, 2), (2, -1)])
-def test_the_known_split_on_signed_free_pipe_settings(method, ask, cap):
-    program = free_pipe(method, f'{ask} L/h', f'{cap} L/h')
-    record = run(program, Configuration(Request(1), method=method))
-    declared = method in ('declared', 'moving_declared')
-    if declared and cap < 0:
+@pytest.mark.parametrize('setting', ['request', 'capacity'])
+@pytest.mark.parametrize('amount', ['-1', '-0.0000000011', '-0.0000000009', '0', '1'])
+def test_a_free_pipe_checks_each_setting_in_its_own_band(method, setting, amount):
+    settings = {'request': '2 L/h', 'capacity': '2 L/h', setting: f'{amount} L/h'}
+    program = free_pipe(method, **settings)
+    configuration = Configuration(Request(1), method=method)
+    record = run(program, configuration)
+    rejected = float(amount) < -configuration.numerics.comparison_factor
+    if method is None:
+        oracle, failure = run_of(program, configuration)
+        assert (failure is not None) == rejected
+        assert oracle.view.t == (0 if rejected else 1)
+    if rejected:
         assert record.failure is not None and record.failure.detail('kind') == 'bad_setting'
-        assert record.failure.t == 0
-        return
-    assert record.failure is None
+        assert record.end == record.failure.t == 0
+    else:
+        assert record.failure is None
+        (rate,) = read(record, program, ['plant.meter.actual_rate'], [0, 1])
+        assert rate.values == (max(0, float(amount)),) * 2
+
+
+@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('setting', ['request', 'capacity'])
+def test_a_free_pipe_stops_where_the_setting_leaves_its_band(method, setting):
+    settings = {
+        'request': '2 L/h',
+        'capacity': '2 L/h',
+        setting: 'formula((2 - t / (1 h)) * (1 L/h))',
+    }
+    program = free_pipe(method, **settings)
+    configuration = Configuration(Request(5), method=method)
+    configuration = replace(configuration, numerics=replace(configuration.numerics, crossing=1e-12))
+    record = run(program, configuration)
+    assert record.failure is not None and record.failure.detail('kind') == 'bad_setting'
+    assert record.end == record.failure.t
+    assert record.failure.t == pytest.approx(
+        2 + configuration.numerics.comparison_factor, rel=0, abs=configuration.numerics.crossing
+    )
+
+
+@pytest.mark.parametrize('setting', ['request', 'capacity'])
+def test_a_free_pipe_checks_the_interior_even_without_a_recorded_rate(setting):
+    # Both endpoints are positive. The first breach is just after t=1.
+    settings = {
+        'request': '2 L/h',
+        'capacity': '2 L/h',
+        setting: 'formula(((t / (1 h) - 2) ** 2 - 1) * (1 L/h))',
+    }
+    program = free_pipe('sparse', **settings)
+    config = Configuration(Request(5, everything=False), method='sparse')
+    record = run(program, config)
+    assert record.failure is not None and record.failure.detail('kind') == 'bad_setting'
+    assert record.failure.t == pytest.approx(1, rel=0, abs=config.numerics.crossing)
+
+
+@pytest.mark.parametrize('setting', ['request', 'capacity'])
+@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
+def test_a_free_pipe_stops_when_a_producer_stock_passes_the_threshold(method, setting):
+    source = """tank:
+    water: L = 0 L
+    flow fill: SOURCE -> this.water
+        request = 1 L/h
+plant:
+    flow meter: SOURCE -> SINK
+        request = {request}
+        capacity = {capacity}
+"""
+    settings = {'request': '3 L/h', 'capacity': '3 L/h', setting: 'formula((2 L - tank.water) / (1 h))'}
+    program, record = simulate(
+        source.format(**settings) + (FREE_SOLVER if method == 'moving_declared' else ''), method, 5
+    )
+    assert record.failure is not None and record.failure.detail('kind') == 'bad_setting'
+    assert record.failure.t == pytest.approx(2, rel=0, abs=Configuration(Request(5)).numerics.crossing)
     (rate,) = read(record, program, ['plant.meter.actual_rate'], [0, 1])
-    assert rate.values == ((0, 0) if declared else (-1, -1))
+    assert rate.values == pytest.approx((2, 1))
+
+
+@pytest.mark.parametrize('method', FREE_METHODS)
+@pytest.mark.parametrize('setting', ['request', 'capacity'])
+def test_an_edited_free_pipe_setting_is_checked_on_resume(method, setting):
+    settings = {'request': '2 L/h', 'capacity': '2 L/h', setting: 'formula(this.setting)'}
+    program = free_pipe(method, **settings, switching=True)
+    live = Session(program, Configuration(Request(3), method=method), [Breakpoint('plant.pause.step[0]')])
+    assert live.advance().stop.t == 1
+    checkpoint = live.edit('plant.setting', -1)
+    restored = Session.restored(program, loads(dumps(checkpoint)))
+    for session in (live, restored):
+        assert session.advance() is None
+        failure = session.record.failure
+        assert failure is not None and failure.detail('kind') == 'bad_setting'
+        assert failure.t == 1
+    assert restored.record.failure == live.record.failure
+
+
+@pytest.mark.parametrize('method', FREE_METHODS)
+@pytest.mark.parametrize('setting', ['request', 'capacity'])
+def test_a_stage_cannot_make_a_direct_flow_negative(method, setting):
+    source = """plant:
+    flow meter: SOURCE -> SINK
+        request = 2 L/h
+        capacity = 3 L/h
+"""
+    if method in ('declared', 'moving_declared'):
+        source += FREE_SOLVER
+    source += f"""    change = event():
+        after 1 h:
+            this.meter.{setting} = -1 L/h
+plant.change.start()
+"""
+    program, record = simulate(source, method, 3)
+    assert record.failure is not None and record.failure.detail('kind') == 'bad_setting'
+    assert record.end == record.failure.t == 1
+    (rate,) = read(record, program, ['plant.meter.actual_rate'], [0, 0.5])
+    assert rate.values == pytest.approx((2, 2))
 
 
 @pytest.mark.parametrize('method', MOVING)
@@ -289,3 +401,23 @@ def test_a_capped_connection_among_uncapped_ones_keeps_both_endpoint_limits(meth
     assert feed.values == pytest.approx([incoming, incoming])
     assert drain.values == pytest.approx([4, 4])
     assert water.values == pytest.approx([10, 10 + incoming - 4])
+
+
+@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
+def test_a_limit_introduced_by_a_stage_is_checked_between_positive_endpoints(method):
+    source = """plant:
+    flow meter: SOURCE -> SINK
+        request = 2 L/h
+"""
+    if method == 'moving_declared':
+        source += FREE_SOLVER
+    source += """    change = event():
+        after 1 h:
+            this.meter.capacity = formula(((t / (1 h) - 2) ** 2 - 0.25) * (1 L/h))
+plant.change.start()
+"""
+    program, record = simulate(source, method, 4)
+    assert record.failure is not None and record.failure.detail('kind') == 'bad_setting'
+    assert record.failure.t == pytest.approx(1.5, rel=0, abs=Configuration(Request(4)).numerics.crossing)
+    (rate,) = read(record, program, ['plant.meter.actual_rate'], [0, 1, 1.25])
+    assert rate.values == pytest.approx((2, 0.75, 0.3125))

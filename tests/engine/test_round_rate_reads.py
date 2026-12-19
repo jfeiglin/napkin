@@ -851,7 +851,7 @@ def test_a_new_switched_request_keeps_its_moving_arithmetic_in_the_record():
     )
 
 
-@pytest.mark.parametrize(('asked', 'capacity', 'answer'), [(5, 3, 3), (-1, 3, -1), (5, -2, -2)])
+@pytest.mark.parametrize(('asked', 'capacity', 'answer'), [(5, 3, 3), (0, 3, 0), (5, 0, 0)])
 def test_a_held_source_to_sink_pipe_has_its_own_set_on_lines(asked, capacity, answer):
     """With no endpoint claim the published rate is min(request, capacity)."""
 

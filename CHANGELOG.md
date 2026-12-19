@@ -28,7 +28,11 @@ Use the original engine to resume a checkpoint from an older build.
 - A declared solver now reads a changing stock at each trial time when that stock sets the
   request or capacity of a direct flow. A rate falling from 3 to 1 L/h over two hours could
   previously be recorded as 1 L/h throughout.
-- Signed settings of direct `SOURCE -> SINK` flows remain an [open language question](docs/known-issues.md).
+- **Compatibility change for direct `SOURCE -> SINK` flows.** A negative request or capacity
+  outside its comparison band now stops the run with `bad_setting` on every applicable method.
+  Inside the band, it counts as zero. This closes the known issue where some methods published
+  a negative rate and declared solvers could silently give zero for a negative request.
+  Reversible routes still take signed requests. See [change 51](docs/design/decisions.md#change-51).
 
 **The language, version 0.2.4** ([docs/language/README.md](docs/language/README.md)).
 
@@ -2398,8 +2402,8 @@ of the engine after the repair. Each item below names its package of work.
   names. `(5 L - tank.level) / 1 h` as a capacity, on a tank of scale 1000 L that rises from 0 L at
   1 L/h, stopped the run at 5.000000000000001 h (5 h on a route of a declared solver); now each method
   stops at 5 h + 1e-6 h. A stage that sets a capacity to -0.9e-9 L/h, inside its band of 1e-9 L/h,
-  stopped the run; now the flow is closed and the run goes on. A free pipe keeps any capacity, as
-  before. The reference interpreter follows, and now also stops for an endpoint capacity below zero.
+  stopped the run; now the flow is closed and the run goes on. The free-pipe exception in W38 was later
+  removed by change 51. The reference interpreter follows, and now also stops for an endpoint capacity below zero.
   flows-and-solvers.md and "When a run stops" in the README say this. (W38)
 - **Changed: the request of an endpoint has the band of a request (change 48).** An `inflow.request` or
   `outflow.request` below zero by any amount stopped the run with `bad_setting`, at the first float at

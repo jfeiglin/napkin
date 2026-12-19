@@ -283,7 +283,7 @@ class Family(HeldLines):
         self.since = np.zeros(len(stores))  # the time at which the line of each store starts
         self.slope = np.zeros(len(stores))
         self.lines = _RowLines(self)  # the lines, as the interface of a method reads them
-        self.layout = ConnectionSettings.family(plan, flows, self.source, self.sink)
+        self.layout = ConnectionSettings(plan, flows)
         # A request or a capacity that is a formula has its pieces from the family.
         self.recorded = [
             (k, name)

@@ -871,7 +871,7 @@ class Former(Sharing):
         self.t = t
         raw = np.array(self._settings(self.layout.requests, t), float)
         authored = None
-        if np.any((raw < 0) & ~self.layout.exempt):
+        if self.layout.below(raw):
             if self.accepted:
                 if self.region is not None and self.region.signs:
                     # A held branch can continue below zero past its switch: the request that the

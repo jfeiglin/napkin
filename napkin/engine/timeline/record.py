@@ -1322,7 +1322,9 @@ class Recorder:
         """An allocated rate follows its last settled anchor until it receives another."""
 
         def composed(at, stop, anchor=None):
-            node = self.plan.composed_rate(name, at)
+            # Direct rates are composed from raw settings. Apply the validated zero floor
+            # here without introducing another switch into the model.
+            node = nodes.call('max', [self.plan.composed_rate(name, at), nodes.const(0.0)])
             return self.formula(name, histories, stop, start=at, anchor=anchor, node=node)
 
         raw = _window(self.pieces.get(name, ()), start, end, key=itemgetter(0))

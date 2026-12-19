@@ -18,8 +18,9 @@ the entry says what replaced it.
 | Change 48 | The ruling of the owner on a question of package W31 of [the repair of the engine](../progress.md) | 2026-12-17 |
 | Change 49 | The ruling of the owner on a question of package W37 of [the repair of the engine](../progress.md) | 2026-12-17 |
 | Change 50 | The ruling of the owner on a question of package W38 of [the repair of the engine](../progress.md) | 2026-12-17 |
+| Change 51 | The owner's decision on negative settings of a direct flow from `SOURCE` to `SINK` | 2026-12-19 |
 
-Each change from 36 names the package of work that applies it, in
+Each change from 36 through 50 names the package of work that applies it, in
 [the repair of the engine](../progress.md). Until that package merges, the code follows the earlier
 rule.
 
@@ -1589,8 +1590,8 @@ package W38 of [the repair of the engine](../progress.md). Package W38 applies i
 - This holds for each capacity whose sign the engine tests: of a flow (the interval `[0, capacity]`
   of its rate), of a route (the interval `[-capacity, capacity]`), of a leg, and of an endpoint
   (`inflow.capacity`, `outflow.capacity`), with a stage that sets it or a formula that gives it, and
-  on a flow that a declared solver names. A free pipe keeps the capacity that it has
-  ([known issues](../known-issues.md)).
+  on a flow that a declared solver names. This decision left the sign of a free pipe's
+  settings open. [Change 51](#change-51) settles that question.
 - The reference interpreter (`tests/reference`) follows it, where it covers the capacity. It stops
   at the exact time at which the capacity leaves its band below zero.
 
@@ -1606,3 +1607,17 @@ first time that the engine found the capacity below zero, and at 5 h on a route 
 solver names. Now each method that holds the program stops at 5 h + 10⁻⁶ h, within the crossing
 tolerance. A stage that sets a capacity to -0.9 × 10⁻⁹ L/h, inside its band, stopped the run. Now
 the flow is closed and the run goes on.
+
+
+### Change 51
+
+**A direct flow from `SOURCE` to `SINK` follows the directed-flow sign rule.** The request
+and capacity each use their own comparison band against zero, under [change 48](#change-48)
+and [change 50](#change-50). A negative setting inside the band counts as zero. A breach
+stops the run with `bad_setting` at the first breach, within the crossing tolerance. This
+includes a flow whose rate a declared solver determines.
+
+Previously Family, Lines and Sparse could publish a negative rate on this flow. The declared
+methods accepted a negative request and could silently give zero. They already rejected
+negative capacities outside the band. The change removes the exception on directed flows.
+A reversible route still accepts a signed request, with a nonnegative capacity.

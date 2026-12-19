@@ -53,8 +53,8 @@ def test_the_search_samples_each_time_once_and_names_the_first_breach():
 
 def _independent_settings(source, registry=False):
     """A method can store request columns and read individual roles. The network owns
-    the validation, whole-column sign masks, free-pipe exemption and endpoint maxima."""
-    reserved = {'zero_or_more', 'within_band', 'REQUEST_MOST', 'free_pipe', 'free_caps'}
+    the validation, whole-column sign masks and endpoint maxima. A free pipe has no exemption."""
+    reserved = {'zero_or_more', 'within_band', 'REQUEST_MOST', 'free_pipe', 'free_caps', 'unbanded'}
     tree = ast.parse(source)
     modules = {
         name.asname or name.name

@@ -21,8 +21,8 @@ zero counts as zero, on Component too: `ComponentWay` reads its requests as Spar
 has a zero floor on service (`network.Asked` holds no request below zero), so a request below zero
 counts as zero there too.
 
-The leg of a route (its signed request gives its direction) and a free pipe (a direct flow from a
-source to a sink) keep a request below zero: they are `exempt`.
+Only a route has a signed request. Its sign selects the leg that carries the flow. All directed
+requests, including a direct SOURCE to SINK flow, use the same band.
 
 A capacity follows the same rule (change 50), and so does the request of an endpoint (`inflow.request`,
 `outflow.request`), which is a request (change 48): one below zero inside the band of the comparison
@@ -31,8 +31,7 @@ band stops the run by name (`bad_setting`), where its reader tests it. A method 
 each state that it evaluates, trial states too, so a step that crosses that time ends there
 (`loop.accept_step`), and the run stops at the first time at which the setting is so, within the
 crossing tolerance. This holds for the capacity of a flow ([0, capacity]), of a route
-([-capacity, capacity]), of a leg and of an endpoint, and for the request of an endpoint. A free pipe
-keeps any capacity: its rate is the least of its request and its capacity.
+([-capacity, capacity]), of a leg and of an endpoint, and for the request of an endpoint.
 """
 
 from __future__ import annotations
@@ -59,7 +58,8 @@ def within_band(comparisons, names):
     return within
 
 
-def _negative(values, exempt):
+def negative(values, exempt):
+    """The mask of negative requests, excluding the two legs of each signed route."""
     below = values < 0
     if exempt is not None:
         below &= ~exempt
@@ -79,7 +79,7 @@ def requests(values, at, names, *, accepted, within=None, exempt=None, authored=
         raise SimulationError(
             f'{names[k]}: a request that is {digits(found[k])} at {digits(at)} h', kind='bad_setting'
         )
-    below = _negative(found, exempt)
+    below = negative(found, exempt)
     k = _breach(found, below, within, authored) if accepted else None
     if k is not None:
         raise SimulationError(
@@ -91,7 +91,7 @@ def requests(values, at, names, *, accepted, within=None, exempt=None, authored=
 
 def breach(values, *, within, exempt=None):
     """The first held request that breaches on a trial step, or None."""
-    return _breach(values, _negative(np.asarray(values), exempt), within, None)
+    return _breach(values, negative(np.asarray(values), exempt), within, None)
 
 
 def _breach(values, below, within, authored):
@@ -116,11 +116,11 @@ def _authored(k, within, authored):
     return value == value and within(k, value)
 
 
-def zero_or_more(values, at, names, *, within, exempt=None, upper=math.inf):
+def zero_or_more(values, at, names, *, within, upper=math.inf):
     """Check capacities and endpoint requests at each read. An unlimited capacity can be
-    infinite. Endpoint requests have a finite upper bound. Free pipes keep signed capacities."""
+    infinite. Endpoint requests have a finite upper bound."""
     found = np.asarray(values, dtype=float)
-    below = _negative(found, exempt)
+    below = found < 0
     if below.any():
         found = found.copy()
         for k in np.flatnonzero(below).tolist():

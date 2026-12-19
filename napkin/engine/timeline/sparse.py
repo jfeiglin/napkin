@@ -860,7 +860,7 @@ class Sparse(MovingTransfers, Way):
     derived = (
         'sets keys set_levels key alive solver step_cap _history_end _history_rows _drift '
         'plan run recorder stores place net recorded flows leg_rows capture stepped layout '
-        'following vector outputs decided decision_cost unpaid cap_turns setting_names settings '
+        'following vector direct decided decision_cost unpaid cap_turns setting_names settings '
         'below constant_requests identifiable levels lower upper faces atol '
         'incidence traffic reads timeless key_times through_stores held_levels '
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
@@ -929,7 +929,7 @@ class Sparse(MovingTransfers, Way):
             self.following,
             {name for name in formulas if plan._is_rate(name)} | set(defined),
         )
-        self.outputs = vector.compiled(defined) if defined else None
+        self.direct = bool(defined)
         self.held_rates = set()
         self.selected = False
         # The first step pays for a decision made earlier in settling (`decide`).
@@ -1003,7 +1003,7 @@ class Sparse(MovingTransfers, Way):
             (*stores, *self.flows, *names, *defined, *earlier, *self.following),
         )
         self.reads = structure.reads
-        self.timeless = self.outputs is None and not self.following and structure.timeless
+        self.timeless = not self.direct and not self.following and structure.timeless
 
     def _integration(self, values, t):
         """Initialize the stock state, bounds and solver bookkeeping."""
@@ -1239,11 +1239,11 @@ class Sparse(MovingTransfers, Way):
             # the band of zero by the rule of its sign (`engine.requests.zero_or_more`).
             with self._authored():
                 trial = _Evaluation(self.vector, t, y, rates)
-                for k in np.flatnonzero((found[size:] < 0) & ~layout.unbanded) + size:
+                for k in np.flatnonzero(found[size:] < 0) + size:
                     if layout.limit_within(k - size, float(trial.value(self.setting_names[k]))):
                         found[k] = 0.0
         authored = None
-        if np.any((found[:size] < 0) & ~layout.exempt):
+        if layout.below(found[:size]):
             if not accepted:
                 self.below = True
             elif self.vector.nodes:
@@ -1416,8 +1416,10 @@ class Sparse(MovingTransfers, Way):
         (`_rested`): each corner of the rest is an evaluation."""
         self._count(1 if self.rest is None else len(self.rest.corners))
         t, trial = self._held(t, y)
-        if self.outputs is not None:
-            values = self.outputs(t, trial)
+        if self.direct:
+            # A direct flow has no stock and no network to solve. Check both settings before
+            # taking their minimum, including when the recorder can compose the whole interval.
+            values = self.layout.direct(self.settings(t, trial), t)
             return values, values
         if self.rest is not None:
             found = self._rested(t, trial)
@@ -1475,7 +1477,7 @@ class Sparse(MovingTransfers, Way):
         primary.flags.writeable = False
         if carried is not primary:
             carried.flags.writeable = False
-        instant = _NO_INSTANT if self.outputs is not None else self.given
+        instant = _NO_INSTANT if self.direct else self.given
         self._rates_read = (*self._decision_key(t, y), primary, carried, instant, notes, below)
         return primary, carried
 
@@ -1682,7 +1684,7 @@ class Sparse(MovingTransfers, Way):
             change = field(t, y)
             return change, self._held_read(steady, change)
 
-        read = self._cap_field(field, first) if steady is not None and self.outputs is None else field
+        read = self._cap_field(field, first) if steady is not None and not self.direct else field
         if self.limits is None:
             return read
         reads = {}
@@ -1705,7 +1707,7 @@ class Sparse(MovingTransfers, Way):
         if self.vector.nodes and np.any(settings[size:] < 0):
             return None
         carried, primary, instant = self.last_rates
-        below = bool(np.any((settings[:size] < 0) & ~self.layout.exempt))
+        below = bool(self.layout.below(settings[:size]))
         return instant, primary.copy(), carried.copy(), change.copy(), below
 
     def _again(self, kept, t):
@@ -1896,7 +1898,7 @@ class Sparse(MovingTransfers, Way):
             # the evaluations of the field and of the sides keep what does not move from the first (`_Near`).
             reads = {}
             sides = _Near(self.vector, self.sided) if self._sides_of is not None else None
-            plain = not self.levels and self.rest is None and self.outputs is None
+            plain = not self.levels and self.rest is None and not self.direct
             settings = _Near(self.vector, self.setting_names) if plain else None
 
             def side_at(at, y):
@@ -1906,6 +1908,10 @@ class Sparse(MovingTransfers, Way):
                 return reads[key]
 
             def rates(at, y):
+                if self.direct and at != t:
+                    # There is no local stock field. Probing a switch just beyond the
+                    # current instant must not validate a future setting at this instant.
+                    return y
                 steady = None if settings is None else settings.steady(self.faces.trial(y))
                 return self.field(at, y, allocation=True, steady=steady)
 
@@ -2245,7 +2251,7 @@ class Sparse(MovingTransfers, Way):
         if paid:
             self._at_course(self._start())
             return True
-        if self.decided or (self.outputs is not None and self.selected):
+        if self.decided or (self.direct and self.selected):
             return found
         with self._reading_rates():
             self._at_course(self._start())
@@ -2270,7 +2276,7 @@ class Sparse(MovingTransfers, Way):
             self.pending is None
             and self.solver is None
             and not self.decided
-            and not (self.outputs is not None and self.selected)
+            and not (self.direct and self.selected)
         ):
             raise InternalFault(
                 f'a read of the set {self.key} at {digits(self.t)} h finds no step and no decision of its '
@@ -2284,7 +2290,7 @@ class Sparse(MovingTransfers, Way):
         settling, `Ways.decide`), and the step reads that decision and pays for its evaluations then
         (`_pay_decision`). A way without stores reads its producers just after t, and their steps can
         change between two steps, so it decides at each call. Gives whether it decided (`_decide`)."""
-        if self.outputs is not None and self.selected:
+        if self.direct and self.selected:
             return False
         if not self.stores:
             self._decide()
@@ -2364,7 +2370,7 @@ class Sparse(MovingTransfers, Way):
                 self._trace(pair, kind, **details)
             self._noted_sharing(notes)
         self.note_rates(self.t, self.signs, self._held_rows())
-        if self.outputs is not None:
+        if self.direct:
             self.held_rates = {name for name in self.recorded if self._holds(name)}
             self.selected = True
 
@@ -2557,7 +2563,7 @@ class Sparse(MovingTransfers, Way):
         """Whether the record composes the rates of a step from the histories of what they read, with
         no sample of the network on the step (`Recorder._rate_interval`): the outputs of a set with no
         stores, where they hold, or have no switch and no stepped read (`_anchor`)."""
-        return self.outputs is not None and (bool(self.held_rates) or not (self.surfaces or self.stepped))
+        return self.direct and (bool(self.held_rates) or not (self.surfaces or self.stepped))
 
     def _fit_incoming(self, start, end):
         """The fit of the pending step from start to end for the record (`_record`), as far as the
@@ -2609,16 +2615,20 @@ class Sparse(MovingTransfers, Way):
         return float(first), found[first].with_traceback(None)
 
     def _valued_end(self):
-        """(the end of the pending step, None) where the network gives the rates at that end, and else
-        what `_first_failure` gives from there: the read of a step that no solver made at its end, as
-        the last node of a step of the solver is at its end. It is the one read of the rates of a step
-        that the record composes (`_composed`), and it sees past the last sample of a fit."""
+        """Check a step without solver nodes through its end, past the last sample of a fit.
+        Where a read fails, locate the failure on the step (`_first_failure`)."""
         pending = self.pending
-        try:
-            with self._reading_rates():
-                self.values(pending.end, pending.solution(pending.end))
-        except (SimulationError, ExpressionError, ArithmeticError) as problem:
-            return self._first_failure(pending.start, _RateSample(float(pending.end), problem))
+        # A direct flow has no solver nodes that could notice a setting dipping below zero
+        # and recovering between positive endpoints. Use the usual step-cap observation times.
+        times = (pending.end,)
+        if self.direct and not self.held_rates:
+            times = loop.reads(pending.start, pending.end, self.run.cap)[1:]
+        with self._reading_rates():
+            for at in times:
+                try:
+                    self.values(at, pending.solution(at))
+                except (SimulationError, ExpressionError, ArithmeticError) as problem:
+                    return self._first_failure(pending.start, _RateSample(float(at), problem))
         return pending.end, None
 
     def _valid_end(self):
@@ -2768,8 +2778,8 @@ class Sparse(MovingTransfers, Way):
         """Decide the start of the first segment (`decide`): an algebraic output pays for it, as it pays
         for its anchor at its sharing (its smooth span reads its input histories); the first step of any
         other way pays for it at its start."""
-        self.decide(paid=self.outputs is not None)
-        if self.outputs is not None:
+        self.decide(paid=self.direct)
+        if self.direct:
             self._anchor()
 
     def _anchor(self):
@@ -2916,7 +2926,7 @@ class Sparse(MovingTransfers, Way):
         if not self.stores:
             choose = not self.selected
             self.decide(paid=True)
-            if choose and self.outputs is not None:
+            if choose and self.direct:
                 self._anchor()
             # Each producer has its next step before this one reads its end, in the order of the
             # names of its rates (`following`), which no place in memory decides.
@@ -3248,7 +3258,7 @@ class Sparse(MovingTransfers, Way):
         the state there, with the selections and the flags of a new segment, as the first step of a
         run that goes on would from there; sets that have made steps hold their values there in
         their pieces. The evaluations count for no budget of the run."""
-        if self.pending is not None or self.t != t or self.outputs is not None:
+        if self.pending is not None or self.t != t or self.direct:
             return
         self.decide()
         with self._reading_rates():

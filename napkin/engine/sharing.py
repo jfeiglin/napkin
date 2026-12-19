@@ -215,15 +215,10 @@ def prepare(part):
 def lone_ends(net, asked, carries=None, counts=None):
     """The capacity of each connection within those of the endpoints that it alone meets, and the
     largest request of those endpoints (`network.Instant`: `capacity`, `extra`): an endpoint of one
-    connection shares with no other. A pipe that meets no endpoint has no competing claim, not even one
-    of zero (-inf). With `carries`, the connections that can carry flow at the instant and their
-    `counts` at each endpoint (`network.carrying`): a connection that cannot carry has a capacity of
-    zero at most, and an endpoint of one connection that can carry is that connection's alone. A pipe
-    that meets no endpoint keeps a capacity below zero, the only one that a run accepts: its rate is
-    the least of its request and its capacity."""
+    connection shares with no other. When `carries` is given, only live connections count
+    at each endpoint (`network.carrying`). A closed connection has zero capacity."""
     capacity = asked.capacity.astype(float)
     extra = np.zeros(len(net.source))
-    extra[net.free_pipe] = -math.inf
     lone = net.lone
     if carries is not None:
         capacity[~carries] = np.minimum(capacity[~carries], 0.0)
@@ -282,7 +277,7 @@ class Limits:
         limits = [
             np.array([instant.capacity for instant in instants], dtype=float),
             np.array([instant.asked.request for instant in instants], dtype=float),
-            np.maximum(np.array([instant.extra for instant in instants], dtype=float), 0.0),
+            np.array([instant.extra for instant in instants], dtype=float),
         ]
         values = [carried, carried, carried]
         if self.ends:

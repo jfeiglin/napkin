@@ -100,7 +100,8 @@ reservoir:
 - The stock at the other end gives the unit. One spelling serves every dimension: a water flow from
   `SOURCE` and a power flow from `SOURCE` do not join.
 - A direct `SOURCE -> SINK` flow needs a request or a capacity written with its unit, to give it a
-  dimension.
+  dimension. It follows the [same sign rule](../design/decisions.md#change-51) as every directed
+  flow, including when a solver chooses the actual rate.
 - A route cannot end at `SOURCE` or `SINK`. Use two directed flows for an import and an export.
 
 ## Request, capacity and actual rate
