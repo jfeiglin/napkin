@@ -85,6 +85,45 @@ def test_a_lag_of_an_alias_keeps_the_bends_of_its_private_dependency(selective):
         assert reading.values == pytest.approx((0.5001,), abs=1e-9)
 
 
+def test_a_capture_between_same_time_writes_keeps_the_first_writer_after_restore():
+    model = compile_text(
+        """scenario "Two writes in one moment"
+    horizon 3 h
+plant:
+    chosen = formula(0 L)
+    sample = event():
+        saved = formula(this.chosen)
+        after 0 h
+    writer = event():
+        after 1 h:
+            this.chosen = formula(2 L)
+            this.sample.start()
+        after 0 h
+        after 0 h:
+            this.chosen = formula(1 L)
+plant.writer.start()
+""",
+        UNITS,
+    )
+    plan = Plan.of(model.program, model.configuration)
+    live = Run(plan, (Breakpoint('plant.writer.step[2]'),))
+    stop = live.run()
+    assert isinstance(stop, Checkpoint)
+    for machine in (live, Run.restored(plan, loads(dumps(stop)))):
+        result = machine.resume()
+        assert result.failure is None
+        path = 'plant.chosen'
+        history = Reader.of(result, model.program).history(key_of(model.program, path))
+        assert [history.at(t) for t in (0.5, 1, 2)] == [0, 1, 1]
+        spans = machine.plan.defined[path].intervals(0, 2)
+        assert [at for at, *_ in spans] == [0, 1]
+        paths = ['plant.sample#0.saved', path]
+        rows = report(result, model.program, model.configuration, paths, [1]).values
+        for row, amount, stage in zip(rows, (2, 1), (0, 2), strict=True):
+            assert row.values == (amount,)
+            assert any(p.origin == f'plant.writer.step[{stage}]' and p.exercised for p in row.trail)
+
+
 def test_a_fit_follows_the_definition_active_on_each_interval():
     source = bend_model(0)[0].replace(
         '    credit = ',

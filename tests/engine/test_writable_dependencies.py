@@ -233,6 +233,23 @@ owner.change.start()
     assert result.lag is None and result.values == (2,)
 
 
+def test_the_clock_and_prediction_walk_each_watch_once_per_definition(monkeypatch):
+    source = SCHEDULE.format(solver='') + 'assert Table.instances.by(hour).at(t).pace < 11 L/h\n'
+    model = compile_text(source, UNITS)
+    walk = Plan.watched_keys
+    visits = []
+
+    def counted(plan, roots):
+        visits.append((plan.version, roots))
+        return walk(plan, roots)
+
+    monkeypatch.setattr(Plan, 'watched_keys', counted)
+    live = Run(Plan.of(model.program, model.configuration))
+    assert live.run().failure is None
+    watch = {'|Table.instances.by(hour).at(t).pace'}
+    assert [version for version, roots in visits if roots == watch] == [0, 1]
+
+
 def test_a_watch_classifies_shared_keys_once_and_stops_at_a_rate(monkeypatch):
     model = compile_text(
         SCHEDULE.format(solver='').replace(
@@ -245,7 +262,9 @@ def test_a_watch_classifies_shared_keys_once_and_stops_at_a_rate(monkeypatch):
         ),
         UNITS,
     )
-    plan = Run(Plan.of(model.program, model.configuration)).plan
+    original = Plan.of(model.program, model.configuration)
+    live = Run(original)
+    plan = live.plan
     reads = Collection.reads
     visited = []
 
@@ -254,10 +273,28 @@ def test_a_watch_classifies_shared_keys_once_and_stops_at_a_rate(monkeypatch):
         return reads(self, plan)
 
     monkeypatch.setattr(Collection, 'reads', counted)
-    found = plan.watched_keys((nodes.ref('tank.both'), nodes.ref('tank.alias')))
+    found = live.triggers._watched_keys((nodes.ref('tank.both'), nodes.ref('tank.alias')))
     assert found.steps == {plan.values['tank.base'].node.name}
     assert found.selectors == {plan.values['tank.variable'].node.name}
     assert len(visited) == 2
-    hidden = plan.watched_keys((nodes.ref('tank.fill.request'),))
+    # Another expression with the same watched names needs the same classification.
+    again = live.triggers._watched_keys((nodes.ref('tank.alias'), nodes.ref('t'), nodes.ref('tank.both')))
+    assert again == found and len(visited) == 2
+    hidden = live.triggers._watched_keys((nodes.ref('tank.fill.request'),))
     assert not hidden.steps and not hidden.selectors
     assert len(visited) == 2
+
+    roots = (nodes.ref('tank.alias'),)
+    before = plan.savepoint(('tank.alias',), ())
+    assert live.triggers._watched_keys(roots) == found
+    plan.define('tank.alias', nodes.ref('tank.base'), 1, 0)
+    changed = live.triggers._watched_keys(roots)
+    assert changed.steps == found.steps and not changed.selectors
+    saved = dict(plan.run_state())
+    plan.take_back(before)
+    assert live.triggers._watched_keys(roots) == found
+
+    restored = Run(original)
+    assert restored.triggers._watched_keys(roots) == found
+    restored.plan.load_run_state(saved)
+    assert restored.triggers._watched_keys(roots) == changed

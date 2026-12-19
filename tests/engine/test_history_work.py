@@ -260,7 +260,7 @@ yard.schedule.start()
     assert scans == []
 
 
-def test_a_historical_read_bisects_the_definitions_without_copying_their_times():
+def test_a_historical_read_bisects_the_definitions_without_copying_their_times(monkeypatch):
     source = """scenario "Many definitions"
     horizon 64 h
 yard:
@@ -274,19 +274,23 @@ yard:
     reader = Reader(record, model.program)
     probes = 0
 
-    class Definitions(list):
-        def __iter__(self):
-            return (self[i] for i in range(len(self)))
+    entries = reader.definitions['yard.amount']
+    get = type(entries).__getitem__
 
-        def __getitem__(self, item):
-            nonlocal probes
-            probes += 1
-            return super().__getitem__(item)
+    def counted(self, item):
+        nonlocal probes
+        assert not isinstance(item, slice)
+        probes += 1
+        return get(self, item)
 
-    entries = reader.definitions['yard.amount'] = Definitions(reader.definitions['yard.amount'])
+    monkeypatch.setattr(type(entries), '__getitem__', counted)
+    monkeypatch.setattr(type(entries), '__iter__', lambda self: (self[i] for i in range(len(self))))
     times = (63, 1.5, 0, 12, 48.75)
     assert [reader.at('yard.amount', t) for t in times] == [63, 1, 0, 12, 48]
-    assert probes <= len(times) * (len(entries).bit_length() + 1)
+    assert 0 < probes <= len(times) * (len(entries).bit_length() + 1)
+    probes = 0
+    assert [start for start, *_ in entries.intervals(62.5, 63)] == [62, 63]
+    assert 0 < probes <= len(entries).bit_length() + 5
 
 
 @pytest.mark.parametrize('n', SIZES)

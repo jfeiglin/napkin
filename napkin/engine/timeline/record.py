@@ -1643,23 +1643,15 @@ class Recorder:
     def _defined(self, name, histories, end, *, start=0.0):
         """Each binding uses the same source as its declaration, from its own epoch."""
         definitions = self.plan.defined[name]
-        first = max(0, bisect_right(definitions, start, key=itemgetter(0)) - 1)
         written = self.pieces.get(name, ())
         pieces = []
-        for k in range(first, len(definitions)):
-            epoch, value = definitions[k]
-            a = max(epoch, start)
-            if a > end:
-                break
-            following = definitions[k + 1][0] if k + 1 < len(definitions) else math.inf
-            if following <= a:
-                continue
-            b = min(following, end)
+        for epoch, following, value, original in definitions.intervals(start, end):
+            a, b = max(epoch, start), min(following, end)
             if value.kind == FORMULA:
                 found = self._binding_rows(name, value, histories, epoch, a, b)
             else:
                 found = [row for row in _window(written, a, b, key=itemgetter(0)) if row[0] >= epoch]
-                if name in self.constants and k == 0 and (not found or found[0][0] > a):
+                if name in self.constants and original and (not found or found[0][0] > a):
                     found.insert(0, (epoch, self.constants[name], 0.0))
             pieces.extend(row for row in found if row[0] < following)
         return pieces
@@ -2662,8 +2654,7 @@ class Reader:
         history = self.definitions.get(name)
         if history is None:
             return None
-        index = bisect_right(history, self.evidence_position(at), key=itemgetter(0)) - 1
-        return history[index] if index > 0 else None  # the declaration has no writer
+        return history.replacement(self.evidence_position(at))
 
     def _definition(self, name, t):
         binding = self._binding(name, t)

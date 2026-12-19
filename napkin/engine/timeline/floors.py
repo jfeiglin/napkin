@@ -419,5 +419,5 @@ def _event_flows(member, event_name, event):
         if isinstance(part, p.Flow):
             for leg in part.legs or (part,):
                 name = f'{member}.{event_name}#*.{part.name}' + (f'.{leg.name}' if part.legs else '')
-                for end, side in plans._sides(leg):
+                for end, side in plans.flow_sides(leg):
                     yield name, end, side

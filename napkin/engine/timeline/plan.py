@@ -158,6 +158,7 @@ from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, replace
 from itertools import islice, pairwise
+from operator import itemgetter
 from types import MappingProxyType
 
 from ...core import expr as nodes
@@ -272,6 +273,43 @@ class Value:
     def redefined(self, node):
         """The value after a formula assignment, or a captured scalar in its place."""
         return replace(self, kind=CAPTURE if node is None else FORMULA, node=node, shape=None, binding=())
+
+
+class _DefinitionHistory(list):
+    """A declaration and its replacements, ordered by time and then by writer.
+
+    A live run needs only the order of its writes. A reader uses trace positions so a captured
+    evaluation can see an earlier write at the same time. Checkpoints keep the order alone.
+    """
+
+    def __init__(self, start, original):
+        super().__init__([((start, -1), original)])
+
+    def write(self, t, node, writer=None):
+        value = self[-1][1].redefined(node)
+        self.append(((t, len(self) if writer is None else writer), value))
+        return value
+
+    def state(self, name):
+        ((start, _), _), *writes = self
+        return name, start, tuple((t, value.node) for (t, _), value in writes)
+
+    def _index(self, position):
+        return bisect_right(self, position, key=itemgetter(0)) - 1
+
+    def replacement(self, position):
+        index = self._index(position)
+        return self[index] if index > 0 else None  # the declaration has no writer
+
+    def intervals(self, start, end):
+        """Settled definitions intersecting [start, end], each valid up to its next write."""
+        for k in range(max(0, self._index((start, math.inf))), len(self)):
+            (epoch, writer), value = self[k]
+            if epoch > end:
+                break
+            following = self[k + 1][0][0] if k + 1 < len(self) else math.inf
+            if following > epoch:
+                yield epoch, following, value, writer == -1
 
 
 def boolean_formula(name, value, frozen):
@@ -956,13 +994,13 @@ class Plan:
             return values
         return Expanded.union([self._members_part(keyed, False), values, self.expansion(keyed.key)])
 
-    def watched_keys(self, parts):
-        """Classify the keyed reads of the watched expressions in one walk, including filters,
+    def watched_keys(self, roots):
+        """Classify the keyed reads reachable from the watched names in one walk, including filters,
         projections and past members. Stop at a rate, which reads keys on the side of its step.
         The run schedules band entries for fixed time keys. For other selectors, the predictor
         checks which keys or filters move (`region.key_surfaces`)."""
         steps, selectors, seen = set(), set(), set()
-        todo = sorted({name for part in parts for name in nodes.names(part)} - {'t'})
+        todo = sorted(roots)
         while todo:
             name = todo.pop()
             if name in seen:
@@ -1359,7 +1397,7 @@ class Plan:
             for flow in event.locals
             if isinstance(flow, p.Flow)
             for leg in flow.legs or (flow,)
-            for end, side in _sides(leg)
+            for end, side in flow_sides(leg)
             for point in self._reached(end, scope, event, flow.origin)
             if point[0] == 'value'
         }
@@ -1698,15 +1736,14 @@ class Plan:
             scope = self._scope_of(entry)
             for name, origin in defines:
                 statement = self._statements[origin]
-                original = self.original(name)
                 node = (
                     self.node(statement.value.expr, scope, origin)
                     if isinstance(statement.value, Formula)
                     else None
                 )
                 if name not in found:
-                    found[name] = [((self.start_of(name), -1), original)]
-                found[name].append(((float(entry.t), index), original.redefined(node)))
+                    found[name] = _DefinitionHistory(self.start_of(name), self.original(name))
+                found[name].write(float(entry.t), node, index)
         return found
 
     def _scope_of(self, entry):
@@ -3458,7 +3495,7 @@ class RunPlan(Plan):
         self.shared, self.stocks, self._set_ends = set(plan.shared), set(plan.stocks), set(plan._set_ends)
         self.moving = set(plan.moving)
         self.occurrences = {key: found.copied() for key, found in plan.occurrences.items()}
-        self.defined = _lists(plan.defined)
+        self.defined = {name: copy(history) for name, history in plan.defined.items()}
         self.end_flows, self.end_history = _lists(plan.end_flows), _lists(plan.end_history)
         # What an occurrence declares passes through these, as it did as the plan was made; the makers
         # of what it declares wait on `_declared` until its values are known (`end_of`).
@@ -3577,11 +3614,9 @@ class RunPlan(Plan):
         engine names), or for a request or a capacity that was a formula, a captured number (node
         None), which the run holds. `start` is the time from which the value exists. What reads the
         value reads the new definition from then on: the expansions are found again."""
-        value = self.values[name]
-        found = self.defined.setdefault(name, [(start, value)])
-        made = value.redefined(node)
-        self.values[name] = made
-        found.append((t, made))
+        if name not in self.defined:
+            self.defined[name] = _DefinitionHistory(start, self.values[name])
+        self.values[name] = self.defined[name].write(t, node)
         self._definitions_changed(name)
 
     def _definitions_changed(self, name, count=1):
@@ -3629,10 +3664,7 @@ class RunPlan(Plan):
         return (
             (
                 'definitions',
-                tuple(
-                    (name, found[0][0], tuple((t, made.node) for t, made in found[1:]))
-                    for name, found in self.defined.items()
-                ),
+                tuple(history.state(name) for name, history in self.defined.items()),
             ),
             ('rankings', tuple(self.rankings.items())),
             ('end_flows', tuple((end, tuple(flows)) for end, flows in self.end_flows.items())),
@@ -3646,12 +3678,9 @@ class RunPlan(Plan):
         that a commit defined again reads its definition: the expansions are found again (`define`)."""
         count = 0
         for name, start, definitions in found['definitions']:
-            value = self.values[name]
-            made = self.defined[name] = [(start, value)]
+            history = self.defined[name] = _DefinitionHistory(start, self.values[name])
             for t, node in definitions:
-                value = value.redefined(node)
-                made.append((t, value))
-            self.values[name] = value
+                self.values[name] = history.write(t, node)
             count += len(definitions)
         self._definitions_changed(None, count)
         self.rankings.clear()
@@ -3915,13 +3944,12 @@ def _in_turn(names):
     return sorted(names, reverse=True)
 
 
-def _sides(flow):
-    """(end, side) of each end of a directed flow, a leg or a route at which it meets a store: a route
-    takes from and gives to both of its ends."""
-    found = [(flow.source, 'outflow'), (flow.sink, 'inflow')]
-    if flow.kind == p.REVERSIBLE:
-        found += [(flow.source, 'inflow'), (flow.sink, 'outflow')]
-    return found
+def flow_sides(flow):
+    """Endpoint keys in flow order, for a program flow or a planned one. A route meets both sides."""
+    forward = (flow.source, 'outflow'), (flow.sink, 'inflow')
+    if flow.kind in (p.REVERSIBLE, ROUTE):
+        return *forward, (flow.source, 'inflow'), (flow.sink, 'outflow')
+    return forward
 
 
 def _type_of(value_type):

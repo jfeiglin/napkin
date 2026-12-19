@@ -113,7 +113,7 @@ def found(monkeypatch):
     ('moving', 'keyed' or 'affine', then the names that the question reads); 'predictions' holds
     the time of each round of predictions, and 'retired' the time of each set that left."""
     answers, predictions, retired = Counter(), [], []
-    moving, keyed, affine = Triggers._moving_reads, Triggers._keyed_of, triggers_module._affine
+    moving, keyed, affine = Triggers._moving_reads, Plan.watched_keys, triggers_module._affine
     predict_all, retire = Triggers.predict_all, Ways.retire
 
     def names(parts):
@@ -123,9 +123,9 @@ def found(monkeypatch):
         answers['moving', names(parts), through_rates] += 1
         return moving(self, parts, through_rates, *args, **kwargs)
 
-    def counted_keyed(self, parts, *args, **kwargs):
-        answers['keyed', names(parts)] += 1
-        return keyed(self, parts, *args, **kwargs)
+    def counted_keyed(self, roots):
+        answers['keyed', tuple(sorted(roots))] += 1
+        return keyed(self, roots)
 
     def counted_affine(node, moving_names, *args, **kwargs):
         answers['affine', names([node]), tuple(sorted(moving_names))] += 1
@@ -140,7 +140,7 @@ def found(monkeypatch):
         return retire(self, ids, t)
 
     monkeypatch.setattr(Triggers, '_moving_reads', counted_moving)
-    monkeypatch.setattr(Triggers, '_keyed_of', counted_keyed)
+    monkeypatch.setattr(Plan, 'watched_keys', counted_keyed)
     monkeypatch.setattr(triggers_module, '_affine', counted_affine)
     monkeypatch.setattr(Triggers, 'predict_all', counted_predictions)
     monkeypatch.setattr(Ways, 'retire', counted_retire)

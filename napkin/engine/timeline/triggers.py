@@ -1103,17 +1103,18 @@ class Triggers:
             found.append((('assert', index), node))
         return found
 
+    def _watched_keys(self, parts):
+        """The clock and predictor share one traversal for each set of names they watch."""
+        roots = frozenset(_names_of(parts)) - {'t'}
+        return self.kept.get(('watch', roots), lambda facts: self.plan.watched_keys(roots), roots)
+
     def banded(self, again=False):
         """Time keys read with a band by watched conditions and assertions (`Run.key_times`).
         After the rounds of a moment, revisit the watch list and reuse each unchanged finding."""
         if again or self.banded_steps is None:
             found = set()
             for _, node in self.watched():
-                found |= self.kept.get(
-                    ('banded', node),
-                    lambda facts, node=node: self.plan.watched_keys((node,)).steps,
-                    _names_of((node,)),
-                )
+                found |= self._watched_keys((node,)).steps
             self.banded_steps = frozenset(found)
         return self.banded_steps
 
@@ -2917,16 +2918,19 @@ class Triggers:
         that says which keys a read can cross): {name: (the pairs (key, the key of a member), the
         switches, the read of resolved entries)}. Found one time, until what it read changes (`kept`): a
         caller does not change it."""
-        return self.kept.get(('keyed', parts), lambda facts: self._keyed_of(parts, facts), _names_of(parts))
-
-    def _keyed_of(self, parts, facts):
-        plan = self.plan
-        names = plan.watched_keys(parts).selectors
+        names = self._watched_keys(parts).selectors
         if not names:
             return {}
-        return key_surfaces(
-            plan, names, lambda node: bool(self._moving_reads((node,), True, facts)), _Formulas(plan)
-        )
+
+        def surfaces(facts):
+            return key_surfaces(
+                self.plan,
+                names,
+                lambda node: bool(self._moving_reads((node,), True, facts)),
+                _Formulas(self.plan),
+            )
+
+        return self.kept.get(('keyed', names), surfaces, names)
 
     @staticmethod
     def _key_atoms(keyed):
