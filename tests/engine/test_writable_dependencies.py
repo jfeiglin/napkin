@@ -4,8 +4,10 @@ from dataclasses import replace
 
 import pytest
 
+from napkin.core import expr as nodes
 from napkin.engine.report import Lag, report
 from napkin.engine.timeline import Plan, Run, dumps, loads, methods_for, read, resume, run
+from napkin.engine.timeline.collections import Collection
 from napkin.engine.timeline.plan import COMPONENT, DECLARED, FAMILY, LINES, MOVING_DECLARED, SPARSE
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
@@ -229,3 +231,33 @@ owner.change.start()
     assert read(record, model.program, ['result'], [0, 2])[0].values == (10, 2)
     result = lagged(model, record, 'result')
     assert result.lag is None and result.values == (2,)
+
+
+def test_a_watch_classifies_shared_keys_once_and_stops_at_a_rate(monkeypatch):
+    model = compile_text(
+        SCHEDULE.format(solver='').replace(
+            '    flow fill:',
+            """    base = formula(Table.instances.by(hour).at(t).pace)
+    variable = formula(Table.instances.by(hour).at(t + 1 h).pace)
+    both = formula(this.base + this.variable)
+    alias = formula(this.both)
+    flow fill:""",
+        ),
+        UNITS,
+    )
+    plan = Run(Plan.of(model.program, model.configuration)).plan
+    reads = Collection.reads
+    visited = []
+
+    def counted(self, plan):
+        visited.append(self)
+        return reads(self, plan)
+
+    monkeypatch.setattr(Collection, 'reads', counted)
+    found = plan.watched_keys((nodes.ref('tank.both'), nodes.ref('tank.alias')))
+    assert found.steps == {plan.values['tank.base'].node.name}
+    assert found.selectors == {plan.values['tank.variable'].node.name}
+    assert len(visited) == 2
+    hidden = plan.watched_keys((nodes.ref('tank.fill.request'),))
+    assert not hidden.steps and not hidden.selectors
+    assert len(visited) == 2

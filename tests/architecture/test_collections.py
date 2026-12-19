@@ -197,9 +197,21 @@ def _tournament(loop):
     return False
 
 
+def _watch_walks(path, tree):
+    """Only the plan follows non-rate formulas to classify the keys of a watch."""
+    found = []
+    for func in ast.walk(tree):
+        if not isinstance(func, ast.FunctionDef) or (path == PLAN and func.name == 'watched_keys'):
+            continue
+        calls = {_tail(n.func) for n in ast.walk(func) if isinstance(n, ast.Call)}
+        if {'is_rate', 'reads', 'stepped'} <= calls:
+            found.append(f'{_where(path, func)}: use Plan.watched_keys')
+    return found
+
+
 def _rules(path, tree):
     """Where a module of the timeline writes a rule of collections again."""
-    found = []
+    found = _watch_walks(path, tree)
     keyed = _keyed_names(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and _searches_keys(node, keyed):
@@ -228,6 +240,11 @@ def test_no_module_of_the_timeline_writes_a_rule_of_collections_again():
     [
         ('if read.kind == REDUCE:\n    total = sum(values)', _dispatches),
         ('for read in plan.keyed:\n    found.append(read)', _dispatches),
+        (
+            'def keys(name):\n    if plan.stepped(name) and not plan.is_rate(name):\n'
+            '        return read.reads(plan)',
+            _rules,
+        ),
         ('at = bisect_right(entry.keys, key) - 1', _rules),
         ('kept = [i for i, test in enumerate(read.tests) if test is None or holds(test)]', _rules),
         (

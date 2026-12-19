@@ -1104,18 +1104,14 @@ class Triggers:
         return found
 
     def banded(self, again=False):
-        """The keyed reads by the time over keys that the inputs fix that a watched condition reads
-        through formulas, reductions and keyed reads that are no rates (`Plan.banded_steps`): the
-        condition reads each with its band, so its answer can change where the time enters the band of
-        a key time, which the run makes a moment (`Run.key_times`). Found again with `again`, after the
-        rounds of a moment (`Run.discrete`), where what is watched can have changed; each condition's
-        finding is kept until what it read changes (`kept`)."""
+        """Time keys read with a band by watched conditions and assertions (`Run.key_times`).
+        After the rounds of a moment, revisit the watch list and reuse each unchanged finding."""
         if again or self.banded_steps is None:
             found = set()
             for _, node in self.watched():
                 found |= self.kept.get(
                     ('banded', node),
-                    lambda facts, node=node: self.plan.banded_steps(node),
+                    lambda facts, node=node: self.plan.watched_keys((node,)).steps,
                     _names_of((node,)),
                 )
             self.banded_steps = frozenset(found)
@@ -2915,7 +2911,7 @@ class Triggers:
         return None, False
 
     def _keyed(self, *parts):
-        """The keyed reads that the nodes read through formulas that are no rates (`Plan.keyed_reads`) whose
+        """The keyed reads that the nodes read through formulas that are no rates (`Plan.watched_keys`) whose
         key or the key of a member moves between moments, or whose where reads what does, with the
         comparisons of their keys and the switches of their where (`region.key_surfaces`, the one place
         that says which keys a read can cross): {name: (the pairs (key, the key of a member), the
@@ -2925,9 +2921,7 @@ class Triggers:
 
     def _keyed_of(self, parts, facts):
         plan = self.plan
-        names = set()
-        for part in parts:
-            names |= plan.keyed_reads(part)
+        names = plan.watched_keys(parts).selectors
         if not names:
             return {}
         return key_surfaces(

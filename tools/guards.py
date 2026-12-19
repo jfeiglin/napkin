@@ -750,6 +750,7 @@ GUARDS = {
         'tests/engine/test_selected_stage_writes.py',
     ],
     'napkin/engine/timeline/plan.py': [
+        'tests/architecture/test_collections.py',
         'tests/engine/test_writable_dependencies.py',
         'tests/engine/test_key_selection_rules.py',
         'tests/architecture/test_state.py',
@@ -904,6 +905,8 @@ GUARDS = {
     ],
     'napkin/engine/timeline/trees.py': ['tests/engine/test_timeline_trees.py'],
     'napkin/engine/timeline/triggers.py': [
+        'tests/architecture/test_collections.py',
+        'tests/engine/test_writable_dependencies.py',
         'tests/engine/test_watched_reads.py',
         'tests/engine/test_turning_values.py',
         'tests/engine/test_gate_roundoff.py',
