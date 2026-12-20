@@ -1,12 +1,13 @@
 """A moving set watches its raw requests and follows the endpoints of each pipe."""
 
 from dataclasses import replace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
 from napkin.engine import read
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan, Run, sparse
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 
@@ -161,3 +162,33 @@ plant:
     (rate,) = read(record, model.program, ['plant.meter.actual_rate'], times)
     volumes = times if fill == '1 L/h' else [t**2 / 2 for t in times]
     assert rate.values == pytest.approx([3 - value for value in volumes])
+
+
+def test_negative_held_settings_share_one_authored_evaluation_per_probe(monkeypatch):
+    source = """scenario "Held limits of a moving set"
+    horizon 4 h
+yard:
+    tank: L = 30 L
+    limit = formula(max(0 L/h, (2 - t / (1 h)) * (1 L/h)))
+    flow feed: SOURCE -> this.tank
+        request = formula(this.limit)
+        capacity = formula(this.limit)
+    flow drain: this.tank -> SINK
+        request = 1 L/h
+        capacity = formula(this.limit)
+    pause = event():
+        after 1 h
+yard.pause.start()
+"""
+    run, _ = stopped(source, 'sparse', 'pause')
+    way = run.ways.instance_of('yard.tank')
+    evaluations = Mock(wraps=sparse._Evaluation)
+    monkeypatch.setattr(sparse, '_Evaluation', evaluations)
+    assert way.asked(1, way.y, accepted=True).capacity.tolist() == [1, 1]
+    assert evaluations.call_count == 1  # The held branch suffices.
+    for t in (3, 3.5):
+        evaluations.reset_mock()
+        # Past the switch the held arm goes negative in a request and both capacities.
+        asked = way.asked(t, way.y, accepted=True)
+        assert asked.request.tolist() == [0, 1] and asked.capacity.tolist() == [0, 0]
+        assert evaluations.call_count == 2  # One held read and one of the written max.

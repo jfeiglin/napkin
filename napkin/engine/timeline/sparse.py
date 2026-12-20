@@ -1247,11 +1247,15 @@ class Sparse(MovingTransfers, Way):
         state at the end of the step (`_test_requests`) and for the watch of the step (`_breaches`)."""
         authored = None
         if self.vector.nodes:
+            evaluation = None
 
             def authored(k):
                 # Continue a held branch past a switch only if the written setting is valid.
+                nonlocal evaluation
                 with self._authored():
-                    return _Evaluation(self.vector, t, y, rates).value(self.setting_names[k])
+                    if evaluation is None:
+                        evaluation = _Evaluation(self.vector, t, y, rates)
+                    return evaluation.value(self.setting_names[k])
 
         return self.layout.checked(found, t, trial=None if accepted else self, authored=authored)
 
