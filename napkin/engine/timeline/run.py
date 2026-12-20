@@ -1396,7 +1396,7 @@ class Run:
                     self.bound_at.clear()
                     self.accepted = self.now
                     self.ways.cut(self.now)
-                self.ways.record_accepted(self.now)
+                self.ways.accept_incoming(self.now, terminal=True)
                 return self.recorder.record(self.now, failure)
             except FAILURES:
                 # The record cannot make the histories to the failure: the commit of the arrival or
@@ -1643,9 +1643,7 @@ class Run:
             cutoffs = {}
             earlier = [at for at in self.triggers.separate_contacts(moment, threshold) if at < moment]
             if independent:
-                for way in self.ways.instances:
-                    if way.looks_ahead:
-                        way.lookahead(moment, threshold)
+                for way in self.ways.window(moment, threshold):
                     first = min(way.separate_contacts(moment, threshold), default=math.inf)
                     if first < moment:
                         earlier.append(first)

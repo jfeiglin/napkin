@@ -5,7 +5,7 @@ constructor of every method. It also declares the rates at a state for a reader 
 which only the methods whose rates are a function of the time and of the state of their stores do.
 The registry of the methods (`ways.WAYS`) maps the name of each method to
 its class: a run builds each instance through it, and a checkpoint saves an instance under that name.
-A caller asks an instance what its method can do (`moves`, `records_on_arrival`, ...), never which
+A caller asks an instance what its method can do (`moves`, `lifecycle`, ...), never which
 class it is. Each class declares its state (`Way.state`): the paths that a checkpoint saves, and the
 attributes that its constructor, the run or `Way.restored` makes again.
 
@@ -52,7 +52,7 @@ from napkin.engine import methods_for
 from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.held import HeldLines, HeldState, on_line
 from napkin.engine.timeline.saved import decoded, save
-from napkin.engine.timeline.way import MovingTransfers, Way
+from napkin.engine.timeline.way import Lifecycle, MovingTransfers, Way
 from napkin.engine.timeline.ways import WAYS, Ways
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
@@ -101,6 +101,8 @@ SHARED = (
     'turn_in',
     '_drifted',
     '_record_pieces',
+    'advance',
+    'reached',
     'linear',
     # Whether a moment leaves the next step or segment as it is (`Sparse.cut`, `Sparse.stands`,
     # `MovingDeclared.cut`), and the plain data of the rest of a step or a segment that it keeps.
@@ -231,6 +233,19 @@ def test_each_method_has_one_trajectory_and_both_declared_methods_share_the_solv
 
     saved, derived = moving.state()
     assert 'lines' not in derived and not any(path.startswith('lines.') for path in saved)
+
+
+def test_each_method_has_one_schedule_for_its_publications_and_history():
+    assert {name: way.lifecycle for name, way in WAYS.items()} == {
+        'family': Lifecycle.HELD,
+        'lines': Lifecycle.HELD,
+        'declared': Lifecycle.HELD,
+        'moving_declared': Lifecycle.EAGER,
+        'sparse': Lifecycle.DEFERRED,
+        'component': Lifecycle.DEFERRED,
+    }
+    for way in WAYS.values():
+        assert way.moves == (way.lifecycle is not Lifecycle.HELD)
 
 
 def test_way_declares_the_eleven_operations_and_each_method_does_them():
@@ -1004,6 +1019,14 @@ def test_after_a_run_a_stop_and_a_restore_an_instance_holds_only_what_its_class_
     assert not _undeclared(stopped.ways.instances)
     restored = Run.restored(Plan.of(model.program, checkpoint.configuration), checkpoint)
     assert not _undeclared(restored.ways.instances)
+    for machine in (stopped, restored):
+        ways = machine.ways
+        instance = ways.instance_of(name)
+        key = instance.keys[0]
+        assert (key in ways.moving_solvers) == (instance.lifecycle is Lifecycle.EAGER)
+        assert (key in ways.sampled) == (instance.lifecycle is Lifecycle.DEFERRED)
+        if key in ways.sampled:
+            assert ways.sampled[key] == checkpoint.stop.t
     assert restored.resume() == record
     assert not _undeclared(restored.ways.instances)
 

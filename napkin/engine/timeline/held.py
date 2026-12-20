@@ -64,7 +64,7 @@ class HeldState:
     def prune(self):
         """Drop the void entries at the head of the queue. A writer of the lines does it before it
         takes the head (`meet`, `Family.step`, `Family.snap`), and a way before the run reads its
-        next event (`HeldLines.make_next`, `HeldLines.arrive`): the queue is saved, so no read
+        next event (`HeldLines.make_next`, `HeldLines.observe`): the queue is saved, so no read
         changes it."""
         due = self.due
         while due and due[0][2] != self.version[due[0][1]]:
@@ -133,10 +133,11 @@ class HeldLines(Way):
         """The time of the next event of the lines, or inf: a read."""
         return self.lines.peek()
 
-    def arrive(self, t, through):
-        """`Way.arrive`, with the queue of the lines pruned first: `snap` takes its head."""
-        self.lines.prune()
-        return super().arrive(t, through)
+    def observe(self, t, through=None):
+        """Prune only on an arrival, before `snap` takes the head of the queue."""
+        if through is not None:
+            self.lines.prune()
+        return super().observe(t, through)
 
     def timing_events(self, through):
         """The contacts of the present lines with their bounds through a time, coincident ones too."""

@@ -4,6 +4,7 @@ timeline reaches a moment."""
 from abc import ABC, abstractmethod
 from bisect import bisect_right
 from contextlib import nullcontext
+from enum import Enum, auto
 from functools import cached_property
 from math import inf, isfinite, nan
 from types import MappingProxyType
@@ -69,6 +70,14 @@ class Allocation(NamedTuple):
     primary: np.ndarray
     carried: np.ndarray | None = None
     results: dict | None = None
+
+
+class Lifecycle(Enum):
+    """When a way publishes and records. Ways binds this schedule at installation and restore."""
+
+    HELD = auto()  # Start a line at each sharing.
+    EAGER = auto()  # Solve and record the incoming segment before stages change its inputs.
+    DEFERRED = auto()  # Sample at the moment, retaining the step until it ends or is projected.
 
 
 class Way(ABC):
@@ -244,21 +253,7 @@ class Way(ABC):
     # Whether each rate that the way gives holds through the present segment (the family's and the
     # lines'). A way that moves names the rates of its that hold (`held_rates`).
     holds_rates = False
-    # Whether the way records its incoming step at a moment's opening, before the stages change the
-    # inputs that its history reads (`Ways.accept_incoming`), or only when its step ends (the sparse
-    # integrator's): such a way books at an observation (`observe`), can hold booked history that the
-    # recorder lacks (`has_unrecorded`), and records it at a failure (`record_accepted`).
-    records_on_arrival = True
-    # Whether a step of the way can end inside the band of a moment, before contacts that the band
-    # holds: the way then searches the rest of the band (`lookahead`, the sparse integrator's).
-    looks_ahead = False
-    # Whether the way gives the answers of its incoming segment at a moment's opening, before the
-    # stages write the inputs that the fit of its incoming record reads (`Ways.opening`): a declared
-    # solver whose problem moves.
-    samples_at_opening = False
-    # Whether the answers of the way move between moments, so that the run samples them at each
-    # moment (`Ways.sample`), before a stage writes, for each read of the moment (`Ways.shared_value`).
-    sample_on_read = False
+    lifecycle = Lifecycle.HELD
     probe_until = inf  # a held value or an outgoing line can be read at each time after a moment
 
     # The state of an instance, which each class of a method declares (`state`), as names apart. A
@@ -330,29 +325,11 @@ class Way(ABC):
     # The amounts of the legs at the arrival of a restored run (`saved.restore`), which `_transferred`
     # reads at that time.
     arrival_amounts = None
-    recorded_through = None  # end of the history given to the recorder (None: none yet)
 
     def breaks(self, start, end):
         """The times strictly between start and end at which the form of the next segment changes (the
         ends of its solver's steps); none for a way whose values hold or follow one form."""
         return []
-
-    def commit_through(self, t):  # noqa: B027 (a way that holds its values books nothing)
-        """Book the transfers of the pending step through t, once: the booked position moves only
-        forward."""
-
-    def record_through(self, t, recorder=None):  # noqa: B027 (nor records anything)
-        """Give the recorder the history of the pending step through t, never past the booked position
-        and never twice; into `recorder` (a projection, `Recorder.projection`), the live position stays."""
-
-    def advance(self, t):
-        """Book through t, then record through t: the positions move together."""
-        self.commit_through(t)
-        self.record_through(t)
-
-    def reached(self, t):
-        """Whether the recorder holds this way's history through t."""
-        return self.recorded_through is not None and self.recorded_through >= t
 
     def prepare_clock_rates(self, *, observe):
         """Bind the scope once per installation, including reconstructed checkpoint ways."""
@@ -470,9 +447,9 @@ class Way(ABC):
         kept = self.run.opening_level(name, t)
         return self.incoming_level(name, t) if kept is None else kept
 
-    def arrive(self, t, through):
-        """Close the incoming segment after the stages and give the names the re-share needs."""
-        if self.peek() <= t or any(self.contacts_at(t, through)):
+    def observe(self, t, through=None):
+        """Close the segment after the stages. Only an ordinary arrival snaps due contacts."""
+        if through is not None and (self.peek() <= t or any(self.contacts_at(t, through))):
             changed, met = self.snap(t, through)
             yield from changed
             yield from met
@@ -500,6 +477,7 @@ class MovingTransfers(Way):
     `_event_words`, `_stopped_way`, `_located`, `_incoming_state`)."""
 
     moves = True
+    recorded_through = None  # end of the history given to the recorder (None: none yet)
     _selected_guard = None  # the guard of the arms that the solver last selected (`guard_for`)
     # What a read of the field of the way raises where the state cannot read it (`held_sides`): a
     # formula with no value there. The answer of a declared solver raises its own failure there.
@@ -834,8 +812,14 @@ class MovingTransfers(Way):
         amounts = self._pending_amounts(t)
         return amounts if self.amounts.single is not None else amounts[row]
 
-    # The hooks of `Way` that only a method that moves fills (a way whose values hold has their
-    # defaults there): each moving method does them.
+    def advance(self, t):
+        """Book through t, then record through t: the positions move together."""
+        self.commit_through(t)
+        self.record_through(t)
+
+    def reached(self, t):
+        """Whether the recorder holds this way's history through t."""
+        return self.recorded_through is not None and self.recorded_through >= t
 
     @abstractmethod
     def breaks(self, start, end):
@@ -843,11 +827,13 @@ class MovingTransfers(Way):
 
     @abstractmethod
     def commit_through(self, t):
-        """Book the transfers of the pending step through t (`Way.commit_through`)."""
+        """Book the transfers of the pending step through t, once: the booked position moves only
+        forward."""
 
     @abstractmethod
     def record_through(self, t, recorder=None):
-        """Give the recorder the history of the pending step through t (`Way.record_through`)."""
+        """Give the recorder the history of the pending step through t, never past the booked position
+        and never twice; into `recorder` (a projection, `Recorder.projection`), the live position stays."""
 
     def detected_switches(self):
         """The switches located on the pending step: (time, operands) (`Way.crossed_operands`)."""

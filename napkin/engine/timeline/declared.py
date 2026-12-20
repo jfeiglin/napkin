@@ -94,7 +94,7 @@ from .plan import DECLARED, FORMULA, MOVING_DECLARED, RATE
 from .reads import lazily
 from .record import fitted
 from .region import Region, key_surfaces
-from .way import Allocation, MovingTransfers, rate_switches, switch_texts
+from .way import Allocation, Lifecycle, MovingTransfers, rate_switches, switch_texts
 
 # What a probe of a switch meets where the state cannot read it, or where a side has no answer.
 _UNREAD = (*failures.UNREAD, SimulationError)
@@ -602,7 +602,7 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
     (`moving_read`)."""
 
     method = MOVING_DECLARED
-    samples_at_opening = True
+    lifecycle = Lifecycle.EAGER
     _unread = _UNREAD
     # Its state (`Way.state`) beyond the state of its step (`MovingTransfers`): the flags of its stores,
     # the branches and keyed rows of its region, which `restored` installs again, and the rest of a

@@ -109,7 +109,7 @@ from .plan import FORMULA, SPARSE
 from .reads import Held, lazily
 from .record import collocated, fitted
 from .region import Region, key_surfaces
-from .way import Allocation, MovingTransfers, rate_switches, switch_texts
+from .way import Allocation, Lifecycle, MovingTransfers, rate_switches, switch_texts
 
 
 def _opening(row):
@@ -827,9 +827,7 @@ class Sparse(MovingTransfers):
     Settlement retires a group whose equations changed and retains the others."""
 
     method = SPARSE
-    sample_on_read = True
-    records_on_arrival = False  # its step is recorded when it ends, or when a reader needs it
-    looks_ahead = True  # a step of its solver can end inside the band of a moment (`lookahead`)
+    lifecycle = Lifecycle.DEFERRED
     last_carried = None  # the carried rates of the last evaluation of the field (`field`)
     last_rates = None  # (the carried rates, the primary rates, the instant) of that evaluation
     # The notes of rule E of the sharing of the evaluations that a decision collects (`_given`, `_flags`),
@@ -2699,7 +2697,7 @@ class Sparse(MovingTransfers):
         self._record_pieces(self.trajectory_rows(t), float(t), recorder)
 
     def record_accepted(self, t):
-        """At a failure at time t, once the step is booked to t (`Ways.record_accepted`): record the
+        """At a failure at time t, once the step is booked to t (`Ways.accept_incoming`): record the
         booked prefix, as far as its rate history can be read (`_incoming_rows`)."""
         t = min(t, self.t)
         if self.has_unrecorded(t):

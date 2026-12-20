@@ -884,16 +884,7 @@ class Recorder:
     def boundary(self, end, *, internal=False):
         """Commit available rows. Fit formulas when the incoming producers have all published."""
         ways = self.run.ways
-        common = (
-            not internal
-            or len(ways.sampled) + len(ways.moving_solvers) <= 1
-            or all(
-                ways.sets[key][1].reached(end)
-                for registry in (ways.sampled, ways.moving_solvers)
-                for key in registry
-            )
-        )
-        if not common:
+        if internal and not ways.common_boundary(end):
             return
         self.fits.advance(end)
         if not self._index_current():

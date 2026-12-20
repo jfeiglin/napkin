@@ -80,6 +80,7 @@ from .lines import Lines
 from .plan import DECLARED, ROUTE, choose, method_of
 from .reads import Held
 from .sparse import Sparse
+from .way import Lifecycle
 
 # The classes in installation order, keyed by the method name a checkpoint saves (`plan.METHODS`).
 WAYS = {way.method: way for way in (Family, Lines, ComponentWay, Sparse, DeclaredWay, MovingDeclared)}
@@ -285,7 +286,7 @@ class Ways:
                 for c in run.plan.incident(store, side):
                     total = _added(total, run.published.get(f'{c}.actual_rate', 0.0))
             run.share({f'{store}.{side}.actual_rate': total})
-        if instance.sample_on_read:
+        if self.is_deferred(instance):
             self.sampled[instance.key] = t
 
     def shared_value(self, name):
@@ -311,7 +312,7 @@ class Ways:
         self.sample(t, every=True)
 
     def sample(self, t, every=False):
-        """Each set whose answers a read of the moment gives (`Way.sample_on_read`) publishes those
+        """Each set that defers recording its step publishes its answers
         of time t, one time for the moment: every such set at an arrival (`opening`, `every`), and,
         where an event of a way is the moment, each set that its first settling did not build, after
         that settling (`Moment.settle`), where every way stands there and has decided (`decide`). A
@@ -427,6 +428,14 @@ class Ways:
         (`make_next`)."""
         self._ranks = None
 
+    def window(self, at, through):
+        """Only a deferred step can end partway through the contact window. Check the rest
+        of its band before reading its contacts, retaining the order of the instances."""
+        for way in self.instances:
+            if self.is_deferred(way):
+                way.lookahead(at, through)
+            yield way
+
     def coalesced_clock(self, at, first):
         """A solitary internal event settles in its set. When another physical root meets an
         authored clock, its exact time anchors both, including across independent sets."""
@@ -435,9 +444,7 @@ class Ways:
         run = self.run
         through = run.clock.reach(at)
         pairs = {}
-        for instance in self.instances:
-            if instance.looks_ahead:
-                instance.lookahead(at, through)
+        for instance in self.window(at, through):
             pairs.update((pair, located) for located, pair in instance.crossed_operands(at, through))
         clocks = []
         for pair, located in pairs.items():
@@ -460,41 +467,50 @@ class Ways:
             return min(clocks)
         return None
 
-    def accept_incoming(self, t):
-        """Before the stages of a moment at t: every way that the moment touches books its incoming
-        transfers, then each that records on arrival records its incoming step while the inputs that it
-        reads are those of the step (`Way.records_on_arrival`). A way that stands at t (`Way.stands`)
-        keeps its step as it is."""
-        ways = [way for way in self.cut_order() if not way.stands(t)]
-        for way in ways:
-            way.commit_through(t)
-        for way in ways:
-            if way.records_on_arrival:
-                way.record_through(t)
+    def accept_incoming(self, t, *, terminal=False):
+        """Book all moving transfers before recording any history. A moving solver records
+        before a stage can change its inputs. A failure closes every step, including a
+        deferred one, as far as its rates are available."""
+        records = []
+        for way in self.cut_order():
+            if not way.moves or (not terminal and way.stands(t)):
+                continue
+            end = min(t, way.probe_until) if terminal else t
+            way.commit_through(end)
+            if way.key in self.moving_solvers:
+                records.append((way.record_through, end))
+            elif terminal:
+                records.append((way.record_accepted, t))
+        for record, end in records:
+            record(end)
+
+    def is_deferred(self, way):
+        return way.moves and way.key in self.sampled
+
+    def deferred(self):
+        """Steps that can have a booked prefix absent from the recorder, consumers first."""
+        return (way for way in self.cut_order() if self.is_deferred(way))
 
     def unrecorded(self, t):
-        """The ways whose booked history through t has not reached the recorder: only a way that does
-        not record on arrival can have such (`Way.records_on_arrival`)."""
-        return (way for way in self.cut_order() if not way.records_on_arrival and way.has_unrecorded(t))
+        """The ways whose booked history through t has not reached the recorder."""
+        return (way for way in self.deferred() if way.has_unrecorded(t))
+
+    def common_boundary(self, t):
+        """At an internal step end, any other moving suppliers must have recorded through t."""
+        return len(self.sampled) + len(self.moving_solvers) <= 1 or all(
+            self.sets[key][1].reached(t)
+            for registry in (self.sampled, self.moving_solvers)
+            for key in registry
+        )
 
     def project(self, recorder, t):
         """Give `recorder` (the terminal or a checkpoint's) the booked history through t that it lacks."""
         for way in self.unrecorded(t):
             way.record_through(t, recorder)
 
-    def record_accepted(self, t):
-        """At a terminal failure at time t, as at a moment (`accept_incoming`): every way books its step
-        to t, as a cut does, and records it there; a way that does not record on arrival records as far
-        as the history of its step can be read (`Sparse.record_accepted`). So each history reaches the
-        stop, and no read of the record follows a piece past the end of its step."""
-        ways = self.cut_order()
-        for way in ways:
-            way.commit_through(min(t, way.probe_until))  # a way books no further than its step
-        for way in ways:
-            if way.records_on_arrival:
-                way.record_through(min(t, way.probe_until))
-            else:
-                way.record_accepted(t)
+    def projection_cuts(self, t):
+        """A checkpoint closes deferred steps on a private copy, leaving continuing steps alone."""
+        return (way for way in self.deferred() if not way.stands(t))
 
     def cut(self, t):
         """Every instance stands at time t. Give the stores brought to a bound by the cut."""
@@ -505,22 +521,14 @@ class Ways:
         return met
 
     def observe(self, t, limits=None, through=None):
-        """Every instance stands at time t. Only ordinary arrivals snap the contacts due here: a way that
-        records on arrival snaps them and cuts (`Way.arrive`), and any other observation cuts it; a way
-        that does not snaps them and ends its step at t (`Sparse.observe`). A way that the moment leaves
-        as it is (`Way.stands`) is not observed."""
+        """Observe each affected instance, with the contacts due only for an ordinary arrival."""
         self.version += 1
         changed = set()
         for way in self.cut_order():
             if way.stands(t):
                 continue
             bound = limits.get(way, through) if limits is not None else None
-            if not way.records_on_arrival:
-                changed.update(way.observe(t, bound))
-            elif bound is not None:
-                changed.update(way.arrive(t, bound))
-            else:
-                changed.update(way.cut(t) or ())
+            changed.update(way.observe(t, bound))
         return changed
 
     def switched(self, t):
@@ -687,7 +695,9 @@ class Ways:
         # A delivered rate can read another retiring group's incoming step.
         # Materialize all outgoing spans while every supplier is still installed.
         for key in retiring:
-            self.sets[key][1].advance(t)
+            way = self.sets[key][1]
+            if way.moves:
+                way.advance(t)
         for key in retiring:
             connected, instance = self.sets[key]
             for store in connected.stores:
@@ -863,16 +873,16 @@ class Ways:
         for key in keys:
             self.sets[key] = (self.sets[key][0], instance)
 
-    def _enrol(self, instance, keys):
+    def _enrol(self, instance, keys, *, sampled_at=None):
         """An instance holds its sets: the registries name it."""
         self._held_by(instance, keys)
         self.instances.append(instance)
         if instance.following:
             self.followers.add(instance.key)
-        if instance.samples_at_opening:
+        if instance.lifecycle is Lifecycle.EAGER:
             self.moving_solvers[instance.key] = None
-        if instance.sample_on_read:
-            self.sampled[instance.key] = None
+        elif instance.lifecycle is Lifecycle.DEFERRED:
+            self.sampled[instance.key] = sampled_at
 
     def _hold(self, instance, keys):
         """An instance holds its sets, and starts."""
@@ -898,9 +908,7 @@ class Ways:
     def restore_instance(self, instance, keys):
         """An instance of a checkpoint holds its sets again. It does not start: its state is that of
         the checkpoint, and the answers that the run published are its sample of the present time."""
-        self._enrol(instance, keys)
-        if instance.sample_on_read:
-            self.sampled[instance.key] = self.run.now
+        self._enrol(instance, keys, sampled_at=self.run.now)
 
     def restore_solvers(self, references, last, kept):
         """The registries of the declared solvers of a checkpoint, after its instances: the reference

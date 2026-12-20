@@ -323,7 +323,7 @@ def read_each(run):
         _read(instance.peek)
         if instance.moves:
             _read(instance.drift)
-        if instance.sample_on_read:
+        if ways.is_deferred(instance):
             _read(instance.answers_at, now, True, instance.flows)
     _read(ways.peek)
     for name in sorted(run.published):

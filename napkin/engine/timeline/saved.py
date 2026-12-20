@@ -214,8 +214,7 @@ def at_stop(run):
     # corresponding histories were requested. Only the checkpoint needs those pieces. A way that the
     # moment leaves as it is (`Way.stands`) has booked no further, and has no cut.
     if not run.arriving and not any(
-        not way.records_on_arrival and way.pending is not None and way.t < run.now and not way.stands(run.now)
-        for way in run.ways.instances
+        way.pending is not None and way.t < run.now for way in run.ways.projection_cuts(run.now)
     ):
         recorder = run.recorder.projection()
         run.ways.project(recorder, run.now)
@@ -244,9 +243,8 @@ def at_stop(run):
     ways = projected.ways = run.ways.projection(projected, memo)
     projected.arrival_limits = {memo[id(way)]: end for way, end in run.arrival_limits.items()}
     projected.finish_arrival()
-    for way in ways.instances:
-        if not way.records_on_arrival and not way.stands(run.now):
-            way.cut(run.now)  # the observation booked its step (`Ways.observe`)
+    for way in ways.projection_cuts(run.now):
+        way.cut(run.now)  # the observation booked its step (`Ways.observe`)
     deltas = []
     levels = {}
     for k, (live, preview) in enumerate(zip(run.ways.instances, projected.ways.instances, strict=True)):
