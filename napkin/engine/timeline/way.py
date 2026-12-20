@@ -906,6 +906,19 @@ class MovingTransfers(Way):
         (`cased(pair, case, σ−, σ+)`) for its case (`_cases`), along the field of the layer that
         `fields()` gives. After each layer, the method installs the signs (`choose`). A switch that the
         state cannot read is one that the segment does not read. Gives `signs`."""
+
+        # A local allocation takes the actual minimum on its band. Hold a
+        # single arm only at a contact or where the preceding step carried
+        # that arm here, just as for a comparison at which a rate steps.
+        contacts_only = self.jumps
+        if self.region.defined:
+            contacts_only = contacts_only.union(
+                pair
+                for name in self.region.defined
+                if (value := self.plan.values[name]).local_rate
+                for pair in integrate.corners(value.node)
+            )
+
         comparisons = self.plan.units.comparisons
         for layer in self.switch_layers:
             side = self._side(t, state)
@@ -922,7 +935,7 @@ class MovingTransfers(Way):
                     continue
                 if sign:
                     signs[pair] = sign
-                elif pair in self.jumps and not (located(pair) or on_switch(pair, values, comparisons)):
+                elif pair in contacts_only and not (located(pair) or on_switch(pair, values, comparisons)):
                     held, direction = self.run.held_side(pair, t, comparisons.gap_band(*pair, *values)[0])
                     signs[pair] = held
                     if held:

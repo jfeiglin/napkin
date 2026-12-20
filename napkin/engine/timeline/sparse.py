@@ -1027,7 +1027,7 @@ class Sparse(MovingTransfers, Way):
         # each, or rests on one, from the state at its start (`_classify`), ends where one changes side
         # (`_turns`) or where its rest ends (`_rest_ends`), and a moment at the end of a step finds the
         # ones that it reached there (`switched_at`). A surface's sides are read through their names.
-        self.region = Region(structure.surfaces, dict(structure.lookups))
+        self.region = Region(structure.surfaces, dict(structure.lookups), vector.defined)
         vector.resolved = {name: self.region.entries(name) for name in self.region.lookups}
         self.switching = [(name, self._selector(self._entries_of(name))) for name in structure.switching]
         self.jumps = structure.jumps

@@ -7,6 +7,11 @@ import pytest
 from napkin.engine import read
 from tests.engine.test_rate_method_parity import FREE_METHODS, simulate
 
+FEED_SOLVER = """    share = solver:
+        solve_for:
+            this.feed.actual_rate
+"""
+
 
 @pytest.mark.parametrize('method', FREE_METHODS)
 @pytest.mark.parametrize('setting', ['request', 'capacity'])
@@ -21,10 +26,7 @@ def test_inside_the_band_a_reader_of_a_meter_sees_zero(method, setting):
         request = formula(this.meter.actual_rate * 1000000000 + 2 L/h)
 """.format(**settings)
     if method in ('declared', 'moving_declared'):
-        source += """    share = solver:
-        solve_for:
-            this.feed.actual_rate
-"""
+        source += FEED_SOLVER
     program, record = simulate(source, method, 2)
     assert record.failure is None
     paths = [f'meter.{setting}', 'meter.actual_rate', 'feed.request', 'feed.actual_rate', 'water']
@@ -80,3 +82,61 @@ def test_a_sampled_meter_splits_its_rate_history_where_clipping_starts(setting):
     raw, rate = read(record, program, [f'plant.meter.{setting}', 'plant.meter.actual_rate'], times)
     assert raw.values == pytest.approx([9e-10 * (1 - 2 * t) for t in times], abs=1e-24)
     assert rate.values == pytest.approx([9e-10, 4.5e-10, 0, 0, 0, 0], abs=1e-24)
+
+
+@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('slope', ['2 * t / (1 h) - 1', '1 - 2 * t / (1 h)'])
+def test_a_meter_clips_to_both_limits_even_when_the_entire_bend_is_in_band(method, slope):
+    """The request crosses zero and a 1e-10 ceiling. Clipping each raw reading gives
+    4/9 h at the ceiling and a 1/18 h triangle, in either direction."""
+    source = f"""plant:
+    amplitude: L/h = 0.0000000009 L/h
+    water: L = 0 L
+    flow meter: SOURCE -> SINK
+        request = formula(this.amplitude * ({slope}))
+        capacity = 0.0000000001 L/h
+    flow feed: SOURCE -> this.water
+        request = formula(this.meter.actual_rate * 1000000000 + 2 L/h)
+"""
+    if method == 'moving_declared':
+        source += FEED_SOLVER
+    program, record = simulate(source, method, 1)
+    assert record.failure is None
+    times = [0, 0.1, 0.4, 0.47, 0.53, 0.6, 0.9, 1]
+    paths = ['meter.request', 'meter.actual_rate', 'feed.actual_rate', 'water']
+    raw, meter, feed, water = read(record, program, [f'plant.{key}' for key in paths], times)
+    expected = [max(0, min(1e-10, value)) for value in raw.values]
+    assert water.values[-1] == pytest.approx(2 + 0.1 * (4 / 9 + 1 / 36), abs=1e-8)
+    assert meter.values == pytest.approx(expected, abs=1e-24)
+    assert feed.values == pytest.approx([2 + 1e9 * rate for rate in expected], abs=1e-7)
+
+
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
+@pytest.mark.parametrize('capped', [True, False])
+def test_an_ordinary_capacity_contact_keeps_the_incoming_stock_field(method, capped):
+    source = """plant:
+    water: L = 0 L
+    flow meter: SOURCE -> SINK
+        request = 1 L/h
+"""
+    if capped:
+        source += '        capacity = 1.4 L/h\n'
+    source += """    flow feed: SOURCE -> this.water
+        request = formula(this.meter.actual_rate)
+"""
+    if method == 'moving_declared':
+        source += FEED_SOLVER
+    source += """    install = event():
+        after 0 h:
+            this.meter.request = formula(1 L/h + t * (1 L/h/h))
+plant.install.start()
+"""
+    program, record = simulate(source, method, 1)
+    assert record.failure is None
+    times = [0, 0.3, 0.4, 0.45, 0.9, 1]
+    paths = ['plant.meter.actual_rate', 'plant.feed.actual_rate', 'plant.water']
+    meter, feed, water = read(record, program, paths, times)
+    expected = [min(1.4, 1 + t) if capped else 1 + t for t in times]
+    assert meter.values == pytest.approx(expected, abs=1e-13)
+    assert feed.values == pytest.approx(expected, abs=1e-13)
+    assert water.values[-1] == pytest.approx(1.32 if capped else 1.5, abs=1e-13)

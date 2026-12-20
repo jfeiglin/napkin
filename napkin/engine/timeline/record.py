@@ -1315,7 +1315,7 @@ class Recorder:
 
     def rate_boundaries(self, rates, operand, start, end, tolerance):
         """A sampled direct rate has the same bends as a rate composed from its inputs.
-        Its held branches already select the capacity. The floor can still switch inside."""
+        Split at the floor and at any capacity contact inside a held comparison band."""
         return _fit_boundaries(
             _layers(rates), operand, start, end, [min(tolerance)], self.plan.numerics.crossing
         )
