@@ -1003,7 +1003,7 @@ def rate_at(self, name, t):
 # method of `Ways` that does one of these grows `Ways.version`, which a kept read of a round compares
 # (`Triggers._read_once`), or is called only by methods that grow it or that restore a checkpoint: a
 # moment begins after a restore, and its rounds keep nothing of before (`Triggers.begin`).
-WAY_CHANGES = frozenset({'publish', 'cut', 'observe', 'arrive', 'retire', 'decide'})
+WAY_CHANGES = frozenset({'share', 'publish', 'cut', 'observe', 'arrive', 'retire', 'decide'})
 CONSULTED = frozenset({'sets', 'instances', 'set_of', 'result_of'})
 RESTORES = frozenset({'restore_sets', 'restore_instance', 'restore_solvers'})
 
@@ -1099,7 +1099,7 @@ class Ways:
         self.version = 0
     def publish(self, instance):
         self.version += 1
-        instance.publish()
+        self.run.share(instance.answers_at(0, False))
     def held(self, instance):
         self._join(instance)
     def _join(self, instance):
