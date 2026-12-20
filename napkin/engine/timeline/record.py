@@ -1331,7 +1331,7 @@ class Recorder:
         return self.tolerance.get(name, FIT_RATE_TOLERANCE)
 
     def rate_boundaries(self, region, names, side, start, end):
-        """A direct rate and a field reading it bend at the same points: the zero
+        """An allocated rate and a field reading it bend at the same points: the zero
         floor and any capacity contact inside a held comparison band."""
         rates = {name: region.read_node(self.plan.values[name]) for name in names}
         tolerance = [min(map(self.rate_tolerance, names))]

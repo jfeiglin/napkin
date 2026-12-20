@@ -210,11 +210,13 @@ def test_a_leg_applies_its_floor_after_choosing_branches(slope):
         1,
     )
     assert record.failure is None
-    paths = ['pair.a.request', 'pair.a.actual_rate', 'feed.request', 'water']
-    raw, rate, feed, water = read(record, program, [f'plant.{name}' for name in paths], [0, 0.5, 1])
+    paths = ['pair.a.request', 'pair.a.actual_rate', 'feed.request', 'feed.actual_rate', 'water']
+    times = [0, 0.49999, 0.5, 0.50001, 1]
+    raw, rate, feed, actual, water = read(record, program, [f'plant.{name}' for name in paths], times)
     expected = [max(0, amount) for amount in raw.values]
     assert rate.values == pytest.approx(expected, abs=1e-24)
     assert feed.values == pytest.approx([2 + 1e9 * amount for amount in expected])
+    assert actual.values == pytest.approx(feed.values, abs=1e-7)
     assert water.values[-1] == pytest.approx(2 + 0.5 * 0.5 * 0.9, abs=1e-8)
 
 
