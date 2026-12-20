@@ -122,6 +122,39 @@ def test_a_nonpolynomial_setting_is_checked_at_the_step_cap_clock_multiple(setti
     assert_breach(record, 1 - (sqrt(DELTA**2 + 8 * DELTA) - DELTA) / 2)
 
 
+@pytest.mark.parametrize('method', MOVING)
+def test_a_polynomial_in_a_level_is_observed_at_the_step_cap(method):
+    # The fill adds 1 L/h and the meter takes nothing, so water in L equals
+    # time in h. The detector cannot infer the time of the minimum from a
+    # polynomial in water. Only the fine grid reads inside this dip.
+    text = """plant:
+    water: L = 0 L
+    flow fill: SOURCE -> this.water
+        request = 1 L/h
+        capacity = 3 L/h
+    flow meter: this.water -> SINK
+        request = formula(((this.water / (1 L) - 0.0812345) ** 2 - 0.000001) * (1 L/h))
+        capacity = 0 L/h
+"""
+    if method == 'moving_declared':
+        text += """    plan = solver:
+        solve_for:
+            this.meter.actual_rate
+            this.fill.actual_rate
+        constraints:
+            this.meter.actual_rate <= 3 L/h
+"""
+    program = compile_text(text, UNITS).program
+
+    def observed(numerics):
+        return run(program, Configuration(Request(0.12), method=method, numerics=numerics))
+
+    for coarse in (Numerics(), Numerics(max_step=0.1)):
+        record = observed(coarse)
+        assert record.failure is None and record.end == 0.12
+    assert_breach(observed(Numerics(max_step=0.001)), 0.0812345 - sqrt(DELTA))
+
+
 @pytest.mark.parametrize('method', ['sparse', 'component', 'moving_declared'])
 @pytest.mark.parametrize('setting', ['request', 'capacity'])
 def test_an_earlier_switch_masks_the_dip_of_the_old_branch(method, setting):
