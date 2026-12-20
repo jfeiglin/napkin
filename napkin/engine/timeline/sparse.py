@@ -1301,7 +1301,7 @@ class Sparse(MovingTransfers, Way):
             return None
         start, end, solution, y, ended = pending
         line = ranks = None
-        if self.constant_requests:
+        if self._held_lines:
             line = float(self.held_since), tuple(self.held_slopes.tolist())
         if self.region.lookups:
             ranks = tuple(
@@ -2495,9 +2495,15 @@ class Sparse(MovingTransfers, Way):
         self.armed_faces = self.faces.armed(self.lower_flags, self.upper_flags, releases=self.held_levels)
         if self.constant_requests:
             self.amounts.held_solution(self.last_carried, self.t)
+        if self._held_lines:
             self.held_since = self.t
             self.held_slopes = self._net(self.last_carried)
         return notes
+
+    @property
+    def _held_lines(self):
+        """A stockless pipe can hold a transfer clock but never has stock lines to save or resume."""
+        return bool(self.stores) and self.constant_requests
 
     def _collocated(self, solution):
         """Whether the dense `solution` of a step gives the recorder one piece of each value for the
@@ -2515,7 +2521,7 @@ class Sparse(MovingTransfers, Way):
         quadratic through the nodes that the step integrated (`_collocated`). Another step reads what
         the network gives on the interval (`record.fitted`)."""
         samples = solution.samples if self._collocated(solution) else None
-        if self.constant_requests:
+        if self._held_lines:
             if start == self.held_since:
                 for k in self.kept_stores:
                     yield self.stores[k], [(start, float(self.held_levels[k]), float(self.held_slopes[k]))]
@@ -3001,7 +3007,7 @@ class Sparse(MovingTransfers, Way):
         """The stores that reach or leave a bound on the step (`armed_faces`, by the band rule): on the
         lines of their held rates where the requests hold through the segment (`constant_requests`: the
         record and the cut put the stores on them), else on the dense output of the step."""
-        if self.constant_requests:
+        if self._held_lines:
             return self.armed_faces.on_lines(self.held_since, self.held_levels, self.held_slopes, start, end)
         return self.armed_faces.crossings(solution, start, end, y)
 
@@ -3322,7 +3328,7 @@ class Sparse(MovingTransfers, Way):
                 self._undecide()
                 self.kept = self.kept  # the numbers that a way made again from the data holds
                 return
-            if self.constant_requests:
+            if self._held_lines:
                 # Its stores move on the lines of their held rates (`_record`): the next step starts
                 # on them, not on the sum of the steps of the solver, which differs by round-off.
                 self.y = self.held_levels + self.held_slopes * (self.t - self.held_since)

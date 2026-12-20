@@ -311,6 +311,26 @@ def emptying():
     return Case(b.finish(), Configuration(Request(2)), breakpoints, frozenset({COMPONENT}))
 
 
+def stockless():
+    """A constant pipe has a transfer clock but no stock line, even after an edit and a later stop."""
+    b = Builder(UNITS)
+    b.entity(
+        'yard',
+        flow('meter', SOURCE, SINK, unit='L/h', request=q(2, 'L/h'), capacity=q(3, 'L/h')),
+        event(
+            'tick',
+            after(q(1, 'h'), assign(this.meter.request, q(4, 'L/h'))),
+            after(q(1, 'h')),
+            after(q(1, 'h')),
+            after(q(1, 'h')),
+        ),
+    )
+    b.setup(start(named('yard').tick))
+    return Case(
+        b.finish(), Configuration(Request(5), method=SPARSE), stages('yard.tick', 4), frozenset({SPARSE})
+    )
+
+
 def opening():
     """A crew starts an event at 1 h whose parameter names the tank `a`. The drain of `a` asks 10 L/h
     and has no capacity in the program: the start opens it, with no limit (`Run.opened`). A stage at
@@ -350,6 +370,7 @@ SCENARIOS = {
         tapering,
         dispatch,
         dispatch_no_spare,
+        stockless,
         opening,
     )
 }
