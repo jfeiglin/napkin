@@ -40,7 +40,9 @@ events of a step) and its booking. The loop owns what is the same for every meth
 """
 
 import math
-from itertools import pairwise
+from bisect import bisect_left, bisect_right
+from heapq import merge
+from itertools import groupby
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -299,26 +301,41 @@ class Cap:
                     break
             k += 1
         self.limit.used(end - start, largest)
+        solution.cap_checked = True  # the field covered every regular observation
         return True
 
 
-def reads(start, end, cap):
-    """The times at which a step from `start` to `end` reads its conditions: its start, each multiple
-    of the step cap inside it, on the clock of the run, and its end."""
-    times = [start]
+def _interior(turns, start, end):
+    return turns[bisect_right(turns, start) : bisect_left(turns, end)]
+
+
+def _multiples(start, end, cap):
     k = math.floor(start / cap) + 1
     while (at := k * cap) < end:
         if at > start:
-            times.append(at)
+            yield at
         k += 1
-    times.append(end)
-    return times
 
 
-def first_breach(sample, start, end, cap, crossing):
-    """The first negative request past its band on a trial step. Each method samples its held
-    branches and gives the connection name, or None. A failed observation cannot establish a
-    breach. The accepted state at the start stands. An earlier switch ends the step first."""
+def reads(start, end, cap, turns=()):
+    """Stream a step's observations in order. A failure can end a long step at its first read."""
+    yield start
+    grid = _multiples(start, end, cap)
+    inside = _interior(turns, start, end)
+    if inside:
+        yield from (t for t, _ in groupby(merge(grid, inside)))
+    else:
+        yield from grid
+    yield end
+
+
+def first_breach(sample, start, end, cap, crossing, *, turns=(), tested=False, covered=False):
+    """Find the first setting outside its band, including between solver observations.
+    The field already tested both ends of a solver step. A long step also checked each
+    clock multiple. Neither establishes what happens at an interior polynomial turn."""
+    times = _interior(turns, start, end) if tested and covered else reads(start, end, cap, turns)
+    if not times:
+        return
     found = {}
 
     def breached(t):
@@ -332,15 +349,19 @@ def first_breach(sample, start, end, cap, crossing):
     def kept(t):
         return 1.0 if breached(t) is None else -1.0
 
-    if breached(start) is not None:
+    if not tested and breached(start) is not None:
         return
-    for before, after in pairwise(reads(start, end, cap)):
+    before = start
+    for after in times:
+        if after == start or (tested and after == end):
+            continue
         if breached(after) is not None:
             at = first_change(kept, before, after, place=CROSSING, crossing=crossing, accepted=(1.0, -1.0))
             if at is None or breached(at) is None:
                 at = after
             yield at, breached(at), 'request'
             return
+        before = after
 
 
 def rate_failure(at, problem):
@@ -594,18 +615,18 @@ def _take(solver, guard, crossing, ceiling, *, cap=None, capture=None, guess=Non
         solution = fast_reads(solver.dense_output())
         try:
             settled = capture is None or capture.settle(solver, solution)
-        except FAILED as problem:
-            if _lined(problem, end - start, crossing):
-                retry_shorter(solver, held, end - start)
-                return _line(solver, end - start, capture)
-            shorter = _shorter(problem, end - start, crossing, start)
-        else:
             if settled:
                 if cap is None or cap.used(solution, start, end):
                     return Taken(start, end, solution, held)
                 retry_shorter(solver, held, cap.limit.allowed)
                 restart = None
                 continue
+        except FAILED as problem:
+            if _lined(problem, end - start, crossing):
+                retry_shorter(solver, held, end - start)
+                return _line(solver, end - start, capture)
+            shorter = _shorter(problem, end - start, crossing, start)
+        else:
             if restart is None:  # the books miss: the step again, from the stage values that it accepted
                 restart, shorter = solution, end - start
                 retry_shorter(solver, held, shorter)

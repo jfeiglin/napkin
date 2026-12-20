@@ -1,7 +1,7 @@
 """A rate that has no value from a time on stops the run at that time.
 
-A step that no solver made (a set with no stores, a closed form of Component) reads its rates only for
-the record. The record gets them in one of two ways.
+A step with no solver nodes (a set with no stores or a closed form of Component) checks its
+rates at the scheduled observations. The record gets them in one of two ways.
 
 - It fits them from samples of the network on the step (`Sparse._record`). Where a sample had no
   value, the fit started again from the start of the step with a shorter end, once for each failed
@@ -12,10 +12,9 @@ the record. The record gets them in one of two ways.
   of a set with no stores that has no switch). Then nothing read the rates of the step: the run went
   on, and stopped only at the next moment that made the set again, or never.
 
-The rule (`Sparse._valid_end`): the first time at which the rates have no value is located once, by
-halving (`Sparse._first_failure`), from the first sample that has none, or from a read at the end of
-the step, which sees past the last sample of a fit and reads a step that the record composes. The
-span before it is fitted once. The step ends there, so the run arrives at that time, and the next step
+The rule (`Sparse._valid_end`): the scheduled observations through the end of the step come
+first. A fit can still find an earlier failed sample. Halving (`Sparse._first_failure`) locates
+the failure, and the span before it is fitted once. The step ends there, and the next step
 fails at its start: the failure of a step of the solver (`loop.rate_failure`). The side that the own
 contact of a step leaves may have no value at that contact (to within the crossing tolerance): the
 step keeps its end there, and the answers that the run publishes at the arrival hold that failure for
@@ -152,8 +151,8 @@ def test_a_moment_after_that_time_is_not_where_the_run_stops(switch):
 def test_the_span_before_the_failed_sample_is_fitted_once(monkeypatch):
     """The record fits the rate of the pipe from samples on one step: from the switch on (before the
     switch, the rate holds, and the record reads no sample). That step has one complete fit, of the
-    span before the stop. A fit that meets a sample with no value is not complete: there are two, the
-    one that finds the failure and the one of the step that starts at the stop."""
+    span before the stop. Scheduled reads find the failure before fitting. Neither this
+    step nor the one starting at the stop needs a failed fit."""
     fits = {'complete': 0, 'failed': 0}
     fitted = sparse.fitted
 
@@ -171,7 +170,7 @@ def test_the_span_before_the_failed_sample_is_fitted_once(monkeypatch):
     made = program(switch=True)
     record = Run(Plan.of(made, Configuration(Request(HORIZON)))).run()
     assert record.failure is not None
-    assert fits == {'complete': 1, 'failed': 2}
+    assert fits == {'complete': 1, 'failed': 0}
 
 
 def ticking(asked, horizon, root=0.5, late=None):

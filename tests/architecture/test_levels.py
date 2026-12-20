@@ -55,6 +55,7 @@ EXACT = {
     'napkin/engine/continuous/transfers.py::held_elapsed': AMOUNT,
     'napkin/engine/continuous/transfers.py::polynomial_amount': AMOUNT,
     'napkin/engine/locate.py::_signed.gap': CROSSING,
+    'napkin/engine/locate.py::_subdivide_turns': 'signs of a clock polynomial derivative at a turn',
     'napkin/engine/locate.py::_turn_sign': CROSSING,
     'napkin/engine/locate.py::_turns': CROSSING,
     'napkin/engine/numerics.py::<module>': RELEASE + ': its exact factor (`RELEASE_EXACT_FACTOR`)',

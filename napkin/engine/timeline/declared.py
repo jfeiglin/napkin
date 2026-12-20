@@ -1124,11 +1124,11 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     def _request_state(self):
         return self.former
 
-    def _held_requests(self, t, y):
+    def _held_settings(self, t, y):
         trial = self.trial
         try:
             self.trial = self._held(y)
-            return self.former.held_requests(t)
+            return self.former.held_settings(t)
         finally:
             self.trial = trial
 

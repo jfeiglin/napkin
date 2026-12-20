@@ -68,7 +68,7 @@ import numpy as np
 
 from .. import sharing
 from ..numerics import CLAIM_FLOOR, REQUEST_MOST
-from ..requests import requests, within_band, zero_or_more
+from ..requests import breach, requests, within_band, zero_or_more
 from ..surfaces import held_net
 from . import plan as plans
 from .pools import Csr
@@ -426,6 +426,18 @@ class Settings(ConnectionSettings):
         self.names = self.requests + self.limits
         self.upper = _upper(ends, len(self.capped))
         self.limit_within = within_band(self.comparisons, self.limits)
+
+    def breach(self, raw):
+        """First held setting outside its band, in the order used to check an accepted state."""
+        size = len(self.requests)
+        k = breach(raw[:size], within=self.within, exempt=self.exempt)
+        if k is not None:
+            return self.connections[k]
+        if self.limits:
+            k = breach(raw[size:], within=self.limit_within)
+            if k is not None:
+                return self.limits[k]
+        return None
 
     def levels(self, levels):
         """Each setting takes the level of its connection's set or its endpoint's store's set."""

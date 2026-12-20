@@ -150,6 +150,7 @@ import math
 from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import partial
+from itertools import pairwise
 
 import numpy as np
 from scipy.optimize import brentq
@@ -891,6 +892,89 @@ def _turns(c, b, a):
     q = -bb - math.copysign(math.sqrt(discriminant), bb)
     left, right = sorted((q / aa, cc / q))
     return ((left, a < 0), (right, a > 0))
+
+
+def clock_turns(primitive, start, end):
+    """Interior extrema of the rate with exact clock antiderivative `primitive`.
+
+    The turns only schedule reads. The authored setting and its band decide whether a read fails.
+    """
+
+    def derivative(coefficients):
+        return [k * c for k, c in enumerate(coefficients) if k]
+
+    if primitive is None or start >= end:
+        return ()
+    rate = derivative(primitive)
+    while rate and not rate[-1]:
+        rate.pop()
+    if len(rate) <= 2:
+        return ()
+    if len(rate) <= 4:
+        try:
+            turns = _turns(rate[1], rate[2], rate[3] if len(rate) == 4 else 0)
+        except (OverflowError, ZeroDivisionError):
+            # An exact coefficient can vanish on conversion to float. Use subdivision below.
+            pass
+        else:
+            times = {float(t) for t, _ in turns if start < t < end}
+            return tuple(sorted(t for t in times if start < t < end))
+    slope = derivative(rate)
+    if min(slope) >= 0 or max(slope) <= 0:  # clock times are nonnegative
+        return ()
+    return tuple(sorted({t for t in _subdivide_turns(slope, start, end) if start < t < end}))
+
+
+def _subdivide_turns(slope, start, end):
+    """Locate the sign changes of a higher degree derivative by exact Bernstein subdivision.
+
+    On [lo, hi] each Bernstein basis function is positive in the interior. If all coefficients
+    have the same sign the whole interval is clear. Otherwise split down to adjacent clock
+    values. A multiple root at a split is a turn only where its two sides have opposite signs.
+    """
+    lo, hi = Fraction(start), Fraction(end)
+    # Horner in the Bernstein basis: multiplying by t raises the degree by one, interpolating
+    # adjacent coefficients with the two ends of the clock interval.
+    row = [slope[-1]]
+    for constant in reversed(slope[:-1]):
+        n = len(row)
+        row = [
+            constant + ((n - i) * lo * a + i * hi * b) / n
+            for i, (a, b) in enumerate(zip([*row, 0], [0, *row]))
+        ]
+    scale = math.lcm(*(c.denominator for c in row))
+    pending = [(lo, hi, [int(c * scale) for c in row])]
+
+    def positive(values):
+        return next(c > 0 for c in values if c)
+
+    while pending:
+        lo, hi, row = pending.pop()
+        if min(row) >= 0 or max(row) <= 0:
+            continue
+        mid = (lo + hi) / 2
+        a, b = float(lo), float(hi)
+        if math.nextafter(a, math.inf) >= b:
+            if positive(row) != positive(reversed(row)):
+                # The derivative at the rounding boundary tells which clock value is nearer.
+                between = (Fraction(a) + Fraction(b)) / 2
+                value = slope[-1]
+                for c in reversed(slope[:-1]):
+                    value = value * between + c
+                if value:
+                    yield b if (value > 0) == positive(row) else a
+                else:
+                    yield float(between)
+            continue
+        # De Casteljau at the midpoint. Scale both halves by 2**degree to keep integers.
+        left, right = [], []
+        while row:
+            left.append(row[0] << (len(row) - 1))
+            right.append(row[-1] << (len(row) - 1))
+            row = [a + b for a, b in pairwise(row)]
+        if not left[-1] and positive(reversed(left)) != positive(reversed(right)):
+            yield float(mid)
+        pending.extend(((lo, mid, left), (mid, hi, right[::-1])))
 
 
 def _turn_sign(d, c, b, a, minimum):

@@ -8,6 +8,7 @@ import pytest
 from scipy.linalg import expm
 
 from napkin.engine import read, run
+from napkin.engine.continuous import loop
 from napkin.engine.failures import SimulationError
 from napkin.engine.numerics import REQUEST_MOST
 from napkin.engine.requests import requests, zero_or_more
@@ -295,8 +296,32 @@ def test_a_large_source_column_preserves_equilibrium_and_approach_to_it(initial)
                 assert values == tuple(expected)
 
 
+@pytest.fixture
+def no_clock_grid(monkeypatch):
+    def unexpected(*args):
+        pytest.fail('a certified compartment step needs no clock grid')
+
+    monkeypatch.setattr(loop, 'reads', unexpected)
+
+
+def test_a_proved_zero_setting_needs_no_clock_grid(no_clock_grid):
+    """A fixed zero multiplier holds the request and capacity through the whole segment."""
+    text = """plant:
+    water: L = 1 L
+    input factor = 0
+    rate = formula(this.factor * t * (1 L/h/h))
+    flow fill: SOURCE -> this.water
+        request = formula(this.rate)
+        capacity = formula(this.rate)
+"""
+    program, record = simulate(text, 'component', 100)
+    assert record.failure is None
+    (water,) = read(record, program, ['plant.water'], [0, 100])
+    assert water.values == (1, 1)
+
+
 @pytest.mark.parametrize('duration', [1, 10**12])
-def test_a_long_compartment_step_preserves_both_levels_and_integrated_flows(duration):
+def test_a_long_compartment_step_preserves_both_levels_and_integrated_flows(duration, no_clock_grid):
     """Rescale all rates and the horizon together. Both runs have the same solution."""
     program = compile_text(
         f"""plant:

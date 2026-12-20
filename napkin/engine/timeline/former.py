@@ -878,11 +878,11 @@ class Former(Sharing):
 
         return self.layout.asked(raw, t, trial=None if self.accepted else self, authored=authored)
 
-    def held_requests(self, t):
-        """Observe the requests on the branches of the segment, leaving the problem's clock alone."""
+    def held_settings(self, t):
+        """Observe the settings on the branches of the segment, leaving the problem's clock alone."""
         before, self.t = self.t, t
         try:
-            return np.array(self._settings(self.layout.requests, t), float)
+            return self._settings(self.layout.names, t)
         finally:
             self.t = before
 

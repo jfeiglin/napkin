@@ -62,14 +62,13 @@ def test_the_request_watch_observes_the_first_breach_without_advancing_the_solve
         return np.array([30.0 - 4 * t + t * t / 2])
 
     assert not state.below
-    assert list(way._breaches(solution, 1, 6, None)) == []
+    assert list(way._breaches(solution, 1, 1.1, np.array([26.5]))) == []
     assert not times
-    state.below = True
     ((at, flow, kind),) = way._breaches(solution, 1, 6, None)
     assert (flow, kind) == ('yard.drain', 'request')
     assert 5 + 1e-9 <= at <= 5 + 1e-9 + way.plan.numerics.crossing
     assert way.evaluations == budget
-    assert state.below
+    assert not state.below
     if declared:
         assert way.trial is trial and way.former.t == clock
 

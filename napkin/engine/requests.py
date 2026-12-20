@@ -8,13 +8,11 @@ program, the same on every method. A request in that band counts as zero. The ba
 comparison `request >= 0` in the program (change 29: a failure needs a material breach): the band of
 the node of the request against zero (`within_band`).
 
-A method tests what its flows ask at each state that it accepts: the start of a segment, a moment, and
-the end of each step of its solver (`requests`). Where a step of its solver had a request below zero
-at a trial state, a watch of the step finds the first time on it at which a request breaches, with the
-branches that the segment holds (`breach`, `loop.first_breach`): the step
-ends there, and the test at the start of the next segment stops the run there. A held branch
-(`integrate.branch_expression`) can continue below zero past its switch, where the request that the
-program writes is zero or more: at a state that the method accepts, that request decides (`authored`).
+A method tests the settings at each accepted state. Between states the shared watch checks
+regular clock reads and the interior extrema of clock polynomials on the held branch
+(`loop.first_breach`). A negative trial request calls for a fresh search on the accepted
+trajectory. A held branch can continue below zero past a switch. The earlier switch wins
+and the authored setting decides at the next accepted state.
 
 A trial state of a solver (a stage, a probe of its Jacobian) never stops a run. There, a request below
 zero counts as zero, on Component too: `ComponentWay` reads its requests as Sparse does. Local sharing

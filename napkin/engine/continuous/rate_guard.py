@@ -18,9 +18,10 @@ from ...core import derivatives, expr, intervals, ops
 from ...core.comparisons import against
 from ...core.errors import ExpressionError
 from ..failures import UNREAD, SimulationError
+from ..locate import clock_turns
 from ..numerics import PROOF_HALVINGS, STAGE_BASIS_HALF, STAGE_ROUNDOFF
 from .scipy_adapter import C, retry_shorter, shortest_step, snapshot
-from .transfers import _WEIGHTS
+from .transfers import _WEIGHTS, clock_primitive
 
 # What a proof can raise when a bound is unavailable: what a read raises where the state cannot read
 # it (`failures.UNREAD`), and the depth of a recursion.
@@ -261,16 +262,25 @@ class RateGuard:
         self.crossing = run.plan.numerics.crossing
         self.fixed, aliases, self.operands, self.sides = {}, {}, {}, set()
         self.rates = []
+        turns = set()
         for name, stocks in rates.items():
             rows = tuple(place[stock] for stock in stocks if stock in place)
-            if rows:
+            try:
+                node = _bind(run, name, definition, self.fixed, aliases, self.operands, self.sides)
+            except (*_UNPROVED, SimulationError):
+                # A fixed input can be unavailable on an untaken time branch.
+                node = None
+            else:
+                # Even stockless rates need observations. Only stocks need an error budget.
                 try:
-                    node = _bind(run, name, definition, self.fixed, aliases, self.operands, self.sides)
-                except (*_UNPROVED, SimulationError):
-                    # A fixed input can be unavailable on an untaken time branch.
-                    # Preserve the runtime's lazy semantics and mark an unproved trial.
-                    node = None
+                    polynomial = clock_primitive(node, run.plan)
+                except _UNPROVED:
+                    # A nonfinite fixed operand can still be on an untaken arm.
+                    polynomial = None
+                turns.update(clock_turns(polynomial, 0, run.plan.horizon))
+            if rows:
                 self.rates.append((name, node, rows))
+        self.turns = tuple(sorted(turns))
         self.prove = intervals.prover(self.fixed, run.plan.units, aliases, outward=True, order=self._order)
         # One memo of derivatives by time for this installation, whose expressions do not change.
         # It lives as long as the installation, so a run's sampled parameters are not kept after it.

@@ -19,7 +19,6 @@ from ..continuous import dense, integrate, loop, rate_guard
 from ..continuous.scipy_adapter import step_solution
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
 from ..failures import UNREAD, InternalFault, SimulationError, budget_spent
-from ..requests import breach
 from ..surfaces import case, motion, on_switch
 from .plan import FORMULA, flow_sides
 from .rate_scope import clock_rates, rate_node
@@ -681,8 +680,8 @@ class MovingTransfers(Way):
         """Read the requests at an accepted state using the method's own evaluator."""
 
     @abstractmethod
-    def _held_requests(self, t, y):
-        """Raw requests at the held state, without changing the solver or charging evaluations."""
+    def _held_settings(self, t, y):
+        """Raw request and limit columns at the held state, without changing the solver or charging evaluations."""
 
     def _trial_reads(self):
         """A context for reads at a trial state (`held_sides`), after which the way is as it was."""
@@ -742,19 +741,22 @@ class MovingTransfers(Way):
                 yield at, self._event_store(row), 'release'
 
     def _breaches(self, solution, start, end, y):
-        """Watch a step only after a negative trial request. A breach ends the step at its first
-        crossing so the next segment can test the request on the authored branch."""
+        """A breach ends the step for an authored check, unless an earlier switch ends it first."""
         state = self._request_state()
-        if not state.below:
-            return
-        layout = state.layout
 
         def sample(t):
-            raw = self._held_requests(t, solution(t))
-            k = breach(raw, within=layout.within, exempt=layout.exempt)
-            return None if k is None else self.net.connections[k]
+            return state.layout.breach(self._held_settings(t, self._dense(solution, t)))
 
-        yield from loop.first_breach(sample, start, end, self.run.cap, self.plan.numerics.crossing)
+        yield from loop.first_breach(
+            sample,
+            start,
+            end,
+            self.run.cap,
+            self.plan.numerics.crossing,
+            turns=self.setting_turns,
+            tested=not state.below and y is not None,
+            covered=getattr(solution, 'cap_checked', False),
+        )
 
     def _compared(self, field):
         """The rows of the state that the step cap compares at a read, from the field there
@@ -842,8 +844,13 @@ class MovingTransfers(Way):
     def _authored_guard(self):
         if not self.clock_rates:
             return None
-        guard = rate_guard.RateGuard(self.run, self.clock_rates, self.place, rate_node)
-        return guard if guard.rates else None
+        return rate_guard.RateGuard(self.run, self.clock_rates, self.place, rate_node)
+
+    @property
+    def setting_turns(self):
+        """Clock extrema on the same branch and fixed inputs as the integration guard."""
+        guard = self.guard_for(self.region.signs)
+        return () if guard is None else guard.turns
 
     def guard_for(self, signs):
         """Check the smooth arm that the solver uses, and the requested rate where a switch can turn

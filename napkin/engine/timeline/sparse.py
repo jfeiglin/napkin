@@ -1208,28 +1208,36 @@ class Sparse(MovingTransfers, Way):
         found, rates = self._settings_at(t, y, steady)
         return self._asked(found, t, y, rates, accepted)
 
-    def _settings_at(self, t, y, steady=None):
-        """Read the full raw vector, settling earlier levels once for dependent settings."""
+    def _settings_at(self, t, y, steady=None, *, watch=False):
+        """Read the raw settings, settling earlier levels once for dependent settings.
+        A failed settlement can itself be the breach. The watch still checks the
+        settings already read. Later columns remain zero and cannot signal a breach."""
         if not self.levels:
             return self.settings(t, y, steady=steady), None
-        found, rates = self._prefix(t, y)
-        at, settings, _ = self.levels[-1]
-        found[at] = settings(t, y, rates)
+        found = np.zeros(len(self.setting_names))
+        try:
+            rates = self._prefix(t, y, found)
+            at, settings, _ = self.levels[-1]
+            found[at] = settings(t, y, rates)
+        except loop.FAILED:
+            if watch:
+                return found, None
+            raise
         return found, rates
 
-    def _prefix(self, t, y):
+    def _prefix(self, t, y, found):
         """Settle upstream levels in order at this time and state. The returned rates belong
         to this probe even when another evaluation runs before a later operand is read."""
-        found, rates = np.zeros(len(self.setting_names)), {}
+        rates = {}
         for at, settings, gives in self.levels[:-1]:
             found[at] = settings(t, y, rates)
             asked = self._asked(found, t, y, rates)
             values = Instant(self.net, asked, self.lower_flags, self.upper_flags).values()
             rates.update((name, float(values[k])) for k, name in gives)
-        return found, rates
+        return rates
 
     def _probe(self, t, y):
-        rates = self._prefix(t, y)[1] if self.levels else None
+        rates = self._prefix(t, y, np.zeros(len(self.setting_names))) if self.levels else None
         return _Evaluation(self.vector, t, y, rates)
 
     def _asked(self, found, t, y, rates=None, accepted=False):
@@ -2590,7 +2598,9 @@ class Sparse(MovingTransfers, Way):
             if at not in found:
                 try:
                     with self._reading_rates():
-                        self.values(at, solution(at))
+                        state = solution(at)
+                        self.values(at, state)
+                        self._test_requests(at, state)
                     found[at] = None
                 except (SimulationError, ExpressionError, ArithmeticError) as problem:
                     found[at] = problem
@@ -2606,46 +2616,35 @@ class Sparse(MovingTransfers, Way):
         return float(first), found[first].with_traceback(None)
 
     def _valued_end(self):
-        """Check a step without solver nodes through its end, past the last sample of a fit.
+        """Check a step without solver nodes in time order through its end.
         Where a read fails, locate the failure on the step (`_first_failure`)."""
         pending = self.pending
-        # A direct flow has no solver nodes that could notice a setting dipping below zero
-        # and recovering between positive endpoints. Use the usual step-cap observation times.
-        times = (pending.end,)
-        if self.direct and not self.held_rates:
-            times = loop.reads(pending.start, pending.end, self.run.cap)[1:]
+        # With stocks, the closed form can already cover all interior reads.
+        times = (pending.start, pending.end)
+        if not (self.constant_requests or self.held_rates or (self.stores and pending.solution.cap_checked)):
+            times = loop.reads(pending.start, pending.end, self.run.cap, self.setting_turns)
         with self._reading_rates():
-            for at in times:
+            for before, at in pairwise(times):
                 try:
-                    self.values(at, pending.solution(at))
-                except (SimulationError, ExpressionError, ArithmeticError) as problem:
-                    return self._first_failure(pending.start, _RateSample(float(at), problem))
+                    state = pending.solution(at)
+                    self.values(at, state)
+                    self._test_requests(at, state)
+                except loop.FAILED as problem:
+                    return self._first_failure(before, _RateSample(float(at), problem))
         return pending.end, None
 
     def _valid_end(self):
-        """The end of the pending step that no solver made (a set with no stores, a closed form of
-        `component.ComponentWay`), once its record is made (`_incoming_rows`). Such a step reads its
-        rates only for its record, so the samples of the fit of the record find a rate that has no
-        value from a time of the step on, and a read at the end of the step (`_valued_end`) one that
-        loses it after the last sample, or where the record composes the rates and reads no sample
-        (`_composed`). Where the end finds an earlier failure, the span before it is fitted once.
-        The side that the own contact of the step leaves may have no value at that contact, which is
-        known to within the crossing tolerance (`Numerics.crossing`): a failure that close to it is
-        the contact, and the step keeps its end. Else the step ends at the failure: the run arrives
-        there, as it arrives at the end of the last step that a solver accepts before a rate fails,
-        and the next step, which has no rates at its start, stops the run there
-        (`loop.rate_failure`). Each history ends at the stop: no read of the record follows a piece
-        past it."""
-        end, rows, problem = self._incoming_rows()
+        """Check the settings before fitting a stockless or closed-form step. A sample
+        of a later dip could otherwise hide an earlier one. The fit can still find a
+        failure inside the checked prefix. At a contact the outgoing side takes over
+        within the crossing tolerance. Else the next step fails at its start."""
         pending = self.pending
-        if problem is None:
-            end, problem = self._valued_end()
-            if problem is not None and pending.ended and pending.end - end <= self.plan.numerics.crossing:
-                end, problem = pending.end, None
-            elif problem is not None and pending.start < end and not self._composed():
-                failure = problem
-                end, rows, problem = self._fit_incoming(pending.start, end)
-                problem = failure if problem is None else problem
+        end, problem = self._valued_end()
+        if problem is None or (pending.ended and pending.end - end <= self.plan.numerics.crossing):
+            end, rows, problem = self._incoming_rows()
+        else:
+            end, rows, earlier = self._fit_incoming(pending.start, end)
+            problem = earlier or problem
         if problem is None or end >= pending.end:
             return pending.end
         if end <= pending.start:
@@ -3038,9 +3037,9 @@ class Sparse(MovingTransfers, Way):
                 yield min(located, key=itemgetter(0))
                 return
 
-    def _held_requests(self, t, y):
-        with self._reading_rates():
-            return self._settings_at(*self._held(t, y))[0][: len(self.net.source)]
+    def _held_settings(self, t, y):
+        with self._trial_reads():
+            return self._settings_at(*self._held(t, y), watch=True)[0]
 
     def _kinks(self, solution, start, end, y):
         """The first kink of the sharing on the step (`loop.KINK`): a time at which the sharing changes

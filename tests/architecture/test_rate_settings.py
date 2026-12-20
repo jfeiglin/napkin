@@ -173,3 +173,14 @@ def test_a_trial_marks_a_negative_request_with_one_sign_scan(method, monkeypatch
         result = way.asked(6.0, np.array([20.0])).request
     assert result.tolist() == [1, 0] and state.below
     assert scan.call_count == 1
+
+
+@pytest.mark.parametrize('covered', [True, False])
+def test_a_step_observes_the_missing_times_once_in_order(covered):
+    samples = []
+    assert not list(
+        loop.first_breach(
+            samples.append, 0.2, 2.75, 1, 1e-8, turns=(0.1, 0.3, 1.0, 2.5, 2.75), tested=True, covered=covered
+        )
+    )
+    assert samples == ([0.3, 1, 2.5] if covered else [0.3, 1, 2, 2.5])

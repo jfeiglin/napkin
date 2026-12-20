@@ -273,6 +273,11 @@ class ComponentWay(Sparse):
         if exact is None or not exact[0] > self.t:
             return None
         end, solution, targets = exact
+        # The closed form proves the signs of clock-independent rates. A clock
+        # input can also be inert. Check each raw setting before omitting its grid.
+        solution.cap_checked = self.timeless or not any(
+            classifier.dynamic(nodes.ref(name)) for name in self.setting_names
+        )
         y = np.array(solution(end), dtype=float)
         contacts = []
         for i, limit in sorted(targets.items()):

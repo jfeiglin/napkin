@@ -350,3 +350,25 @@ def test_sparse_books_each_step_of_a_stiff_chain_to_newtons_tolerance(monkeypatc
     assert set(allowed) == {'plant.a', 'plant.b'}
     for name, residue in record.manifest.residues:
         assert abs(residue) <= allowed[name]
+
+
+def test_a_failed_interior_cap_probe_retries_the_step():
+    class Trial(Checks):
+        def used(self, solution, start, end):
+            super().used(solution, start, end)
+            if end > 0.5:
+                raise SimulationError('unavailable setting on a trial', kind='bad_setting')
+            return True
+
+    solver = Radau(lambda t, y: np.ones(1), 0.0, [0.0], 1.0, first_step=1.0)
+    cap = Trial()
+    step, _ = loop.accept_step(
+        solver, [], guard=None, counter=counter(), crossing=1e-8, failed=None, first=-math.inf, cap=cap
+    )
+    assert cap.checked == [(0, 1), (0, 0.5)]
+    assert step.end == 0.5
+
+
+def test_a_clock_turn_on_a_grid_read_is_checked_once_in_order():
+    turns = (0.1, 0.5, 1, 1.75, 2.5)
+    assert tuple(loop.reads(0.5, 2.5, 1, turns)) == (0.5, 1, 1.75, 2, 2.5)
