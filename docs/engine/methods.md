@@ -1,43 +1,44 @@
 # The six methods
 
-Between two moments, each connected set runs on one method. A method is a class of the abstract
-`Way` (`napkin/engine/timeline/way.py`). `Way` declares the operations that each method does, and
-one constructor, `(run, sets, values, t, keys, saved)`, for every method:
+Each connected set runs on one of six methods. A method implements the operations of
+`Way` in `napkin/engine/timeline/way.py`. Every method takes the same constructor arguments
+`(run, sets, values, t, keys, saved)`.
 
-- `begin()`, which starts the instance at its time;
-- `level_at`, `rate_at` and `answers_at`: the value of a stock, the rate of a flow and the answers of
-  the flows at a time inside the present window of the instance; `linear`, the line of a stock;
-- `peek()`, the time of the next event inside the instance, and `step()`, which commits it;
-- `timing_events`, the contacts that the instance located, and `snap`, which puts them on their
-  bounds;
-- `cut(t)`, which commits a segment that went past a moment up to that moment; a method that moves
-  keeps the rest of the step or the segment where the moment leaves it as it is
-  (`MovingTransfers.outlasts`);
-- `retire(key)`, when a set leaves the instance.
+- `begin` starts the instance. `retire` removes one of its sets.
+- `level_at`, `rate_at` and `linear` read a stock, a rate and a stock's line within the current window.
+- `allocation` gives a numeric answer in row order. Each flow has one primary value
+  (`Flow.primary` names its signed or directed rate, or its served fraction). A network with legs
+  also supplies the physical rate of each connection. A declared solver supplies its results.
+- `peek` gives the time of the next event. `step` commits that event. `timing_events` lists the
+  contacts that the method located and `snap` puts them on their bounds.
+- `cut(t)` commits a segment through the moment at t. A method that moves can keep the rest
+  of a step that the moment leaves unchanged (`MovingTransfers.outlasts`).
 
-`Way` also declares `rates(t, y)`: the rate of each stock of the instance at the time `t` and the
-state `y` of its stocks, inside the bounds, for a reader of a run outside a simulation
-(`napkin/engine/field.py`). Only a method whose rates are a function of the time and of the state of
-its stocks gives them: Sparse, and Component, which is a Sparse (`Sparse.rates`). The call leaves the
-instance as it was, and its evaluations count for no budget of the run. The rates of the other
-methods hold between moments, or a solve gives them.
+`Way.answers_at` names the rows of an allocation. `Ways.publish` gives them and their endpoint
+totals to `Run.share`. A partial update on held lines includes unchanged neighbours in those totals.
+`Recorder.anchors` starts the selected rate histories at accepted allocations. A trial or a read
+cannot publish a rate. For field readers outside simulation (`napkin/engine/field.py`), Sparse and
+Component also give the stock derivatives at a state through `rates(t, y)`. This leaves the instance
+as it was and spends no evaluation budget.
 
-`Ways` (`napkin/engine/timeline/ways.py`) holds the instances of a run. It builds each instance
-through the registry of the methods (`ways.WAYS`), which maps the name of a method to its class. A
-caller asks an instance what its method can do (for example `moves`, `records_on_arrival` or
-`looks_ahead`), not which class it is. Each class declares its state (`Way.state`): what a
-checkpoint saves of an instance, and what the constructor and `Way.restored` make again from it
-(`napkin/engine/timeline/saved.py`).
+### Installation and recording
 
-Two classes hold what several methods share. The methods whose rates move (Component, Sparse and
-MovingDeclared) share `MovingTransfers` (`way.py`). The methods whose values hold between moments
-(Family, Lines and Declared) share `HeldLines` (`napkin/engine/timeline/held.py`): each of their
-stocks moves on a line, and the operations that only read the lines (`rate_at`, `linear`, `peek`,
-`timing_events`, and `cut`, which commits nothing) have one definition there. The state of the
-lines reads them in one place too (`held.HeldState`). Lines and Declared start a line again at
-one function (`HeldLines._restarted`), and the family starts a row with its steps (`_piece`,
-`_contact`, `_due`). The amount that a connection carried has one definition there too
-(`_transferred`); each method gives the row and the rate of a connection (`_carried`).
+`Ways.build` installs groups in dependency order through the method registry (`ways.WAYS`).
+`Ways._enrol` binds the same schedule when installing a new instance and restoring one from a
+checkpoint. Each schedule determines when a moment receives its rates and history.
+
+| Schedule | Methods | At a moment |
+|---|---|---|
+| `HELD` | Family, Lines, Declared | A sharing starts lines. Their rates hold until the next change. |
+| `EAGER` | MovingDeclared | Solve and prepare the incoming history before a stage can change its inputs. |
+| `DEFERRED` | Sparse, Component | Sample the incoming rates and book transfers. Keep the curve until the step ends or its accepted prefix is needed. |
+
+`HeldLines` owns line reads, contacts and held transfers. `MovingTransfers` owns the producer
+window, integrator setup and accepted step, including retries and the setting watch. The solver
+code shared by Declared and MovingDeclared lives in `_DeclaredSolver`. Each of these two methods
+uses only its own trajectory implementation. A checkpoint saves the paths declared by `Way.state`.
+The codec in `timeline/saved.py` keeps the old empty line fields of moving solvers in their original
+positions.
 
 The engine terms on this page (connected set, segment, residue, switch) are defined in
 [README.md](README.md#engine-terms). The other terms are in
