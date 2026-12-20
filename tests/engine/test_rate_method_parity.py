@@ -382,7 +382,8 @@ def no_clock_grid(monkeypatch):
     def unexpected(*args):
         pytest.fail('a certified compartment step needs no clock grid')
 
-    monkeypatch.setattr(loop, 'reads', unexpected)
+    # Endpoint checks use the same observation iterator. Only the interior grid grows with time.
+    monkeypatch.setattr(loop, '_multiples', unexpected)
 
 
 def test_a_proved_zero_setting_needs_no_clock_grid(no_clock_grid):
