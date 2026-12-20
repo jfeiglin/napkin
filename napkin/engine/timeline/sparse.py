@@ -109,7 +109,7 @@ from .plan import FORMULA, SPARSE
 from .reads import Held, lazily
 from .record import collocated, fitted
 from .region import Region, key_surfaces
-from .way import MovingTransfers, Way, rate_switches, switch_texts
+from .way import Allocation, MovingTransfers, Way, rate_switches, switch_texts
 
 
 def _opening(row):
@@ -1381,7 +1381,7 @@ class Sparse(MovingTransfers, Way):
         solution.leg_rates = tuple(sample[0] for sample in solution.samples[1:])
         return solution
 
-    def answers_at(self, t, incoming, flows):
+    def allocation(self, t, incoming):
         """The answers of the set at time t (`Way.answers_at`): of its incoming step, or, where it has no
         step, of the decision of its next segment, which its door made (`decide`). A read: it decides
         nothing (`_decided`)."""
@@ -1394,15 +1394,7 @@ class Sparse(MovingTransfers, Way):
             # step starts. Incoming answers still belong to the preceding segment.
             if not incoming:
                 self._test_requests(t, y)
-        numbers = primary if self.net.plain else np.concatenate((primary, carried))
-        return dict(zip(self.answer_names(), map(float, numbers)))
-
-    def answer_names(self):
-        """The names of the answers of the set (`answers_at`), in their order: the value of each flow
-        that it records, then, where its network is not plain, the rate of each connection."""
-        if self.net.plain:
-            return tuple(self.recorded)
-        return (*self.recorded, *(f'{name}.actual_rate' for name in self.net.connections))
+        return Allocation(primary, None if self.net.plain else carried)
 
     @contextmanager
     def _reading_rates(self):

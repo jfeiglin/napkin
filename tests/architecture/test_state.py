@@ -881,7 +881,7 @@ def test_only_the_run_between_two_moments_makes_the_next_step_of_a_way():
 
 def test_a_way_publishes_its_answers_at_the_places_of_a_moment_only():
     """`Ways.publish` is called in `PUBLISHERS` only: no read of a rate publishes."""
-    assert _callers('publish') == PUBLISHERS | {'Ways.publish'}
+    assert _callers('publish') == PUBLISHERS
 
 
 def test_the_next_event_of_a_way_a_published_answer_and_the_window_of_a_prediction_only_read():
@@ -933,7 +933,7 @@ DECIDING = frozenset({'Moment.settle', 'restore'})
 # The reads of a way: a rate, a level, the drift of its stores, its answers, and what the network of a
 # sparse set gives (`Sparse.values`). A read can keep what it found (`Sparse.drift`), but it decides no
 # way, makes no step and publishes nothing.
-WAY_READS = frozenset({'rate_at', 'level_at', 'drift', 'answers_at', 'values'})
+WAY_READS = frozenset({'rate_at', 'level_at', 'drift', 'answers_at', 'allocation', 'values'})
 # What a read of a way may not call: the door and what it calls, the start and the end of a way, which
 # open it, and the writers of the ways (`WRITERS`).
 DECIDERS = frozenset({'decide', '_start', '_decide', 'begin', 'finish'})

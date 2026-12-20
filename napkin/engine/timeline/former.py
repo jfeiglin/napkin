@@ -183,7 +183,7 @@ class Sharing:
             flow = net.flows[f]
             mine = net.conns.of(f).tolist() if not net.plain else [f]
             kind = int(net.kinds[f])
-            name = f'{flow}.served_fraction' if kind == LEGS else f'{flow}.actual_rate'
+            name = self.layout.primary[f]
             if f in self.kept:
                 value = self.kept[f]
                 self.cols[name] = problem.unknown(('flow', flow), value, value, FLOW, value)
@@ -342,7 +342,7 @@ class Sharing:
         request, the positive part of a route's rate in the direction of its leg."""
         net = self.net
         f, role = int(net.of[c]), int(net.roles[c])
-        column = self.cols[self._flow_name(f)]
+        column = self.cols[self.layout.primary[f]]
         if role == LEG:
             return Affine({column: float(self.requests[c])})
         if role == FORWARD:
@@ -356,7 +356,7 @@ class Sharing:
         net = self.net
         role = int(net.roles[c])
         if role == FORWARD:
-            return Affine({self.cols[self._flow_name(int(net.of[c]))]: 1.0})
+            return Affine({self.cols[self.layout.primary[net.of[c]]]: 1.0})
         if role == BACKWARD:
             return Affine()
         return self._term(c)
@@ -366,10 +366,6 @@ class Sharing:
         for c in connections:
             total = total.plus(self._term(c))
         return total
-
-    def _flow_name(self, f):
-        flow = self.net.flows[f]
-        return f'{flow}.served_fraction' if int(self.net.kinds[f]) == LEGS else f'{flow}.actual_rate'
 
     def _positive(self, key, affine):
         """max(0, affine) as an INTERNAL unknown of the problem, one for each key: a placeholder (a
@@ -525,9 +521,7 @@ class Former(Sharing):
         # Those flows by their numbers, and (a flow, the words) of each note of rule E at their values,
         # in the last problem (`_kept`).
         self.kept_flows, self.kept_notes = [], []
-        for flow in net.flows:
-            found = plan.flows[flow]
-            name = f'{flow}.served_fraction' if found.kind == 'legs' else f'{flow}.actual_rate'
+        for flow, name in zip(net.flows, self.layout.primary, strict=True):
             self.unknown[name] = ('flow', flow)
             if flow not in self.named:
                 self.undecided.add(name)

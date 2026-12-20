@@ -137,3 +137,32 @@ def test_a_probe_past_the_switch_checks_the_authored_request_and_capacity():
         asked = way.asked(0.1, y, accepted=accepted)
         assert asked.request[0] == asked.capacity[0] == 0
         assert way.below
+
+
+@pytest.mark.parametrize('method', NETWORKS)
+def test_one_allocation_publishes_signed_rates_legs_and_totals(method):
+    text = """plant:
+    water: L = 10 L in [0,]
+    other: L = 10 L in [0,]
+    flow feed: this.water <-> this.other
+        request = -8 L/h
+        capacity = 3 L/h
+    flow refill: SOURCE -> this.water
+        request = 2 L/h
+"""
+    program = compile_text(text + (SOLVER if method in DECLARED else ''), UNITS).program
+    machine = Run(Plan.of(program, Configuration(Request(1), method=method)))
+    record = machine.run()
+    assert record.failure is None
+    # The reverse leg and the refill both enter water. The signed rate is never added to the total.
+    expected = {
+        'plant.feed.actual_rate': -3,
+        'plant.feed.forward.actual_rate': 0,
+        'plant.feed.backward.actual_rate': 3,
+        'plant.refill.actual_rate': 2,
+        'plant.water.inflow.actual_rate': 5,
+        'plant.other.outflow.actual_rate': 3,
+    }
+    assert {name: machine.published[name] for name in expected} == expected
+    water, other = read(record, program, ['plant.water', 'plant.other'], [1])
+    assert water.values + other.values == pytest.approx((15, 7))

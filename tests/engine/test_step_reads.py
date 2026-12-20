@@ -191,7 +191,7 @@ def test_the_rates_of_one_time_evaluate_the_network_one_time(method, monkeypatch
     expected = (
         [float(primary[way.rate_rows[name]]) for name in rates(way)],
         [float(carried[row]) for row in way.leg_rows.values()],
-        dict(zip(way.answer_names(), map(float, primary))),
+        dict(zip(rates(way), map(float, primary), strict=True)),
     )
     calls = counted(monkeypatch, type(solution), '__call__')
     evaluations = counted(monkeypatch, type(way), 'values')

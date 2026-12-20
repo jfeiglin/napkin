@@ -390,6 +390,11 @@ class Flow:
     legs: tuple[Connection, ...] = ()
 
     @property
+    def primary(self):
+        """The value assigned to this flow, distinct from the physical rates on its legs."""
+        return f'{self.name}.served_fraction' if self.kind == LEGS else f'{self.name}.actual_rate'
+
+    @property
     def connections(self):
         """Its connections, in their order of creation: one for a directed flow, `forward` and
         `backward` for a route, and the legs of a flow with legs."""
@@ -3401,11 +3406,17 @@ class Plan:
             found.update(index)
         return self._settings_index[1].get(name, ())
 
+    def outputs(self, connected):
+        """The rates, endpoint totals and declared results supplied to other sets."""
+        for flow in connected.flows:
+            yield from self.rates_of_flow(flow)
+        yield from connected.results
+
     def rates_of_flow(self, flow):
         """The engine names of what the network gives of a flow, which other sets may read: its
         actual rate or its served fraction, and the actual rates of the endpoints at its ends."""
         found = self.flows[flow]
-        names = [f'{flow}.served_fraction' if found.kind == LEGS else f'{flow}.actual_rate']
+        names = [found.primary]
         for connection in found.connections:
             for side, store in zip(SIDES, (connection.source, connection.sink)):
                 end = self.ends.get((store, side)) if store is not None else None

@@ -94,7 +94,7 @@ from .plan import DECLARED, FORMULA, MOVING_DECLARED, RATE
 from .reads import lazily
 from .record import fitted
 from .region import Region, key_surfaces
-from .way import MovingTransfers, Way, rate_switches, switch_texts
+from .way import Allocation, MovingTransfers, Way, rate_switches, switch_texts
 
 # What a probe of a switch meets where the state cannot read it, or where a side has no answer.
 _UNREAD = (*failures.UNREAD, SimulationError)
@@ -525,22 +525,8 @@ class DeclaredWay(HeldLines):
             return self.results[name]
         return super().level_at(name, t)
 
-    def _published(self, flows, results, requests):
-        values = dict(zip(self.recorded, map(float, flows), strict=True))
-        values.update(results)
-        if self.net.plain:
-            return values
-        carried = self.physical_rates(flows, requests)
-        values.update(
-            (f'{name}.actual_rate', float(rate))
-            for name, rate in zip(self.net.connections, carried, strict=True)
-            if name not in self.row
-        )
-        return values
-
-    def answers_at(self, t, incoming, flows):
-        """The flow values, carried leg rates and results of the current sharing."""
-        return self._published(self.value, self.results, self.former.requests)
+    def allocation(self, t, incoming):
+        return Allocation(self.value, None if self.net.plain else self.carried, self.results)
 
     def step(self, levels=()):
         """The next lines that reach their bounds, where the run stands (`Run._settle_event`): the
@@ -841,10 +827,12 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     def _located(self):
         return self.pending.event or ()
 
-    def answers_at(self, t, incoming, flows):
+    def allocation(self, t, incoming):
         """Publish every result of one trial answer, including the requests carried by its legs."""
         if self.pending is None:
-            return super().answers_at(t, incoming, flows)
+            return Allocation(
+                self.value, None if self.net.plain else self.physical_rates(self.value), self.results
+            )
         # Prepare the fit before the stages change any inputs. Commit it only after the
         # entire incoming answer succeeds, including the solve at the endpoint.
         pieces = list(self._pieces(t)) if incoming and t > self.t else None
@@ -852,7 +840,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         if pieces is not None:
             self.prefix = t, pieces, answer
         flows, results, _, requests, _ = answer
-        return self._published(flows, results, requests)
+        return Allocation(flows, None if self.net.plain else self.physical_rates(flows, requests), results)
 
     def _held(self, y):
         """A state within the stores' bounds, preserving the accepted coordinates of held stores: what the

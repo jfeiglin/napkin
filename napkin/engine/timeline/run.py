@@ -101,7 +101,6 @@ from .plan import (
     CHANGED,
     DESCRIBED,
     FORMULA,
-    LEGS,
     OPENED,
     RATE,
     RESULT,
@@ -1176,7 +1175,7 @@ class Run:
 
     def share(self, answers):
         """The ways give the reads of the run `answers` (`published`): an instance that publishes
-        (`Way.publish`), a flow that leaves (`flow_left`). What a read of a rate or a result gives
+        (`Ways.publish`), a flow that leaves (`flow_left`). What a read of a rate or a result gives
         changes, so the version of the ways grows (`Ways.changed`): no kept read of a round gives an
         answer of before."""
         self._published.update(answers)
@@ -1297,7 +1296,7 @@ class Run:
         """Record zero for the departing flow's rate or fraction from this time on, and publish it
         (`share`)."""
         found = self.plan.flows[flow]
-        name = f'{flow}.served_fraction' if found.kind == LEGS else f'{flow}.actual_rate'
+        name = found.primary
         answers = {name: 0.0}
         for connection in found.connections:
             answers[f'{connection.name}.actual_rate'] = 0.0
@@ -1374,8 +1373,7 @@ class Run:
 
     def tolerate(self, flow):
         """The error allowance of the delivered value that the record fits, in its own units."""
-        property = 'served_fraction' if flow.kind == LEGS else 'actual_rate'
-        name = f'{flow.name}.{property}'
+        name = flow.primary
         self.recorder.tolerance[name] = self.plan.numerics.atol_factor * self.own_scale(name)
 
     def run(self):

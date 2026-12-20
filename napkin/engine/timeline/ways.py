@@ -67,6 +67,7 @@ from copy import copy, deepcopy
 from dataclasses import replace
 
 from ...core import expr as nodes
+from ...core.errors import ExpressionError
 from ...core.fold import walked
 from ...core.union_find import UnionFind
 from ..failures import InternalFault, SimulationError
@@ -98,6 +99,15 @@ def moves(connected):
     """Whether the rates of a connected set move between moments: what the class of its method says
     (`Way.moves`). This is the one place that asks it of a set; an instance says it of itself."""
     return WAYS[method_of(connected)].moves
+
+
+def _added(total, amount):
+    """Propagate the first unreadable connection to the endpoint total."""
+    if type(total) is Held:
+        return total
+    if type(amount) is Held:
+        return amount
+    return total + amount
 
 
 class Ways:
@@ -232,12 +242,36 @@ class Ways:
         return way is not None and (way.holds_rates or name in way.held_rates)
 
     def publish(self, instance, t, incoming=False, flows=None, held=False):
-        """An instance publishes its answers at time t (`Way.publish`): where it starts (`_hold`),
-        where the run arrives at a moment (`opening`), after the first settling of a moment that an
-        event makes (`sample`), and where an event of a way whose values hold settles in its instance
-        (`Run._settle_event`). No read publishes."""
+        """Publish one allocation and the endpoint totals it supplies. When sampling an incoming
+        answer, defer an evaluation failure until a read needs that answer."""
         self.version += 1
-        instance.publish(t, incoming, flows, held)
+        run = self.run
+        try:
+            answers = instance.answers_at(t, incoming, flows)
+        except (SimulationError, ExpressionError, ArithmeticError) as problem:
+            if not held:
+                raise
+            failed = Held(problem)
+            answers = dict.fromkeys(instance.recorded, failed)
+            if not instance.net.plain:
+                answers.update((f'{name}.actual_rate', failed) for name in instance.net.connections)
+        run.share(answers)
+        ends = {}
+        for flow in instance.flows if flows is None else flows:
+            for connection in run.plan.flows[flow].connections:
+                amount = answers[f'{connection.name}.actual_rate']
+                for store, side in ((connection.source, 'outflow'), (connection.sink, 'inflow')):
+                    if store is not None:
+                        ends[store, side] = _added(ends.get((store, side), 0.0), amount)
+        for (store, side), installed in ends.items():
+            total = installed
+            # Only partial refreshes need the unchanged neighbours. At opening the installed
+            # connections still carry the round's answer even if a stage changed membership.
+            if flows is not None:
+                total = 0
+                for c in run.plan.incident(store, side):
+                    total = _added(total, run.published.get(f'{c}.actual_rate', 0.0))
+            run.share({f'{store}.{side}.actual_rate': total})
         if instance.sample_on_read:
             self.sampled[instance.key] = t
 
@@ -581,8 +615,7 @@ class Ways:
     def _given(self, connected):
         """What a set gives that other sets may read: the rates of its flows and of its endpoints,
         and the results of its solver."""
-        found = [name for flow in connected.flows for name in self.plan.rates_of_flow(flow)]
-        return found + list(connected.results) + list(connected.stores)
+        return (*self.plan.outputs(connected), *connected.stores)
 
     # ---- rebuilding sets -------------------------------------------------------------------------
 

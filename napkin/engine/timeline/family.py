@@ -267,7 +267,7 @@ class Family(HeldLines):
     saved = 'y since slope asked rate version due settings dead alive amounts'
     derived = (
         't0 sets keys set_rows plan recorder columns flows stores source sink lower upper faces layout '
-        'recorded stepped place row lines'
+        'recorded formula_rows stepped place row lines'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -289,11 +289,12 @@ class Family(HeldLines):
         self.slope = np.zeros(len(stores))
         self.lines = _RowLines(self)  # the lines, as the interface of a method reads them
         self.layout = ConnectionSettings(plan, flows)
+        self.recorded = [flow.primary for flow in flows]
         # A request or a capacity that is a formula has its pieces from the family.
-        self.recorded = [
+        self.formula_rows = [
             (k, name) for k, name in enumerate(self.layout.names) if plan.values[name].kind == FORMULA
         ]
-        self.recorder.formulas.update(name for _, name in self.recorded)
+        self.recorder.formulas.update(name for _, name in self.formula_rows)
         self.stepped = frozenset(name for connected in sets for name in connected.stepped)
         self.asked = np.full(len(flows), np.nan)
         self.amounts = HeldAmounts(t, len(flows))
@@ -322,7 +323,7 @@ class Family(HeldLines):
         # One read for both the checked rates and the record of the raw formulas.
         raw = self.columns.at(self.layout.names, t)
         asked = self.layout.direct(raw, t)
-        for k, name in self.recorded:
+        for k, name in self.formula_rows:
             number = float(raw[k])
             if self.settings.get(name) != number:
                 self.settings[name] = number
@@ -362,7 +363,7 @@ class Family(HeldLines):
             self.slope[sink] = 0.0 if sink == source else rate
         for end in ends:
             self._piece(end, self.y[end], t, self.slope[end])
-        self.recorder.add(f'{self.flows[k]}.actual_rate', t, rate, 0.0)
+        self.recorder.add(self.recorded[k], t, rate, 0.0)
         if rate > 0 and source != sink:
             # The store that reaches its bound first; on a tie, both.
             reach, bounded = math.inf, ()
@@ -407,9 +408,6 @@ class Family(HeldLines):
         change nothing that a read of it gives (`Way.peek_of`)."""
         return self.lines.peek_of({self.set_rows[key]})
 
-    def answers_at(self, t, incoming, flows):
-        return {f'{flow}.actual_rate': float(self.rate[self.row[flow]]) for flow in flows}
-
     def step(self, levels=()):
         """The next row that reaches its bound: the store is put on its bound, and the flow stops
         there. Gives the stores and the rates that change. The course of the set of the row grows,
@@ -430,7 +428,7 @@ class Family(HeldLines):
         self._start(k, reach)
         self.next_course(self.keys[row] for row in sorted(rows))
         stores = [self.stores[end] for end in (self.source[k], self.sink[k]) if end >= 0]
-        return stores, [f'{self.flows[k]}.actual_rate'], True
+        return stores, [self.recorded[k]], True
 
     def _bounds(self, reach, k, bounded):
         for end, kind in self.lines.bounds(k, bounded):

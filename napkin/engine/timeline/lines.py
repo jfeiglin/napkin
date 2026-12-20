@@ -470,16 +470,6 @@ class Lines(HeldLines):
             self.dead_flows[f] = True
         self.alive = bool(self.members)
 
-    def answers_at(self, t, incoming, flows):
-        answers = {}
-        for flow in flows:
-            row = self.row[flow]
-            answers[self.recorded[row]] = float(self.value[row])
-            if not self.net.plain:
-                for c in self.net.conns.of(row):
-                    answers[f'{self.net.connections[c]}.actual_rate'] = float(self.rate[c])
-        return answers
-
     def step(self, levels=()):
         """The next line that reaches its bound, where the run stands (`Run._settle_event`): the store
         is put on its bound, and the parts of its flows are solved again. Gives the stores whose lines

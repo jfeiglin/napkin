@@ -70,7 +70,7 @@ OPERATIONS = (
     'snap',
     'cut',
     'timing_events',
-    'answers_at',
+    'allocation',
     'level_at',
     'rate_at',
     'linear',
@@ -179,6 +179,8 @@ def test_each_method_registers_its_class_under_its_name():
     assert set(WAYS) == set(METHODS)
     for method, way in WAYS.items():
         assert way.method == method
+        assert way.answers_at is Way.answers_at
+        assert not hasattr(way, 'publish')
         assert not inspect.isabstract(way), (method, sorted(way.__abstractmethods__))
 
 

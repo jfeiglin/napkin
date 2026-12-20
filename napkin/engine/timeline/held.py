@@ -19,7 +19,7 @@ from abc import abstractmethod
 import numpy as np
 
 from ..failures import InternalFault
-from .way import Way
+from .way import Allocation, Way
 
 
 def on_line(value, rate, since, t):
@@ -95,6 +95,11 @@ class HeldLines(Way):
     """The interface of a method whose values hold between moments, where it reads the lines of its
     stores: `lines` is their state (`HeldState`), and `value` is what the method gives of each flow,
     by its row (`row`)."""
+
+    net = None  # A family has no network to solve.
+
+    def allocation(self, t, incoming):
+        return Allocation(self.value, None if self.net is None or self.net.plain else self.rate)
 
     def level_at(self, store, t):
         """The value of a store at time t, on its present line."""

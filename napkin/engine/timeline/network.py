@@ -420,6 +420,7 @@ class Settings(ConnectionSettings):
     def __init__(self, plan, net, connections, place):
         super().__init__(plan, connections, None if net.plain else net.roles)
         self.net, self.place = net, place
+        self.primary = [plan.flows[flow].primary for flow in net.flows]
         self.configured, ends = _endpoints(plan, place)
         self.ends = tuple((*key, wanted) for key, wanted, _ in ends)
         self.limits = self.capacities + tuple(name for _, _, name in ends)
@@ -526,12 +527,9 @@ def network_of(run, sets, stores):
             'kinds': [KINDS[plan.flows[flow].kind] for flow in flows],
             'connections': [connection.name for connection in connections],
         }
-    recorded = [
-        f'{flow}.served_fraction' if plan.flows[flow].kind == plans.LEGS else f'{flow}.actual_rate'
-        for flow in flows
-    ]
     network = Network(flows, stores, source, sink, classes, flow_sets, store_sets, **extra)
-    return network, Settings(plan, network, connections, place), recorded
+    layout = Settings(plan, network, connections, place)
+    return network, layout, layout.primary
 
 
 class Instant:

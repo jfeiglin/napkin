@@ -709,20 +709,12 @@ def test_the_reader_of_the_copied_writes_sees_each_spelling():
 
 def _publications(texts):
     """(path, line) of each call of a method `publish` of napkin whose object is not a `Ways`
-    (`_Holders`), but in `Ways.publish`, which publishes the instance that it is given."""
+    (`_Holders`)."""
     trees = [(path, ast.parse(text, str(path))) for path, text in texts.items()]
     holders = _Holders(trees, _registries())
     found = []
     for path, tree in trees:
         module = _module_of(path)
-        door = [
-            id(node)
-            for node in ast.walk(tree)
-            if path == WAYS
-            and isinstance(node, ast.FunctionDef)
-            and node.name == 'publish'
-            and id(node) in holders.methods_of_ways
-        ]
         for scope, kinds in holders.scopes(path, tree):
             for node in holders._body(scope):
                 if (
@@ -730,15 +722,13 @@ def _publications(texts):
                     and isinstance(node.func, ast.Attribute)
                     and node.func.attr == 'publish'
                     and holders.kind(node.func.value, kinds, module) != WAYS_OBJECT
-                    and id(scope) not in door
                 ):
                     found.append((str(path.relative_to(ROOT)), node.lineno))
     return found
 
 
 def test_an_instance_publishes_through_the_ways_only():
-    """`Ways.publish` counts each publication (`Ways.version`, which a kept read compares) and publishes
-    the instance (`Way.publish`): every other call of `publish` is one of a `Ways`."""
+    """Only Ways publishes allocations and advances the version that protects cached reads."""
     assert _publications(_napkin()) == []
 
 
@@ -752,6 +742,7 @@ def test_the_reader_of_the_publications_sees_an_instance_that_publishes_itself()
         '    instance.publish(at)\n',
     }
     assert _publications(texts) == [
+        ('napkin/engine/timeline/ways.py', 4),
         ('napkin/engine/timeline/ways.py', 7),
         ('napkin/engine/timeline/snippet.py', 5),
     ]

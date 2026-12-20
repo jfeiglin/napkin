@@ -57,20 +57,14 @@ def _waiting(plan):
     waiting = [connected for connected in plan.sets if connected.way == DECLARED]
     given = set()
     for connected in waiting:
-        given |= _given(plan, connected)
+        given.update(plan.outputs(connected))
     while True:
         more = [connected for connected in plan.sets if connected not in waiting and connected.rates & given]
         if not more:
             return waiting
         waiting += more
         for connected in more:
-            given |= _given(plan, connected)
-
-
-def _given(plan, connected):
-    """What a set gives that the settings of other sets read: the rates of its flows and of their
-    endpoints, and the results of its solver."""
-    return {name for flow in connected.flows for name in plan.rates_of_flow(flow)} | set(connected.results)
+            given.update(plan.outputs(connected))
 
 
 class Field:

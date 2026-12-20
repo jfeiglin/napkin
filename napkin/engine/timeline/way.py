@@ -7,22 +7,21 @@ from contextlib import nullcontext
 from functools import cached_property
 from math import inf, isfinite, nan
 from types import MappingProxyType
+from typing import NamedTuple
 
 import numpy as np
 
 from ...core import expr as nodes
-from ...core.errors import ExpressionError
 from ...core.units import rational
 from .. import failures
 from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop, rate_guard
 from ..continuous.scipy_adapter import step_solution
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
-from ..failures import UNREAD, InternalFault, SimulationError, budget_spent
+from ..failures import UNREAD, InternalFault, budget_spent
 from ..surfaces import case, motion, on_switch
 from .plan import FORMULA, flow_sides
 from .rate_scope import clock_rates, rate_node
-from .reads import Held
 
 
 def flow_endpoints(plan, flow):
@@ -62,6 +61,14 @@ def rate_switches(plan, names, held):
         if pairs or keyed:
             found.append((name, tuple(pairs), keyed))
     return tuple(found)
+
+
+class Allocation(NamedTuple):
+    """One answer in solver row order. A plain network needs only its primary rates."""
+
+    primary: np.ndarray
+    carried: np.ndarray | None = None
+    results: dict | None = None
 
 
 class Way(ABC):
@@ -166,9 +173,30 @@ class Way(ABC):
         """The contacts located through `through`: (time, store or flow, kind)."""
 
     @abstractmethod
-    def answers_at(self, t, incoming, flows):
-        """The numeric answers of the flows `flows` at time t, by engine name: of the incoming
-        segment (`incoming`), or of the one that the instance starts there."""
+    def allocation(self, t, incoming):
+        """Give the allocation at t. An incoming read uses the segment that ends here."""
+
+    def answers_at(self, t, incoming, flows=None):
+        """Name one allocation, or just the changed rows of a gathered set."""
+        primary, carried, results = self.allocation(t, incoming)
+        if flows is None or not self.gathers:
+            answers = dict(zip(self.recorded, map(float, primary), strict=True))
+            if results:
+                answers.update(results)
+            if carried is not None:
+                answers.update(
+                    (f'{name}.actual_rate', float(rate))
+                    for name, rate in zip(self.net.connections, carried, strict=True)
+                )
+        else:
+            answers = {}
+            for flow in flows:
+                row = self.row[flow]
+                answers[self.recorded[row]] = float(primary[row])
+                if carried is not None:
+                    for c in self.net.conns.of(row):
+                        answers[f'{self.net.connections[c]}.actual_rate'] = float(carried[c])
+        return answers
 
     @abstractmethod
     def level_at(self, store, t):
@@ -459,55 +487,6 @@ class Way(ABC):
     def switched_at(self, t):
         """The flows whose switches this segment reached at t."""
         return ()
-
-    def publish(self, t, incoming=False, flows=None, held=False):
-        """Publish the segment's numeric answers and the totals of the endpoints it serves, through
-        the door of the run (`Run.share`). Where the answers are `held` (`Ways.sample`: those that a
-        read of the moment gives), a failure of their evaluation is published as the value of each of
-        them (`reads.Held`), and a read of one raises it: an answer that no read takes fails nothing."""
-        whole = flows is None
-        if whole:
-            flows = self.flows
-        try:
-            answers = self.answers_at(t, incoming, flows)
-        except (SimulationError, ExpressionError, ArithmeticError) as problem:
-            if not held:
-                raise
-            answers = dict.fromkeys(self.answer_names(), Held(problem))
-        run = self.run
-        run.share(answers)
-        ends = {}
-        for flow in flows:
-            for connection in run.plan.flows[flow].connections:
-                amount = run.published.get(f'{connection.name}.actual_rate', 0.0)
-                for store, side in ((connection.source, 'outflow'), (connection.sink, 'inflow')):
-                    if store is not None:
-                        ends[store, side] = _added(ends.get((store, side), 0.0), amount)
-        for (store, side), installed in ends.items():
-            # The installed connections still carry the round's opening answer after a stage
-            # changes membership. A partial refresh of fixed rows needs their unchanged neighbours.
-            if whole:
-                total = installed
-            else:
-                total = 0
-                for c in run.plan.incident(store, side):
-                    total = _added(total, run.published.get(f'{c}.actual_rate', 0.0))
-            run.share({f'{store}.{side}.actual_rate': total})
-
-    def answer_names(self):
-        """The names of the answers that a publication of the set gives (`answers_at`), for a way whose
-        answers a read of the moment gives (`sample_on_read`)."""
-        raise NotImplementedError(f'{type(self).__name__} publishes no answers that a read samples')
-
-
-def _added(total, amount):
-    """`total` plus `amount`, where either may be a failure that a publication holds (`reads.Held`):
-    the sum is then that failure."""
-    if type(total) is Held:
-        return total
-    if type(amount) is Held:
-        return amount
-    return total + amount
 
 
 class MovingTransfers(Way):
