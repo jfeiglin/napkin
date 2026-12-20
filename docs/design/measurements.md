@@ -864,3 +864,45 @@ gets 2 L/h, up from `2 − 0.9 = 1.1`. The reference interpreter now accepts the
 through −10⁻⁹ L/h and rejects −1.1 × 10⁻⁹ L/h. On a one-hour ramp between ±9 × 10⁻¹⁰
 in either direction, the positive half adds a triangle. The stock reaches
 `2 + 0.5 × 0.5 × 0.9 = 2.225` L, up from 2 L when the two halves cancelled.
+
+### Method interfaces and work after the corrections
+
+The comparison for the redesign starts at `1a0bade2`, after the behavior changes above.
+The three main fixes are `bb0dd757` (the readable prefix), `469528bd` (held allocations)
+and `bc68e3b3` (the first breach before a switch). The reference change in `cd16422a`
+uses its own exact fractions. The engine change in `27c206be` applies the floor to a leg
+after selecting the branch that supplies its request.
+
+| Build | Engine lines | Statement starts | Branches | Functions | Package lines |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Development `a7fa7a6a` | 42,262 | 23,219 | 7,334 | 2,340 | 86,700 |
+| Before this pass `e1e8410e` | 42,199 | 23,194 | 7,282 | 2,380 | 86,786 |
+| Corrected `1a0bade2` | 42,300 | 23,249 | 7,301 | 2,387 | 86,887 |
+| Redesigned `0f22215e` | 42,157 | 23,207 | 7,272 | 2,392 | 86,744 |
+
+The redesign removes 143 engine lines, 42 statement starts and 29 branches, and adds
+five functions on balance. The complete pass removes 42 lines relative to `e1e8410e`.
+The code is still about the same size. Physical lines count every Python source line.
+Statement starts count distinct lines per file excluding string statements. Branches
+count conditionals, loops, comprehensions, try blocks and match statements in the syntax tree.
+
+| Responsibility | Before | After |
+| --- | --- | --- |
+| Missing operands in a lazy read | Separate retry and cycle handling in Run and Columns | `Dependencies.evaluate` |
+| Register, construct and start an instance | Three sites for each operation | One ordered pass in `Ways.build` |
+| Name a numeric allocation | Five implementations of `answers_at` | One in `Way`, with totals in `Ways.publish` |
+| Open an accepted rate history | Writes within the individual solvers | `Recorder.anchors` |
+| Decide which entries to publish and record at a moment | Four separate flags | One schedule per method bound by `Ways._enrol` |
+| Share declared solver work | MovingDeclared inherited the held trajectory | Both methods share only `_DeclaredSolver` and use their own trajectory |
+| Advance a numerical step | Two callers of `loop.accept_step` | `MovingTransfers._advance_step` |
+| Refine the last valid bracket | Separate searches for sign, fit, direct and fallback failures | `loop._prefix` with the placement rule of each caller |
+
+**Work counts.** These use the timing models with the store off, counting method calls
+in separate runs from the speed tests. On `heat_wave`, Sparse constructed 12,235
+`_Evaluation` objects on development, 13,492 before this pass and 12,312 on both the
+corrected and redesigned builds. The 6,384 calls to `_asked` can reuse a single
+evaluation for all negative columns in one probe. The setting watch took 113 samples,
+up from 101 to cover incoming arms at contacts. All four builds took 270 accepted-step
+calls and 3,114 calls to `Run.share`. On `prototype_1y`, the corresponding evaluation
+counts were 2,123, 2,127, 2,131 and 2,131. The watch went from four samples to eight.
+All four builds took 84 step calls and 1,148 calls to `Run.share`.

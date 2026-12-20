@@ -40,7 +40,7 @@ Use the original engine to resume a checkpoint from an older build.
   check the incoming arm through a clock switch and split a rate history at a clipping point.
   If the first allocation fails, none of its rates are available. A failed later settlement at
   the same instant preserves the last successful allocation.
-  See [the examples and arithmetic](docs/design/measurements.md#completing-change-51).
+  See [the examples and arithmetic](docs/design/measurements.md#allocation-and-failure-records-after-e1e8410e).
 
 **The language, version 0.2.4** ([docs/language/README.md](docs/language/README.md)).
 
