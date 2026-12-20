@@ -189,7 +189,7 @@ class ComponentWay(Sparse):
                 except ExpressionError as problem:
                     raise SimulationError(str(problem), kind='evaluation') from None
             else:
-                node = plan.values[name].node
+                node = plan.values[name].read_node()
             computed[name] = node
         leaves = set()
         for flow in flows.values():

@@ -124,6 +124,10 @@ class Region:
             self._expressions[node] = branch_expression(node, self.signs)
         return self._expressions[node]
 
+    def read_node(self, value):
+        """An expression on the branches of this segment, including local rate allocation."""
+        return value.read_node(self.expression(value.node))
+
     def keyed(self, name):
         """The engine name of the entry that a moving keyed read selects on this segment; None where it
         selects none, below its first key: its value fails there (`collections.none_selected`); `UNHELD`

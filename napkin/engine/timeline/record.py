@@ -636,11 +636,6 @@ class HistoryFull(Exception):
         self.record = record
 
 
-def _source_to_sink(value):
-    """Whether a value is the rate of a source-to-sink flow, which follows its formula (`Recorder`)."""
-    return value.kind == RATE and value.node is not None
-
-
 def _derived_value(plan, name):
     """Whether the recorder orders a value after what it reads (`Recorder._prepare_histories`): a
     formula, the time of a change, a collection, a source-to-sink rate, or a value that a commit
@@ -649,7 +644,7 @@ def _derived_value(plan, name):
     return (
         value.kind in (CHANGED, FORMULA)
         or name in plan.collections
-        or _source_to_sink(value)
+        or value.local_rate
         or name in plan.defined
     )
 
@@ -1079,7 +1074,7 @@ class Recorder:
         calculations can read across the boundary in both directions. The old values that can
         reach a new one must already read a collection with changing members."""
         plan = self.plan
-        if any(_source_to_sink(plan.values[name]) for name in derived):
+        if any(plan.values[name].local_rate for name in derived):
             return False
         return reads.isdisjoint(derived) or all(
             self._index.dynamic.isdisjoint(plan.reads_ever(name)) for name in derived
@@ -1089,7 +1084,7 @@ class Recorder:
         """Rebuild the index of the plan without reopening closed histories."""
         plan = self.plan
         wanted, waiting = self._wanted_of(plan.values)
-        rates = [n for n in wanted if _source_to_sink(plan.values[n])]
+        rates = [n for n in wanted if plan.values[n].local_rate]
         fitted = needed(plan, rates, plan.defined) if rates else set()
         derived = {n for n in wanted if _derived_value(plan, n)}
         for name in (fitted - self._fitted) & derived:
@@ -1318,14 +1313,15 @@ class Recorder:
             pieces.extend(_window(raw, max(start, begin), end, key=itemgetter(0)))
         return pieces
 
+    def rate_boundaries(self, rates, operand, start, end, tolerance):
+        """A sampled direct rate has the same bends as a rate composed from its inputs.
+        Its held branches already select the capacity. The floor can still switch inside."""
+        return _fit_boundaries(
+            _layers(rates), operand, start, end, [min(tolerance)], self.plan.numerics.crossing
+        )
+
     def _rate_interval(self, name, histories, start, end):
         """Only a settled anchor opens a rate. A failed first allocation leaves no history."""
-
-        def composed(at, stop, anchor=None):
-            # Direct rates are composed from raw settings. Apply the validated zero floor
-            # here without introducing another switch into the model.
-            node = nodes.call('max', [self.plan.composed_rate(name, at), nodes.const(0.0)])
-            return self.formula(name, histories, stop, start=at, anchor=anchor, node=node)
 
         raw = _window(self.pieces.get(name, ()), start, end, key=itemgetter(0))
         anchors = {at: (amount, slope) for at, amount, slope in raw}
@@ -1338,7 +1334,8 @@ class Recorder:
             opening = max(at, start)
             stop = end if following is None else following
             anchor = amount if opening == at else None
-            found = composed(opening, stop, anchor)
+            node = self.plan.composed_rate(name, opening)
+            found = self.formula(name, histories, stop, start=opening, anchor=anchor, node=node)
             pieces.extend(piece for piece in found if following is None or piece[0] < stop)
         return pieces
 
@@ -1697,7 +1694,7 @@ def needed(plan, names, definitions, known=()):
         kind = value.kind
         if name in plan.collections:
             pending += sorted(plan.collections[name].reads(plan))
-        elif kind == FORMULA or (kind == RATE and value.node is not None):
+        elif kind == FORMULA or value.local_rate:
             pending.extend(plan.reads(name))
         if name in definitions:
             for _, value in definitions.get(name, ()):

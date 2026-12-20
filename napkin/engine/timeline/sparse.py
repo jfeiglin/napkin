@@ -442,7 +442,7 @@ class Vector:
 
     def node(self, name):
         """A formula's node with the installed branches."""
-        return self.nodes.get(name, self.formulas[name].node)
+        return self.formulas[name].read_node(self.nodes.get(name))
 
     def schedule(self, names):
         """The steps that compute `names` for the installed branches, made once: each value that they
@@ -919,7 +919,7 @@ class Sparse(MovingTransfers, Way):
         # Follow the individual trajectories. A shared endpoint is a sum over the
         # current membership. A leg also computes its rate from other rows.
         self.following = {} if stores else run.ways.producers(sets[0].rates - plan.shared)
-        defined = [name for name in self.recorded if not stores and plan.values[name].node is not None]
+        defined = [name for name in self.recorded if not stores and plan.values[name].local_rate]
         formulas = {name for connected in sets for name in connected.formulas}
         vector = self.vector = Vector(
             run,
@@ -2421,7 +2421,7 @@ class Sparse(MovingTransfers, Way):
             seen.add(key)
             kind = self.vector._kind(key)
             if kind in ('member', 'formula'):
-                node = self.vector.nodes.get(key, self.vector.formulas[key].node)
+                node = self.vector.node(key)
                 pending.extend(sorted(nodes.names(node), reverse=True))  # popped in the order of the names
             elif key in self.selection:
                 if kind == 'stepped':
@@ -2551,12 +2551,20 @@ class Sparse(MovingTransfers, Way):
                         raise _RateSample(float(at), problem) from problem
                 return np.array(rows)
 
+            names = [self.recorded[k] for k in self.kept_flows]
             with self._reading_rates():
-                columns = fitted(
-                    delivered, start, end, tolerance, [self.recorded[k] for k in self.kept_flows]
-                )
-            for k, rows in zip(self.kept_flows, columns, strict=True):
-                yield self.recorded[k], rows
+                bounds = (start, end)
+                if self.direct:
+                    bounds = self.recorder.rate_boundaries(
+                        {name: self.region.read_node(self.plan.values[name]) for name in names},
+                        lambda node, at: self._side(at, solution(at), eager=False)(node),
+                        start,
+                        end,
+                        tolerance,
+                    )
+                for a, b in pairwise(bounds):
+                    columns = fitted(delivered, a, b, tolerance, names)
+                    yield from zip(names, columns, strict=True)
 
     def _composed(self):
         """Whether the record composes the rates of a step from the histories of what they read, with

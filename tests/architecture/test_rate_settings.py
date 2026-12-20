@@ -184,3 +184,25 @@ def test_a_step_observes_the_missing_times_once_in_order(covered):
         )
     )
     assert samples == ([0.3, 1, 2.5] if covered else [0.3, 1, 2, 2.5])
+
+
+@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
+def test_a_stock_field_uses_the_shared_expression_of_a_local_rate(monkeypatch, method):
+    """A substitute allocation must reach the field even if its raw rate looks valid."""
+    import math
+
+    from napkin.core import expr as nodes
+    from napkin.engine import read
+    from napkin.engine.timeline.plan import Value
+    from tests.engine.test_direct_rate_reads import compartment
+
+    original = Value.read_node
+
+    def substitute(value, node=None):
+        return nodes.const(2.0) if value.local_rate else original(value, node)
+
+    monkeypatch.setattr(Value, 'read_node', substitute)
+    program, record = compartment(method, '1 L/h', 'this.meter.actual_rate')
+    assert record.failure is None
+    (water,) = read(record, program, ['plant.water'], [1])
+    assert water.values == pytest.approx([math.exp(-2)])

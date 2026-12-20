@@ -251,7 +251,8 @@ def name_of(key):
 class Value:
     """A value that a run holds. `node` is its expression over engine names: evaluated once at the
     start for an input, a stored value or a captured request or capacity, and at each read for a
-    formula; a rate, a reduction and a keyed read have none. `unit` is the spelling of its declared
+    formula. A locally allocated pipe has its request within its capacity. Other rates, reductions
+    and keyed reads have none. `unit` is the spelling of the declared
     unit (`''` for a plain number or a yes/no). `shape` and `binding` are the expression as its
     template writes it and the engine name of each of its names, so that the members of a family
     are evaluated together over arrays (`family.py`); a value whose expression reads an entity has
@@ -269,6 +270,18 @@ class Value:
     given: bool = False  # an input that the configuration sets
     shape: nodes.Node | None = None
     binding: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def local_rate(self):
+        """Only a locally allocated SOURCE to SINK rate has its own expression."""
+        return self.kind == RATE and self.node is not None
+
+    def read_node(self, node=None):
+        """The expression to evaluate after choosing branches or a historical definition.
+        The allocation floor belongs here. Putting it in the raw definition would introduce
+        a switch into the model and hide affine expressions from the trigger locator."""
+        node = self.node if node is None else node
+        return nodes.call('max', [node, nodes.const(0.0)]) if self.local_rate else node
 
     def redefined(self, node):
         """The value after a formula assignment, or a captured scalar in its place."""
@@ -3052,9 +3065,7 @@ class Plan:
 
         def fields(names):
             return _in_turn(
-                name
-                for name in names
-                if (value := values.get(name)) is not None and value.kind == RATE and value.node is not None
+                name for name in names if (value := values.get(name)) is not None and value.local_rate
             )
 
         parts, pending = [found], fields(found.leaves)
@@ -3626,9 +3637,10 @@ class RunPlan(Plan):
         an opened capacity is infinite and cannot be an operand of the expression."""
         flow = self.flows[name.removesuffix('.actual_rate')]
         history = self.defined.get(flow.capacity)
+        value = self.values[name]
         if history and self.opened_pipe(flow.capacity) and history.replacement((at, math.inf)) is None:
-            return nodes.ref(flow.request)
-        return self.values[name].node
+            return value.read_node(nodes.ref(flow.request))
+        return value.read_node()
 
     def define(self, name, node, t, start):
         """A commit gives a value a new definition from time t on: a `formula(...)` (its node over

@@ -930,7 +930,7 @@ class Run:
         if sided is not None:
             units = sided.units(units)
         if value.kind == FORMULA or (region is not None and name in region.defined):
-            node = value.node if region is None else region.expression(value.node)
+            node = value.node if region is None else region.read_node(value)
             return read(node.name) if isinstance(node, nodes.Ref) else lazily(node, read, units, t)
         collection = plan.collections[name]
         held = region.keyed(name) if region is not None else UNHELD  # the entry of its segment
