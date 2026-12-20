@@ -749,6 +749,16 @@ run in the same way, with the kind `bad_setting`, and a capacity inside its band
 of a leg and of an endpoint. For example, the same formula as the capacity of a flow, on a tank of
 scale 1000 L, stops the run at 5 h and 10⁻⁶ h, where the capacity leaves its band of 10⁻⁶ L/h.
 
+The moving methods check each setting at the regular observation times and at the extrema of
+supported clock polynomials on the selected branch, even if both ends of a step are positive.
+They locate the first observed breach on the accepted trajectory. Other formulas can have a
+short dip between reads. Choose a [step cap](methods.md#integration-tolerances) small enough to
+observe it. These checks apply even when the record omits the rate.
+
+A flow has no recorded actual rate until its first successful allocation. A failure at startup
+therefore leaves the rate unavailable. A successful allocation of zero has a recorded value of
+zero, including at a horizon of zero.
+
 The failure entry gives the words of the failure (`detail('message')`) and its kind
 (`detail('kind')`): the name of the rule that stopped the run. A contact that misses its targets
 (`contact_residue`) also gives what it found (`placements`), a frozen occurrence the flows that

@@ -478,7 +478,25 @@ The control of the error of the solver decides its steps. Inside a step longer t
    later read counts as an evaluation and leaves what a read leaves, with no problem formed or read
    (`MovingDeclared._read_field`). Elsewhere, each read asks for the problem at the state of the
    read, which the kept problem serves where its values are the same (`Former.same`).
-2. At each whole cap, the engine reads the conditions.
+2. At each whole cap on the clock of the run, the engine reads the conditions. A shorter
+   step that straddles such a time still checks the settings there.
+
+The sign watch uses the field reads already made on that trajectory. It checks the raw requests,
+capacities and endpoint settings, each against its own band. A negative trial request causes
+a fresh search on the accepted trajectory. A failed field probe inside a long step triggers
+the same retry as a failed solver evaluation. An earlier switch still takes precedence.
+
+For clock settings, `RateGuard` binds the selected branch and its fixed inputs. Where
+`clock_primitive` can represent the result as a polynomial in time (degree at most 47),
+`locate.clock_turns` supplies its interior extrema. Low degrees use the existing quadratic
+and cubic calculations. Higher degrees use exact Bernstein subdivision of the derivative.
+The extrema schedule reads. The settings themselves determine whether the run stops.
+The same schedule covers intervals without solver nodes, including direct flows. The
+engine checks these times in order before fitting the rate history. A closed form with
+no clock inputs already proves the signs throughout its segment, so it needs no grid.
+With clock inputs, Component can still omit the grid if the same classifier proves
+that every raw setting holds its value throughout the segment.
+A mixed clock and stock expression has only the regular observation guarantee.
 
 After a fall to the cap, the solver waits before it tries a longer step again. The wait doubles with
 each fall in a row, to 32 steps of the cap at most (`loop.Limit`). A pulse of a rate that lasts less

@@ -132,6 +132,13 @@ carry. The actual rate says what it carries.
   of an endpoint follows this rule too, whether a formula or a stage gives it. A capacity follows the
   same rule with the band of `capacity >= 0`, whether a formula or a stage gives it: that of a flow,
   a route, a leg or an endpoint ([change 50](../design/decisions.md#change-50)).
+- A direct `SOURCE -> SINK` flow follows the same sign rule. A formula that reads its
+  `actual_rate` sees the delivered rate, including a zero from a negative setting inside
+  its band. The raw request and capacity remain readable. If the first allocation fails,
+  the rate is unavailable.
+- The engine checks for brief negative settings at the scenario resolution and at the
+  interior turns of [supported clock polynomials](../engine/methods.md#integration-tolerances).
+  For other formulas, choose a resolution shorter than the shortest dip that matters.
 - A formula of a request or a capacity that has no value at a time that the run reaches stops the
   run with the kind `evaluation`, such as the square root of a value below zero. A branch that has no
   value past its switch does not: the run meets the switch at its root and goes on with the other

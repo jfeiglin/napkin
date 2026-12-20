@@ -580,8 +580,8 @@ with zero. Times are median CPU seconds, measured separately from the model timi
 
 The largest cached list of choices fell from 810,000 to 900 in both cases. The inline sum
 case in `tests/core/test_comparison_choices.py` takes 1,800 exact additions. Each row needs
-its two extremes and, for a divisor spanning zero, the neighbours of zero. Further arithmetic
-that can depend on an interior choice still uses the complete set.
+its two extremes and, for a divisor spanning zero, the neighbours of zero. The optimization
+applies at the outer binary combination. It does not bound the cost of building its operands.
 
 ### Result checks and separate fixes
 
@@ -602,8 +602,8 @@ The subsequent commits deliberately change the following cases.
 
 The same exact comparison passed on `c1c9bf5a`, including the correction that keeps
 a shared endpoint as the sum of its current members. The full suite caught this regression
-on both Component and Sparse. A 3 L/h inflow leaves at 2 h, and the direct flow copying
-the endpoint reads 4.5 L/h at 1.5 h and 2.5 L/h at 2.5 h, including through a checkpoint.
+on both Component and Sparse. It came from the producer selection in `be566cb4`.
+A 3 L/h inflow leaves at 2 h, and the direct flow copying the endpoint reads 4.5 L/h at 1.5 h and 2.5 L/h at 2.5 h, including through a checkpoint.
 The follow-up run of the architecture and related engine tests passed all 816 cases.
 
 Including those fixes, the engine has 42,051 lines, 23,112 statement starts and 7,252 branches.
@@ -674,3 +674,109 @@ failing endpoint cases and the paired benchmark tests. The build matched
 `2d95be2b` on every quick, checked, audit and large-model exact comparison. The full regular and deep counts above belong to the earlier builds.
 The final package has 86,631 lines, 47,842 statement starts and 15,691 branches.
 The engine directory has the same counts as `c1c9bf5a`.
+
+### Comparison floors through literal operations
+
+The follow-up to the cleanup carries signs, literal offsets, multiplication by a literal on
+either side and division by a nonzero literal into each candidate evaluation. It preserves
+the order of operations. A reciprocal of a variable or a possible overflow of an intermediate
+can still require enumeration.
+
+Let `P` be the left-associated product of four choices, one for each prime 2, 3, 5 and 7.
+Each choice is that prime to an integer power from 1 through 30. With a unit floor for
+`x`, the two divisor cases gave the following first-lookup CPU seconds on this machine.
+Each measurement is one observation under load. The work counts are the regression test.
+
+| Expression | Exact floor | Before | After | Largest cached choice list, before and after |
+| --- | ---: | ---: | ---: | ---: |
+| `x / -(P - 5)` | 1/205 | 13.033 | 0.268 | 810,000 → 27,000 |
+| `x / (2 * (P - 5))` | 1/410 | 13.588 | 0.291 | 810,000 → 27,000 |
+
+The first three factors still form all 27,000 products. For `D` factors with `N` independent
+choices each, a left-associated product can retain `N^(D−1)` distinct intermediate values.
+The test with ten choices per factor limits exact multiplications to 1,140. The earlier
+implementation used 11,100 or 21,100 across the six wrapped expressions. A separate seeded
+check (5104) compared 100,000 signed expressions against exhaustive fraction arithmetic and
+found no discrepancy in either product or quotient floors.
+
+
+### Completing Change 51
+
+Each moving method now uses one sign scan per trial request vector. The three trial tests
+in `test_rate_settings.py` measured two scans on `94995361`. The accepted-state check lives
+in `MovingTransfers`. The same network layout supplies the raw columns for a solver step
+and for a sign observation. The first field read keeps its negative mark across repeated
+cap reads, so neither method copies the mark to a separate replay tuple.
+
+The directed rate that a downstream formula reads and the one that a history composes
+share `Value.read_node`. A failed first settlement leaves no anchor. On the amplified
+meter example the feed now reads 2 L/h and the store reaches 4 L in 2 h. A separate
+pre-existing case exposed a second error inside a capacity's comparison band.
+When a request moves linearly between −9×10⁻¹⁰ and 9×10⁻¹⁰ L/h in one hour, a capacity
+of 10⁻¹⁰ L/h limits the meter for 4/9 h. The triangular part adds the equivalent of
+1/36 h at the limit. The amplified feed gives 2.0472222222 L in either direction.
+Previously it gave 2.1 L while rising and 2 L while falling.
+
+The clock watch handles the quadratic dip at 1 h and the same dip shifted to 0.812345 h.
+The latter first leaves its band at approximately 0.811345500125 h. With minima at 0.6
+and 1 h, a failed history sample at 1 h used to hide the first breach. Sparse now stops
+at 0.59751667 h. It also checks upstream settings if a failed allocation prevents a
+downstream read. A stockless Sparse checkpoint preserves the transfer clock without
+requiring stock lines.
+
+Checking the settings before fitting the history removed two failed fits from the
+square-root example in `test_rate_sample_failure.py`. It still takes one complete fit.
+The one-hour and 10¹²-hour versions of the same certified compartment step both need
+zero clock grids.
+
+| Build | Engine lines | Statement starts | Branches |
+| --- | ---: | ---: | ---: |
+| `a7fa7a6a` | 42,262 | 23,219 | 7,334 |
+| `94995361` | 42,051 | 23,112 | 7,252 |
+| `88a5bd0e` | 42,199 | 23,194 | 7,282 |
+
+This pass adds 148 engine lines, including 84 in the polynomial locator. The setting
+consolidation in `d5f27363` removes 23 production lines. The package at `88a5bd0e`
+has 86,786 lines, 47,931 statement starts and 15,724 branches.
+
+### Timings after the setting and checkpoint fixes
+
+Each campaign compares a clean build with development at `a7fa7a6a`. Each uses nine
+alternating pairs per model, fixed in advance, on one pinned core with the run store
+off and one linear algebra thread. The limit for the median wall-time ratio is 1.05.
+
+**Before reusing the closed-form proof.** All 63 pairs gave identical records. Six models passed.
+
+| Model | Median | All nine paired ratios in order |
+| --- | ---: | --- |
+| `heat_wave` | **1.109** | 1.210, 1.125, 0.766, 1.104, 1.109, 1.048, 1.010, 1.144, 1.380 |
+| `washington_dc` | 0.977 | 1.051, 0.920, 0.965, 1.115, 1.197, 0.823, 0.977, 1.075, 0.874 |
+| `juneau` | 0.974 | 0.956, 0.949, 1.054, 0.838, 1.006, 0.811, 0.974, 0.975, 0.977 |
+| `cyber_wartime` | 1.012 | 1.243, 1.084, 1.012, 1.275, 0.962, 0.770, 0.961, 0.912, 1.016 |
+| `prototype_0.5y` | 1.002 | 0.866, 1.002, 1.106, 0.972, 1.071, 1.075, 1.106, 0.953, 0.959 |
+| `prototype_1y` | 1.028 | 1.200, 1.028, 0.883, 1.046, 1.035, 0.981, 1.057, 0.980, 0.967 |
+| `prototype_5y` | 1.006 | 1.006, 1.030, 1.093, 0.981, 0.885, 1.208, 1.033, 0.919, 0.834 |
+
+The profile of `heat_wave` showed 7,126 calls from `Sparse._valued_end` to the
+network on four closed-form segments. Each raw setting held its value. Checking
+that fact with the existing classifier reduced the count to four.
+The work count measures the avoided evaluations. It cannot establish how much of the
+wall-time difference they caused.
+
+**With the proof, before sharing the state read.** All 63 pairs gave identical records.
+Five models passed. Neither miss received more samples.
+
+| Model | Median | All nine paired ratios in order |
+| --- | ---: | --- |
+| `heat_wave` | 0.983 | 1.045, 1.000, 0.786, 1.056, 0.983, 0.915, 0.915, 0.962, 1.102 |
+| `washington_dc` | **1.056** | 1.105, 1.051, 1.056, 1.176, 1.003, 1.274, 0.997, 1.108, 0.893 |
+| `juneau` | 0.999 | 0.999, 1.004, 1.116, 0.979, 1.257, 0.916, 1.175, 0.928, 0.903 |
+| `cyber_wartime` | 0.970 | 0.991, 0.904, 0.970, 0.862, 1.097, 0.881, 1.071, 0.961, 1.041 |
+| `prototype_0.5y` | **1.096** | 1.261, 1.329, 1.082, 0.949, 1.202, 0.969, 1.133, 1.004, 1.096 |
+| `prototype_1y` | 0.981 | 0.916, 0.981, 0.991, 1.072, 0.925, 0.957, 1.004, 1.215, 0.970 |
+| `prototype_5y` | 1.005 | 1.079, 1.304, 0.957, 0.973, 1.042, 1.005, 1.203, 0.832, 0.882 |
+
+The full regular run of the first build found a duplicate evaluation of the state at
+1 h. The setting watch now shares the read of that state with the moment. The original
+one-read test in `test_step_reads.py` passes unchanged. The branch includes both corrections
+in the commit that introduced the watch.
