@@ -7,7 +7,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine.timeline import Plan, Run, dumps, loads, read
-from napkin.engine.timeline.declared import DeclaredWay
+from napkin.engine.timeline.declared import _DeclaredSolver
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Request
@@ -83,14 +83,14 @@ yard.change.start()
 """,
         {'L': {'volume': 1}, 'h': {'time': 1}},
     )
-    solved = DeclaredWay._solved
+    solved = _DeclaredSolver._solved
     calls = Counter()
 
     def count(self, t, *args):
         calls[t] += 1
         return solved(self, t, *args)
 
-    monkeypatch.setattr(DeclaredWay, '_solved', count)
+    monkeypatch.setattr(_DeclaredSolver, '_solved', count)
     run = Run(Plan.of(model.program, replace(model.configuration, method=METHOD[moving])))
     record = run.run()
     assert record.failure is None

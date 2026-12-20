@@ -4,7 +4,7 @@ The recorder owns the trace. It keeps, as the trace grows, the total of the amou
 each stock, the occurrences that started and the branch inputs of the last answer of each solver
 (`Recorder.moved`, `Recorder.started`, `Recorder.answered`). A read of the books (`Books.moved`), the
 index of the histories (`Recorder._prepare_histories`) and the way of a solver that reads under a
-condition, at the first answer of a set that is made again (`DeclaredWay._trace_answer`), read these,
+condition, at the first answer of a set that is made again (`_DeclaredSolver._trace_answer`), read these,
 not the trace, so their cost does not grow with the run. The totals follow each change of the trace:
 an entry that joins it, the entries that a failed commit takes back, the trace of a checkpoint, and
 the private trace of a projection. The total of a stock is the sum of its amounts in the order of
@@ -33,7 +33,7 @@ import pytest
 from napkin.engine import failures
 from napkin.engine.failures import InternalFault
 from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.declared import DeclaredWay
+from napkin.engine.timeline.declared import _DeclaredSolver
 from napkin.engine.timeline.former import Former
 from napkin.engine.timeline.plan import DECLARED, DEFINED, MOVING_DECLARED
 from napkin.model.compile import compile_text
@@ -395,7 +395,7 @@ def made_again(mode=1, moving=False):
 def formed(monkeypatch):
     """The number of problems that a former forms, and the number that a way asks for."""
     counts = Counter()
-    problem, asked = Former.problem, DeclaredWay._formed
+    problem, asked = Former.problem, _DeclaredSolver._formed
 
     def counted(self, *args):
         counts['formed'] += 1
@@ -406,7 +406,7 @@ def formed(monkeypatch):
         return asked(self, *args)
 
     monkeypatch.setattr(Former, 'problem', counted)
-    monkeypatch.setattr(DeclaredWay, '_formed', counted_asked)
+    monkeypatch.setattr(_DeclaredSolver, '_formed', counted_asked)
     return counts
 
 

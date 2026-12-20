@@ -40,7 +40,7 @@ import pytest
 from napkin.core import expr as nodes
 from napkin.engine import failures
 from napkin.engine.timeline import Plan, Run, dumps, loads, resume
-from napkin.engine.timeline.declared import DeclaredWay
+from napkin.engine.timeline.declared import _DeclaredSolver
 from napkin.engine.timeline.former import Former
 from napkin.engine.timeline.plan import (
     DEFINED,
@@ -432,7 +432,7 @@ def test_a_problem_of_a_solver_holds_through_the_changes_of_the_plan_that_it_doe
     that it did not read, a store that starts to move, the scales of new values and a finish of an
     occurrence leave it as it was; a definition of a value forms it again."""
     formed = Counter()
-    problem, asked = Former.problem, DeclaredWay._formed
+    problem, asked = Former.problem, _DeclaredSolver._formed
 
     def counted(self, *args):
         formed['formed'] += 1
@@ -443,7 +443,7 @@ def test_a_problem_of_a_solver_holds_through_the_changes_of_the_plan_that_it_doe
         return asked(self, *args)
 
     monkeypatch.setattr(Former, 'problem', counted)
-    monkeypatch.setattr(DeclaredWay, '_formed', counted_asked)
+    monkeypatch.setattr(_DeclaredSolver, '_formed', counted_asked)
     live = solving()
     assert live.run().failure is None
     way = way_of(live)
