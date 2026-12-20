@@ -780,3 +780,33 @@ The full regular run of the first build found a duplicate evaluation of the stat
 1 h. The setting watch now shares the read of that state with the moment. The original
 one-read test in `test_step_reads.py` passes unchanged. The branch includes both corrections
 in the commit that introduced the watch.
+
+**Final engine at `f7bc026b`.** All seven models passed. All 63 pairs gave identical
+records. The measurements vary between runs. The one-read correction alone does not
+explain the difference between campaigns.
+
+| Model | Median | All nine paired ratios in order |
+| --- | ---: | --- |
+| `heat_wave` | 1.044 | 1.005, 1.124, 0.911, 0.946, 0.956, 1.092, 1.193, 1.065, 1.044 |
+| `washington_dc` | 1.023 | 0.970, 0.914, 0.896, 1.032, 1.023, 1.083, 1.064, 1.012, 1.072 |
+| `juneau` | 0.961 | 0.914, 0.973, 0.913, 0.993, 0.896, 1.042, 0.965, 0.961, 0.823 |
+| `cyber_wartime` | 0.985 | 0.980, 0.810, 1.014, 0.838, 0.985, 1.141, 1.057, 1.204, 0.921 |
+| `prototype_0.5y` | 0.963 | 1.039, 0.879, 0.799, 0.812, 0.996, 0.875, 0.995, 1.044, 0.963 |
+| `prototype_1y` | 0.954 | 1.019, 0.878, 0.791, 0.854, 0.968, 1.063, 0.954, 0.951, 1.070 |
+| `prototype_5y` | 0.997 | 1.167, 0.897, 0.978, 1.017, 0.928, 1.045, 0.982, 0.997, 1.036 |
+
+### Verification of the final engine
+
+On `f7bc026b` all 28 quick cases, the same 28 with fast-path verification, all 19 audit
+cases and all seven large models matched both `a7fa7a6a` and `94995361` exactly.
+The comparisons use the records and checkpoints from `tools.verify`. Separate regressions
+cover the changed outputs described above. The reference interpreter did not change.
+
+| Test tier | Passed | Skipped | Expected failures | Failures |
+| --- | ---: | ---: | ---: | ---: |
+| Regular, including architecture and the catalogue | 20,757 | 6 | 3 | 0 |
+| Deep | 116,014 | 61 | 1 | 0 |
+
+The 95 diagram tests also passed in isolation. All 63 committed summaries matched a
+fresh render. The publisher verified 298 samples from the declared spreads. Three
+stored runs gave identical records when calculated again.
