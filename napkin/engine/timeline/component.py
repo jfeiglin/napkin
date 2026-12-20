@@ -159,8 +159,8 @@ class ComponentWay(Sparse):
     # Its state beyond that of Sparse: what the closed forms read of the run when it was built
     # (`captured`): the values of the inputs that do not move, and the reasons of those that have none,
     # which the constructor reads again.
-    saved = 'captured'
-    derived = 'system context store flow_rows'
+    saved = f'{Sparse.saved} captured'
+    derived = f'{Sparse.derived} system context store flow_rows'
 
     def __init__(self, run, sets, values, t, keys, saved=None):
         super().__init__(run, sets, values, t, keys, saved)

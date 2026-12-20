@@ -109,7 +109,7 @@ from .plan import FORMULA, SPARSE
 from .reads import Held, lazily
 from .record import collocated, fitted
 from .region import Region, key_surfaces
-from .way import Allocation, MovingTransfers, Way, rate_switches, switch_texts
+from .way import Allocation, MovingTransfers, rate_switches, switch_texts
 
 
 def _opening(row):
@@ -816,7 +816,7 @@ def identifiable_network(net, requests, plan):
     return True
 
 
-class Sparse(MovingTransfers, Way):
+class Sparse(MovingTransfers):
     """Connected sets on the sparse integrator from the time `t` on (see the module), a way of a run
     (`ways.py`): one set, or the sets of `sets` in the order of their levels (the run's levels of
     their ids `keys`), where the settings of a set read the rates of a set of an earlier level that
@@ -856,10 +856,11 @@ class Sparse(MovingTransfers, Way):
     # and keyed entries that it selected, which `restored` installs again, and the rest of a step that a
     # moment kept, with the decision of its segment (`kept`), and the course at which it last decided
     # (`_at_course`).
-    saved = 'y vector.constants selected signs selection held_rates amounts kept decision_course'
+    saved = f'{MovingTransfers.saved} y vector.constants selected signs selection held_rates amounts kept decision_course'
     derived = (
+        f'{MovingTransfers.derived} '
         'sets keys set_levels key alive solver step_cap _history_end _history_rows _drift '
-        'plan run recorder stores place net recorded flows leg_rows capture stepped layout '
+        'plan recorder stores place net recorded flows leg_rows capture stepped layout '
         'following vector direct decided decision_cost unpaid cap_turns setting_names settings '
         'below constant_requests identifiable levels lower upper faces atol '
         'incidence traffic reads timeless key_times through_stores held_levels '

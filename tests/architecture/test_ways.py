@@ -50,8 +50,8 @@ import pytest
 
 from napkin.engine import methods_for
 from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.held import HeldState, on_line
-from napkin.engine.timeline.saved import save
+from napkin.engine.timeline.held import HeldLines, HeldState, on_line
+from napkin.engine.timeline.saved import decoded, save
 from napkin.engine.timeline.way import MovingTransfers, Way
 from napkin.engine.timeline.ways import WAYS, Ways
 from napkin.model.compile import compile_text
@@ -167,8 +167,7 @@ RUNS = (
 
 
 def _ways():
-    """Each class of a method, and the classes that the methods share, from `Way` on: once each, also
-    a class with two of them among its bases (`Sparse`)."""
+    """Each class of a method, and the classes that the methods share, from `Way` on."""
     found, todo = [], [Way]
     while todo:
         cls = todo.pop()
@@ -220,6 +219,18 @@ def test_joined_gathered_and_single_sets_use_one_installation_path(monkeypatch, 
     # Only the integrated group stays together when the registry disables gathering.
     assert [len(way.keys) for way in built if len(way.keys) > 1] == ([3, 2, 2] if gather else [3])
     assert {name: len(found) for name, found in sites.items()} == {'_register': 1, 'construct': 1, '_hold': 1}
+
+
+def test_each_method_has_one_trajectory_and_both_declared_methods_share_the_solve():
+    for way in WAYS.values():
+        assert sum(issubclass(base, Way) for base in way.__bases__) == 1
+        assert issubclass(way, HeldLines) != issubclass(way, MovingTransfers)
+    held, moving = WAYS['declared'], WAYS['moving_declared']
+    for operation in ('_formed', '_solved', '_values', 'physical_rates', '_face_rates'):
+        assert getattr(held, operation) is getattr(moving, operation)
+
+    saved, derived = moving.state()
+    assert 'lines' not in derived and not any(path.startswith('lines.') for path in saved)
 
 
 def test_way_declares_the_eleven_operations_and_each_method_does_them():
@@ -951,7 +962,7 @@ def _assigned_in(tree):
 def test_each_attribute_that_a_method_assigns_on_its_instance_is_declared():
     for way in WAYS.values():
         for cls in way.__mro__:
-            if isinstance(cls, type) and issubclass(cls, Way):
+            if issubclass(cls, Way) or cls.__module__.startswith('napkin.'):
                 undeclared = set(_assigned(cls)) - _declared(way)
                 assert not undeclared, (way.method, cls.__name__, sorted(undeclared))
 
@@ -986,10 +997,14 @@ def test_after_a_run_a_stop_and_a_restore_an_instance_holds_only_what_its_class_
     assert not _undeclared(machine.ways.instances)
     stopped = Run(Plan.of(model.program, configuration), (Breakpoint('tank.pause.step[0]'),))
     checkpoint = loads(dumps(stopped.run()))
+    if method == 'moving_declared':
+        # Older files include the four empty held-line slots immediately after the course.
+        ((_, _, data),) = dict(dict(decoded(checkpoint.saved))['ways'])['instances']
+        assert data[2:6] == tuple((f'lines.{name}', None) for name in ('since', 'slope', 'version', 'due'))
     assert not _undeclared(stopped.ways.instances)
     restored = Run.restored(Plan.of(model.program, checkpoint.configuration), checkpoint)
     assert not _undeclared(restored.ways.instances)
-    assert restored.resume().failure is None
+    assert restored.resume() == record
     assert not _undeclared(restored.ways.instances)
 
 

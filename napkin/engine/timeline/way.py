@@ -267,8 +267,8 @@ class Way(ABC):
     # them, each path takes its value again, and `restored` makes what derives from those values.
     # Every other attribute that an instance holds is in `derived`: its constructor, the run or
     # `restored` makes it again. Every way saves its course (`course`).
-    saved = 'course'
-    derived = 'run clock_rates arrival_amounts'
+    saved = derived = ''
+    reserved = ()  # empty fields retained in older checkpoint positions
     # The course of each set of the instance, by the id of the set: a count that grows where what a
     # read of the set gives for a time at or after the time of the instance can change, or its next
     # event (`next_course`, `peek_of`). A change that reaches one set of an instance leaves the course
@@ -279,11 +279,9 @@ class Way(ABC):
 
     @classmethod
     def state(cls):
-        """(the paths that a checkpoint saves of an instance of the class, the attributes that are made
-        again): what the classes of the method declare, from `Way` on."""
-        classes = [each for each in reversed(cls.__mro__) if issubclass(each, Way)]
-        saved = tuple(dict.fromkeys(path for each in classes for path in vars(each).get('saved', '').split()))
-        derived = frozenset(name for each in classes for name in vars(each).get('derived', '').split())
+        """Common state, then the method's explicitly ordered fields, independent of its bases."""
+        saved = ('course', *cls.saved.split())
+        derived = frozenset(('run', 'clock_rates', 'arrival_amounts', *cls.derived.split()))
         return saved, derived
 
     @property

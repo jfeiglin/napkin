@@ -434,10 +434,14 @@ def _instance(instance):
     ways = instance.run.ways
     keys = tuple(key for key in instance.keys if key in ways.sets and ways.sets[key][1] is instance)
     saved, _ = instance.state()
+    fields = [(path, _at(instance, path)) for path in saved]
+    # Moving solvers used to inherit the empty fields of held lines after the course.
+    if instance.reserved:
+        fields[1:1] = [(path, None) for path in instance.reserved]
     return (
         instance.method,
         keys,
-        (('arguments', instance.arguments), *((path, _at(instance, path)) for path in saved)),
+        (('arguments', instance.arguments), *fields),
     )
 
 
@@ -601,6 +605,9 @@ def _made(run, method, data, *, observe):
     way = WAYS[method]
     sets, keys, t, values = data['arguments']
     instance = way(run, sets, values, t, keys, data)
+    for path in way.reserved:
+        if data[path] is not None:
+            raise Malformed(f'the reserved field {path} of {method} must be empty')
     saved, _ = way.state()
     for path in saved:
         _put(instance, path, data[path])
