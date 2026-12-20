@@ -77,6 +77,9 @@ OPERATIONS = (
 )
 # The operations that the methods that move share: each has one definition, in `MovingTransfers`.
 SHARED = (
+    '_integrator',
+    '_advance_step',
+    '_followed_until',
     '_breaches',
     '_test_requests',
     '_start_steps',

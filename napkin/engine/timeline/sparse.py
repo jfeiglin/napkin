@@ -2873,7 +2873,6 @@ class Sparse(MovingTransfers, Way):
         a trial past the end of a kept step does not, as the step tested its end (`lookahead`). The
         solver that goes on from a kept step with its decision starts from the limit of the step cap of
         the solver that made the step (`limit`, `kept`), as that solver would have gone on."""
-        numerics = self.plan.numerics
         opening = []
 
         def field(at, state):
@@ -2884,20 +2883,10 @@ class Sparse(MovingTransfers, Way):
 
         # Time-keyed rows remain selected until the scheduled key. The incoming trial
         # may extend through its time band to bracket a simultaneous store bound.
-        self.below = False
         self.kink_cut = None
-        self.solver = loop.solver(
-            field,
-            t,
-            y.copy(),
-            until,
-            step=self.last_step,
-            rtol=numerics.rtol,
-            atol=self.atol,
-            sparsity=self.pattern(t, y),
+        self.solver, self.step_cap = self._integrator(
+            field, t, y.copy(), until, self.atol, test=test, timeless=self.timeless
         )
-        if test:
-            self._test_requests(t, y)  # the start of the segment, which Radau evaluated
         self.capture = CollocationRates(
             self.solver,
             lambda: self.last_rates,
@@ -2905,17 +2894,6 @@ class Sparse(MovingTransfers, Way):
             legs=itemgetter(0),
             again=self._sample,
             missed=self._missed,
-        )
-        # The cap compares the stores that no bound holds, and each held store that the field moves
-        # off its bound (`_compared`), with the field of `_read_field`.
-        self.step_cap = loop.Cap(
-            self.run.cap,
-            self._read_field,
-            numerics.rtol,
-            self.atol,
-            numerics.crossing,
-            rows=self._compared,
-            timeless=self.timeless,
         )
         if limit is not None:
             held = self.step_cap.limit
@@ -2932,12 +2910,7 @@ class Sparse(MovingTransfers, Way):
             self.decide(paid=True)
             if choose and self.direct:
                 self._anchor()
-            # Each producer has its next step before this one reads its end, in the order of the
-            # names of its rates (`following`), which no place in memory decides.
-            followed = dict.fromkeys(self.following.values())
-            for way in followed:
-                way.make_next()
-            until = min((until, *(way.peek() for way in followed)))
+            until = self._followed_until(until)
             if until <= self.t:
                 return  # the producer commits its due step before the next window
             with self.run.trial(self.t):
@@ -2968,31 +2941,10 @@ class Sparse(MovingTransfers, Way):
         # exactly at its bound: where only the window of the run ended there, the accepted state, the
         # Jacobian and the control of the step size stay valid.
         end_at(solver, until)
-        self.below = False
-        # A step that an event cuts ends at another state than the one that the solver accepted: the
-        # next segment starts there and tests it (`_test_requests`). The step is a trial at the time
-        # of the solver, ahead of the run in a look ahead (`lookahead`).
-        with self.run.trial(solver.t):
-            self.pending, self.contacts = loop.accept_step(
-                solver,
-                (
-                    self._faces,
-                    self._keys,
-                    self._releases,
-                    self._switches,
-                    self._rest_ends,
-                    self._kinks,
-                ),
-                breaches=self._breaches,
-                guard=self.guard_for(self.region.signs),
-                counter=self,
-                crossing=self.plan.numerics.crossing,
-                failed=self._failed,
-                first=self.first,
-                cap=self.step_cap,
-                capture=self.capture,
-                accepted=self._test_requests,
-            )
+        watches = self._faces, self._keys, self._releases, self._switches, self._rest_ends, self._kinks
+        self.pending, self.contacts = self._advance_step(
+            solver, watches, first=self.first, cap=self.step_cap, capture=self.capture
+        )
         self.band_contacts = []
         self._history_span()
         self.next_course()

@@ -631,7 +631,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     # segment that a moment kept (`kept`).
     saved = 'low high region.signs region.rows kept'
     derived = (
-        'region switch_layers switch_origins jumps held_problem still_rows atol step_atol rtol cap_turns '
+        'region switch_layers switch_origins jumps held_problem still_rows atol step_atol cap_turns '
         'prefix snapped trial armed following rated'
     )
 
@@ -643,12 +643,10 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         self.snapped = False  # wait at the moment until the other ways have arrived
         self.trial = None
         self.armed = None  # the bounds that the stores of the segment watch (`_bounds`)
-        numerics = self.plan.numerics
         self.amounts = MovingAmounts(len(self.leg_rows), t, None)
         self.amounts.clock_legs(self.leg_rows, self.place, self.plan, run.env)
         leg_scales = self.amounts.tolerances(run, (f'{name}.actual_rate' for name in self.leg_rows))
         self.step_atol = np.concatenate((self.atol, leg_scales))
-        self.rtol = numerics.rtol
         settings = {
             flow: list(map(nodes.ref, self.plan.settings_of(self.plan.flows[flow]))) for flow in self.flows
         }
@@ -990,7 +988,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                 'the read there'
             )
 
-    def _pattern(self):
+    def pattern(self, t, y):
         """The sparse pattern of the Jacobian of the field: each rate can read each store, and no rate
         reads the amount of a leg, so SciPy's differences move only the stores."""
         size = len(self.stores) + len(self.leg_rows)
@@ -1052,47 +1050,21 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         the last of them (a plain one, which the run commits), and the next segment starts there. The
         segment is a trial from the time of the way, and each of its steps a trial from the time of the
         solver (`Run.trial`)."""
-        numerics = self.plan.numerics
         start = self.t
         with self.run.trial(start):
-            self.former.below = False
-            solver = loop.solver(
+            solver, cap = self._integrator(
                 self._integrated_rates,
                 start,
                 np.concatenate((self.y, np.zeros(len(self.leg_rows)))),
                 until,
-                step=self.last_step,
-                rtol=self.rtol,
-                atol=self.step_atol,
-                sparsity=self._pattern(),
-            )
-            self._test_requests(start, self.y)  # the start of the segment, which the solver evaluated
-            cap = loop.Cap(
-                self.run.cap,
-                self._read_field,
-                self.rtol,
                 self.step_atol,
-                numerics.crossing,
-                rows=self._compared,
             )
             self.armed = self.faces.armed(self.low, self.high, releases=self.y)
-            guard = self.guard_for(self.region.signs)
+            watches = self._bounds, self._releases, self._switches, self._turns
             times, outputs, plain = [start], [], False
             while True:
                 try:
-                    with self.run.trial(float(solver.t)):
-                        step, events = loop.accept_step(
-                            solver,
-                            (self._bounds, self._releases, self._switches, self._turns),
-                            breaches=self._breaches,
-                            guard=guard,
-                            counter=self,
-                            crossing=numerics.crossing,
-                            failed=self._failed,
-                            first=start,
-                            cap=cap,
-                            accepted=self._test_requests,
-                        )
+                    step, events = self._advance_step(solver, watches, first=start, cap=cap)
                 except SimulationError:
                     if not outputs:
                         raise
@@ -1260,10 +1232,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         if self.snapped or self.pending is not None:
             return
         window = self.run.limit
-        followed = dict.fromkeys(self.following.values())
-        for way in followed:
-            way.make_next()
-        until = min((window, *(way.peek() for way in followed)))
+        until = self._followed_until(window)
         if self.t >= until:
             return  # a way that it follows commits its step that ends here first
         self.pending = self._next(until)

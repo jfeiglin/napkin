@@ -560,6 +560,63 @@ class MovingTransfers(Way):
         self.last_step = self.pending = self.brief_from = self.held_comparisons = None
         self.atol = np.array([self.run.amount_tolerance(name) for name in self.stores])
 
+    def _followed_until(self, until):
+        """Prepare each producer once, in rate order, before reading any endpoint."""
+        if not self.following:
+            return until
+        producers = dict.fromkeys(self.following.values())
+        for way in producers:
+            way.make_next()
+        return min(until, *(way.peek() for way in producers))
+
+    def _integrator(self, field, t, y, until, atol, *, test=True, timeless=False):
+        """Start a segment with one set of tolerances for the solver and the step cap.
+        A look ahead from a kept step has already checked the opening state."""
+        numerics = self.plan.numerics
+        self._request_state().below = False
+        solver = loop.solver(
+            field,
+            t,
+            y,
+            until,
+            step=self.last_step,
+            rtol=numerics.rtol,
+            atol=atol,
+            sparsity=self.pattern(t, y),
+        )
+        if test:
+            self._test_requests(t, y)
+        cap = loop.Cap(
+            self.run.cap,
+            self._read_field,
+            numerics.rtol,
+            atol,
+            numerics.crossing,
+            rows=self._compared,
+            timeless=timeless,
+        )
+        return solver, cap
+
+    def _advance_step(self, solver, watches, *, first, cap, capture=None):
+        """The solver can stand ahead of the run. All attempts share its trial clock,
+        branch guard, settings watch and counters. A cut starts a new segment that
+        validates its own opening in place of the discarded solver endpoint."""
+        self._request_state().below = False
+        with self.run.trial(float(solver.t)):
+            return loop.accept_step(
+                solver,
+                watches,
+                guard=self.guard_for(self.region.signs),
+                counter=self,
+                crossing=self.plan.numerics.crossing,
+                failed=self._failed,
+                first=first,
+                cap=cap,
+                capture=capture,
+                breaches=self._breaches,
+                accepted=self._test_requests,
+            )
+
     def _cap_field(self, field, first):
         """Keep the first reusable read of one step. Checked runs repeat the actual evaluation.
         Each method accounts for a read and restores its own side effects in `_again`."""
@@ -609,6 +666,14 @@ class MovingTransfers(Way):
         return dense.of_step(output, rows, weights)
 
     # ---- the hooks: what each method that moves gives of its own ---------------------------------
+
+    @abstractmethod
+    def pattern(self, t, y):
+        """The Jacobian sparsity pattern of a segment opening at t with state y."""
+
+    @abstractmethod
+    def _read_field(self, solution):
+        """The field read by the step cap on this dense solution."""
 
     @abstractmethod
     def _held_flags(self):

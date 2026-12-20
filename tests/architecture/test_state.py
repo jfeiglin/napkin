@@ -813,9 +813,9 @@ def owned(self, name, value):
 
 # The functions that make the next step of a way (`Way.make_next`): the one place of the run, between
 # two moments (`Run.ahead`, through `Ways.make_next`); a way that follows others, which asks them
-# first (`Sparse._prepare_step`, `MovingDeclared.make_next`); and a look ahead, which makes trial
+# first (`MovingTransfers._followed_until`); and a look ahead, which makes trial
 # steps and restores the way after them (`Sparse.lookahead`).
-MAKERS = frozenset({'Ways.make_next', 'Sparse._prepare_step', 'MovingDeclared.make_next', 'Sparse.lookahead'})
+MAKERS = frozenset({'Ways.make_next', 'MovingTransfers._followed_until', 'Sparse.lookahead'})
 # The functions that publish the answers of a way (`Ways.publish`): where it starts, where the run
 # arrives at a moment, and where an event of a way whose values hold settles in its instance.
 PUBLISHERS = frozenset({'Ways._hold', 'Ways.opening', 'Ways.sample', 'Run._settle_event'})
@@ -823,7 +823,20 @@ PUBLISHERS = frozenset({'Ways._hold', 'Ways.opening', 'Ways.sample', 'Run._settl
 # to the next moment that the run knows, and the window of a prediction that the run keeps.
 READS = frozenset({'peek', 'shared_value', '_window', '_kept_window'})
 # What a read may not call: a maker of a step, a publisher, the pruning of a queue.
-WRITERS = frozenset({'make_next', '_prepare_step', '_next', 'publish', 'prune', 'sample', 'opening'})
+WRITERS = frozenset(
+    {
+        'make_next',
+        '_followed_until',
+        '_advance_step',
+        '_integrator',
+        '_prepare_step',
+        '_next',
+        'publish',
+        'prune',
+        'sample',
+        'opening',
+    }
+)
 
 
 def _callers(attribute, module=None):

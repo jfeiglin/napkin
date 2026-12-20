@@ -15,11 +15,13 @@ import ast
 import inspect
 import textwrap
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from scipy.integrate import Radau
 
 from napkin.engine.continuous import scipy_adapter
+from napkin.engine.timeline.way import MovingTransfers
 from napkin.engine.timeline.ways import WAYS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -102,6 +104,39 @@ def test_no_class_of_a_method_steps_a_solver_itself():
         if _steps(ast.parse(textwrap.dedent(inspect.getsource(owner))))
     }
     assert not stepping, f'{sorted(stepping)} step a solver outside the loop'
+
+
+def test_the_moving_methods_enter_the_loop_in_one_place():
+    owner = Path(inspect.getfile(MovingTransfers)).relative_to(ROOT).as_posix()
+    uses = [
+        (path, name)
+        for path, tree in _modules()
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Attribute, ast.alias))
+        if (name := node.attr if isinstance(node, ast.Attribute) else node.name) in {'accept_step', 'Cap'}
+    ]
+    assert sorted(uses) == [(owner, 'Cap'), (owner, 'accept_step')]
+
+
+def test_a_follower_prepares_distinct_producers_before_reading_the_earliest_endpoint():
+    seen = []
+
+    class Producer:
+        def __init__(self, end):
+            self.end = end
+
+        def make_next(self):
+            seen.append(self.end)
+
+        def peek(self):
+            assert seen == [4, 2]
+            return self.end
+
+    first = Producer(4)
+    way = SimpleNamespace(following={'a': first, 'b': Producer(2), 'c': first})
+    assert MovingTransfers._followed_until(way, 5) == 2
+    seen.clear()
+    assert MovingTransfers._followed_until(way, 1) == 1
 
 
 def test_the_loop_steps_the_solver():
