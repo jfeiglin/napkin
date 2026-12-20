@@ -15,7 +15,7 @@ MOVING = (None, 'sparse', 'component', 'moving_declared')
 DELTA = 1e-6 - Numerics().comparison_factor
 
 
-def simulate(method, setting, expression, *, stocked=False, record_rates=False, other=5):
+def simulate(method, setting, expression, *, stocked=False, record_rates=False, other=5, horizon=2):
     text = 'plant:\n'
     if stocked:
         text += '    water: L = 10 L\n'
@@ -29,13 +29,14 @@ def simulate(method, setting, expression, *, stocked=False, record_rates=False, 
     if method == 'moving_declared':
         text += FREE_SOLVER
     program = compile_text(text, UNITS).program
-    return run(program, Configuration(Request(2, everything=record_rates), method=method))
+    return run(program, Configuration(Request(horizon, everything=record_rates), method=method))
 
 
 def assert_breach(record, expected):
     assert record.failure is not None and record.failure.detail('kind') == 'bad_setting'
     assert record.end == record.failure.t
     assert record.end == pytest.approx(expected, abs=Numerics().crossing, rel=0)
+    assert float(record.failure.detail('message').rsplit(' at ', 1)[1].removesuffix(' h')) == record.end
 
 
 def dip(center, depth='0.000001'):
@@ -126,6 +127,28 @@ def test_a_nonpolynomial_setting_is_checked_at_the_step_cap_clock_multiple(setti
 def test_an_earlier_switch_masks_the_dip_of_the_old_branch(method, setting):
     expression = f'1 L/h if t >= 0.5 h else {dip(0.812345)}'
     assert simulate(method, setting, expression, stocked=True).failure is None
+
+
+@pytest.mark.parametrize('method', MOVING)
+@pytest.mark.parametrize(
+    ('setting', 'expression', 'other'),
+    [
+        ('inflow.request', '(abs(t / (1 h) - 2.9) - 0.1) * (1 L/h)', 5),
+        ('capacity', '(2.8 - t / (1 h)) * (1 L/h) if t < 2.9 h else 1 L/h', 0),
+    ],
+)
+def test_a_switch_cannot_hide_the_breach_on_its_incoming_arm(method, setting, expression, other):
+    # Both incoming arms fall at 1 L/h² through zero at 2.8 h. The outgoing arm
+    # has recovered by the next regular clock read at 3 h.
+    record = simulate(method, setting, expression, stocked=True, other=other, horizon=4)
+    assert_breach(record, 2.8 + Numerics().comparison_factor)
+
+
+@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
+def test_a_short_capacity_dip_on_a_direct_flow_stops_before_the_switch(method):
+    expression = '(abs(t / (1 h) - 2.9) - 0.000001) * (1 L/h)'
+    record = simulate(method, 'capacity', expression, other=0, record_rates=True, horizon=4)
+    assert_breach(record, 2.9 - 1e-6 + Numerics().comparison_factor)
 
 
 @pytest.mark.parametrize('method', ['sparse', 'moving_declared'])

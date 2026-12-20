@@ -1083,7 +1083,8 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
                     with self.run.trial(float(solver.t)):
                         step, events = loop.accept_step(
                             solver,
-                            (self._bounds, self._releases, self._switches, self._turns, self._breaches),
+                            (self._bounds, self._releases, self._switches, self._turns),
+                            breaches=self._breaches,
                             guard=guard,
                             counter=self,
                             crossing=numerics.crossing,

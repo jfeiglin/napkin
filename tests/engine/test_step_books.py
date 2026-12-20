@@ -236,11 +236,20 @@ def test_a_step_whose_nodes_past_its_event_read_another_field_is_taken_again_to_
         if start < 1.0 <= end:
             yield 1.0, 'clock', 'time'
 
+    prefixes = []
+
+    def breaches(solution, start, end, y):
+        # Both tries must check the incoming arm up to the contact, including
+        # when the contact is exactly the endpoint of the retried step.
+        prefixes.append((solution.t, end, y))
+        return ()
+
     solver = Radau(field, 0.0, [1.0], 10.0, rtol=1e-9, atol=1e-12, first_step=5.0)
     capture = CollocationRates(solver, lambda: latest[0], (0.0, np.array([0.5, 0.5])))
     step, events = loop.accept_step(
         solver,
         [clock],
+        breaches=breaches,
         guard=None,
         counter=counter(),
         crossing=1e-8,
@@ -248,6 +257,7 @@ def test_a_step_whose_nodes_past_its_event_read_another_field_is_taken_again_to_
         first=-math.inf,
         capture=capture,
     )
+    assert prefixes == [(5.0, 1.0, None)] + ([(1.0, 1.0, None)] if stops else [])
     assert events == [(1.0, 'clock', 'time')]
     assert (step.start, step.end, step.ended) == (0.0, 1.0, True)
     np.testing.assert_allclose(step.y, [0.0], atol=1e-15)

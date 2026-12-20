@@ -446,6 +446,21 @@ def _shorter(problem, tried, crossing, at):
     raise rate_failure(at, problem) from None
 
 
+def _events(taken, y, watches, breaches):
+    """Locate contacts first. Check the incoming settings only as far as the first contact.
+
+    A solver read beyond a switch can use the authored value instead of the held arm.
+    It says nothing about the arm just before the switch. At a cut the watch therefore
+    gets no tested endpoint, even if the switch coincides with the solver's endpoint.
+    """
+    start, end, solution = taken.start, taken.end, taken.solution
+    events = [event for watch in watches for event in watch(solution, start, end, y)]
+    if breaches is not None:
+        cut = min(at for at, _, _ in events) if events else end
+        events.extend(breaches(solution, start, cut, None if events else y))
+    return events
+
+
 def accept_step(
     solver,
     watches,
@@ -458,6 +473,7 @@ def accept_step(
     cap=None,
     capture=None,
     accepted=None,
+    breaches=None,
 ):
     """One accepted step of `solver`, and the `Step` that it makes pending, with its events.
 
@@ -538,7 +554,7 @@ def accept_step(
     if end < solver.t_bound and not taken.line:
         counter.last_step = float(next_step(solver))
     y = solution(end)
-    events = [event for watch in watches for event in watch(solution, start, end, solver.y)]
+    events = _events(taken, solver.y, watches, breaches)
     cut = min((at for at, _, _ in events), default=end)
     kinks = [event for event in events if event[2] == KINK and event[0] < end]
     again = start < cut < end and not taken.line
@@ -549,7 +565,7 @@ def accept_step(
         y = solution(end)
         # The step taken again ends where the solver stands: at the kink that it was taken to, short of
         # it, or at an event of another kind that it finds.
-        events = [event for watch in watches for event in watch(solution, start, end, solver.y)]
+        events = _events(taken, solver.y, watches, breaches)
         events = [event for event in events if event[2] != KINK]
         first_kink = next((event for event in kinks if event[0] == cut), None)
         if first_kink is not None and not events and end == cut:
