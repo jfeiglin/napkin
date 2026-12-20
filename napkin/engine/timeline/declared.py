@@ -1229,7 +1229,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
 
     def peek(self):
         """The end of the next segment (`make_next`), or inf for a way with none: a read."""
-        return math.inf if self.snapped or self.pending is None else self.pending.end
+        return math.inf if self.snapped else self._pending_end()
 
     def arrive(self, t, through):
         """`Way.arrive`: the way has no queue of lines to prune (`HeldLines.arrive`). Its next
@@ -1391,9 +1391,6 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         )
         segment.followed = followed
         self.pending = segment
-
-    def _pending_amounts(self, t):
-        return self._amounts(self.pending.solution, self.amounts.through, t)
 
     def _incoming_state(self, t):
         segment = self.pending

@@ -499,8 +499,7 @@ class MovingTransfers(Way):
     store, the amount of a leg, the level on the incoming step, whether a moment leaves the next step
     or segment as it is, and the plain data of a step or a segment that a moment keeps): a method gives
     its own part of one at a hook (`_held_flags`, `_operand_moves`, `_side`, `_event_store`,
-    `_event_words`, `_stopped_way`, `_located`, `_pending_amounts`, `_incoming_state`,
-    `_pending_end`)."""
+    `_event_words`, `_stopped_way`, `_located`, `_incoming_state`)."""
 
     moves = True
     _selected_guard = None  # the guard of the arms that the solver last selected (`guard_for`)
@@ -687,11 +686,6 @@ class MovingTransfers(Way):
         """The events located on the pending step: (time, owner, kind) of each."""
 
     @abstractmethod
-    def _pending_amounts(self, t):
-        """What the legs carry on the pending step through t: an amount for each row, or the one
-        amount of amounts that hold a single leg (`MovingAmounts.single`)."""
-
-    @abstractmethod
     def _incoming_state(self, t):
         """The state on the incoming step or segment at t, also past its end up to a moment that it
         joins, or None where no step gives it (`incoming_level` then reads `level_at`)."""
@@ -829,6 +823,10 @@ class MovingTransfers(Way):
             for _, owner, kind in events
         )
         return f'{found}: the segment ends at its start, at {said}'
+
+    def _pending_amounts(self, t):
+        """What the legs carry from the booked position through t on a step or segment."""
+        return self._amounts(self.pending.solution, self.amounts.through, t)
 
     def _pending_amount(self, row, t):
         """The amount that the connection of `row` carries on the pending step through t, which the
@@ -1280,7 +1278,8 @@ class MovingTransfers(Way):
         return turn
 
     def _pending_end(self):
-        return self.pending.end
+        """A step and a segment expose the same endpoint. No prepared window gives no limit."""
+        return inf if self.pending is None else self.pending.end
 
     def outlasts(self, t):
         """Whether a moment at time t leaves the next step or segment of the way as it is: it goes on past
@@ -1347,7 +1346,7 @@ class MovingTransfers(Way):
     def probe_until(self):
         """A read after a moment (`Triggers._apart`) can follow a prepared trajectory only through its
         endpoint."""
-        return self._pending_end() if self.pending is not None else inf
+        return self._pending_end()
 
     def _transferred(self, name, t):
         row = self.leg_rows[name]

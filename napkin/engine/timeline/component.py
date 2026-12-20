@@ -318,10 +318,10 @@ class ComponentWay(Sparse):
 
     def linear(self, store):
         """The line of a store through the next step where it is one of constant rates, else None."""
-        pending = self.pending
-        if pending is not None and isinstance(pending[2], Affine):
+        solution = self.pending.solution if self.pending is not None else None
+        if isinstance(solution, Affine):
             k = self.place[store]
-            return float(pending[2].initial[k]), float(pending[2].slope[k]), float(pending[2].start)
+            return float(solution.initial[k]), float(solution.slope[k]), float(solution.start)
         return super().linear(store)
 
     def _motion_of(self, output, rows, weights):
@@ -335,8 +335,12 @@ class ComponentWay(Sparse):
 
     def _step_state(self, t, *, incoming=False):
         pending = self.pending
-        if pending is not None and isinstance(pending[2], (Affine, MatrixExponential)) and t <= pending[0]:
-            return pending[2].initial  # the state at the start of the closed form
+        if (
+            pending is not None
+            and t <= pending.start
+            and isinstance(pending.solution, (Affine, MatrixExponential))
+        ):
+            return pending.solution.initial  # the state at the start of the closed form
         return super()._step_state(t, incoming=incoming)
 
     def _solution_data(self, solution):

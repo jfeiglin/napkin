@@ -295,11 +295,12 @@ def test_the_amounts_of_the_legs_at_one_time_are_made_one_time(method, monkeypat
     run, way = stopped(method)
     solution, through = way.pending.solution, way.amounts.through
     assert through == run.now
+    assert way.probe_until == way.peek() == way.pending.end
     t = 0.5 * (through + way.pending.end)
     rows = sorted(way.leg_rows.values())
     calls = counted(monkeypatch, type(way), '_transfer_amount')
     found = [[way._pending_amount(row, t) for row in rows] for _ in range(3)]
-    assert len(calls) == 1
+    assert calls == [(solution, through, t)]
     expected = [way._transfer_amount(solution, through, t)[row] for row in rows]
     assert found == [expected] * 3 and all(amount > 0 for amount in expected)
 

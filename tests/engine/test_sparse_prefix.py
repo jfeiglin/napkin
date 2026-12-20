@@ -76,15 +76,16 @@ def test_an_observation_keeps_the_rest_of_the_step_and_books_and_records_it_once
     way.last_step = 1
     way.make_next()  # a read makes no step: the run makes it between two moments (`Run.ahead`)
     end = way.peek()
-    start, _, solution, y, _ = way.pending
+    proposed = way.pending
     t = end / 4
     run.now = t
     way.observe(t)
     # The step goes on past t with no solver: its end, its state there and its dense output stay.
     kept = way.pending
-    assert way.solver is None and kept[:2] == (start, end) and kept.y.tolist() == y.tolist()
-    times = np.linspace(start, end, 7)
-    assert kept.solution(times).tobytes() == solution(times).tobytes()
+    assert way.solver is None and kept.start == proposed.start and kept.end == end
+    assert kept.y.tolist() == proposed.y.tolist()
+    times = np.linspace(proposed.start, end, 7)
+    assert kept.solution(times).tobytes() == proposed.solution(times).tobytes()
     assert way.amounts.through == way.t == way.recorded_through == t
     for pipe, expected in [('tank.fill', t + t * t / 2), ('tank.drain', t / 2 + t * t / 8)]:
         assert float(way.transferred(pipe, t)) == pytest.approx(expected, rel=1e-12)
@@ -100,7 +101,7 @@ def test_an_observation_keeps_the_rest_of_the_step_and_books_and_records_it_once
     assert way.peek() == end
     way.step()
     way.make_next()
-    assert way.peek() > end and way.pending[0] == end and way.solver is not None
+    assert way.peek() > end and way.pending.start == end and way.solver is not None
 
 
 def plain(data):
@@ -162,8 +163,8 @@ def test_a_moment_that_does_not_change_a_way_keeps_its_step_through_a_checkpoint
     live = Run(Plan.of(program, configuration), (Breakpoint(f'tank.{alarm}.step[0]'),))
     stop = live.run()
     way = live.ways.instance_of('pond.water')
-    assert way.solver is None and way.pending[0] < stop.stop.t < way.pending[1]
-    assert way.pending[0] < way.amounts.through == way.t == way.recorded_through <= stop.stop.t
+    assert way.solver is None and way.pending.start < stop.stop.t < way.pending.end
+    assert way.pending.start < way.amounts.through == way.t == way.recorded_through <= stop.stop.t
     assert way.stands(stop.stop.t) == (way.t < stop.stop.t)
     assert plain(way.kept) and dict(way.kept)['solution'][0] == form
     again = Run.restored(Plan.of(program, configuration), loads(dumps(stop)))
@@ -282,7 +283,7 @@ def test_a_step_is_recorded_from_what_it_computed_without_reading_a_rate_again(m
     way.last_step = 1
     way.make_next()  # a read makes no step: the run makes it between two moments (`Run.ahead`)
     end = way.peek()
-    solution = way.pending[2]
+    solution = way.pending.solution
     opening = way.values(0.0, solution(0.0))[0]
 
     def read_rate(t, y):

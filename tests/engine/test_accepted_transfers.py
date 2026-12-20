@@ -43,7 +43,7 @@ def test_event_cut_preserves_each_accepted_leg(method, cycle):
             way = machine.ways.instance_of(names[0])
             assert way.method == method
             time = machine.now
-            end = way.pending[1] if method == 'sparse' else way.pending.end
+            end = way.pending.end
             before = [way.transferred(name, time) for name in names]
             finish()
             after = [way.transferred(name, time) for name in names]
@@ -292,8 +292,7 @@ def test_individual_clock_legs_preserve_exact_prefixes_in_mixed_groups(
         assert way.method == method and run.ways.instance_of('plant.supply') is way
         time = run.now
         if time == 0.5 and way.pending is not None:
-            proposed = way.pending[1] if method == 'sparse' else way.pending.end
-            assert proposed > time
+            assert way.pending.end > time
         before = tuple(way.transferred(name, time) for name in names)
         finish(run)
         current = run.ways.instance_of('plant.delivery')

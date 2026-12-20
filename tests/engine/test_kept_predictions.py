@@ -281,7 +281,7 @@ def searched(program, configuration, before):
                 moments.append(self.now)
             for connected, instance in self.ways.sets.values():
                 if connected.way == SPARSE and instance.pending is not None:
-                    steps.add((float(instance.pending[0]), float(instance.pending[1])))
+                    steps.add((float(instance.pending.start), float(instance.pending.end)))
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(Triggers, '_next', counting)

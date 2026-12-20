@@ -84,7 +84,7 @@ def test_projected_first_step_has_its_own_raw_and_assembled_history(model):
         projected = observation.history(WATER).pieces
         assert projected[-1] == view._histories['tank.water'].pieces[-1]
         assert projected[-1].curve.length == end
-        assert projected[-1].at(at) == pytest.approx(way.pending[2](at)[0], rel=1e-14)
+        assert projected[-1].at(at) == pytest.approx(way.pending.solution(at)[0], rel=1e-14)
         assert isinstance(observation.value(WATER, math.nextafter(at, math.inf)), Unavailable)
         assert tuple(run.recorder.pieces.get('tank.water', ())) == live_raw
         assert run.recorder._histories == live_histories
@@ -221,6 +221,7 @@ def test_private_prefix_uses_the_same_joint_fit_as_the_completed_step(model):
     """One stock's subdivided fit also supplies the common grid of its held neighbour."""
     import numpy as np
 
+    from napkin.engine.continuous.loop import Step
     from napkin.engine.continuous.scipy_adapter import step_solution
     from napkin.engine.timeline.record import fitted
 
@@ -239,7 +240,7 @@ def test_private_prefix_uses_the_same_joint_fit_as_the_completed_step(model):
     way.atol = np.array([1e-8, 1e-8])
     way.kept_flows = []
     way.t = start
-    way.pending = (start, end, solution, solution(end), False)
+    way.pending = Step(start, end, solution, solution(end), False)
     way._history_span()
     # The step is booked through its end, as a moment books it: a record never passes the booked time.
     way.t = end

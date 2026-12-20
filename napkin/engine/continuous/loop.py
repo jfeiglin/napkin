@@ -41,6 +41,7 @@ events of a step) and its booking. The loop owns what is the same for every meth
 
 import math
 from bisect import bisect_left, bisect_right
+from dataclasses import dataclass
 from heapq import merge
 from itertools import groupby
 from typing import Any, NamedTuple
@@ -83,7 +84,8 @@ FAILED = (SimulationError, ExpressionError, ArithmeticError)
 KINK = 'kink'
 
 
-class Step(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class Step:
     """A pending step: from `start` to `end`, its dense `solution`, the state `y` at `end`, and whether
     its segment `ended` there, at an event other than a kink."""
 

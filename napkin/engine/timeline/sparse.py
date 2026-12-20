@@ -1298,7 +1298,6 @@ class Sparse(MovingTransfers, Way):
         pending = self.pending
         if pending is None or self.solver is not None or not self.stores:
             return None
-        start, end, solution, y, ended = pending
         line = ranks = None
         if self._held_lines:
             line = float(self.held_since), tuple(self.held_slopes.tolist())
@@ -1307,8 +1306,11 @@ class Sparse(MovingTransfers, Way):
                 (switch_texts(pair), tuple(sorted(flows))) for pair, flows in self.rank_switches.items()
             )
         return (
-            ('step', (float(start), float(end), tuple(y.tolist()), bool(ended))),
-            ('solution', self._solution_data(solution)),
+            (
+                'step',
+                (float(pending.start), float(pending.end), tuple(pending.y.tolist()), bool(pending.ended)),
+            ),
+            ('solution', self._solution_data(pending.solution)),
             ('contacts', tuple(map(self._event_data, self.contacts))),
             ('band', tuple(map(self._event_data, self.band_contacts))),
             ('recorded', self.recorded_through),
@@ -1386,7 +1388,7 @@ class Sparse(MovingTransfers, Way):
         step, of the decision of its next segment, which its door made (`decide`). A read: it decides
         nothing (`_decided`)."""
         pending = self.pending
-        y = self.y if pending is None else self._dense(pending[2], t)
+        y = self.y if pending is None else self._dense(pending.solution, t)
         self._decided()
         with self._reading_rates():
             primary, carried = self._read_values(t, y)
@@ -2579,7 +2581,7 @@ class Sparse(MovingTransfers, Way):
         problem = None
         while end > start:
             try:
-                return end, tuple(self._record(self.pending[2], start, end)), problem
+                return end, tuple(self._record(self.pending.solution, start, end)), problem
             except _RateSample as failure:
                 # All samples lie strictly before the right endpoint.
                 if not start <= failure.at < end:
@@ -2597,7 +2599,7 @@ class Sparse(MovingTransfers, Way):
         (`locate.first_change`, placed `OUTSIDE`). So each sample of a fit that ends there is before
         it, and has a value where the rates have none from one time on. A step that has no rates at
         its start gives its start."""
-        solution, found = self.pending[2], {failure.at: failure.problem}
+        solution, found = self.pending.solution, {failure.at: failure.problem}
 
         def valued(at):
             """1 where the network gives the rates at the time `at`, and -1 where it has none."""
@@ -2669,16 +2671,17 @@ class Sparse(MovingTransfers, Way):
         rows end where they have one, as at the own contact of a step (`_valid_end`). The next step
         starts at the moment, with the decisions made there; where it has no rates there, it stops
         the run there (`loop.rate_failure`)."""
+        pending = self.pending
         if self._history_rows is None:
-            if self._collocated(self.pending[2]):
-                rows = tuple(self._record(self.pending[2], self.pending[0], self._history_end))
+            if self._collocated(pending.solution):
+                rows = tuple(self._record(pending.solution, pending.start, self._history_end))
                 self._history_rows = math.inf, rows, None
             else:
-                self._history_rows = self._fit_incoming(self.pending[0], self._history_end)
+                self._history_rows = self._fit_incoming(pending.start, self._history_end)
         end, rows, problem = self._history_rows
         # A coalesced contact can extend the dense step to the authored clock.
         # All observations use that actual extension, including the terminal flush.
-        extension = max(self.pending[1], self.t)
+        extension = max(pending.end, self.t)
         if extension > end and problem is None:
             reached, extra, problem = self._fit_incoming(end, extension)
             if problem is not None and self.run.clock.within(end, extension):
@@ -2690,20 +2693,20 @@ class Sparse(MovingTransfers, Way):
         """A positive part of the pending step through t has not yet reached the recorder. A step of the
         solver gives the recorder one piece of each value for the whole step (`_record`): once a cut
         inside it recorded the step (`cut`), the recorder holds it as far as its end."""
-        if self.pending is None:
+        pending = self.pending
+        if pending is None:
             return False
-        start, end, solution = self.pending[:3]
-        after = start if self.recorded_through is None else max(start, self.recorded_through)
-        if after > start and self.t <= end and self._collocated(solution):
+        after = pending.start if self.recorded_through is None else max(pending.start, self.recorded_through)
+        if after > pending.start and self.t <= pending.end and self._collocated(pending.solution):
             return False
-        return after < min(t, max(end, self.t))
+        return after < min(t, max(pending.end, self.t))
 
     def trajectory_rows(self, t):
         """Canonical unposted openings strictly before t, shared by demand views and the live recorder."""
         if not self.has_unrecorded(t):
             return
-        start, pending_end = self.pending[:2]
-        t = min(t, max(pending_end, self.t))
+        start = self.pending.start
+        t = min(t, max(self.pending.end, self.t))
         after = start if self.recorded_through is None else max(start, self.recorded_through)
         end, rows, problem = self._incoming_rows()
         if problem is not None and t > end:
@@ -2733,20 +2736,20 @@ class Sparse(MovingTransfers, Way):
 
     def _history_span(self):
         """The end of the pending step, whose rows the recorder makes once (`_incoming_rows`)."""
-        self._history_end = self.pending[1]
+        self._history_end = self.pending.end
         self._history_rows = None
 
     def commit_through(self, t):
         """Pay the physical transfer through t once, independent of history observations."""
-        if self.pending is None:
+        pending = self.pending
+        if pending is None:
             return
-        start, end, solution, _, _ = self.pending
-        start = max(start, self.t)
+        start = max(pending.start, self.t)
         if t <= start:
             return
-        self._accept(solution, start, t)
+        self._accept(pending.solution, start, t)
         self.t = float(t)
-        self.y = self.pending[3] if t == end else np.array(self._dense(solution, t), dtype=float)
+        self.y = pending.y if t == pending.end else np.array(self._dense(pending.solution, t), dtype=float)
         self._drift = None
         self._undecide()
 
@@ -2805,7 +2808,7 @@ class Sparse(MovingTransfers, Way):
 
     def peek(self):
         """The end of the next step of the solver (`make_next`), or inf for a way with none: a read."""
-        return math.inf if self.pending is None else self.pending[1]
+        return self._pending_end()
 
     def _snapshot(self):
         """What a trial step changes, for `_restore`: the step with its contacts and history, the
@@ -3084,20 +3087,15 @@ class Sparse(MovingTransfers, Way):
         if self.stores and start < end:
             self._book(solution, start, end)
 
-    def _pending_end(self):
-        return self.pending[1]
-
-    def _pending_amounts(self, t):
-        return self._amounts(self.pending[2], self.amounts.through, t)
-
     def step(self, levels=()):
         """Commit the next step: the stores and the rates of the set move through it. The rest of a step
         that a moment kept (`cut`: it booked the start of the step) that ends with no contact (a kink of
         its sharing is none: `_kinks`) goes on with the decision of its segment (`kept`), as a step of a
         solver that no moment cut goes on with its own, and its stores stay on the lines of their held
         rates (`_record`). Any other end of a step decides again."""
-        start, end, _, y, ended = self.pending
-        kept = self.solver is None and start < self.t
+        pending = self.pending
+        end, y, ended = pending.end, pending.y, pending.ended
+        kept = self.solver is None and pending.start < self.t
         self.advance(end)
         self.pending, self._history_rows, self._drift = None, None, None
         self.next_course()
@@ -3125,20 +3123,20 @@ class Sparse(MovingTransfers, Way):
         that a moment kept has no solver (`cut`): a trial solver starts at its end, with the decision
         of its segment. A step whose solver an earlier look ahead took keeps what that one found."""
         pending = self.pending
-        if pending is None or pending[4] or not t <= pending[1] < through:
+        if pending is None or pending.ended or not t <= pending.end < through:
             return
-        kept_step = self.solver is None and self.capture is None and self._collocated(pending[2])
+        kept_step = self.solver is None and self.capture is None and self._collocated(pending.solution)
         if self.solver is None and not kept_step:
             return
         limit = min(through, self.run.limit)
-        if pending[1] >= limit:
+        if pending.end >= limit:
             return
         snapshot = self._snapshot()
         try:
             if kept_step:
-                self._new_solver(pending[1], pending[3], limit, test=False, limit=self.kept_limit)
-                self.first = pending[0]  # the progress rule reads the start of the kept step
-            while self.pending[1] < limit and not self.pending[4]:
+                self._new_solver(pending.end, pending.y, limit, test=False, limit=self.kept_limit)
+                self.first = pending.start  # the progress rule reads the start of the kept step
+            while self.pending.end < limit and not self.pending.ended:
                 self.pending = None
                 self.make_next(limit)
             found = self.contacts
@@ -3182,14 +3180,13 @@ class Sparse(MovingTransfers, Way):
 
     def snap(self, t=None, through=None):
         """Commit the incoming piece at the moment's time and put its due stores on their bounds."""
-        start, end, solution, y, ended = self.pending
-        at = end if t is None else t
-        through = end if through is None else through
-        if at != end:
-            y = np.array(solution(at), dtype=float)
+        pending = self.pending
+        at = pending.end if t is None else t
+        through = pending.end if through is None else through
+        y = pending.y if at == pending.end else np.array(pending.solution(at), dtype=float)
         met = self._on_contacts(through, y)
         located = self._located()
-        self.pending = loop.Step(start, at, solution, y, ended)
+        self.pending = loop.Step(pending.start, at, pending.solution, y, pending.ended)
         stores, rates, _ = self.step()
         self.contacted = tuple(pair for when, pair, kind in located if when <= through and kind == 'switch')
         return stores + rates, met
@@ -3221,10 +3218,10 @@ class Sparse(MovingTransfers, Way):
         record of the run that did not stop, bit for bit."""
         changed = ()
         if through is not None and self.pending is not None:
-            end = self.pending[1]
+            end = self.pending.end
             contact = any(self.contacts_at(t, through))
             if end <= t or contact:
-                intrinsic = contact or self.pending[4] or self.kink_at(end)
+                intrinsic = contact or self.pending.ended or self.kink_at(end)
                 found, met = self.snap(t, through)
                 changed = (*found, *met) if intrinsic else ()
         self.cut(t)
@@ -3238,7 +3235,7 @@ class Sparse(MovingTransfers, Way):
         way that a checkpoint at t makes again holds the same step (`kept`), so both runs start the
         same solvers (docs/design/decisions.md, change 39)."""
         pending = self.pending
-        if pending is None or self.solver is not None or not self.stores or not pending[0] < self.t < t:
+        if pending is None or self.solver is not None or not self.stores or not pending.start < self.t < t:
             return False
         return self.outlasts(t)
 
@@ -3251,8 +3248,8 @@ class Sparse(MovingTransfers, Way):
         the same step, and so starts the same solvers (docs/design/decisions.md, change 39)."""
         pending = self.pending
         if pending is not None:
-            self.advance(min(t, pending[1]))
-            if t > pending[0]:
+            self.advance(min(t, pending.end))
+            if t > pending.start:
                 self.contacted = ()
             if self.stores and self.outlasts(t):
                 if self.solver is not None:
@@ -3276,13 +3273,13 @@ class Sparse(MovingTransfers, Way):
 
     def _step_state(self, t, *, incoming=False):
         """Read the pending step. An incoming contact can read beyond its end."""
-        if self.pending is None or not self.stores:
+        pending = self.pending
+        if pending is None or not self.stores:
             return self.y
-        start, end, solution, _, _ = self.pending
-        if t <= start:
+        if t <= pending.start:
             # A moment can commit a prefix and advance self.y inside this step.
-            return solution.y_old
-        return self._dense(solution, t if incoming else min(t, end))
+            return pending.solution.y_old
+        return self._dense(pending.solution, t if incoming else min(t, pending.end))
 
     def _incoming_state(self, t):
         return None if self.pending is None else self._step_state(t, incoming=True)
@@ -3294,8 +3291,7 @@ class Sparse(MovingTransfers, Way):
         pending = self.pending
         if not self.stores or pending is None or t <= self.t:
             return self.y if not self.stores or t == self.t else None
-        _, end, solution, y, _ = pending
-        return y if t == end else self._dense(solution, t)
+        return pending.y if t == pending.end else self._dense(pending.solution, t)
 
     def _segment_signs(self):
         return self.signs
@@ -3368,6 +3364,6 @@ class Sparse(MovingTransfers, Way):
             pending = self.pending
             if pending is None:
                 return dense.held(self.y[rows], w)
-            return self._form_of(forms, pending[2], rows, w)(start, end)
+            return self._form_of(forms, pending.solution, rows, w)(start, end)
 
         return piece
