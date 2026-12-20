@@ -140,7 +140,7 @@ class Lines(HeldLines):
         self.t0 = float(t)
         self.sets = list(sets)  # its sets, which a checkpoint names (`saved.py`)
         keys = self.keys = list(keys)
-        self.run, self.recorder, self.columns = run, run.recorder, Columns(run)
+        self.run, self.recorder, self.columns = run, run.recorder, Columns(run, sets)
         stores = [name for connected in sets for name in connected.stores]
         self.net, self.layout, self.recorded = network_of(run, sets, stores)
         self.flows, self.stores = self.net.flows, stores

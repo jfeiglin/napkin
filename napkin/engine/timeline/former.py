@@ -514,8 +514,8 @@ class Former(Sharing):
         self.declared = run.plan.solvers[connected.solver]
         self.where = f'the solver {self.declared.id}'
         self.connected, self.layout = connected, layout
-        self.columns = Columns(run)
-        defined = {name for name in connected.formulas if run.plan._is_rate(name)}
+        self.columns = Columns(run, (connected,))
+        defined = self.columns.defined
         self.region = Region(defined=defined) if defined else None
         plan = self.plan
         # The engine names that are unknowns of the problem: the value of each flow, and the results.

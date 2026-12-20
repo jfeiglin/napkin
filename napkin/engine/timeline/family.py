@@ -50,8 +50,11 @@ from .reads import Reads, lazily
 class Columns:
     """The values of engine names at a time (see the module), for one run."""
 
-    def __init__(self, run):
+    def __init__(self, run, sets):
         self.run, self.plan = run, run.plan
+        # A stock field expands local meter rates as formulas. Rates in
+        # Connected.rates still come from the earlier set that published them.
+        self.defined = {name for connected in sets for name in connected.formulas if self.plan._is_rate(name)}
 
     def one(self, name, t):
         """The value of one engine name at time t."""
@@ -61,14 +64,17 @@ class Columns:
         """The values of engine names at time t, as an array in their order."""
         return walked(self._at(list(names), float(t), _Known(), set()))
 
+    def _formula(self, name):
+        value = self.plan.values.get(name)
+        return value if value is not None and (value.kind == FORMULA or name in self.defined) else None
+
     def _derived(self, name):
         """Whether a value is computed from others where it is read: a formula, or a read of resolved
         entries (a reduction or a keyed read)."""
         collection = self.plan.collections.get(name)
         if collection is not None:
             return not collection.dynamic
-        value = self.plan.values.get(name)
-        return value is not None and value.kind == FORMULA
+        return self._formula(name) is not None
 
     def _one(self, name, t, known, waiting):
         """The computation of `one` (`fold.walked`). `known` keeps what this read found, a value or
@@ -77,12 +83,11 @@ class Columns:
         plan, run = self.plan, self.run
         if name == 't':
             return t
-        value = plan.values.get(name)
-        kind = value.kind if value is not None else None
-        if kind == FORMULA:
+        if (value := self._formula(name)) is not None:
+            node = value.read_node()
             return (
                 yield from self._evaluated(
-                    name, lambda read: lazily(value.node, read, plan.units, t), t, known, waiting
+                    name, lambda read: lazily(node, read, plan.units, t), t, known, waiting
                 )
             )
         collection = plan.collections.get(name)
@@ -271,7 +276,7 @@ class Family(HeldLines):
         self.sets = list(sets)  # its sets, one for each row, which a checkpoint names (`saved.py`)
         self.keys = list(keys)
         self.set_rows = {key: k for k, key in enumerate(keys)}
-        self.run, self.recorder, self.columns = run, run.recorder, Columns(run)
+        self.run, self.recorder, self.columns = run, run.recorder, Columns(run, sets)
         flows = [plan.flows[connected.flows[0]] for connected in sets]
         self.flows = [flow.name for flow in flows]
         stores = sorted({end for flow in flows for end in (flow.source, flow.sink) if end is not None})

@@ -5,12 +5,106 @@ import math
 import pytest
 
 from napkin.engine import read
+from napkin.engine.timeline import dumps, loads
+from napkin.program.checkpoint import Breakpoint
+from napkin.program.config import Configuration, Request
+from napkin.session import Session
 from tests.engine.test_rate_method_parity import FREE_METHODS, simulate
 
 FEED_SOLVER = """    share = solver:
         solve_for:
             this.feed.actual_rate
 """
+
+
+@pytest.mark.parametrize('method', FREE_METHODS)
+def test_a_stock_reads_the_current_meter_allocation_at_each_settlement(method):
+    source = """plant:
+    water: L = 0 L
+    flow meter: SOURCE -> SINK
+        request = 1 L/h
+        capacity = 3 L/h
+    flow feed: SOURCE -> this.water
+        request = formula(this.meter.actual_rate + 2 L/h)
+"""
+    if method in ('declared', 'moving_declared'):
+        source += FEED_SOLVER
+    source += """    raise_meter = event():
+        after 1 h:
+            this.meter.request = 2 L/h
+        after 1 h:
+            this.meter.request = 8 L/h
+plant.raise_meter.start()
+"""
+    program, straight = simulate(source, method, 3)
+    live = Session(
+        program, Configuration(Request(3), method=method), [Breakpoint('plant.raise_meter.step[0]')]
+    )
+    checkpoint = live.advance()
+    assert checkpoint.stop.t == 1
+    restored = Session.restored(program, loads(dumps(checkpoint)))
+    assert live.advance() is None
+    assert restored.advance() is None
+    paths = ['meter.request', 'meter.actual_rate', 'feed.request', 'feed.actual_rate', 'water']
+    for record in (straight, live.record, restored.record):
+        assert record.failure is None
+        raw, meter, request, feed, water = read(
+            record, program, [f'plant.{key}' for key in paths], [0, 1, 2, 3]
+        )
+        assert raw.values == (1, 2, 8, 8)
+        assert meter.values == (1, 2, 3, 3)
+        assert request.values == feed.values == (3, 4, 5, 5)
+        assert water.values == pytest.approx((0, 3, 7, 12))
+
+
+@pytest.mark.parametrize('method', [None, 'family', 'lines', 'sparse'])
+def test_a_meter_chain_supplies_both_another_pipe_and_a_stock_through_an_alias(method):
+    program, record = simulate(
+        """plant:
+    water: L = 0 L
+    flow meter: SOURCE -> SINK
+        request = 1 L/h
+    flow relay: SOURCE -> SINK
+        request = formula(this.meter.actual_rate + 1 L/h)
+        capacity = 5 L/h
+    amount = formula(this.relay.actual_rate)
+    flow feed: SOURCE -> this.water
+        request = 8 L/h
+        capacity = formula(this.amount + 2 L/h)
+""",
+        method,
+        1,
+    )
+    assert record.failure is None
+    paths = ['relay.actual_rate', 'feed.capacity', 'feed.actual_rate', 'water']
+    relay, cap, feed, water = read(record, program, [f'plant.{key}' for key in paths], [0, 1])
+    assert relay.values == (2, 2)
+    assert cap.values == feed.values == (4, 4)
+    assert water.values == pytest.approx((0, 4))
+
+
+@pytest.mark.parametrize('method', ['family', 'lines'])
+def test_a_column_reads_each_rows_meter_in_the_current_allocation(method):
+    program, record = simulate(
+        """Plant:
+    input rate: L/h = 1 L/h
+    water: L = 0 L
+    flow meter: SOURCE -> SINK
+        request = this.rate
+        capacity = 3 L/h
+    flow feed: SOURCE -> this.water
+        request = formula(this.meter.actual_rate + 2 L/h)
+first: Plant
+second: Plant
+    rate = 8 L/h
+""",
+        method,
+        1,
+    )
+    assert record.failure is None
+    first, second = read(record, program, ['first.water', 'second.water'], [1])
+    assert first.values == (3,)
+    assert second.values == (5,)
 
 
 @pytest.mark.parametrize('method', FREE_METHODS)
