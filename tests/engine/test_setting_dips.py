@@ -36,7 +36,7 @@ def assert_breach(record, expected):
     assert record.failure is not None and record.failure.detail('kind') == 'bad_setting'
     assert record.end == record.failure.t
     assert record.end == pytest.approx(expected, abs=Numerics().crossing, rel=0)
-    assert float(record.failure.detail('message').rsplit(' at ', 1)[1].removesuffix(' h')) == record.end
+    assert float(record.failure.detail('message').split()[-2]) == record.end
 
 
 def dip(center, depth='0.000001'):

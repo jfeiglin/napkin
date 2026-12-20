@@ -198,14 +198,31 @@ def test_the_reader_of_the_uses_of_a_run_sees_each_form():
 
 
 def _former_assignments(tree):
-    """The attributes of a former that a module assigns: of `former.x` and of `<any>.former.x`."""
+    """Include the request flags written through the shared moving-step driver."""
+
+    def request_state(expr):
+        return (
+            isinstance(expr, ast.Call)
+            and isinstance(expr.func, ast.Attribute)
+            and expr.func.attr == '_request_state'
+        )
+
+    aliases = {
+        target.id
+        for statement in ast.walk(tree)
+        if isinstance(statement, ast.Assign) and request_state(statement.value)
+        for target in statement.targets
+        if isinstance(target, ast.Name)
+    }
     found = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Attribute) or not isinstance(node.ctx, ast.Store):
             continue
         owner = node.value
-        if (isinstance(owner, ast.Name) and owner.id == 'former') or (
-            isinstance(owner, ast.Attribute) and owner.attr == 'former'
+        if (
+            (isinstance(owner, ast.Name) and (owner.id == 'former' or owner.id in aliases))
+            or (isinstance(owner, ast.Attribute) and owner.attr == 'former')
+            or request_state(owner)
         ):
             found.add(node.attr)
     return found
@@ -219,6 +236,8 @@ def test_a_way_assigns_of_its_former_what_the_kept_problem_compares_or_gives_aga
     assert assigned == GIVEN
     tree = ast.parse('a.former.x = 1\nformer.y, b = 2, 3\nc.former.z += 1\nd = e.former.w\n')
     assert _former_assignments(tree) == {'x', 'y', 'z'}
+    tree = ast.parse('self._request_state().x = 1\nflags = obj._request_state()\nflags.y = 2')
+    assert _former_assignments(tree) == {'x', 'y'}
 
 
 def test_the_reader_of_the_changes_of_a_trace_sees_each_form():
