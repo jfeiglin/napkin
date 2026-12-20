@@ -42,6 +42,7 @@ events of a step) and its booking. The loop owns what is the same for every meth
 import math
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
+from enum import Enum, auto
 from heapq import merge
 from itertools import groupby
 from typing import Any, NamedTuple
@@ -82,6 +83,15 @@ FAILED = (SimulationError, ExpressionError, ArithmeticError)
 # The kind of the event of a watch where the sharing of a step changes which limit binds: the values of
 # the flows have a kink there (`Sparse._kinks`). It ends the step, and the segment goes on.
 KINK = 'kink'
+
+
+class Coverage(Enum):
+    """What the field has already established on this particular arm and interval."""
+
+    NONE = auto()
+    ENDS = auto()
+    GRID = auto()  # both ends and regular reads, but not interior clock extrema
+    CONSTANT = auto()  # no interior checks needed, still verify availability at the ends
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,7 +313,7 @@ class Cap:
                     break
             k += 1
         self.limit.used(end - start, largest)
-        solution.cap_checked = True  # the field covered every regular observation
+        solution.coverage = Coverage.GRID
         return True
 
 
@@ -319,51 +329,99 @@ def _multiples(start, end, cap):
         k += 1
 
 
-def reads(start, end, cap, turns=()):
-    """Stream a step's observations in order. A failure can end a long step at its first read."""
-    yield start
-    grid = _multiples(start, end, cap)
-    inside = _interior(turns, start, end)
-    if inside:
-        yield from (t for t, _ in groupby(merge(grid, inside)))
-    else:
-        yield from grid
-    yield end
+def reads(start, end, cap, turns=(), *, coverage=Coverage.NONE):
+    """Stream only the outstanding observations in time order, stopping on demand."""
+    ends = coverage is Coverage.NONE or coverage is Coverage.CONSTANT
+    if ends:
+        yield start
+    if coverage is not Coverage.CONSTANT:
+        inside = _interior(turns, start, end)
+        if coverage is Coverage.GRID:
+            yield from inside
+        else:
+            grid = _multiples(start, end, cap)
+            if inside:
+                yield from (t for t, _ in groupby(merge(grid, inside)))
+            else:
+                yield from grid
+    if ends and start != end:
+        yield end
 
 
-def first_breach(sample, start, end, cap, crossing, *, turns=(), tested=False, covered=False):
-    """Find the first setting outside its band, including between solver observations.
-    The field already tested both ends of a solver step. A long step also checked each
-    clock multiple. Neither establishes what happens at an interior polynomial turn."""
-    times = _interior(turns, start, end) if tested and covered else reads(start, end, cap, turns)
-    if not times:
-        return
-    found = {}
-
-    def breached(t):
-        if t not in found:
-            try:
-                found[t] = sample(t)
-            except FAILED:
-                found[t] = None
-        return found[t]
-
-    def kept(t):
-        return 1.0 if breached(t) is None else -1.0
-
-    if not tested and breached(start) is not None:
-        return
+def _prefix(sample, start, end, times, *, place, crossing=0.0, defer_opening=False):
+    """First failing observation and its cause, refined in the last good bracket.
+    A valid sample returns None. Keep only the bracket's probes, even on long steps."""
     before = start
     for after in times:
-        if after == start or (tested and after == end):
+        if defer_opening and after == start:
             continue
-        if breached(after) is not None:
-            at = first_change(kept, before, after, place=CROSSING, crossing=crossing, accepted=(1.0, -1.0))
-            if at is None or breached(at) is None:
-                at = after
-            yield at, breached(at), 'request'
-            return
+        problem = sample(after)
+        if problem is not None:
+            break
         before = after
+    else:
+        return end, None
+    if after == start:
+        return start, problem
+    if defer_opening and before == start:
+        opening = sample(start)
+        if opening is not None:
+            return start, opening
+    found = {before: None, after: problem}
+
+    def kept(t):
+        if t not in found:
+            found[t] = sample(t)
+        return 1.0 if found[t] is None else -1.0
+
+    at = first_change(kept, before, after, place=place, crossing=crossing, accepted=(1.0, -1.0))
+    if at is None or kept(at) > 0:
+        return after, problem
+    return at, found[at]
+
+
+def first_breach(sample, start, end, cap, crossing, *, turns=(), coverage=Coverage.NONE):
+    """Find a sign breach to the crossing tolerance. A rate that cannot be read
+    is handled by the field, independently of the sign watch."""
+
+    def breached(t):
+        try:
+            return sample(t)
+        except FAILED as problem:
+            if is_budget(problem):
+                raise
+            return None
+
+    times = reads(start, end, cap, turns, coverage=coverage)
+    at, name = _prefix(breached, start, end, times, place=CROSSING, crossing=crossing)
+    if name is not None and at > start:
+        yield at, name, 'request'
+
+
+def valued_end(read, start, end, *, cap=None, turns=(), coverage=Coverage.NONE, failure=None):
+    """First representable time without a rate, or the whole interval. A failed
+    fit supplies the terminal sample. A fallback line reads both endpoints. On a
+    prepared step the opening is settled, so revisit it only to confirm a failure
+    between it and the very first observation."""
+
+    def problem(t):
+        if failure is not None and t == end:
+            return failure.with_traceback(None)
+        try:
+            read(t)
+        except FAILED as error:
+            if is_budget(error):
+                raise
+            return error.with_traceback(None)
+        return None
+
+    if failure is not None and is_budget(failure):
+        raise failure
+    if cap is None:
+        times = (start, end) if start != end else (start,)
+        return _prefix(problem, start, end, times, place=OUTSIDE)
+    times = reads(start, end, cap, turns, coverage=coverage)
+    return _prefix(problem, start, end, times, place=OUTSIDE, defer_opening=True)
 
 
 def rate_failure(at, problem):
@@ -408,31 +466,19 @@ def _line(solver, length, capture):
     its next step stops the run there. The books of the line are those of its rates (`CollocationRates.line`).
     Gives the `Taken` line."""
     start, y, rates = solver.t, solver.y, accepted_rates(solver)
-    found = {}
+    there = None
 
-    def valued(at):
-        """1 where the rates have a value at the time `at` on the line, -1 where they have none."""
-        if at not in found:
-            try:
-                found[at] = None, rates_at(solver, at, y + (at - start) * rates)
-            except FAILED as problem:
-                if is_budget(problem):
-                    raise
-                found[at] = problem, None
-        return 1.0 if found[at][0] is None else -1.0
+    def read(at):
+        nonlocal there
+        there = rates_at(solver, at, y + (at - start) * rates)
 
-    if valued(start) < 0:
-        raise rate_failure(start, found[start][0]) from None
-    end = min(start + length, solver.t_bound)
-    if valued(end) < 0:
-        located = first_change(valued, start, end, place=OUTSIDE, accepted=(1.0, -1.0))
-        if located is not None and valued(located) < 0:
-            end = located
-    unvalued, there = found[end]
+    end, unvalued = valued_end(read, start, min(start + length, solver.t_bound))
+    if unvalued is not None and end == start:
+        raise rate_failure(start, unvalued) from None
     q = np.zeros((len(y), 3))
     q[:, 0] = (end - start) * rates
     solution = step_solution(start, end, y, q)
-    place(solver, end, solution(end), rates if there is None else there, solution)
+    place(solver, end, solution(end), rates if unvalued is not None else there, solution)
     if capture is not None:
         capture.line(solution)
     return Taken(start, end, solution, None, True, unvalued)

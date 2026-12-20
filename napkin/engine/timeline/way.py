@@ -788,6 +788,9 @@ class MovingTransfers(Way):
         def sample(t):
             return state.layout.breach(self._held_settings(t, self._dense(solution, t)))
 
+        coverage = loop.Coverage.NONE
+        if not state.below and y is not None:
+            coverage = getattr(solution, 'coverage', loop.Coverage.ENDS)
         yield from loop.first_breach(
             sample,
             start,
@@ -795,8 +798,7 @@ class MovingTransfers(Way):
             self.run.cap,
             self.plan.numerics.crossing,
             turns=self.setting_turns,
-            tested=not state.below and y is not None,
-            covered=getattr(solution, 'cap_checked', False),
+            coverage=coverage,
         )
 
     def _compared(self, field):

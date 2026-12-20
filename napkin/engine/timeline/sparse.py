@@ -1219,8 +1219,8 @@ class Sparse(MovingTransfers, Way):
             rates = self._prefix(t, y, found)
             at, settings, _ = self.levels[-1]
             found[at] = settings(t, y, rates)
-        except loop.FAILED:
-            if watch:
+        except loop.FAILED as problem:
+            if watch and not failures.is_budget(problem):
                 return found, None
             raise
         return found, rates
@@ -2576,7 +2576,7 @@ class Sparse(MovingTransfers, Way):
         """The fit of the pending step from start to end for the record (`_record`), as far as the
         network gives its rates: (the end of the fit, its rows, and the failure of the rates there, or
         None where the fit reaches `end`). A sample that has no value limits the fit. The first time at
-        which the rates have no value is located once (`_first_failure`), and the span before it is
+        which the rates have no value is located once (`loop.valued_end`), and the span before it is
         fitted once: a fit never starts again for each failed sample."""
         problem = None
         while end > start:
@@ -2589,57 +2589,17 @@ class Sparse(MovingTransfers, Way):
                         f'a rate sample at {digits(failure.at)} h, outside the fit from {digits(start)} h '
                         f'to {digits(end)} h'
                     ) from failure
-                end, problem = self._first_failure(start, failure)
+                with self._reading_rates():
+                    end, problem = loop.valued_end(
+                        self._check_rate, start, failure.at, failure=failure.problem
+                    )
         return start, (), problem
 
-    def _first_failure(self, start, failure):
-        """(the first time at which the network gives no rates on the pending step, the failure there),
-        between `start` and the sample that failed (`failure`, a `_RateSample`): the first
-        representable time at which a sample fails, after one at which it has a value, by halving
-        (`locate.first_change`, placed `OUTSIDE`). So each sample of a fit that ends there is before
-        it, and has a value where the rates have none from one time on. A step that has no rates at
-        its start gives its start."""
-        solution, found = self.pending.solution, {failure.at: failure.problem}
-
-        def valued(at):
-            """1 where the network gives the rates at the time `at`, and -1 where it has none."""
-            if at not in found:
-                try:
-                    with self._reading_rates():
-                        state = solution(at)
-                        self.values(at, state)
-                        self._test_requests(at, state)
-                    found[at] = None
-                except (SimulationError, ExpressionError, ArithmeticError) as problem:
-                    found[at] = problem
-            return 1.0 if found[at] is None else -1.0
-
-        first = failure.at
-        if valued(start) < 0:
-            first = start
-        elif first > start:
-            located = first_change(valued, start, first, place=OUTSIDE, accepted=(1.0, -1.0))
-            if located is not None and valued(located) < 0:
-                first = located
-        return float(first), found[first].with_traceback(None)
-
-    def _valued_end(self):
-        """Check a step without solver nodes in time order through its end.
-        Where a read fails, locate the failure on the step (`_first_failure`)."""
-        pending = self.pending
-        # With stocks, the closed form can already cover all interior reads.
-        times = (pending.start, pending.end)
-        if not (self.constant_requests or self.held_rates or (self.stores and pending.solution.cap_checked)):
-            times = loop.reads(pending.start, pending.end, self.run.cap, self.setting_turns)
-        with self._reading_rates():
-            for before, at in pairwise(times):
-                try:
-                    state = pending.solution(at)
-                    self.values(at, state)
-                    self._test_requests(at, state)
-                except loop.FAILED as problem:
-                    return self._first_failure(before, _RateSample(float(at), problem))
-        return pending.end, None
+    def _check_rate(self, at):
+        """Availability on a step with no solver nodes, including samples found by a fit."""
+        state = self.pending.solution(at)
+        self.values(at, state)
+        self._test_requests(at, state)
 
     def _valid_end(self):
         """Check the settings before fitting a stockless or closed-form step. A sample
@@ -2647,7 +2607,18 @@ class Sparse(MovingTransfers, Way):
         failure inside the checked prefix. At a contact the outgoing side takes over
         within the crossing tolerance. Else the next step fails at its start."""
         pending = self.pending
-        end, problem = self._valued_end()
+        coverage = pending.solution.coverage if self.stores else loop.Coverage.NONE
+        if self.constant_requests or self.held_rates:
+            coverage = loop.Coverage.CONSTANT
+        with self._reading_rates():
+            end, problem = loop.valued_end(
+                self._check_rate,
+                pending.start,
+                pending.end,
+                cap=self.run.cap,
+                turns=self.setting_turns if coverage is loop.Coverage.NONE else (),
+                coverage=coverage,
+            )
         if problem is None or (pending.ended and pending.end - end <= self.plan.numerics.crossing):
             end, rows, problem = self._incoming_rows()
         else:

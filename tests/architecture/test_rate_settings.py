@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from napkin.engine import requests
+from napkin.engine import failures, requests
 from napkin.engine.continuous import loop
 from napkin.engine.timeline.declared import MovingDeclared
 from napkin.engine.timeline.sparse import Sparse
@@ -175,15 +175,62 @@ def test_a_trial_marks_a_negative_request_with_one_sign_scan(method, monkeypatch
     assert scan.call_count == 1
 
 
-@pytest.mark.parametrize('covered', [True, False])
-def test_a_step_observes_the_missing_times_once_in_order(covered):
+@pytest.mark.parametrize(
+    ('coverage', 'expected'),
+    [
+        (loop.Coverage.NONE, [0.2, 0.3, 1, 2, 2.5, 2.75]),
+        (loop.Coverage.ENDS, [0.3, 1, 2, 2.5]),
+        (loop.Coverage.GRID, [0.3, 1, 2.5]),
+        (loop.Coverage.CONSTANT, [0.2, 2.75]),
+    ],
+)
+def test_a_step_observes_the_missing_times_once_in_order(coverage, expected):
     samples = []
-    assert not list(
-        loop.first_breach(
-            samples.append, 0.2, 2.75, 1, 1e-8, turns=(0.1, 0.3, 1.0, 2.5, 2.75), tested=True, covered=covered
-        )
-    )
-    assert samples == ([0.3, 1, 2.5] if covered else [0.3, 1, 2, 2.5])
+    turns = (0.1, 0.3, 1.0, 2.5, 2.75)
+    assert not list(loop.first_breach(samples.append, 0.2, 2.75, 1, 1e-8, turns=turns, coverage=coverage))
+    assert samples == expected
+    samples.clear()
+    assert loop.valued_end(samples.append, 0.2, 2.75, cap=1, turns=turns, coverage=coverage) == (2.75, None)
+    assert samples == [t for t in expected if t > 0.2]
+
+
+def test_a_prepared_step_checks_the_opening_only_if_the_first_interval_fails():
+    seen = []
+
+    def read(at):
+        seen.append(at)
+        raise ArithmeticError(at)
+
+    at, problem = loop.valued_end(read, 0, 2, cap=1)
+    assert seen == [1, 0]
+    assert at == 0 and problem.args == (0,)
+
+
+@pytest.mark.parametrize('known', [False, True])
+def test_an_unavailable_rate_is_located_to_adjacent_floats_without_resampling(known):
+    samples = {2} if known else set()
+
+    def read(at):
+        assert at not in samples
+        samples.add(at)
+        if at >= 1.25:
+            raise ArithmeticError(at)
+
+    at, problem = loop.valued_end(read, 1, 2, failure=ArithmeticError(2) if known else None)
+    assert at == 1.25 and problem.args == (at,)
+
+
+def test_a_spent_budget_never_becomes_a_missing_observation():
+    def read(at):
+        if at > 0:
+            raise failures.budget_spent()
+
+    with pytest.raises(failures.SimulationError) as error:
+        list(loop.first_breach(read, 0, 2, 1, 1e-8))
+    assert failures.is_budget(error.value)
+    with pytest.raises(failures.SimulationError) as error:
+        loop.valued_end(read, 0, 2)
+    assert failures.is_budget(error.value)
 
 
 @pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])

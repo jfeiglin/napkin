@@ -13,7 +13,7 @@ rates at the scheduled observations. The record gets them in one of two ways.
   on, and stopped only at the next moment that made the set again, or never.
 
 The rule (`Sparse._valid_end`): the scheduled observations through the end of the step come
-first. A fit can still find an earlier failed sample. Halving (`Sparse._first_failure`) locates
+first. A fit can still find an earlier failed sample. Halving (`loop.valued_end`) locates
 the failure, and the span before it is fitted once. The step ends there, and the next step
 fails at its start: the failure of a step of the solver (`loop.rate_failure`). The side that the own
 contact of a step leaves may have no value at that contact (to within the crossing tolerance): the
