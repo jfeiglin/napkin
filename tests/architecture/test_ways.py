@@ -78,6 +78,7 @@ OPERATIONS = (
 # The operations that the methods that move share: each has one definition, in `MovingTransfers`.
 SHARED = (
     '_breaches',
+    '_test_requests',
     '_start_steps',
     '_cap_field',
     '_held_comparisons',

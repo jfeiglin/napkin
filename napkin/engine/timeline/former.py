@@ -869,18 +869,14 @@ class Former(Sharing):
         """The request of each connection at time t, by the rule of its sign (`engine.requests`):
         tested where the problem is made at a state that the way accepts (`accepted`)."""
         self.t = t
-        raw = np.array(self._settings(self.layout.requests, t), float)
+        raw = self._settings(self.layout.requests, t)
         authored = None
-        if self.layout.below(raw):
-            if self.accepted:
-                if self.region is not None and self.region.signs:
-                    # A held branch can continue below zero past its switch: the request that the
-                    # program writes decides there.
-                    def authored(k):
-                        return self._of_run(VALUE, self.layout.requests[k], t)
-            else:
-                self.below = True
-        return self.layout.asked(raw, t, accepted=self.accepted, authored=authored)
+        if self.accepted and self.region is not None and self.region.signs:
+
+            def authored(k):
+                return self._of_run(VALUE, self.layout.requests[k], t)
+
+        return self.layout.asked(raw, t, trial=None if self.accepted else self, authored=authored)
 
     def held_requests(self, t):
         """Observe the requests on the branches of the segment, leaving the problem's clock alone."""

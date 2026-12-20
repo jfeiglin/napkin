@@ -669,6 +669,17 @@ class MovingTransfers(Way):
         """The owner of the request layout and negative-trial flag, the way or its declared problem."""
         return self
 
+    def _test_requests(self, t, y):
+        """Recheck the authored requests at an accepted state after a negative trial."""
+        state = self._request_state()
+        if state.below:
+            state.below = False
+            self._validate_requests(t, y)
+
+    @abstractmethod
+    def _validate_requests(self, t, y):
+        """Read the requests at an accepted state using the method's own evaluator."""
+
     @abstractmethod
     def _held_requests(self, t, y):
         """Raw requests at the held state, without changing the solver or charging evaluations."""

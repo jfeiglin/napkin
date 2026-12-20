@@ -68,7 +68,7 @@ import numpy as np
 
 from .. import sharing
 from ..numerics import CLAIM_FLOOR, REQUEST_MOST
-from ..requests import negative, requests, within_band, zero_or_more
+from ..requests import requests, within_band, zero_or_more
 from ..surfaces import held_net
 from . import plan as plans
 from .pools import Csr
@@ -375,20 +375,18 @@ class ConnectionSettings:
             [k for k, c in enumerate(connections) if c.capacity is not None], dtype=np.intp
         )
         self.capacities = tuple(connections[k].capacity for k in self.capped)
+        self.names = self.requests + self.capacities
         self.exempt = None if roles is None else (roles == FORWARD) | (roles == BACKWARD)
         self.roles = roles
         self.within = within_band(self.comparisons, self.requests)
 
-    def below(self, raw):
-        return negative(raw, self.exempt).any()
-
-    def asked(self, raw, t, *, accepted=True, authored=None):
+    def asked(self, raw, t, *, trial=None, authored=None):
         """Check each request in its own band before clipping or splitting signed routes."""
         request = requests(
             raw,
             t,
             self.connections,
-            accepted=accepted,
+            trial=trial,
             within=self.within,
             exempt=self.exempt,
             authored=authored,
@@ -425,6 +423,7 @@ class Settings(ConnectionSettings):
         self.configured, ends = _endpoints(plan, place)
         self.ends = tuple((*key, wanted) for key, wanted, _ in ends)
         self.limits = self.capacities + tuple(name for _, _, name in ends)
+        self.names = self.requests + self.limits
         self.upper = _upper(ends, len(self.capped))
         self.limit_within = within_band(self.comparisons, self.limits)
 
@@ -462,13 +461,20 @@ class Settings(ConnectionSettings):
             found[key] = (number, None) if wanted else (found[key][0], number)
         return capacity, found
 
-    def checked(self, raw, t, *, read=None, accepted=True, authored=None):
+    def checked(self, raw, t, *, read=None, trial=None, authored=None):
         """Check and pack network settings. Lines needs each group checked before reading the
         next. A moving field has evaluated the whole vector, including any trial corrections."""
         size, n = len(self.requests), len(self.capped)
-        request = self.asked(raw[:size], t, accepted=accepted, authored=authored)
+        request = self.asked(raw[:size], t, trial=trial, authored=authored)
         if read is None:
-            limits = zero_or_more(raw[size:], t, self.limits, within=self.limit_within, upper=self.upper)
+            limits = zero_or_more(
+                raw[size:],
+                t,
+                self.limits,
+                within=self.limit_within,
+                upper=self.upper,
+                authored=None if authored is None else lambda k: authored(size + k),
+            )
             capacities, ends = limits[:n], limits[n:]
         else:
             capacities = self._capacities(read(self.capacities, t), t) if n else ()

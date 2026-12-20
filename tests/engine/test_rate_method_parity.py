@@ -35,7 +35,7 @@ def test_a_capacity_may_be_unlimited_but_a_request_must_be_finite(value):
         pytest.fail('A nonfinite setting cannot be inside the band of zero')
 
     with pytest.raises(SimulationError) as flow:
-        requests([value], 0, ['fill'], accepted=True, within=within)
+        requests([value], 0, ['fill'], within=within)
     with pytest.raises(SimulationError) as end:
         zero_or_more([value], 0, ['inflow.request'], within=within, upper=REQUEST_MOST)
     assert flow.value.kind == end.value.kind == 'bad_setting'

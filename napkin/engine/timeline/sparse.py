@@ -911,7 +911,7 @@ class Sparse(MovingTransfers, Way):
         run, plan, sets, levels = self.run, self.plan, self.sets, self.set_levels
         stores, place, layout = self.stores, self.place, self.layout
         self.stepped = tuple(sorted({name for connected in sets for name in connected.stepped}))
-        names = self.setting_names = layout.requests + layout.limits
+        names = self.setting_names = layout.names
         self.selection = {}  # Hold keyed reads through each segment (`_switch`).
         last = max(levels)
         flow_levels = [levels[k] for k in self.net.flow_sets[self.net.first].tolist()]
@@ -1205,12 +1205,17 @@ class Sparse(MovingTransfers, Way):
         """What the connections and the endpoints ask at time t and state y: at a state that the
         set accepts (`accepted`), or at a trial state (`_asked`). `steady` (`_Steady`, a set of one
         level) holds the values of the settings that do not move in a step (`_read_field`)."""
-        if self.levels:
-            found, rates = self._prefix(t, y)
-            at, settings, _ = self.levels[-1]
-            found[at] = settings(t, y, rates)
-            return self._asked(found, t, y, rates, accepted)
-        return self._asked(self.settings(t, y, steady=steady), t, y, accepted=accepted)
+        found, rates = self._settings_at(t, y, steady)
+        return self._asked(found, t, y, rates, accepted)
+
+    def _settings_at(self, t, y, steady=None):
+        """Read the full raw vector, settling earlier levels once for dependent settings."""
+        if not self.levels:
+            return self.settings(t, y, steady=steady), None
+        found, rates = self._prefix(t, y)
+        at, settings, _ = self.levels[-1]
+        found[at] = settings(t, y, rates)
+        return found, rates
 
     def _prefix(self, t, y):
         """Settle upstream levels in order at this time and state. The returned rates belong
@@ -1232,28 +1237,15 @@ class Sparse(MovingTransfers, Way):
         follows the rule of its sign (`engine.requests`): tested at a state that the set accepts, and
         zero where it is below zero at a trial state, which `below` notes for the test of the accepted
         state at the end of the step (`_test_requests`) and for the watch of the step (`_breaches`)."""
-        layout, size = self.layout, len(self.net.source)
-        if self.vector.nodes and np.any(found[size:] < 0):
-            # A smooth continuation of max(0, x) can be negative outside the current
-            # segment. Local sharing has a zero floor on service. Keep its floor there
-            # only when the authored setting is valid at the trial state: zero or more, or inside
-            # the band of zero by the rule of its sign (`engine.requests.zero_or_more`).
-            with self._authored():
-                trial = _Evaluation(self.vector, t, y, rates)
-                for k in np.flatnonzero(found[size:] < 0) + size:
-                    if layout.limit_within(k - size, float(trial.value(self.setting_names[k]))):
-                        found[k] = 0.0
         authored = None
-        if layout.below(found[:size]):
-            if not accepted:
-                self.below = True
-            elif self.vector.nodes:
+        if self.vector.nodes:
 
-                def authored(k):
-                    with self._authored():
-                        return _Evaluation(self.vector, t, y, rates).value(self.setting_names[k])
+            def authored(k):
+                # Continue a held branch past a switch only if the written setting is valid.
+                with self._authored():
+                    return _Evaluation(self.vector, t, y, rates).value(self.setting_names[k])
 
-        return layout.checked(found, t, accepted=accepted, authored=authored)
+        return self.layout.checked(found, t, trial=None if accepted else self, authored=authored)
 
     @contextmanager
     def _authored(self):
@@ -1266,13 +1258,8 @@ class Sparse(MovingTransfers, Way):
         finally:
             vector.nodes, vector._schedules = held
 
-    def _test_requests(self, t, y):
-        """Test what the connections ask at a state that the set accepts, at time t: the rule of the
-        sign of a request (`engine.requests`) stops the run where one is below zero by more than its
-        band. A state where no request was below zero at any evaluation (`below`) needs no test."""
-        if self.below:
-            self.below = False
-            self.asked(*self._held(t, y), accepted=True)
+    def _validate_requests(self, t, y):
+        self.asked(*self._held(t, y), accepted=True)
 
     @property
     def arguments(self):
@@ -1708,19 +1695,16 @@ class Sparse(MovingTransfers, Way):
         if self.vector.nodes and np.any(settings[size:] < 0):
             return None
         carried, primary, instant = self.last_rates
-        below = bool(self.layout.below(settings[:size]))
-        return instant, primary.copy(), carried.copy(), change.copy(), below
+        return instant, primary.copy(), carried.copy(), change.copy()
 
     def _again(self, kept, t):
         """A read of the field at a time and a state of a step whose reads give one answer (`kept`,
         `_held_read`): what `field` leaves, in its order, with no evaluation of a setting. It counts as
-        an evaluation (`_count`); it notes a request below zero; it leaves the instant, the notes of
+        an evaluation (`_count`); the first read already noted any negative request. It leaves the instant, the notes of
         its sharing where a decision collects them, and the last rates, as arrays of its own. It gives
         the net change of the stores, an array of its own."""
-        instant, primary, carried, change, below = kept
+        instant, primary, carried, change = kept
         self._count(1)
-        if below:
-            self.below = True
         self.given = instant
         if self.sharing_notes is not None:
             self.sharing_notes += instant.notes
@@ -1731,7 +1715,7 @@ class Sparse(MovingTransfers, Way):
     def _same_read(self, kept, change, t):
         """Stop where a read of the field that the step made again at the time t gives another answer
         than the one that the step keeps (`failures.FAST_PATHS_CHECKED`)."""
-        _, primary, carried, held, _ = kept
+        _, primary, carried, held = kept
         found = self.last_rates
         if not (
             np.array_equal(change, held)
@@ -3056,13 +3040,7 @@ class Sparse(MovingTransfers, Way):
 
     def _held_requests(self, t, y):
         with self._reading_rates():
-            t, y = self._held(t, y)
-            if not self.levels:
-                return self.settings(t, y)[: len(self.net.source)]
-            found, rates = self._prefix(t, y)
-            at, settings, _ = self.levels[-1]
-            found[at] = settings(t, y, rates)
-            return found[: len(self.net.source)]
+            return self._settings_at(*self._held(t, y))[0][: len(self.net.source)]
 
     def _kinks(self, solution, start, end, y):
         """The first kink of the sharing on the step (`loop.KINK`): a time at which the sharing changes

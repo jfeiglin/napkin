@@ -286,9 +286,7 @@ class Family(HeldLines):
         self.layout = ConnectionSettings(plan, flows)
         # A request or a capacity that is a formula has its pieces from the family.
         self.recorded = [
-            (k, name)
-            for k, name in enumerate(self.layout.requests + self.layout.capacities)
-            if plan.values[name].kind == FORMULA
+            (k, name) for k, name in enumerate(self.layout.names) if plan.values[name].kind == FORMULA
         ]
         self.recorder.formulas.update(name for _, name in self.recorded)
         self.stepped = frozenset(name for connected in sets for name in connected.stepped)
@@ -317,7 +315,7 @@ class Family(HeldLines):
         """What each flow asks at time t, a moment, which the family accepts: its request, within its
         capacity, by the rule of the sign of a request (`engine.requests`)."""
         # One read for both the checked rates and the record of the raw formulas.
-        raw = self.columns.at(self.layout.requests + self.layout.capacities, t)
+        raw = self.columns.at(self.layout.names, t)
         asked = self.layout.direct(raw, t)
         for k, name in self.recorded:
             number = float(raw[k])

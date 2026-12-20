@@ -66,10 +66,10 @@ def negative(values, exempt):
     return below
 
 
-def requests(values, at, names, *, accepted, within=None, exempt=None, authored=None):
+def requests(values, at, names, *, trial=None, within=None, exempt=None, authored=None):
     """The requests `values` (one for each name of `names`) at time `at`, by the rule of their sign (see
-    the module): a new array in which each request below zero counts as zero, except those of `exempt`
-    (a boolean array, or None). At a state that the method accepts (`accepted`), a request below zero
+    the module). A trial records a negative directed request for the step watch and counts it
+    as zero. At an accepted state a negative directed request
     stops the run unless `within(k, value)` holds for it, or for `authored(k)`, the value of the
     request that the program writes, where a held branch gives the request."""
     found = np.array(values, dtype=float)
@@ -80,7 +80,12 @@ def requests(values, at, names, *, accepted, within=None, exempt=None, authored=
             f'{names[k]}: a request that is {digits(found[k])} at {digits(at)} h', kind='bad_setting'
         )
     below = negative(found, exempt)
-    k = _breach(found, below, within, authored) if accepted else None
+    if trial is not None:
+        if below.any():
+            trial.below = True
+        k = None
+    else:
+        k = _breach(found, below, within, authored)
     if k is not None:
         raise SimulationError(
             f'Negative flow rates: {names[k]} asks {float(found[k])!r} at {float(at)!r} h', kind='bad_setting'
@@ -116,7 +121,7 @@ def _authored(k, within, authored):
     return value == value and within(k, value)
 
 
-def zero_or_more(values, at, names, *, within, upper=math.inf):
+def zero_or_more(values, at, names, *, within, upper=math.inf, authored=None):
     """Check capacities and endpoint requests at each read. An unlimited capacity can be
     infinite. Endpoint requests have a finite upper bound."""
     found = np.asarray(values, dtype=float)
@@ -124,7 +129,7 @@ def zero_or_more(values, at, names, *, within, upper=math.inf):
     if below.any():
         found = found.copy()
         for k in np.flatnonzero(below).tolist():
-            if math.isfinite(found[k]) and within(k, float(found[k])):
+            if math.isfinite(found[k]) and (within(k, float(found[k])) or _authored(k, within, authored)):
                 found[k] = 0.0
                 below[k] = False
     bad = below | ~(found <= upper)

@@ -967,36 +967,23 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         return rows is not None and not np.any(solution.Q[rows])
 
     def _held_read(self, t, y):
-        """A read of the field (`_integrated_rates`), and what a later read of the step takes again of
-        it (`_again`): the field, the requests of its problem, and whether a request of its problem was
-        below zero at the trial state (`Former.below`). None where the program's own branches gave the
-        answer (`_trial`): each read of the step is then made."""
-        former = self.former
+        """Keep the field and requests only when the held branches gave the answer.
+        Any negative request remains marked for this entire step, including repeated reads."""
         self._spend(1)
-        before, former.below = former.below, False
-        try:
-            change, held = self._field(t, y)
-        finally:
-            below, former.below = former.below, before or former.below
-        return change, ((change.copy(), former.requests, below) if held else None)
+        change, held = self._field(t, y)
+        return change, ((change.copy(), self.former.requests) if held else None)
 
     def _again(self, kept, t):
-        """A read of the field at time t in a step whose reads give one answer (`kept`, `_held_read`):
-        what a read leaves, with no problem formed or read. It counts as an evaluation, and the former is
-        as the read of its problem at time t leaves it (`Former.same`): its time, the requests of the
-        problem, and the mark of a request below zero. It gives the field, an array of its own."""
-        change, requests, below = kept
+        """Reuse the first read of a steady step, charging one evaluation."""
+        change, requests = kept
         self._spend(1)
-        former = self.former
-        former.t, former.requests = float(t), requests
-        if below:
-            former.below = True
+        self.former.t, self.former.requests = float(t), requests
         return change.copy()
 
     def _same_read(self, kept, change, t):
         """Stop where a read of the field that the step made again at time t gives another answer than
         the one that the step keeps (`failures.FAST_PATHS_CHECKED`)."""
-        held, requests, _ = kept
+        held, requests = kept
         if not (np.array_equal(change, held) and np.array_equal(self.former.requests, requests)):
             raise InternalFault(
                 f'the solver {self.declared.id} kept a read of the step cap at t = {digits(t)} h that is not '
@@ -1122,18 +1109,14 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
             return Segment(start, times[-1], OdeSolution(times, outputs), None, True, openings)
         return Segment(start, step.end, OdeSolution(times, outputs), events, False, openings)
 
-    def _test_requests(self, t, y):
-        """Test the requests at the state (t, y) that a step accepts, by the rule of their sign
-        (`engine.requests`), where a trial state of the step had a request below zero."""
+    def _validate_requests(self, t, y):
         former = self.former
-        if not former.below:
-            return
-        former.below = False
-        before, self.trial = former.t, self._held(y)
+        before, trial = former.t, self.trial
+        self.trial = self._held(y)
         try:
             former.asked(t)
         finally:
-            self.trial, former.t = None, before
+            self.trial, former.t = trial, before
 
     # The watches of a step (`loop.accept_step`): each gives (time, owner, kind) on the dense solution of
     # the step.

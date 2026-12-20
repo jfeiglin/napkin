@@ -146,3 +146,30 @@ def test_every_method_checks_both_columns_through_the_network(method, monkeypatc
     assert record.failure is None
     assert any('plant.fill' in call.args[2] for call in network.requests.call_args_list)
     assert any('plant.fill.capacity' in call.args[2] for call in network.zero_or_more.call_args_list)
+
+
+@pytest.mark.parametrize('method', ['sparse', 'component', 'moving_declared'])
+def test_a_trial_marks_a_negative_request_with_one_sign_scan(method, monkeypatch):
+    from unittest.mock import Mock
+
+    import numpy as np
+
+    from napkin.engine.timeline import network
+    from tests.engine.test_moving_requests import DRAIN, SOLVER, stopped
+
+    declared = method == 'moving_declared'
+    run, _ = stopped(DRAIN + (SOLVER if declared else ''), method, 'pause')
+    way = run.ways.instance_of('yard.tank')
+    state = way.former if declared else way
+    scan = Mock(wraps=requests.negative)
+    monkeypatch.setattr(requests, 'negative', scan)
+    # Include any scan reintroduced in the network before it calls the validator.
+    monkeypatch.setattr(network, 'negative', scan, raising=False)
+    state.below = False
+    if declared:
+        state.accepted = False
+        result = state.asked(6.0)
+    else:
+        result = way.asked(6.0, np.array([20.0])).request
+    assert result.tolist() == [1, 0] and state.below
+    assert scan.call_count == 1
