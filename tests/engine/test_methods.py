@@ -46,6 +46,76 @@ tank:
 """
 
 
+MIXED = """scenario "Installation order"
+    horizon 1 h
+pool:
+    first: L = 0 L
+    second: L = 0 L
+    third: L = 0 L
+    refill: L = 0 L
+    mirror: L = 0 L
+    fixed: L = 0 L
+    seed: L = 0 L
+    warm: L = 0 L
+    flow tap: SOURCE -> SINK
+        request = 1 L/h
+    flow copy: SOURCE -> this.mirror
+        request = formula(this.supply.actual_rate)
+    flow b: SOURCE -> this.second
+        request = formula(this.a.actual_rate)
+    flow c: SOURCE -> this.third
+        request = formula(this.a.actual_rate)
+    flow a: SOURCE -> this.first
+        request = formula(t / (1 h) * (1 L/h))
+    flow supply: SOURCE -> this.refill
+        request = 2 L/h
+    flow drip: SOURCE -> SINK
+        request = 3 L/h
+    flow fixed_fill: SOURCE -> this.fixed
+        request = 1 L/h
+    flow heating: SOURCE -> this.warm
+        request = formula(t / (1 h) * (1 L/h))
+    flow open: SOURCE -> SINK
+        request = formula(t / (1 h) * (1 L/h))
+        capacity = 5 L/h
+    flow moving: SOURCE -> this.seed
+        request = formula(t / (1 h) * (1 L/h))
+    flow still: SOURCE -> SINK
+        request = 1 L/h
+    dynamic = solver:
+        solve_for:
+            this.moving.actual_rate
+    held = solver:
+        solve_for:
+            this.still.actual_rate
+"""
+
+
+def test_joint_sets_then_gathered_and_single_sets_keep_their_levels_and_order():
+    model = compile_text(MIXED, UNITS)
+    machine = Run(Plan.of(model.program, model.configuration))
+    record = machine.run()
+    assert record.failure is None
+    ways = machine.ways
+    assert ways.grouped == {0, 1, 2}
+    assert [
+        (way.method, [flow.removeprefix('pool.') for flow in way.flows], [ways.levels[k] for k in way.keys])
+        for way in ways.instances
+    ] == [
+        ('sparse', ['a', 'b', 'c'], [0, 1, 1]),  # Producer before its two readers in source order.
+        ('family', ['supply', 'fixed_fill'], [0, 0]),
+        ('lines', ['tap', 'drip'], [0, 0]),
+        ('component', ['heating'], [0]),
+        ('sparse', ['open'], [0]),
+        ('moving_declared', ['moving'], [0]),  # Both kinds of solver keep their relative order.
+        ('declared', ['still'], [0]),
+        ('family', ['copy'], [1]),
+    ]
+    # b and c integrate a's ramp. The separate copy sees the settled 2 L/h supply.
+    names = ['pool.first', 'pool.second', 'pool.third', 'pool.mirror']
+    assert [r.values[0] for r in read(record, model.program, names, [1])] == pytest.approx([0.5, 0.5, 0.5, 2])
+
+
 def groups():
     """A group of each combination of the facts that the choice reads."""
     for solver, moves, stores, single, directed, settled, looked, integrates in itertools.product(

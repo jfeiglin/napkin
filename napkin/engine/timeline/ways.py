@@ -77,21 +77,11 @@ from .declared import DeclaredWay, MovingDeclared
 from .family import Family
 from .kept import Kept
 from .lines import Lines
-from .plan import (
-    COMPONENT,
-    DECLARED,
-    FAMILY,
-    LINES,
-    ROUTE,
-    SPARSE,
-    choose,
-    method_of,
-)
+from .plan import DECLARED, ROUTE, choose, method_of
 from .reads import Held
 from .sparse import Sparse
 
-# The class of each method by its name (`plan.METHODS`), the name under which a checkpoint saves an
-# instance (`saved.py`).
+# The classes in installation order, keyed by the method name a checkpoint saves (`plan.METHODS`).
 WAYS = {way.method: way for way in (Family, Lines, ComponentWay, Sparse, DeclaredWay, MovingDeclared)}
 
 
@@ -108,6 +98,29 @@ def _added(total, amount):
     if type(amount) is Held:
         return amount
     return total + amount
+
+
+def _batches(made, level, joined):
+    """The set indices of each instance in installation order, and whether they integrate together.
+    Both kinds of declared solver share a way, so their relative order survives within a level."""
+    separate = {}
+    for members in joined:
+        if len(members) > 1:
+            yield sorted(members, key=level.__getitem__), True
+        else:
+            (index,) = members
+            groups = separate.setdefault(level[index], {})
+            groups.setdefault(made[index].way, []).append(index)
+    for depth in sorted(separate):
+        for way, cls in WAYS.items():
+            members = separate[depth].get(way)
+            if not members:
+                continue
+            if cls.gathers:
+                yield members, False
+            else:
+                for index in members:
+                    yield [index], False
 
 
 class Ways:
@@ -704,54 +717,34 @@ class Ways:
         return values
 
     def build(self, sets, values, t):
-        """New instances for connected sets at time t, from `values`, the value of each of their
-        stores there: level by level, the family's sets and the lines' sets of one level in one
-        instance each, every component and sparse set alone, and the sets that integrate together
-        in one instance of the sparse integrator. The method of a set that integrates with another
-        is `plan.choose`'s, from what the set alone could not tell it (`integration`)."""
+        """Check all dependencies before installing any set. Install each integrated group first,
+        then the remaining instances level by level (`_batches`)."""
         self.version += 1
         if not sets:
             self.left = {}
             return []
         made, level, joined, integrates = self.integration(sets)
         forced = self.plan.configuration.method
-        for index in (index for index, flag in enumerate(integrates) if flag):
-            way = choose(replace(made[index].group, integrates=True), forced)
-            if not made[index].stores and made[index].solver is None:
-                # A pipe with no stock runs alone; the sets that integrate in one instance keep
-                # their own ways in it.
-                made[index] = replace(made[index], way=way, moves=True)
+        methods = []
+        for index, connected in enumerate(made):
+            if integrates[index]:
+                method = choose(replace(connected.group, integrates=True), forced)
+                if not connected.stores and connected.solver is None:
+                    # A pipe runs alone. Sets sharing an instance keep their original ways in it.
+                    made[index] = replace(connected, way=method, moves=True)
+            else:
+                method = method_of(connected)
+            methods.append(method)
         created = []
-        for members in joined:
-            if len(members) < 2:
-                continue
-            members.sort(key=lambda index: level[index])
+        for members, together in _batches(made, level, joined):
             keys = [self._register(made[index], level[index]) for index in members]
-            self.grouped.update(keys)
-            instance = WAYS[SPARSE](self.run, [made[index] for index in members], values, t, keys)
+            if together:
+                self.grouped.update(keys)
+            group = [made[index] for index in members]
+            method = methods[members[0]]
+            instance = WAYS[method](self.run, group, values, t, keys)
             self._hold(instance, keys)
             created.append(instance)
-        alone = {members[0] for members in joined if len(members) == 1}
-        for depth in sorted(set(level)):
-            here = [index for index in range(len(made)) if level[index] == depth and index in alone]
-            groups = {}
-            for index in here:
-                groups.setdefault(made[index].way, []).append(index)
-            for way in (FAMILY, LINES, COMPONENT, SPARSE, DECLARED):
-                members = groups.get(way, [])
-                if not members:
-                    continue
-                if WAYS[way].gathers:
-                    keys = [self._register(made[index], depth) for index in members]
-                    instance = WAYS[way](self.run, [made[index] for index in members], values, t, keys)
-                    self._hold(instance, keys)
-                    created.append(instance)
-                    continue
-                for index in members:
-                    key = self._register(made[index], depth)
-                    instance = WAYS[method_of(made[index])](self.run, [made[index]], values, t, [key])
-                    self._hold(instance, [key])
-                    created.append(instance)
         # Each new set of a solver took the problem of the set that left at its start (`_hold`).
         self.left = {}
         return created

@@ -53,7 +53,7 @@ from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.engine.timeline.held import HeldState, on_line
 from napkin.engine.timeline.saved import save
 from napkin.engine.timeline.way import MovingTransfers, Way
-from napkin.engine.timeline.ways import WAYS
+from napkin.engine.timeline.ways import WAYS, Ways
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import METHODS
@@ -179,12 +179,47 @@ def _ways():
 
 
 def test_each_method_registers_its_class_under_its_name():
-    assert set(WAYS) == set(METHODS)
+    assert tuple(WAYS) == METHODS
     for method, way in WAYS.items():
         assert way.method == method
         assert way.answers_at is Way.answers_at
         assert not hasattr(way, 'publish')
         assert not inspect.isabstract(way), (method, sorted(way.__abstractmethods__))
+
+
+@pytest.mark.parametrize('gather', [True, False])
+def test_joined_gathered_and_single_sets_use_one_installation_path(monkeypatch, gather):
+    """Count the call sites exercised by a real build, including all six registered constructors."""
+    from tests.engine.test_methods import MIXED
+
+    sites = {'_register': set(), 'construct': set(), '_hold': set()}
+    built = []
+
+    def observe(name, operation):
+        def traced(*args, **kwargs):
+            caller = inspect.currentframe().f_back
+            sites[name].add((caller.f_code, caller.f_lasti))
+            result = operation(*args, **kwargs)
+            if name == 'construct':
+                built.append(result)
+            return result
+
+        return traced
+
+    for name in ('_register', '_hold'):
+        monkeypatch.setattr(Ways, name, observe(name, getattr(Ways, name)))
+    for method, cls in WAYS.items():
+        constructor = observe('construct', cls)
+        constructor.moves, constructor.gathers = cls.moves, gather and cls.gathers
+        monkeypatch.setitem(WAYS, method, constructor)
+    model = compile_text(MIXED, UNITS)
+    machine = Run(Plan.of(model.program, model.configuration))
+    assert machine.run().failure is None
+    assert built == machine.ways.instances
+    assert {way.method for way in built} == set(METHODS)
+    # Only the integrated group stays together when the registry disables gathering.
+    assert [len(way.keys) for way in built if len(way.keys) > 1] == ([3, 2, 2] if gather else [3])
+    assert {name: len(found) for name, found in sites.items()} == {'_register': 1, 'construct': 1, '_hold': 1}
 
 
 def test_way_declares_the_eleven_operations_and_each_method_does_them():

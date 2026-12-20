@@ -1167,7 +1167,6 @@ METHOD_USES = {
     'napkin/engine/field.py::_waiting': 'the sets of a declared solver, which settle after the setup',
     'napkin/engine/field.py::Field.__init__': 'a set of a declared solver whose problem moves is refused',
     'napkin/engine/timeline/__init__.py::methods_for': 'a method of a declared solver runs the sets of one',
-    'napkin/engine/timeline/ways.py::Ways.build': 'the instance that each method of a set makes',
     'napkin/engine/timeline/ways.py::Ways.integration': 'the sets that integrate with a declared solver',
 }
 # The reads of an attribute `moves` on another object than `self`, outside plan.py and ways.py, by
