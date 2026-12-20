@@ -35,16 +35,15 @@ import math
 import numpy as np
 
 from ...core import arrays
-from ...core.errors import ExpressionError, digits
+from ...core.errors import ExpressionError
 from ...core.fold import walked
 from .. import sharing
 from ..continuous.transfers import HeldAmounts
-from ..failures import InternalFault, SimulationError
 from .contacts import put_bounds
 from .held import HeldLines, HeldState, due_through
 from .network import ConnectionSettings
-from .plan import FAMILY, FORMULA, Pending
-from .reads import Reads, lazily
+from .plan import FAMILY, FORMULA
+from .reads import Dependencies, Reads, lazily
 
 
 class Columns:
@@ -54,123 +53,66 @@ class Columns:
         self.run, self.plan = run, run.plan
         # A stock field expands local meter rates as formulas. Rates in
         # Connected.rates still come from the earlier set that published them.
-        self.defined = {name for connected in sets for name in connected.formulas if self.plan._is_rate(name)}
-
-    def one(self, name, t):
-        """The value of one engine name at time t."""
-        return walked(self._one(name, float(t), _Known(), set()))
+        self.defined = set(self.plan.local_rates(name for connected in sets for name in connected.formulas))
 
     def at(self, names, t):
         """The values of engine names at time t, as an array in their order."""
-        return walked(self._at(list(names), float(t), _Known(), set()))
+        return walked(self._at(list(names), Dependencies(float(t), self._one, self._evaluated)))
 
     def _formula(self, name):
         value = self.plan.values.get(name)
         return value if value is not None and (value.kind == FORMULA or name in self.defined) else None
 
-    def _derived(self, name):
-        """Whether a value is computed from others where it is read: a formula, or a read of resolved
-        entries (a reduction or a keyed read)."""
+    def _evaluated(self, name, known):
+        """The read of one operand of a formula, scalar or over a column."""
+        if isinstance(name, tuple):
+            return known.read(name)
+        if name == 't':
+            return known.t
         collection = self.plan.collections.get(name)
-        if collection is not None:
-            return not collection.dynamic
-        return self._formula(name) is not None
+        if self._formula(name) is not None or (collection is not None and not collection.dynamic):
+            return known.read(name)
+        return self.run.value_of(name, at_keys=True)
 
-    def _one(self, name, t, known, waiting):
-        """The computation of `one` (`fold.walked`). `known` keeps what this read found, a value or
-        the error that it raised (`_Failed`), which a later read of it raises again; a value that
-        waits for itself (`waiting`) reads itself."""
-        plan, run = self.plan, self.run
+    def _one(self, name, known):
+        """The computation of a scalar name or of a column requested by a template."""
+        plan, run, t = self.plan, self.run, known.t
+        if isinstance(name, tuple):
+            return (yield self._at(name, known))
         if name == 't':
             return t
         if (value := self._formula(name)) is not None:
             node = value.read_node()
-            return (
-                yield from self._evaluated(
-                    name, lambda read: lazily(node, read, plan.units, t), t, known, waiting
-                )
-            )
+            return (yield from known.evaluate(name, lambda read: lazily(node, read, plan.units, t)))
         collection = plan.collections.get(name)
         if collection is None or collection.dynamic:
             return run.value_of(name, at_keys=True)
-        members = collection.present(run, at_keys=True)  # as the step reads it
+        members = collection.present(run, at_keys=True)
         if members.stepped is not None:
-            return (yield self._one(members.stepped.name_at(t), t, known, waiting))
+            return (yield self._one(members.stepped.name_at(t), known))
         if collection.selects:
             return (
-                yield from self._evaluated(
-                    name,
-                    lambda read: collection.value(read, plan.units, t, members, at_keys=True),
-                    t,
-                    known,
-                    waiting,
+                yield from known.evaluate(
+                    name, lambda read: collection.value(read, plan.units, t, members, at_keys=True)
                 )
             )
-        # The values of the kept entries of a reduction, found together over the rows.
         asked = collection.asked(members)
-        found = yield self._at(asked, t, known, waiting)
+        found = yield self._at(asked, known)
         return collection.value(dict(zip(asked, found)).__getitem__, plan.units, t, members)
 
-    def _evaluated(self, name, evaluate, t, known, waiting):
-        """The value of `evaluate(read)`, for `yield from`: each derived value that it reads and that
-        this read has not found yet (`Pending`) is found first, then it evaluates again, with what it
-        read kept."""
-        own = {}
-
-        def read(each):
-            found = own.get(each, _MISSING)
-            if found is not _MISSING:
-                return found
-            if not self._derived(each):
-                found = t if each == 't' else self.run.value_of(each, at_keys=True)
-            else:
-                found = known.read(each)
-            own[each] = found
-            return found
-
-        waiting.add(name)
-        try:
-            while True:
-                try:
-                    return evaluate(read)
-                except Pending as pending:
-                    yield from self._found(pending.names, t, known, waiting)
-        finally:
-            # A failed column can be retried one row at a time in the same evaluation.
-            waiting.discard(name)
-
-    def _found(self, names, t, known, waiting):
-        """Find each of `names` that this read has not, or the error that it raises (`_Failed`)."""
-        for each in names:
-            if each in known:
-                continue
-            if each in waiting:
-                raise SimulationError(
-                    f'{each}: a value that reads itself at t = {digits(t)} h', kind='reads_itself'
-                )
-            try:
-                if isinstance(each, tuple):  # a column of a formula that rows share (`_at`)
-                    known[each] = yield self._at(list(each[1]), t, known, waiting)
-                else:
-                    known[each] = yield self._one(each, t, known, waiting)
-            except Exception as problem:  # raised where the evaluation reads it, as a call raises
-                if isinstance(problem, InternalFault):  # a fault of the engine leaves now
-                    raise
-                known[each] = _Failed(problem)
-
-    def _at(self, names, t, known, waiting):
+    def _at(self, names, known):
         """The computation of `at` (`fold.walked`)."""
         plan = self.plan
         unique = list(dict.fromkeys(names))
         found, groups = {}, {}
         for name in unique:
-            value = plan.values.get(name)
-            if value is not None and value.kind == FORMULA and value.shape is not None:
+            value = self._formula(name)
+            if value is not None and value.shape is not None:
                 groups.setdefault(id(value.shape), []).append(name)
             elif name in known:
                 found[name] = known.read(name)
             else:
-                found[name] = yield self._one(name, t, known, waiting)
+                found[name] = yield self._one(name, known)
         for members in groups.values():
             first = plan.values[members[0]]
             columns = {
@@ -178,52 +120,21 @@ class Columns:
                 for read, _ in first.binding
             }
 
-            def column(read, columns=columns):
-                # A column is made when the evaluation over the rows first reads it (`reads.py`): one
-                # that this read has not found is found first (`Pending`).
-                return known.read(('column', columns[read]))
+            def evaluate(read):
+                env = Reads(frozenset(columns), lambda key: read(columns[key]))
+                return arrays.values(first.shape, env, plan.units, len(members), columns)
 
-            env = Reads(frozenset(columns), column)
-            while True:
-                try:
-                    computed = arrays.values(first.shape, env, plan.units, len(members), columns)
-                except Pending as pending:
-                    yield from self._found(pending.names, t, known, waiting)
-                    continue
-                except ExpressionError:
-                    # A column with no value for some row, which another row's branch reads: each
-                    # row by itself reads only its own branch.
-                    computed = []
-                    for name in members:
-                        computed.append((yield self._one(name, t, known, waiting)))
-                break
+            try:
+                computed = yield from known.evaluate(tuple(members), evaluate)
+            except ExpressionError:
+                # One row may have no value in a branch only another row needs.
+                computed = []
+                for name in members:
+                    computed.append((yield self._one(name, known)))
             computed = np.broadcast_to(np.asarray(computed), (len(members),))
             for name, number in zip(members, computed.tolist()):
                 found[name] = number
         return np.array([found[name] for name in names])
-
-
-_MISSING = object()
-
-
-class _Failed:
-    """The error that a value raised where a read of `Columns` found it: a later read of it in that
-    read raises it again."""
-
-    __slots__ = ('problem',)
-
-    def __init__(self, problem):
-        self.problem = problem
-
-
-class _Known(dict):
-    def read(self, key):
-        if key not in self:
-            raise Pending(key)
-        found = self[key]
-        if isinstance(found, _Failed):
-            raise found.problem
-        return found
 
 
 class _RowLines(HeldState):

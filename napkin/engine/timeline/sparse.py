@@ -919,7 +919,7 @@ class Sparse(MovingTransfers, Way):
         # Follow the individual trajectories. A shared endpoint is a sum over the
         # current membership. A leg also computes its rate from other rows.
         self.following = {} if stores else run.ways.producers(sets[0].rates - plan.shared)
-        defined = [name for name in self.recorded if not stores and plan.values[name].local_rate]
+        defined = [] if stores else list(plan.local_rates(self.recorded))
         formulas = {name for connected in sets for name in connected.formulas}
         vector = self.vector = Vector(
             run,
@@ -928,7 +928,7 @@ class Sparse(MovingTransfers, Way):
             earlier,
             None if saved is None else saved['vector.constants'],
             self.following,
-            {name for name in formulas if plan._is_rate(name)} | set(defined),
+            set(plan.local_rates(formulas)) | set(defined),
         )
         self.direct = bool(defined)
         self.held_rates = set()

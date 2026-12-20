@@ -214,6 +214,14 @@ class InternalFault(Exception):
         return InternalFault, (str(self),), self.__dict__
 
 
+class Pending(Exception):
+    """The dependency walk must supply these names in order before retrying the expression."""
+
+    @property
+    def names(self):
+        return self.args
+
+
 class NeedsSettlement(Exception):
     """A delay reached a rate or a result. Finish reading it after the round settles."""
 

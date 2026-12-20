@@ -52,7 +52,7 @@ def walked(computation):
     """The result of a computation over the dependency graph (see the module); an exception that a
     needed one raises is thrown into the one that waits for it, where a call would have raised it.
     An evaluation that the core compiles (`timeline/reads.lazily`) cannot yield: it raises
-    `timeline.plan.Pending` for a value that its computation does not know yet, which yields that
+    `engine.failures.Pending` for a value that its computation does not know yet, which yields that
     value's computation and evaluates it again (the reads that it made are kept, so none is made
     twice)."""
     stack, sent, thrown = [computation], None, None

@@ -26,10 +26,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ...core import expr as nodes
-from ...core.errors import ExpressionError
+from ...core.errors import ExpressionError, digits
 from ...core.evaluation import checked_value
 from ...core.units import UnitRegistry, UnitSystem
 from ...program.record import Unavailable
+from ..failures import InternalFault, Pending, SimulationError
 
 _MISSING = object()
 
@@ -54,6 +55,65 @@ class Held:
     __truediv__ = __rtruediv__ = __floordiv__ = __rfloordiv__ = __mod__ = __rmod__ = _raise
     __pow__ = __rpow__ = __lt__ = __le__ = __gt__ = __ge__ = __eq__ = __ne__ = _raise
     __hash__ = object.__hash__
+
+
+class Dependencies(dict):
+    """One lazy read at time t. The evaluator supplies two operations: lookup(name, known)
+    reads a leaf or asks known.read for a dependency, and derive(name, known) computes a
+    missing dependency on the stack of fold.walked. A dependency can be a whole column."""
+
+    __slots__ = ('derive', 'lookup', 't', 'waiting')
+
+    def __init__(self, t, derive, lookup):
+        self.t, self.derive, self.lookup = t, derive, lookup
+        self.waiting = set()
+
+    def read(self, name):
+        found = self.get(name, _MISSING)
+        if found is _MISSING:
+            raise Pending(name)
+        if type(found) is Held:
+            raise found.problem
+        return found
+
+    def evaluate(self, name, expression, observations=None):
+        """Retry only after supplying the requested dependencies. Each expression keeps
+        the leaves it already read. A batch can include failures its caller never reads."""
+        own = {}
+        asked = observations.setdefault(name, {}) if observations is not None else None
+
+        def read(each):
+            if asked is not None:
+                asked[each] = None
+            found = own.get(each, _MISSING)
+            if found is _MISSING:
+                found = own[each] = self.lookup(each, self)
+            return found
+
+        self.waiting.add(name)
+        try:
+            while True:
+                try:
+                    return expression(read)
+                except Pending as pending:
+                    missing = pending.names
+                for each in missing:
+                    if each in self:
+                        continue
+                    if each in self.waiting:
+                        raise SimulationError(
+                            f'{each}: a value that reads itself at t = {digits(self.t)} h',
+                            kind='reads_itself',
+                        )
+                    try:
+                        self[each] = yield self.derive(each, self)
+                    except Exception as problem:
+                        if isinstance(problem, InternalFault):
+                            raise
+                        self[each] = Held(problem)
+        finally:
+            # An array evaluation can retry failed columns one row at a time.
+            self.waiting.discard(name)
 
 
 # What a kept read of a round reads besides the names of values (`Run.reading`, `Triggers._read_once`):

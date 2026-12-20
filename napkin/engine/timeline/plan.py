@@ -196,7 +196,7 @@ from ...program.refs import (
     quoted,
     spelled,
 )
-from ..failures import InternalFault, MissingMember, NoValue, Outside, SimulationError
+from ..failures import InternalFault, MissingMember, NoValue, Outside, Pending, SimulationError
 from .collections import Collection, Entries, Keys, MemberFilter, OccurrenceHistory, member_at
 from .floors import Floors
 from .pools import pools_of
@@ -560,15 +560,6 @@ class Expanded:
             stepped |= part.stepped
             time = time or part.time
         return Expanded(frozenset(leaves), frozenset(formulas), frozenset(stepped), time)
-
-
-class Pending(Exception):
-    """A computation over the dependency graph asks for values that are not known yet (`names`, in
-    the order in which it reads them): its driver computes them first and runs it again (`walked`)."""
-
-    def __init__(self, *names):
-        super().__init__(*names)
-        self.names = names
 
 
 class _Unnamed(Exception):
@@ -3073,26 +3064,27 @@ class Plan:
         the rates that it reads (`field_inputs`). The one rule for what an input reads at this time."""
         return self.field_inputs(self.reads_now(found)) if found.leaves else found
 
+    def local_rates(self, names):
+        """Rates supplied by their own settings inside a field, in the order of the input names."""
+        values = self.values
+        for name in names:
+            if (value := values.get(name)) is not None and value.local_rate:
+                yield name
+
     def field_inputs(self, found):
         """The leaves of a stock's field. A rate defined solely by its request and capacity is
         arithmetic on the trial state, including when that field changes the stock it reads. The walk
         takes the rates in the order of their names (`_in_turn`): what their reads consult first, and
         the formula at which a cycle through them fails, are the same in every process."""
-        values, formulas = self.values, set()
-
-        def fields(names):
-            return _in_turn(
-                name for name in names if (value := values.get(name)) is not None and value.local_rate
-            )
-
-        parts, pending = [found], fields(found.leaves)
+        formulas = set()
+        parts, pending = [found], _in_turn(self.local_rates(found.leaves))
         while pending:
             name = pending.pop()
             if name in formulas:
                 continue
             formulas.add(name)
-            inner = self.reads_now(self.expansion(values[name].node))
-            pending.extend(fields(inner.leaves))
+            inner = self.reads_now(self.expansion(self.values[name].node))
+            pending.extend(_in_turn(self.local_rates(inner.leaves)))
             parts.append(inner)
         if not formulas:
             return found

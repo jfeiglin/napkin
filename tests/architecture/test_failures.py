@@ -43,8 +43,6 @@ ELSEWHERE = {
     'napkin.engine.timeline.checkpoints.Stopped': 'a signal',
     # The record that the budget of pieces stops, which `Run._go` gives (its failure: record_budget).
     'napkin.engine.timeline.record.HistoryFull': 'a signal',
-    # A value that a calculation reads before it has one: the reader calculates it first.
-    'napkin.engine.timeline.plan.Pending': 'a signal',
     'napkin.engine.timeline.plan._Unnamed': 'a signal',
     'napkin.engine.timeline.record._NeedsHistory': 'a signal',
     'napkin.engine.timeline.record._Pending': 'a signal',

@@ -81,7 +81,7 @@ from types import MappingProxyType
 
 from ...core import expr as nodes
 from ...core.comparisons import against, band_width, collapsed_interval
-from ...core.errors import ExpressionError, digits
+from ...core.errors import ExpressionError
 from ...core.fold import walked
 from ...core.union_find import UnionFind
 from ...expressions import evaluate
@@ -89,7 +89,7 @@ from ...program.checkpoint import CheckpointError
 from ...program.config import ConfigurationError
 from ...program.record import Entry, Manifest, Record, Unavailable
 from ..continuous.system import step_cap
-from ..failures import InternalFault, NeedsSettlement, Outside, SimulationError, kind_of
+from ..failures import InternalFault, NeedsSettlement, Outside, Pending, SimulationError, kind_of
 from .books import Books
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
@@ -106,10 +106,9 @@ from .plan import (
     RESULT,
     STARTS,
     STATE,
-    Pending,
     RunPlan,
 )
-from .reads import DRAWN, THE_WAYS, lazily
+from .reads import DRAWN, THE_WAYS, Dependencies, lazily
 from .record import HistoryFull, Recorder
 from .region import UNHELD
 from .saved import restore
@@ -709,9 +708,7 @@ class Run:
             if isinstance(value, Unavailable):
                 raise ExpressionError(value.reason)
             if isinstance(value, Defined):
-                return walked(
-                    self._derived(name, t, tx, {}, set(), observations=observations, at_keys=at_keys)
-                )
+                return walked(self._derived(name, t, tx, observations=observations, at_keys=at_keys))
             return value
         found = plan.values.get(name)
         kind = found.kind if found is not None else None
@@ -768,7 +765,7 @@ class Run:
                     raise ExpressionError(frozen.reason)
                 return frozen
         if kind == FORMULA or name in plan.collections:
-            return walked(self._derived(name, t, tx, {}, set(), observations=observations, at_keys=at_keys))
+            return walked(self._derived(name, t, tx, observations=observations, at_keys=at_keys))
         if name in self.ways.set_of:
             return self.ways.value(name, t)
         try:
@@ -842,80 +839,33 @@ class Run:
             or name in self.plan.collections
             or (found is not None and found.kind == FORMULA and name not in self._frozen)
         ):
-            return walked(self._derived(name, t, None, {}, set(), region))
+            return walked(self._derived(name, t, None, region))
         return self.value(name, t)
 
-    def _derived(
-        self, name, t, tx, known, waiting, region=None, observations=None, sided=None, at_keys=False
-    ):
-        """The value of a derived value (`_is_derived`) at time t, as a computation of `fold.walked`
-        (re-audit 15): what it reads is read as its evaluation asks for it (`reads.py`), and each
-        derived value among those that this read has not computed yet (`known`) is computed first,
-        on the driver's stack, after which it is evaluated again with the reads that it made kept.
-        A reduction, and a dynamic read of every member, asks for all its derived entries at once.
-        `known` keeps each derived value of one read of the present, or the error that it raised,
-        which a read of it raises again; a value that waits for itself (`waiting`) reads itself.
+    def _derived(self, name, t, tx, region=None, observations=None, sided=None, at_keys=False):
+        """A read of the present, including a stage's writes. A rate on the sides of its
+        segment or at its exact keys needs a fresh walk: a formula it reads can have a
+        different value outside those sides. A trial region already selects its branches."""
 
-        A rate that a way that moves reads on the sides of its switches, and a rate that reads a keyed
-        read by the time (`_sides_of`), is read on the sides in force (`sided`): what it reads through
-        formulas, reductions and keyed reads is read on them too, apart from what the read reads with
-        the comparison bands, so it has its own `known` and `waiting`. A way that reads its own rates
-        on its region (`region`, `in_region`) reads none. The step of a way reads what it reads at its
-        keys (`at_keys`), as a rate does: on no side, where it is no rate that reads sides."""
-        if region is None and sided is None:
-            sided = self._sides_of(name, t, tx)
-            if sided is None and at_keys:
-                sided = _Sided({}, False)
-            if sided is not None:
-                return (yield self._derived(name, t, tx, {}, set(), None, observations, sided))
-        own = {}
-
-        def read(each):
-            found = own.get(each, _MISSING)
-            if found is not _MISSING:
-                return found
+        def lookup(each, known):
             if self._is_derived(each, tx) or (region is not None and each in region.defined):
-                if each not in known:
-                    raise Pending(each)
-                found = known[each]
-                if isinstance(found, _Failed):
-                    raise found.problem
-            else:
-                found = self.value(each, t, tx)
-            own[each] = found
-            return found
+                return known.read(each)
+            return self.value(each, t, tx)
 
-        take = read
-        if observations is not None:
-            asked = observations.setdefault(name, {})
+        def derive(each, known):
+            if region is None and sided is None:
+                active = self._sides_of(each, t, tx)
+                if active is None and at_keys:
+                    active = _Sided({}, False)
+                if active is not None:
+                    return self._derived(each, t, tx, observations=observations, sided=active)
 
-            def take(each):
-                asked[each] = None
-                return read(each)
+            def evaluate(read):
+                return self._evaluated(each, t, tx, read, known, region, sided)
 
-        waiting.add(name)
-        while True:
-            try:
-                found = self._evaluated(name, t, tx, take, known, region, sided)
-            except Pending as pending:
-                for each in pending.names:
-                    if each in known:
-                        continue
-                    if each in waiting:
-                        raise SimulationError(
-                            f'{each}: a value that reads itself at t = {digits(t)} h', kind='reads_itself'
-                        ) from None
-                    try:
-                        known[each] = yield self._derived(
-                            each, t, tx, known, waiting, region, observations, sided
-                        )
-                    except Exception as problem:  # raised where the evaluation reads it, as a call raises
-                        if isinstance(problem, InternalFault):  # a fault of the engine leaves now
-                            raise
-                        known[each] = _Failed(problem)
-                continue
-            waiting.discard(name)
-            return found
+            return known.evaluate(each, evaluate, observations)
+
+        return derive(name, Dependencies(t, derive, lookup))
 
     def _evaluated(self, name, t, tx, read, known, region, sided=None):
         """One evaluation of a derived value from `read` (`_derived`), on the sides in force of a rate
@@ -1878,16 +1828,6 @@ def alone(configuration, failure):
         numerics=configuration.numerics,
     )
     return Record(manifest, (), (failure,), failure)
-
-
-class _Failed:
-    """The error that a derived value raised where a read of the present computed it: a later read
-    of it in that read raises it again (`Run._derived`)."""
-
-    __slots__ = ('problem',)
-
-    def __init__(self, problem):
-        self.problem = problem
 
 
 class _Known(Mapping):
