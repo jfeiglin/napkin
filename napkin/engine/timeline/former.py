@@ -1098,7 +1098,7 @@ class Former(Sharing):
             return {self.cols[name]: (1.0, 1.0)}
         value = self.plan.values[name]
         if value.kind == FORMULA or (self.region and name in self.region.defined):
-            found = yield value.node
+            found = yield value.read_node()
             if isinstance(found, list):
                 return [(affine, op, (name, *label)) for affine, op, label in found]
             return found

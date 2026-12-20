@@ -139,6 +139,85 @@ def test_a_settled_zero_rate_is_available_even_at_a_zero_horizon(method):
     assert rate.values == (0,)
 
 
+@pytest.mark.parametrize('method', [None, 'lines', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('sink', ['SINK', 'this.stock'])
+@pytest.mark.parametrize('amount', ['-1', '-0.0000000009'])
+def test_a_direct_leg_serves_only_the_nonnegative_part_of_its_request(method, sink, amount):
+    # A stock cannot integrate a moving solver's answer. An independent pipe can read it.
+    target = 'SINK' if method == 'moving_declared' else 'this.water'
+    source = f"""plant:
+    stock: L = 0 L
+    water: L = 0 L
+    flow pair:
+        flow a: SOURCE -> SINK
+            request = {amount} L/h
+        flow b: SOURCE -> {sink}
+            request = 2 L/h
+    flow feed: SOURCE -> {target}
+        request = formula(this.pair.a.actual_rate * 1000000000 + 2 L/h)
+        capacity = 5 L/h
+"""
+    if method in ('declared', 'moving_declared'):
+        source += """    plan = solver:
+        solve_for:
+            this.pair.served_fraction
+"""
+    program, record = simulate(source, method, 1)
+    if amount == '-1':
+        assert record.failure is not None and record.failure.detail('kind') == 'bad_setting'
+        assert record.end == record.failure.t == 0
+        assert 'plant.pair.a' in record.failure.detail('message')
+        return
+    assert record.failure is None
+    paths = [
+        'pair.a.request',
+        'pair.a.actual_rate',
+        'pair.b.actual_rate',
+        'pair.served_fraction',
+        'feed.request',
+        'feed.actual_rate',
+        'water',
+        'stock',
+    ]
+    raw, a, b, served, request, feed, water, stock = read(
+        record, program, [f'plant.{name}' for name in paths], [0, 1]
+    )
+    assert raw.values == (-9e-10,) * 2
+    assert served.values == (1,) * 2
+    assert a.values == (0,) * 2
+    assert b.values == request.values == feed.values == (2,) * 2
+    assert stock.values == pytest.approx((0, 2 if sink == 'this.stock' else 0))
+    assert water.values == pytest.approx((0, 2 if target == 'this.water' else 0))
+
+
+@pytest.mark.parametrize('slope', ['1 - 2 * t / (1 h)', '2 * t / (1 h) - 1'])
+def test_a_leg_applies_its_floor_after_choosing_branches(slope):
+    """The entire ramp lies inside the band. The feed adds a triangle of area 0.225 L."""
+    program, record = simulate(
+        f"""plant:
+    amplitude: L/h = 0.0000000009 L/h
+    water: L = 0 L
+    flow pair:
+        flow a: SOURCE -> SINK
+            request = formula(this.amplitude * ({slope}))
+            capacity = 3 L/h
+        flow b: SOURCE -> SINK
+            request = 2 L/h
+    flow feed: SOURCE -> this.water
+        request = formula(this.pair.a.actual_rate * 1000000000 + 2 L/h)
+""",
+        'sparse',
+        1,
+    )
+    assert record.failure is None
+    paths = ['pair.a.request', 'pair.a.actual_rate', 'feed.request', 'water']
+    raw, rate, feed, water = read(record, program, [f'plant.{name}' for name in paths], [0, 0.5, 1])
+    expected = [max(0, amount) for amount in raw.values]
+    assert rate.values == pytest.approx(expected, abs=1e-24)
+    assert feed.values == pytest.approx([2 + 1e9 * amount for amount in expected])
+    assert water.values[-1] == pytest.approx(2 + 0.5 * 0.5 * 0.9, abs=1e-8)
+
+
 @pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
 @pytest.mark.parametrize('setting', ['request', 'capacity'])
 def test_a_free_pipe_stops_where_the_setting_leaves_its_band(method, setting):

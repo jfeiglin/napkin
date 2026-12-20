@@ -71,7 +71,7 @@ a record declares the occurrences of the record in a plan of its own.
   `backward` are its two connections, whose actual rates and requests are the formulas
   `max(x, 0)` and `max(-x, 0)` of the route's; a flow with legs has one `served_fraction` and its
   legs are its connections, each with its own request, capacity and unit, and the actual rate
-  `served_fraction * request`, a formula. `.source` and `.sink` of a directed flow, a leg of a
+  `served_fraction * max(request, 0)`, a formula. `.source` and `.sink` of a directed flow, a leg of a
   route or a leg of a flow with legs name the store at that end (at SOURCE or SINK they hold no
   value, and the check of the program refuses a read of one). A route ends at stores only; a store
   is a tally only by its use, when no flow takes from it, and the route takes from both of its
@@ -247,6 +247,11 @@ def name_of(key):
     return '.'.join((key.owner, *key.steps) if key.owner else key.steps)
 
 
+def _positive_part(node):
+    """A directed connection carries only the positive part of its input."""
+    return nodes.call('max', [node, nodes.const(0.0)])
+
+
 @dataclass(frozen=True)
 class Value:
     """A value that a run holds. `node` is its expression over engine names: evaluated once at the
@@ -270,6 +275,7 @@ class Value:
     given: bool = False  # an input that the configuration sets
     shape: nodes.Node | None = None
     binding: tuple[tuple[str, str], ...] = ()
+    leg_allocation: nodes.Node | None = None
 
     @property
     def local_rate(self):
@@ -280,8 +286,10 @@ class Value:
         """The expression to evaluate after choosing branches or a historical definition.
         The allocation floor belongs here. Putting it in the raw definition would introduce
         a switch into the model and hide affine expressions from the trigger locator."""
+        if self.leg_allocation is not None:
+            return self.leg_allocation
         node = self.node if node is None else node
-        return nodes.call('max', [node, nodes.const(0.0)]) if self.local_rate else node
+        return _positive_part(node) if self.local_rate else node
 
     def redefined(self, node):
         """The value after a formula assignment, or a captured scalar in its place."""
@@ -1287,8 +1295,8 @@ class Plan:
         the actual rate of a directed flow and the signed actual rate of a route, which the network
         gives, and the served fraction of a flow with legs. The rates of the legs are formulas of
         these: `max(rate, 0)` forward and `max(-rate, 0)` backward on a route (and so are their
-        requests, of the route's signed request), and the fraction times the leg's request on a flow
-        with legs."""
+        requests, of the route's signed request), and the fraction times the positive part of the
+        leg's request on a flow with legs."""
         owner = self.owner_of(scope)
         name = name_of(Key(owner, (flow.name,)))
         self._number_flow(name)
@@ -1302,9 +1310,13 @@ class Plan:
                 request, capacity = self._settings(leg, steps, scope, origin)
                 made = Connection(name_of(Key(owner, steps)), *ends, request, capacity, leg.unit, LEG)
                 rate = Key(owner, (*steps, 'actual_rate'))
-                node = nodes.binary('mul', nodes.ref(fraction), nodes.ref(request))
+                # Keep the allocation floor out of branch selection, as for a local rate.
+                # Both operands are references, so only their definitions can switch.
+                served, raw = nodes.ref(fraction), nodes.ref(request)
+                node = nodes.binary('mul', served, raw)
+                allocated = nodes.binary('mul', served, _positive_part(raw))
                 self.shared.add(name_of(rate))
-                self._add(Value(name_of(rate), rate, FORMULA, node, leg.unit))
+                self._add(Value(name_of(rate), rate, FORMULA, node, leg.unit, leg_allocation=allocated))
                 self._parts[made.name] = (LEG, made)
                 self._number_flow(made.name)
                 legs.append(made)
@@ -1324,7 +1336,7 @@ class Plan:
                 for which, signed in (('actual_rate', name_of(rate)), ('request', request)):
                     part = nodes.ref(signed) if leg.role == FORWARD else nodes.unary('neg', nodes.ref(signed))
                     key = Key(owner, (flow.name, leg.role, which))
-                    node = nodes.call('max', [part, nodes.const(0.0)])
+                    node = _positive_part(part)
                     if which == 'actual_rate':
                         self.shared.add(name_of(key))
                     self._add(Value(name_of(key), key, FORMULA, node, flow.unit))

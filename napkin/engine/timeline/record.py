@@ -1319,7 +1319,7 @@ class Recorder:
             if isinstance(value.node, nodes.Ref) and (source := histories.get(value.node.name)) is not None:
                 pieces = _native_rows(source, epoch, start, stop)
             else:
-                pieces = self.formula(name, histories, stop, start=start, node=value.node)
+                pieces = self.formula(name, histories, stop, start=start, node=value.read_node())
             if begin <= end:
                 pieces = [piece for piece in pieces if piece[0] < begin]
         if begin <= end:
@@ -1577,7 +1577,7 @@ class Recorder:
         value = plan.values[name]
         boolean = value.boolean if boolean is None else boolean
         if reads is None:
-            node = value.node if node is None else node
+            node = value.read_node() if node is None else node
             names = nodes.names(node)
             timed = 't' in names
             if not timed and anchor is None:
@@ -2592,7 +2592,7 @@ class Reader:
                 # surrounding expression, using the definitions in force on this span.
                 layers = _layers(
                     {
-                        other: binding.node
+                        other: binding.read_node()
                         for other in dependencies
                         if (binding := self._definition(other, a)).kind == FORMULA
                     }
@@ -2821,7 +2821,7 @@ class Reader:
             # What the formula reads is read where its evaluation asks for it (`reads.py`): a read
             # that has no value then makes the formula unavailable, with its reason. What every
             # evaluation of it reads is found first, together.
-            node = value.node if note is None else self._on_sides(value.node, note[0])
+            node = value.read_node(None if note is None else self._on_sides(value.node, note[0]))
             sure = self._always.get(id(node))
             if sure is None:
                 sure = self._always[id(node)] = always(node)
