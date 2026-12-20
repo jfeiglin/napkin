@@ -816,7 +816,7 @@ class Recorder:
     def answered(self, part, owner):
         """The branch inputs of the last answer of a solver that the trace holds (the detail `reads` of
         its last entry of a kind of `ANSWERS`, by the part and the owner of its entries), or None where
-        it holds none (`DeclaredWay._trace_answer`)."""
+        it holds none (`_DeclaredSolver._trace_answer`)."""
         found = self._answers.get((part, owner))
         return None if found is None else found[0]
 

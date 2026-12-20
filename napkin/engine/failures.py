@@ -40,7 +40,7 @@ from ..core.errors import ExpressionError
 # bit or as equal findings, and the run goes on with one of the two, which are the same. A module reads
 # the switch here at each use (`failures.FAST_PATHS_CHECKED`), so it has one switch. Its users: local
 # sharing, the reads of the step cap that a step keeps (`Sparse._read_field`,
-# `MovingDeclared._read_field`), the kept problem of a declared solver (`DeclaredWay._formed`), the kept
+# `MovingDeclared._read_field`), the kept problem of a declared solver (`_DeclaredSolver._formed`), the kept
 # derivative of a switch (`_Structure.slope`), the kept answer to a read of the rates of a set
 # (`Sparse._read_values`), the kept reads of a round and the kept tables of what holds
 # (`Triggers._read_once`, `Triggers._still`), the kept predictions and the searches that the run does

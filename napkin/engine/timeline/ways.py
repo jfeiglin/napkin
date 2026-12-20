@@ -317,7 +317,7 @@ class Ways:
         where an event of a way is the moment, each set that its first settling did not build, after
         that settling (`Moment.settle`), where every way stands there and has decided (`decide`). A
         set that published at t is not asked again. A failure of their evaluation is held there
-        (`Way.publish`): it stops the run where a read takes one of them (`shared_value`), and an
+        (`Ways.publish`): it stops the run where a read takes one of them (`shared_value`), and an
         answer that no read takes fails nothing, as the side that the own contact of a step leaves,
         at that contact."""
         for key, at in self.sampled.items():
@@ -971,7 +971,7 @@ class Ways:
 
     def left_problem(self, name):
         """The last problems of a set of the declared solver `name` that left since the last build, for
-        the new set of the solver, which takes them (`DeclaredWay._formed`); None where none is."""
+        the new set of the solver, which takes them (`_DeclaredSolver._formed`); None where none is."""
         return self.left.pop(name, None)
 
     def answered(self, name, signature, x):

@@ -35,12 +35,12 @@ A solver decides only what it names ([change 19](../design/decisions.md#change-1
   fixed. Where rule E gives such a part a state with a note (the greatest state, the state of one
   class at each endpoint, or the state of its sweeps past the limit of the search), the trace shows
   the note with each answer of the solver, as it does for local sharing: an entry `settle` of a flow
-  of the part (`Former.kept_notes`, `DeclaredWay._trace_answer`). These are the notes of the problem
+  of the part (`Former.kept_notes`, `_DeclaredSolver._trace_answer`). These are the notes of the problem
   of that answer. The solver can form a problem with a store released and then not answer it
-  (`DeclaredWay._settled`): the trace does not show the notes of that problem (`DeclaredWay._formed`).
+  (`DeclaredWay._settled`): the trace does not show the notes of that problem (`_DeclaredSolver._formed`).
   The test of a tie of an answer at the bound of a store reads the problem of that answer too: a rate
-  that this problem holds fixed is exact (`DeclaredWay._face_rates`). The trace shows the ties of a
-  test only where the solver uses the answer that it tests (`DeclaredWay._tied`). Before its kept
+  that this problem holds fixed is exact (`_DeclaredSolver._face_rates`). The trace shows the ties of a
+  test only where the solver uses the answer that it tests (`_DeclaredSolver._tied`). Before its kept
   answer serves again, the solver tests it at the problem as formed. Where the answer serves that
   problem with the stores released that it moves off, the solver tests it again at that problem, its
   own. The answer serves only if the same stores leave; if not, the solver answers the problem as

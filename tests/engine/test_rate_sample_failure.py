@@ -18,7 +18,7 @@ the failure, and the span before it is fitted once. The step ends there, and the
 fails at its start: the failure of a step of the solver (`loop.rate_failure`). The side that the own
 contact of a step leaves may have no value at that contact (to within the crossing tolerance): the
 step keeps its end there, and the answers that the run publishes at the arrival hold that failure for
-a read that takes them (`Way.publish`). A closed form of Component stops the same way, and a run
+a read that takes them (`Ways.publish`). A closed form of Component stops the same way, and a run
 resumed before the stop is the straight run.
 
 The model: `a` drains into `b` at `RATE * a`, from 1 L, so `a = e^(-RATE t)`. A pipe from `SOURCE` to

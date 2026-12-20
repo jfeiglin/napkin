@@ -39,7 +39,7 @@ class Held:
     """The value of a name whose computation failed: any use of it raises that failure, so a value
     that no read takes fails nothing, as a lazy read would. An evaluation of the network holds the
     failure of a name in its environment (`sparse._Evaluation`), and the answers that a set publishes
-    where the run arrives at a moment hold the failure of their evaluation (`Way.publish`), which a
+    where the run arrives at a moment hold the failure of their evaluation (`Ways.publish`), which a
     read of one of them raises (`Ways.shared_value`)."""
 
     __slots__ = ('problem',)

@@ -34,6 +34,14 @@ Use the original engine to resume a checkpoint from an older build.
   a negative rate and declared solvers could silently give zero for a negative request.
   Reversible routes still take signed requests. See [change 51](docs/design/decisions.md#change-51).
 
+- A direct flow read by another formula now supplies its settled rate on held methods. A leg
+  whose negative request is within the band carries zero. This also applies to direct legs.
+- A follower probing a future invalid setting keeps the record up to the breach. Moving methods
+  check the incoming arm through a clock switch and split a rate history at a clipping point.
+  If the first allocation fails, none of its rates are available. A failed later settlement at
+  the same instant preserves the last successful allocation.
+  See [the examples and arithmetic](docs/design/measurements.md#completing-change-51).
+
 **The language, version 0.2.4** ([docs/language/README.md](docs/language/README.md)).
 
 - A value has a type, an owner and a lifetime. `name: unit = value` declares a stored value, and

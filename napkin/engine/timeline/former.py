@@ -431,7 +431,7 @@ class _Formed:
     (`Former._of_run`). The time is no part of it: a problem holds no time, and an expression of the
     problem that reads the time reads it at a door of its own (`CLOCK`), as one of these reads. With it: the requests of the problem, whether a request was below zero at a trial
     state (`Former.below`), the flows that the solver does not name (`Former.kept_flows`), and what
-    the way made of the problem (`made`: `DeclaredWay._formed`). A copy of a former (a projection of a
+    the way made of the problem (`made`: `_DeclaredSolver._formed`). A copy of a former (a projection of a
     run at a stop, `saved.py`) keeps no problem: it forms its own. A former of a set that is made again
     can take the problem of the set of its solver that left (`Former.adopt`)."""
 
@@ -713,7 +713,7 @@ class Former(Sharing):
         the problem (`network.Instant.local`). Only the coupled parts that hold such a flow are
         solved. A part with no answer stops the run by its kind, with what to name. The notes of the
         parts that rule E answers with a note are `kept_notes`, which the trace shows with the answer
-        of the problem (`DeclaredWay._trace_answer`)."""
+        of the problem (`_DeclaredSolver._trace_answer`)."""
         net = self.net
         unnamed = [f for f, flow in enumerate(net.flows) if flow not in self.named]
         self.kept_flows, self.kept_notes = unnamed, []

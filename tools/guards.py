@@ -378,7 +378,11 @@ GUARDS = {
     ],
     'napkin/engine/expectations.py': ['tests/engine/test_expectations.py'],
     # The band rule: where the side that a step holds changes; the guard of its home.
-    'napkin/engine/locate.py': ['tests/architecture/test_locate.py', *SWITCH_SIDES],
+    'napkin/engine/locate.py': [
+        'tests/architecture/test_locate.py',
+        'tests/engine/test_followed_failure.py',
+        *SWITCH_SIDES,
+    ],
     # The tolerances of the engine: the guard of their home and the tests that read them by name.
     'napkin/engine/numerics.py': [
         'tests/architecture/test_numerics.py',
@@ -524,6 +528,8 @@ GUARDS = {
     ],
     # The one integration loop: who makes and steps a solver, the step cap, the resumed steps.
     'napkin/engine/continuous/loop.py': [
+        'tests/engine/test_setting_dips.py',
+        'tests/engine/test_rate_sample_failure.py',
         'tests/architecture/test_rate_settings.py',
         'tests/engine/test_rate_method_parity.py',
         'tests/engine/test_checkpoints.py',
@@ -670,6 +676,8 @@ GUARDS = {
         'tests/engine/test_moving_key_contact.py',
     ],
     'napkin/engine/timeline/declared.py': [
+        'tests/engine/test_method_lifecycle.py',
+        'tests/engine/test_direct_rate_reads.py',
         *SOLVERS,
         *DECLARED,
         'tests/engine/solve/test_ranks.py',
@@ -687,6 +695,8 @@ GUARDS = {
         *SWITCH_SIDES,
     ],
     'napkin/engine/timeline/family.py': [
+        'tests/engine/test_direct_rate_reads.py',
+        'tests/architecture/test_dependency_reads.py',
         'tests/engine/test_key_selection_rules.py',
         'tests/engine/test_rate_method_parity.py',
         'tests/commands/test_run.py',
@@ -734,6 +744,7 @@ GUARDS = {
         'tests/architecture/test_sharing.py',
     ],
     'napkin/engine/timeline/moment.py': [
+        'tests/engine/test_first_allocation.py',
         'tests/engine/test_audit_after_g2.py',
         'tests/architecture/test_state.py',
         'tests/architecture/test_structure.py',
@@ -823,6 +834,7 @@ GUARDS = {
         'tests/engine/test_rate_scope.py',
     ],
     'napkin/engine/timeline/reads.py': [
+        'tests/architecture/test_dependency_reads.py',
         'tests/engine/test_watched_reads.py',
         'tests/engine/test_horizon_reads.py',
         'tests/engine/test_round_rate_reads.py',
@@ -830,6 +842,8 @@ GUARDS = {
         'tests/engine/test_lazy_reads.py',
     ],
     'napkin/engine/timeline/record.py': [
+        'tests/engine/test_first_allocation.py',
+        'tests/engine/test_direct_rate_reads.py',
         'tests/engine/test_report_chains.py',
         'tests/engine/test_audit_after_g2.py',
         'tests/architecture/test_state.py',
@@ -868,6 +882,8 @@ GUARDS = {
         *SWITCH_SIDES,
     ],
     'napkin/engine/timeline/run.py': [
+        'tests/architecture/test_dependency_reads.py',
+        'tests/engine/test_followed_failure.py',
         'tests/architecture/test_comparisons.py',
         'tests/architecture/test_state.py',
         'tests/engine/test_refusals.py',
@@ -894,6 +910,7 @@ GUARDS = {
         'tests/engine/test_membership_conditions.py',
     ],
     'napkin/engine/timeline/saved.py': [
+        'tests/engine/test_method_lifecycle.py',
         'tests/engine/test_checkpoints.py',
         'tests/engine/test_edits.py',
         'tests/engine/test_setup_stops.py',
@@ -903,6 +920,9 @@ GUARDS = {
         'tests/architecture/test_ways.py',
     ],
     'napkin/engine/timeline/sparse.py': [
+        'tests/engine/test_followed_failure.py',
+        'tests/engine/test_direct_rate_reads.py',
+        'tests/engine/test_setting_dips.py',
         'tests/architecture/test_courses.py',
         'tests/engine/test_pulse_methods.py',
         'tests/engine/test_frozen_numerical_prefix.py',
@@ -953,6 +973,9 @@ GUARDS = {
         'tests/engine/test_rearm.py',
     ],
     'napkin/engine/timeline/way.py': [
+        'tests/engine/test_setting_dips.py',
+        'tests/engine/test_method_lifecycle.py',
+        'tests/engine/test_setting_reads.py',
         'tests/architecture/test_courses.py',
         'tests/architecture/test_rate_settings.py',
         'tests/engine/test_rate_method_parity.py',
@@ -963,6 +986,8 @@ GUARDS = {
         'tests/architecture/test_ways.py',
     ],
     'napkin/engine/timeline/ways.py': [
+        'tests/engine/test_method_lifecycle.py',
+        'tests/engine/test_setting_reads.py',
         'tests/engine/test_methods.py',
         'tests/engine/test_clock_moments.py',
         'tests/engine/test_switch_segments.py',
