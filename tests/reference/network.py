@@ -597,7 +597,7 @@ def _signed(ev, f, request, moving):
 
 
 def _zero_or_more(ev, cell, number, what):
-    """The setting `number` of the cell `cell`, a capacity or the request of an endpoint, by the rule of
+    """The setting `number` of the cell `cell`, a capacity or a leg or endpoint request, by the rule of
     its sign (docs/design/decisions.md, changes 48 and 50), as the request of a flow has (`_signed`):
     zero where it is below zero inside the band of the comparison `setting >= 0` (its floor, the size
     of its unit, or its size: change 29), and a failure where it is below zero by more than that band.
@@ -658,8 +658,7 @@ def assemble(run, comp, ev, follow=None):
             for one in f.legs.values():
                 r = setting(fe, one, 'request') or Fraction(0)
                 cap = _zero_or_more(fe, Cell(one, 'capacity'), setting(fe, one, 'capacity'), one.label)
-                if r < 0:
-                    raise RunFailed(f'{one.label}: a request below zero')
+                r = _zero_or_more(fe, Cell(one, 'request'), r, one.label)
                 leg_request[one] = r
                 if r == 0 or cap == 0:
                     shut.add(one)

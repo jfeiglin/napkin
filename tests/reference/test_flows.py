@@ -575,6 +575,20 @@ def test_legs(labor, work, expected):
     assert served(restore(labor, work), 0) == expected
 
 
+@pytest.mark.parametrize('request_rate', [F(-9, 10**10), F(-1, 10**9)])
+def test_a_leg_inside_the_band_serves_zero_and_keeps_the_authored_request(request_rate):
+    run = restore(request_rate, 2)
+    assert run.read(N.site.restore.labor.request, 0) == request_rate
+    assert served(run, 0) == (1, 0, 2)
+    assert run.read(N.crew.used, 3) == 0
+    assert run.read(N.site.controls_done, 3) == 6
+
+
+def test_a_leg_just_outside_the_band_fails():
+    with pytest.raises(RunFailed, match=r'site\.restore\.labor: a request below zero'):
+        restore(F(-11, 10**10), 2)
+
+
 def test_a_leg_request_that_crosses_zero():
     plan = [
         after(1, [set_(N.site.restore.labor.request, 0)]),
