@@ -214,11 +214,11 @@ def _combined(operation, found):
     return tuple(results)
 
 
-def _scale_candidates(operation, left, right, offsets):
+def _scale_candidates(operation, left, right, transforms):
     """Exact extrema and nearest nonzero results of a pair of literal choices.
 
     For a fixed right argument the four rational operations are monotone in the left
-    argument (or undefined for a zero divisor). Literal offsets preserve monotonicity.
+    argument (or undefined for a zero divisor). Each affine transform keeps it monotone.
     The two ends also distinguish a signed singleton from several values of equal size.
     """
     ascending = sorted(left)
@@ -230,12 +230,12 @@ def _scale_candidates(operation, left, right, offsets):
             result = operation(x, y)
             if result is None:
                 return None  # division by zero
-            for shift, value, first in reversed(offsets):
-                # A nonfinite intermediate is discarded by _combined, even if an offset
+            for apply, value, first in reversed(transforms):
+                # A nonfinite intermediate is discarded by _combined, even if scaling
                 # would put it back in range. Check the ends before searching this row.
                 if not math.isfinite(result):
                     raise OverflowError
-                result = shift(value, result) if first else shift(result, value)
+                result = apply(value, result) if first else apply(result, value)
             return result
 
         low, high = at(ascending[0]), at(ascending[-1])
@@ -564,7 +564,7 @@ class Comparisons:
         values. Powers and further operations can need any interior value (`_sides`)."""
         from .literals import EXACT
 
-        top, seen, offsets = node, set(), []
+        top, seen, transforms = node, set(), []
         while top not in self._possible and top not in seen and expr.names(top):
             seen.add(top)
             if isinstance(top, expr.Ref):
@@ -574,23 +574,30 @@ class Comparisons:
                 top = source[0][0]
                 continue
             op = ops.operation_of(top)
+            if op in ('neg', 'pos'):
+                if op == 'neg':
+                    transforms.append((EXACT['sub'], 0, True))
+                top = top.operand
+                continue
             if op == 'sum' and len(top.children) == 2:
                 op = 'add'
             if op not in ('add', 'sub', 'mul', 'div'):
                 break
             left, right = top.children
-            if op in ('add', 'sub') and (not expr.names(left) or not expr.names(right)):
+            if not expr.names(left) or not expr.names(right):
                 reverse = not expr.names(left)
                 top, literal = (right, left) if reverse else (left, right)
-                shift = self._sides(literal)
-                if not shift or len(shift) != 1 or not isinstance(shift[0], Fraction):
+                values = self._sides(literal)
+                if not values or len(values) != 1 or not isinstance(values[0], Fraction):
                     break
-                offsets.append((EXACT[op], shift[0], reverse))
+                if op == 'div' and (reverse or not values[0]):
+                    break  # Only division by a nonzero constant is affine.
+                transforms.append((EXACT[op], values[0], reverse))
                 continue
             a, b = self._sides(left), self._sides(right)
             if a and b and len(a) > 1 and len(b) > 1 and all(isinstance(v, Fraction) for v in (*a, *b)):
                 try:
-                    return _scale_candidates(EXACT[op], a, b, offsets)
+                    return _scale_candidates(EXACT[op], a, b, transforms)
                 except OverflowError:
                     pass  # an endpoint overflowed. Enumerate to discard only undefined values.
             break
