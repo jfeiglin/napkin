@@ -2782,11 +2782,9 @@ class Sparse(MovingTransfers, Way):
             self._anchor()
 
     def _anchor(self):
-        numbers = self.values(self.t, self.y)[0]
-        for k in self.kept_flows:
-            name = self.recorded[k]
-            held = name in self.held_rates or self.surfaces or self.stepped
-            self.recorder.add(name, self.t, float(numbers[k]), 0.0 if held else None)
+        numbers, _ = self._read_values(self.t, self.y)
+        held = None if self.surfaces or self.stepped else self.held_rates
+        self.recorder.anchors(self.t, ((self.recorded[k], numbers[k]) for k in self.kept_flows), held=held)
 
     def retire(self, key):
         """The set leaves the run's ways."""
@@ -3205,8 +3203,7 @@ class Sparse(MovingTransfers, Way):
         slopes = self.incidence @ carried  # the rate of each store there
         for k in self.kept_stores:
             self.recorder.add(self.stores[k], t, float(self.y[k]), float(slopes[k]))
-        for k in self.kept_flows:
-            self.recorder.add(self.recorded[k], t, float(values[k]), 0.0)
+        self.recorder.anchors(t, ((self.recorded[k], values[k]) for k in self.kept_flows))
 
     def observe(self, t, through=None):
         """The run stands at a moment at time t. At an ordinary arrival, a contact due in its band

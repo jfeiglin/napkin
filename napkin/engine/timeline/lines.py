@@ -258,10 +258,7 @@ class Lines(HeldLines):
         self._noted(t)
         net, touched = self.net, set()
         for part, stores, found in solved:
-            for g, value in zip(part, found.tolist()):
-                if value != self.value[g]:
-                    self.value[g] = value
-                    self.recorder.add(self.recorded[g], t, value, 0.0)
+            self.value[part] = found
             # A leg's rate follows its request too, which can change while its fraction holds.
             mine = np.concatenate([net.conns.of(g) for g in part]) if not net.plain else np.array(part)
             rates = net.carried(self.value, self.asked, mine)
@@ -366,20 +363,19 @@ class Lines(HeldLines):
         self._noted(t)
         self.selected = bool(self.instant.selected)
         self.rate = self.net.carried(self.value, self.asked)
-        for k, name in enumerate(self.recorded):
-            self.recorder.add(name, t, float(self.value[k]), 0.0)
+        self.recorder.anchors(t, zip(self.recorded, self.value, strict=True))
         self._lines(t, (), forced=range(count))
 
-    def _moment(self, t, seeds, forced=()):
-        """Solve again the parts of the flows `seeds` and of the stores that left a bound, or, where
-        a moment may, the groups downstream of the stores `forced` and of those (see the module)."""
+    def _moment(self, t, forced):
+        """Solve the parts of the stores that moved or left a bound, downstream where possible."""
         net = self.net
+        changed = set(forced) | self.stale
         touched = None
-        if self.closed and not self.selected and not seeds and not self._approached(t):
-            touched = self._downstream(t, set(forced) | self.stale)
+        if self.closed and not self.selected and not self._approached(t):
+            touched = self._downstream(t, changed)
         if touched is None:
-            seeds = set(seeds)
-            for s in set(self.stale) | set(forced):
+            seeds = set()
+            for s in changed:
                 seeds.update(net.of[net.ends[OUT].of(s)].tolist())
                 seeds.update(net.of[net.ends[IN].of(s)].tolist())
             touched = self._solve(t, sorted(seeds)) if seeds else set()
@@ -428,7 +424,6 @@ class Lines(HeldLines):
             if rate != self.value[f]:
                 self.amounts.change(f, t, self.rate[f])
                 self.value[f] = self.rate[f] = rate
-                self.recorder.add(self.recorded[f], t, rate, 0.0)
                 touched.update(int(e) for e in (net.source[f], net.sink[f]) if e >= 0)
         self.stale -= flagged
         return touched
@@ -438,9 +433,10 @@ class Lines(HeldLines):
         set whose lines or rates it changed grows (`_reached`). Gives the stores whose lines started
         again and the flows whose values changed, as indexes."""
         versions, values, rates = self.lines.version.copy(), self.value.copy(), self.rate.copy()
-        self._moment(t, (), forced=forced)
+        self._moment(t, forced)
         stores = np.flatnonzero(self.lines.version != versions).tolist()
         flows = np.flatnonzero(self.value != values).tolist()
+        self.recorder.anchors(t, ((self.recorded[f], self.value[f]) for f in flows))
         carried = self.net.of[np.flatnonzero(self.rate != rates)].tolist()
         self.next_course(self._reached(stores, (*flows, *carried)))
         return stores, flows

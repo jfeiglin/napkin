@@ -984,7 +984,13 @@ class Recorder:
                 continue
             self.pieces.pop(name, None)
             if name in previous:
-                self.add(name, 0.0, previous[name], 0.0)
+                self.anchors(0.0, ((name, previous[name]),))
+
+    def anchors(self, t, rows, *, held=None):
+        """Open the selected rows of an accepted allocation. When a direct rate is
+        composed from settings, only rows in held start constant pieces."""
+        for name, value in rows:
+            self.add(name, t, float(value), 0.0 if held is None or name in held else None)
 
     def add(self, name, t, value, rate):
         """One piece of a value, which a run gives as it goes."""

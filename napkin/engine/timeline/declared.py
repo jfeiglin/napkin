@@ -243,28 +243,25 @@ class DeclaredWay(HeldLines):
         flows = np.array([x[at[('flow', flow)]] for flow in self.flows], dtype=float)
         return flows, {name: float(x[at[('value', name)]]) for name in self.connected.results}
 
-    def _publish(self, t, flows, results):
+    def _accept_answer(self, t, flows, results):
         """The answer of a solve at time t becomes the present; gives the names of the rates and the
         results whose values changed."""
-        changed = []
+        changed = {}
         for f, found in enumerate(flows.tolist()):
             if found != self.value[f] or t == self.t0:
-                self.value[f] = found
-                self.recorder.add(self.recorded[f], t, found, 0.0)
-                changed.append(self.recorded[f])
+                self.value[f] = changed[self.recorded[f]] = found
         for name, found in results.items():
             if found != self.results.get(name):
-                self.results[name] = found
-                self.recorder.add(name, t, found, 0.0)
-                changed.append(name)
-        return changed
+                self.results[name] = changed[name] = found
+        self.recorder.anchors(t, changed.items())
+        return list(changed)
 
     def _solve(self, t, forced):
         """Solve from the incoming levels and start the lines on the faces the solution retained."""
         self.next_course()
         values = self.lines.values(t)
         answer, low, high, arrays = self._settled(t, *self.faces.flags(values))
-        changed = self._publish(t, *answer)
+        changed = self._accept_answer(t, *answer)
         return self._lines(t, low, high, forced, arrays), changed
 
     def _trace_answer(self, t, traced, *, solved):
@@ -1021,7 +1018,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
         )
         flows, results, _, traced = answered['answer']
         self._trace_answer(t, traced, solved=True)
-        changed = self._publish(t, flows, results)
+        changed = self._accept_answer(t, flows, results)
         if self.held_problem:
             self.amounts.held_solution(self.physical_rates(flows), t)
         for s, store in enumerate(self.stores):

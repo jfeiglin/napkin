@@ -1304,7 +1304,7 @@ class Run:
                 if store is not None and not self.plan.incident(store, side):
                     answers[f'{store}.{side}.actual_rate'] = 0.0
         self.share(answers)
-        self.recorder.add(name, self.now, 0.0, 0.0)
+        self.recorder.anchors(self.now, ((name, 0.0),))
 
     def changed_names(self):
         """The names that the settling must rebuild: the written and moving stores, rates and

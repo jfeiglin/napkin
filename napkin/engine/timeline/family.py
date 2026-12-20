@@ -363,7 +363,7 @@ class Family(HeldLines):
             self.slope[sink] = 0.0 if sink == source else rate
         for end in ends:
             self._piece(end, self.y[end], t, self.slope[end])
-        self.recorder.add(self.recorded[k], t, rate, 0.0)
+        self.recorder.anchors(t, ((self.recorded[k], rate),))
         if rate > 0 and source != sink:
             # The store that reaches its bound first; on a tie, both.
             reach, bounded = math.inf, ()
