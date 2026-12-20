@@ -343,10 +343,9 @@ def first_change(
 
     A `Cubic` is located in the fraction of its step (`start` and `end` of the call are its own).
 
-    A read of g that has no value at a time past `start` (`failures.UNREAD`: an argument outside the
-    domain of a function, a keyed read that selects no member) is the end of what the search sees (see
-    the module, "Where g has no value"): the search gives the first change before the first time at which
-    g has no value, and else that time. A read that has no value at `start` raises."""
+    An undefined read (`failures.UNREAD`) or a supplier with an invalid setting past `start`
+    limits the search to the readable prefix. Return its first change if there is one, or
+    the first unreadable time. A failure at `start` raises."""
     if isinstance(exact, Cubic):
         return _on_cubic(exact, band)
     if end <= start and not isinstance(exact, Line):
@@ -440,11 +439,17 @@ class _Sight:
                 raise _Unseen
             try:
                 found = self.read[t] = self.g(t)
+                return found
+            except SimulationError as problem:
+                # A supplier can have a valid step up to its first invalid setting.
+                # The run must reach that boundary before it can fail there.
+                if problem.kind != 'bad_setting' or t <= self.start:
+                    raise
             except UNREAD:
                 if t <= self.start:
                     raise
-                self.unseen.add(t)
-                raise _Unseen from None
+            self.unseen.add(t)
+            raise _Unseen
         return found
 
     def valued(self, t):
