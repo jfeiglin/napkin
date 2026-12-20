@@ -810,3 +810,57 @@ cover the changed outputs described above. The reference interpreter did not cha
 The 95 diagram tests also passed in isolation. All 63 committed summaries matched a
 fresh render. The publisher verified 298 samples from the declared spreads. Three
 stored runs gave identical records when calculated again.
+
+### Allocation and failure records after `e1e8410e`
+
+These examples use the default band of 10⁻⁹ L/h for the settings shown. Times are in
+hours and rates in L/h. The expected stop times allow the crossing tolerance.
+
+**A flow that reads another flow.** In `test_followed_failure.py` a meter's request or
+capacity is `(t − c)² − 10⁻⁶`. Another direct flow reads its rate plus 1. The meter first
+leaves its band at `c − √(10⁻⁶ − 10⁻⁹)`. The record and the failure message now give
+0.811345500125 h for `c = 0.812345`. The record used to end at 0 h. For `c = 5.812345`
+it ends at 5.811345500125 h, even with a checkpoint at 3 h where the old record ended.
+At `c − 0.002` the two rates remain readable as 0.000003 and 1.000003 L/h.
+
+**A switch after a breach.** In `test_setting_dips.py` the incoming arm of
+`abs(t − 2.9) − 0.1` and the capacity `2.8 − t` until 2.9 h both leave the band at
+`2.8 + 10⁻⁹` h. The run used to stop at the switch at 2.9 h. With depth 10⁻⁶ the
+direct capacity instead breaches at `2.9 − 10⁻⁶ + 10⁻⁹ = 2.899999001` h.
+
+The same tests pin the limit of this check. A stock fills from zero at 1 L/h. A closed
+drain asks for `(water − 0.0812345)² − 10⁻⁶` with water in litres. The default step cap
+and a cap of 0.1 h both miss the dip and reach 0.12 h. A cap of 0.001 h samples inside
+the dip at 0.081 h and locates the breach at `0.0812345 − √(10⁻⁶ − 10⁻⁹)` ≈ 0.080235 h.
+The extra checks at turns of a clock polynomial do not apply to a polynomial in a level.
+
+**A meter in a stock field.** In `test_direct_rate_reads.py` the automatic choice, Family
+and Lines used zero for the meter while allocating the feed. Over three one-hour intervals,
+requests of 1, 2 and 8 with capacity 3 give meter rates of 1, 2 and 3. Adding 2 gives
+feed rates of 3, 4 and 5. The stock now reaches 3, 7 and 12 L, up from 2, 4 and 6 L.
+With a relay that adds 1 to the first meter rate and a capacity that adds another 2,
+the feed delivers `min(8, 1 + 1 + 2) = 4` L/h, up from 2 L/h.
+
+In the [amplified meter example](#completing-change-51) the feed at 0.5 h now reads
+`2 + 10⁹ × 0 = 2` L/h. A cubic across the bend could give about 2.0000174 L/h.
+At the capacity the feed reads `2 + 10⁹ × 10⁻¹⁰ = 2.1` L/h. The amount over the hour
+still equals `2 + 0.1 × (4/9 + 1/36)` ≈ 2.04722222 L.
+
+**The first allocation.** In `test_first_allocation.py` a drain asking for −1 L/h
+breaches the band at 0 h. Sparse and Component could accept it at a zero horizon or
+let a stage replace it with 1 L/h. It now stops before that stage. No actual rate is
+available, including the independent meter that Sparse could show at 2 L/h. If the
+first allocation succeeded at 2 and 3 L/h and a stage then requests 4 and −1 L/h,
+the record keeps the new requests and the two earlier rates. Sparse could show 4 and 3.
+
+**A directed leg.** In `test_rate_method_parity.py` two legs run from `SOURCE` to
+`SINK`. One asks for 2 L/h. With the other asking for −1 L/h, forced Sparse used to
+give full service and report `1 × (−1) = −1` L/h on that leg. This changed earlier,
+in `ed882ff6`. Sparse stops with `bad_setting` at 0 h, as Lines already did.
+
+At −9 × 10⁻¹⁰ L/h the request stays in band. The leg now delivers
+`1 × max(−9 × 10⁻¹⁰, 0) = 0` and its partner still delivers 2 L/h. The amplified feed
+gets 2 L/h, up from `2 − 0.9 = 1.1`. The reference interpreter now accepts the request
+through −10⁻⁹ L/h and rejects −1.1 × 10⁻⁹ L/h. On a one-hour ramp between ±9 × 10⁻¹⁰
+in either direction, the positive half adds a triangle. The stock reaches
+`2 + 0.5 × 0.5 × 0.9 = 2.225` L, up from 2 L when the two halves cancelled.

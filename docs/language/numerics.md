@@ -487,9 +487,11 @@ The engine finds the first change of a surface in a step from the most exact for
   band is skipped. A piece on which the value moves one way is decided by its ends. Any other piece is
   halved, up to 4096 halvings of one step; past that, the run stops (`contact_uncertified`).
 - Else the reads of the step, at each multiple of the step cap inside it.
-- A search sees the surface up to the first time at which a formula that it reads has no value. It
-  gives the first change before that time, and else that time: the run arrives there and stops with
-  the kind `evaluation` ([methods.md](../engine/methods.md#branches-and-the-comparison-band)).
+- A search can read ahead to a time when a formula has no value or a flow it reads has an
+  invalid setting. It gives the first change before that time, if any. If the run reaches
+  the failure, it stops there with `evaluation` for the formula or `bad_setting` for the
+  setting. The record keeps the values before the stop
+  ([When a run stops](../engine/README.md#when-a-run-stops)).
 - For a limit of local sharing: which limits bind where the step evaluated the rates, at its start,
   at the three nodes of its Radau step and at the reads of the step cap inside a long step. Where a
   request that is a line on the clock meets a hard limit that is a line on the clock, the time of the

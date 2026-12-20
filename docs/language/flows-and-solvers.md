@@ -125,20 +125,26 @@ carry. The actual rate says what it carries.
 - `capacity = 0 L/h` closes a flow. `request = 0 L/h` withdraws its claim.
 - To open or close a flow during the run, a stage assigns its request or its capacity
   ([events.md](events.md#assign-a-value)).
-- A request and a capacity must be finite, of the right dimension, and not below zero. A negative
-  rate of a directed flow stops the run. A request that a formula gives stops the run at the first
-  time at which it is below zero by more than its band, the band of `request >= 0`
-  ([change 48](../design/decisions.md#change-48)). Inside that band, it counts as zero. The request
-  of an endpoint follows this rule too, whether a formula or a stage gives it. A capacity follows the
-  same rule with the band of `capacity >= 0`, whether a formula or a stage gives it: that of a flow,
-  a route, a leg or an endpoint ([change 50](../design/decisions.md#change-50)).
-- A direct `SOURCE -> SINK` flow follows the same sign rule. A formula that reads its
-  `actual_rate` sees the delivered rate, including a zero from a negative setting inside
-  its band. The raw request and capacity remain readable. If the first allocation fails,
-  the rate is unavailable.
-- The engine checks for brief negative settings at the scenario resolution and at the
-  interior turns of [supported clock polynomials](../engine/methods.md#integration-tolerances).
-  For other formulas, choose a resolution shorter than the shortest dip that matters.
+- A request and a capacity must be finite and of the right dimension. A directed flow, a leg
+  and an endpoint each require a nonnegative [request](../design/decisions.md#change-48)
+  and [capacity](../design/decisions.md#change-50). A route allows a signed request and
+  requires a nonnegative capacity.
+- Each setting that must be nonnegative has its own comparison band against zero. A negative
+  setting inside the band counts as zero for allocation. A positive setting keeps its value.
+  The first observed breach below the band stops the run with `bad_setting`. The same rule
+  applies to a `SOURCE -> SINK` flow or leg ([change 51](../design/decisions.md#change-51)).
+- A formula that reads `actual_rate` sees the delivered rate. For example, if a meter asks
+  for 8 L/h and its capacity limits it to 3 L/h, a feed with
+  `request = formula(this.meter.actual_rate + 2 L/h)` asks for 5 L/h. The meter's
+  `request` still reads 8 L/h.
+- At 0 h the run checks the initial allocation before any stage. If this fails, the record
+  has no actual rates. A later failure to allocate at 0 h leaves the last complete rates
+  and any settings the stage committed.
+- The engine checks the incoming branch up to a switch, including the switch time. It also
+  checks at the scenario resolution and at the interior turns of
+  [supported clock polynomials](../engine/methods.md#integration-tolerances). Other formulas,
+  including polynomials in a stock level, can dip between checks. Choose a resolution
+  shorter than the shortest dip that matters.
 - A formula of a request or a capacity that has no value at a time that the run reaches stops the
   run with the kind `evaluation`, such as the square root of a value below zero. A branch that has no
   value past its switch does not: the run meets the switch at its root and goes on with the other
@@ -242,8 +248,9 @@ site:
 ```
 
 - Each leg has its own request, the rate at full service, and its own capacity.
-- `restore.served_fraction` is a plain number from 0 to 1. At the fraction `f`, the actual rate of
-  each leg is `f` times its request.
+- `restore.served_fraction` is a plain number from 0 to 1. At fraction `f`, each leg carries
+  `f` times the positive part of its request. A negative request within its band moves
+  nothing even when another leg gets full service.
 - A shortage on any leg with a positive request lowers the fraction of the whole activity.
 - A leg with a zero request moves nothing. When every leg requests zero, the fraction is zero.
 - The parent has no request, no capacity and no actual rate. `restore.actual_rate` is an error.

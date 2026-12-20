@@ -1502,7 +1502,7 @@ package W31 of [the repair of the engine](../progress.md). Package W31 applies i
 - A request below zero by more than its band stops the run with the kind `bad_setting` at the first
   time at which it is so, within the crossing tolerance. The band is that of the comparison
   `request >= 0` (rule 4 of [change 29](#change-29)): the comparison factor times the larger of the
-  floor of the request and its size. A request inside its band counts as zero.
+  floor of the request and its size. A negative request inside its band counts as zero.
 - That time is a property of the program. It is the same on every method, and it does not depend on
   the steps of a solver: a step that crosses it ends there, and the run stops there. A formula with no
   value stops the run in the same way, with the kind `evaluation`
@@ -1585,7 +1585,7 @@ package W38 of [the repair of the engine](../progress.md). Package W38 applies i
 - A capacity below zero by more than its band stops the run with the kind `bad_setting` at the first
   time at which it is so, within the crossing tolerance. The band is that of the comparison
   `capacity >= 0` (rule 4 of [change 29](#change-29)): the comparison factor times the larger of the
-  floor of the capacity and its size. A capacity inside its band counts as zero.
+  floor of the capacity and its size. A negative capacity inside its band counts as zero.
 - That time is the same on every method. A step that crosses it ends there, and the run stops there.
 - This holds for each capacity whose sign the engine tests: of a flow (the interval `[0, capacity]`
   of its rate), of a route (the interval `[-capacity, capacity]`), of a leg, and of an endpoint
@@ -1615,7 +1615,13 @@ the flow is closed and the run goes on.
 and capacity each use their own comparison band against zero, under [change 48](#change-48)
 and [change 50](#change-50). A negative setting inside the band counts as zero. A breach
 stops the run with `bad_setting` at the first breach, within the crossing tolerance. This
-includes a flow whose rate a declared solver determines.
+includes a flow whose rate a declared solver determines and each directed leg of a flow
+with legs, even when both ends of the leg are boundaries.
+
+The sign check preserves the written setting for a read of `request` or `capacity`.
+For a leg with served fraction `f`, `actual_rate` is `f × max(request, 0)` after the
+check. A small positive request keeps its value. A formula that uses the rate and a
+read of the record see the same allocation.
 
 Previously Family, Lines and Sparse could publish a negative rate on this flow. The declared
 methods accepted a negative request and could silently give zero. They already rejected

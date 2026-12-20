@@ -396,7 +396,11 @@ A run gives one record (`napkin/program/record.py`). It holds:
   the solver. A flow that jumped at the start, as one does that
   begins to ask there, has the quadratic through the nodes, which the step integrated: it opens at
   what holds just after. A flow's history therefore has the precision of the integration, not of a
-  separate fit. A rate that fails only between the nodes is not seen, as the books do not see it. Any other method fits a value over the accepted part of its step by reading
+  separate fit. Where a stock field reads a direct rate or a leg, a contact with zero or a
+  capacity can bend that rate even inside a comparison band. The step ends at the bend so
+  that its cubic uses samples from one side (`MovingTransfers.turn_in`, `Recorder.rate_boundaries`).
+  The [setting checks](#when-a-run-stops) can also stop a step between its nodes.
+  Any other method fits a value over the accepted part of its step by reading
   it there. If the step continues through a moment, the recorder can extend that fit. Each piece
   start that the moment observed keeps its time. A stock that held its value over an observed
   interval stays held there. A stock that moved stays moving there. If a longer fit changes any of
@@ -734,30 +738,31 @@ search that reads formulas at times ahead of the run (the change of a switch, a 
 up to the first time at which a formula has no value, and ends the step there or before
 ([methods.md](methods.md#branches-and-the-comparison-band)).
 
-A request below zero by more than its band (the band of the comparison `request >= 0`) stops the run
-in the same way, with the kind `bad_setting`: at the first time at which it is so, within the crossing
-tolerance, on every method ([change 48](../design/decisions.md#change-48)). A step of the solver that
-crosses that time ends there, and the run stops there. A request inside its band counts as zero. This
-holds for the request of a flow and for the request of an endpoint. For example,
-`(5 L - tank.level) / 1 h` on a tank that rises from 0 L at 1 L/h stops the run at 5 h and
-10⁻⁹ h, where the request leaves its band of 10⁻⁹ L/h: not at the start of the step that crosses that
-time, and not at the next moment.
+**A negative setting.** A directed flow, a leg and an endpoint each have separate bands for
+`request >= 0` and `capacity >= 0` ([change 48](../design/decisions.md#change-48),
+[change 50](../design/decisions.md#change-50)). This includes a flow or leg from `SOURCE` to
+`SINK` ([change 51](../design/decisions.md#change-51)). A route tests only its capacity.
+A negative setting within its band counts as zero. A breach below the band stops the run with
+`bad_setting`. For a tank rising from 0 L at 1 L/h, `(5 L - tank.level) / 1 h` as a request
+with a band of 10⁻⁹ L/h breaches at 5 h + 10⁻⁹ h. As a capacity on a tank of scale 1000 L,
+the same formula has a band of 10⁻⁶ L/h and breaches at 5 h + 10⁻⁶ h.
 
-A capacity below zero by more than its band (the band of the comparison `capacity >= 0`) stops the
-run in the same way, with the kind `bad_setting`, and a capacity inside its band counts as zero
-([change 50](../design/decisions.md#change-50)). This holds for the capacity of a flow, of a route,
-of a leg and of an endpoint. For example, the same formula as the capacity of a flow, on a tank of
-scale 1000 L, stops the run at 5 h and 10⁻⁶ h, where the capacity leaves its band of 10⁻⁶ L/h.
+The moving methods check settings at multiples of the [step cap](methods.md#integration-tolerances)
+and at the interior extrema of supported clock polynomials on the selected branch. At the first
+contact of a step, the check includes the incoming branch through the contact, even on a retry.
+A later switch to a valid value cannot hide an earlier breach. Other formulas, including
+polynomials in a stock level, can dip between reads. Choose a cap shorter than the dip.
 
-The moving methods check each setting at the regular observation times and at the extrema of
-supported clock polynomials on the selected branch, even if both ends of a step are positive.
-They locate the first observed breach on the accepted trajectory. Other formulas can have a
-short dip between reads. Choose a [step cap](methods.md#integration-tolerances) small enough to
-observe it. These checks apply even when the record omits the rate.
+The first observed breach on the accepted trajectory gives the stop time, within the crossing
+tolerance. When a search reads another flow past its first invalid setting, `first_change`
+limits the search to the readable interval. The run can still reach an earlier event. If the
+breach stands, the record ends at the time in the failure message and keeps the earlier history.
+These checks apply even when the record omits the rate.
 
-A flow has no recorded actual rate until its first successful allocation. A failure at startup
-therefore leaves the rate unavailable. A successful allocation of zero has a recorded value of
-zero, including at a horizon of zero.
+At 0 h the run checks the first allocation before a stage or step, even at a zero horizon.
+If it fails, all actual rates are unavailable. A successful zero rate reads zero. If a stage
+commits new settings at 0 h and the next allocation fails, the record keeps those settings
+and the last complete allocation.
 
 The failure entry gives the words of the failure (`detail('message')`) and its kind
 (`detail('kind')`): the name of the rule that stopped the run. A contact that misses its targets
