@@ -1141,7 +1141,7 @@ class MovingDeclared(MovingTransfers, DeclaredWay):
     def _turns(self, solution, start, end, y):
         """The first time on the step at which a request on the clock meets a hard limit on the clock
         (`turn_in`): a kink of the answers (`loop.KINK`)."""
-        at = self.turn_in(start, end)
+        at = self.turn_in(solution, start, end)
         if at is not None:
             yield self._turn(at)
 

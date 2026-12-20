@@ -124,6 +124,7 @@ from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, replace
 from fractions import Fraction
+from functools import lru_cache
 from itertools import pairwise
 from operator import attrgetter, itemgetter
 
@@ -161,6 +162,7 @@ from ..numerics import (
     FIT_DEGREE,
     FIT_LINE_PARTS,
     FIT_MOST_CUTS,
+    FIT_RATE_TOLERANCE,
     FIT_RELATIVE,
     FIT_SAMPLED,
     FIT_SHORTEST,
@@ -1325,12 +1327,20 @@ class Recorder:
             pieces.extend(_window(raw, max(start, begin), end, key=itemgetter(0)))
         return pieces
 
-    def rate_boundaries(self, rates, operand, start, end, tolerance):
-        """A sampled direct rate has the same bends as a rate composed from its inputs.
-        Split at the floor and at any capacity contact inside a held comparison band."""
-        return _fit_boundaries(
-            _layers(rates), operand, start, end, [min(tolerance)], self.plan.numerics.crossing
-        )
+    def rate_tolerance(self, name):
+        return self.tolerance.get(name, FIT_RATE_TOLERANCE)
+
+    def rate_boundaries(self, region, names, side, start, end):
+        """A direct rate and a field reading it bend at the same points: the zero
+        floor and any capacity contact inside a held comparison band."""
+        rates = {name: region.read_node(self.plan.values[name]) for name in names}
+        tolerance = [min(map(self.rate_tolerance, names))]
+        read = lru_cache(1)(side)  # both sides of each gap use one trial state
+
+        def operand(node, at):
+            return read(at)(node)
+
+        return _fit_boundaries(_layers(rates), operand, start, end, tolerance, self.plan.numerics.crossing)
 
     def _rate_interval(self, name, histories, start, end):
         """Only a settled anchor opens a rate. A failed first allocation leaves no history."""

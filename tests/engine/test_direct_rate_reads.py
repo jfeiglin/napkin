@@ -196,7 +196,10 @@ def test_a_meter_clips_to_both_limits_even_when_the_entire_bend_is_in_band(metho
         source += FEED_SOLVER
     program, record = simulate(source, method, 1)
     assert record.failure is None
-    times = [0, 0.1, 0.4, 0.47, 0.53, 0.6, 0.9, 1]
+    # A cubic through samples on both sides of a bend can give nearly the right
+    # amount over the hour while missing the delivered rate at the bend itself.
+    bends = [at + offset for at in (4 / 9, 0.5, 5 / 9) for offset in (-1e-5, 0, 1e-5)]
+    times = sorted([0, 0.1, 0.4, 0.47, 0.53, 0.6, 0.9, 1, *bends])
     paths = ['meter.request', 'meter.actual_rate', 'feed.actual_rate', 'water']
     raw, meter, feed, water = read(record, program, [f'plant.{key}' for key in paths], times)
     expected = [max(0, min(1e-10, value)) for value in raw.values]

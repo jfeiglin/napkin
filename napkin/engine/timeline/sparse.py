@@ -85,7 +85,7 @@ from ..continuous.scipy_adapter import C, end_at
 from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
 from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, OUTSIDE, Line, first_change, rule
-from ..numerics import FIT_LEAST_TOLERANCE, FIT_RATE_TOLERANCE, SUM_ROUNDOFF, bound_band
+from ..numerics import FIT_LEAST_TOLERANCE, SUM_ROUNDOFF, bound_band
 from ..surfaces import (
     REPEL,
     REST,
@@ -2540,9 +2540,8 @@ class Sparse(MovingTransfers, Way):
                 yield self.stores[k], rows
 
         if self.kept_flows and not self._composed():
-            tolerance = np.array(
-                [self.recorder.tolerance.get(self.recorded[k], FIT_RATE_TOLERANCE) for k in self.kept_flows]
-            )
+            names = [self.recorded[k] for k in self.kept_flows]
+            tolerance = np.array([self.recorder.rate_tolerance(name) for name in names])
             if samples is not None:
                 rows = np.array([sample[1][self.kept_flows] for sample in samples])
                 columns = collocated(solution.t_old, solution.h, rows, jumps=tolerance)
@@ -2559,16 +2558,15 @@ class Sparse(MovingTransfers, Way):
                         raise _RateSample(float(at), problem) from problem
                 return np.array(rows)
 
-            names = [self.recorded[k] for k in self.kept_flows]
             with self._reading_rates():
                 bounds = (start, end)
                 if self.direct:
                     bounds = self.recorder.rate_boundaries(
-                        {name: self.region.read_node(self.plan.values[name]) for name in names},
-                        lambda node, at: self._side(at, solution(at), eager=False)(node),
+                        self.region,
+                        names,
+                        lambda at: self._side(at, solution(at), eager=False),
                         start,
                         end,
-                        tolerance,
                     )
                 for a, b in pairwise(bounds):
                     columns = fitted(delivered, a, b, tolerance, names)
@@ -3068,7 +3066,7 @@ class Sparse(MovingTransfers, Way):
         if self.kink_cut == (start, solution.t):
             return
         reads = reads[1] if reads is not None and reads[0] is solution else {}
-        turn = self.turn_in(start, end)
+        turn = self.turn_in(solution, start, end)
         # A kink that the step reads before a turn comes first; the turn itself has its exact time.
         found = self._arrival(solution, start, end if turn is None else math.nextafter(turn, start), reads)
         if found is None and turn is not None:

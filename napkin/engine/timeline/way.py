@@ -534,7 +534,9 @@ class MovingTransfers(Way):
     # solver (`last_step`, `loop.accept_step`), its evaluations of the rates, the count of the stall
     # rule (`brief`, `brief_from`) and the held comparisons of its segment.
     saved = 't last_step evaluations brief brief_from held_comparisons'
-    derived = 'pending recorded_through _selected_guard _authored_guard _dense_read _amount_read'
+    derived = (
+        'pending recorded_through _selected_guard _authored_guard _dense_read _amount_read _moving_pipes'
+    )
     _dense_read = None  # (the dense output, the time, the state there) of the last read (`_dense`)
     _amount_read = None  # (the dense output, the start, the end, the amounts) of the last read (`_amounts`)
 
@@ -1199,14 +1201,35 @@ class MovingTransfers(Way):
                 roots.add(float((a[0] - b[0]) / (b[1] - a[1])))
         return sorted(roots)
 
-    def turn_in(self, start, end):
-        """The first time in (start, end] at which a request on the clock meets a hard limit on the clock
-        (`cap_turns`), or None."""
+    @cached_property
+    def _moving_pipes(self):
+        """Locally allocated rates that can change inside a step of this field."""
+        return tuple(
+            name
+            for name in sorted(self.region.defined)
+            if (value := self.plan.values[name]).local_rate and self._operand_moves(value.node)
+        )
+
+    def turn_in(self, solution, start, end):
+        """First hard limit of a flow or of a direct rate that this field reads.
+        End the integration step at a bend so its samples and books describe one arm."""
+        turn = None
         if self.cap_turns:
             after = bisect_right(self.cap_turns, start)
             if after < len(self.cap_turns) and self.cap_turns[after] <= end:
-                return self.cap_turns[after]
-        return None
+                turn = self.cap_turns[after]
+        if self.region.defined and self._moving_pipes:
+            with self._trial_reads():
+                bounds = self.recorder.rate_boundaries(
+                    self.region,
+                    self._moving_pipes,
+                    lambda at: self._side(at, self._dense(solution, at)),
+                    start,
+                    turn if turn is not None else end,
+                )
+            if len(bounds) > 2:
+                return bounds[1]
+        return turn
 
     def _pending_end(self):
         return self.pending.end
