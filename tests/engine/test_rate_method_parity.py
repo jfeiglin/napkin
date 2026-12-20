@@ -15,6 +15,7 @@ from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Request
+from napkin.program.record import Unavailable
 from napkin.session import Session
 from tests.reference.from_program import run_of
 
@@ -119,10 +120,22 @@ def test_a_free_pipe_checks_each_setting_in_its_own_band(method, setting, amount
     if rejected:
         assert record.failure is not None and record.failure.detail('kind') == 'bad_setting'
         assert record.end == record.failure.t == 0
+        raw, rate = read(record, program, [f'plant.meter.{setting}', 'plant.meter.actual_rate'], [0])
+        assert raw.values == (float(amount),)
+        assert isinstance(rate.values[0], Unavailable)
     else:
         assert record.failure is None
         (rate,) = read(record, program, ['plant.meter.actual_rate'], [0, 1])
         assert rate.values == (max(0, float(amount)),) * 2
+
+
+@pytest.mark.parametrize('method', FREE_METHODS)
+def test_a_settled_zero_rate_is_available_even_at_a_zero_horizon(method):
+    program = free_pipe(method, '0 L/h', '2 L/h')
+    record = run(program, Configuration(Request(0), method=method))
+    assert record.failure is None
+    (rate,) = read(record, program, ['plant.meter.actual_rate'], [0])
+    assert rate.values == (0,)
 
 
 @pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
@@ -200,7 +213,8 @@ def test_an_edited_free_pipe_setting_is_checked_on_resume(method, setting):
 
 @pytest.mark.parametrize('method', FREE_METHODS)
 @pytest.mark.parametrize('setting', ['request', 'capacity'])
-def test_a_stage_cannot_make_a_direct_flow_negative(method, setting):
+@pytest.mark.parametrize('at', [0, 1])
+def test_a_stage_cannot_make_a_direct_flow_negative(method, setting, at):
     source = """plant:
     flow meter: SOURCE -> SINK
         request = 2 L/h
@@ -209,14 +223,15 @@ def test_a_stage_cannot_make_a_direct_flow_negative(method, setting):
     if method in ('declared', 'moving_declared'):
         source += FREE_SOLVER
     source += f"""    change = event():
-        after 1 h:
+        after {at} h:
             this.meter.{setting} = -1 L/h
 plant.change.start()
 """
     program, record = simulate(source, method, 3)
     assert record.failure is not None and record.failure.detail('kind') == 'bad_setting'
-    assert record.end == record.failure.t == 1
-    (rate,) = read(record, program, ['plant.meter.actual_rate'], [0, 0.5])
+    assert record.end == record.failure.t == at
+    # Even a stage at zero cannot erase a rate settled before the stage.
+    (rate,) = read(record, program, ['plant.meter.actual_rate'], [0, at / 2])
     assert rate.values == pytest.approx((2, 2))
 
 

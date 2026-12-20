@@ -1319,7 +1319,7 @@ class Recorder:
         return pieces
 
     def _rate_interval(self, name, histories, start, end):
-        """An allocated rate follows its last settled anchor until it receives another."""
+        """Only a settled anchor opens a rate. A failed first allocation leaves no history."""
 
         def composed(at, stop, anchor=None):
             # Direct rates are composed from raw settings. Apply the validated zero floor
@@ -1330,11 +1330,6 @@ class Recorder:
         raw = _window(self.pieces.get(name, ()), start, end, key=itemgetter(0))
         anchors = {at: (amount, slope) for at, amount, slope in raw}
         pieces = []
-        if not anchors or start < next(iter(anchors)):
-            stop = min(anchors, default=end)
-            pieces = composed(start, stop)
-            if anchors:
-                pieces = [piece for piece in pieces if piece[0] < stop]
         for at, following in pairwise([*anchors, None]):
             amount, slope = anchors[at]
             if slope is not None:
