@@ -287,7 +287,7 @@ class Ways:
                     total = _added(total, run.published.get(f'{c}.actual_rate', 0.0))
             run.share({f'{store}.{side}.actual_rate': total})
         if self.is_deferred(instance):
-            self.sampled[instance.key] = t
+            self._sampled(instance, t)
 
     def shared_value(self, name):
         """A numeric answer of the last sharing: a read. A set whose answers move between moments
@@ -882,7 +882,11 @@ class Ways:
         if instance.lifecycle is Lifecycle.EAGER:
             self.moving_solvers[instance.key] = None
         elif instance.lifecycle is Lifecycle.DEFERRED:
-            self.sampled[instance.key] = sampled_at
+            self._sampled(instance, sampled_at)
+
+    def _sampled(self, instance, t):
+        """Last sample time, including the opening answer restored from a checkpoint."""
+        self.sampled[instance.key] = t
 
     def _hold(self, instance, keys):
         """An instance holds its sets, and starts."""

@@ -21,6 +21,7 @@ from ..continuous.scipy_adapter import step_solution
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
 from ..failures import UNREAD, InternalFault, budget_spent
 from ..surfaces import case, motion, on_switch
+from .network import network_of
 from .plan import FORMULA, flow_sides
 from .rate_scope import clock_rates, rate_node
 
@@ -102,6 +103,23 @@ class Way(ABC):
         checkpoint makes again, it is the state that the checkpoint saved, by path (`saved`), and the
         instance reads from it what it captured when the run first made it, and makes from it what
         derives from that state."""
+        self.run, self.plan, self.recorder = run, run.plan, run.recorder
+        self.sets, self.keys = list(sets), list(keys)
+
+    def _index_network(self):
+        """One row order for a set's network, physical legs, settings and history."""
+        self.stores = [store for connected in self.sets for store in connected.stores]
+        layout = self.layout = network_of(self.run, self.sets, self.stores)
+        self.place, self.recorded = layout.place, layout.primary
+        self._index_flow_rows(layout.net.flows, layout.net)
+
+    def _index_flow_rows(self, flows, net=None):
+        """A directed flow is its own leg. Only routes and multi-leg flows need another index."""
+        self.flows, self.net = flows, net
+        self.row = {name: k for k, name in enumerate(flows)}
+        self.leg_rows = (
+            self.row if net is None or net.plain else {name: k for k, name in enumerate(net.connections)}
+        )
 
     def _stocks(self, values):
         """Initial stock levels and bounds in the method's store order."""

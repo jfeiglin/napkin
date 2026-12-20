@@ -96,8 +96,6 @@ class HeldLines(Way):
     stores: `lines` is their state (`HeldState`), and `value` is what the method gives of each flow,
     by its row (`row`)."""
 
-    net = None  # A family has no network to solve.
-
     def allocation(self, t, incoming):
         return Allocation(self.value, None if self.net is None or self.net.plain else self.rate)
 

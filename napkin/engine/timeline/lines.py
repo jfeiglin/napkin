@@ -50,7 +50,7 @@ from ..surfaces import held_net
 from .contacts import continued_lines, put_lines
 from .family import Columns
 from .held import HeldLines, HeldState, due_through
-from .network import IN, OUT, Instant, network_of
+from .network import IN, OUT, Instant
 from .plan import LINES
 
 
@@ -136,14 +136,11 @@ class Lines(HeldLines):
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
-        plan = self.plan = run.plan
+        super().__init__(run, sets, values, t, keys, saved)
         self.t0 = float(t)
-        self.sets = list(sets)  # its sets, which a checkpoint names (`saved.py`)
-        keys = self.keys = list(keys)
-        self.run, self.recorder, self.columns = run, run.recorder, Columns(run, sets)
-        stores = [name for connected in sets for name in connected.stores]
-        self.net, self.layout, self.recorded = network_of(run, sets, stores)
-        self.flows, self.stores = self.net.flows, stores
+        self.columns = Columns(run, sets)
+        self._index_network()
+        plan, stores = self.plan, self.stores
         self.stepped = frozenset(name for connected in sets for name in connected.stepped)
         self._stocks(values)
         self.lines = LineState(self.y, np.zeros(len(stores)))
@@ -171,11 +168,7 @@ class Lines(HeldLines):
             and not self.layout.configured
         )
         self.selected = False  # whether the general path of rule E has answered a part (`Instant.selected`)
-        place = self.place = self.layout.place
-        self.row = {name: k for k, name in enumerate(self.flows)}
-        self.leg_rows = (
-            self.row if self.net.plain else {name: k for k, name in enumerate(self.net.connections)}
-        )
+        place = self.place
         # The stores of each set, by its id, and the stores whose sets left the lines; the set of each
         # store and of each flow.
         self.members = {key: [place[name] for name in connected.stores] for key, connected in zip(keys, sets)}

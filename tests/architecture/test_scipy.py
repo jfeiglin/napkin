@@ -35,7 +35,6 @@ VARS = {
     'napkin/core/units.py': 'a `UnitRegistry`, which a copy takes with a table of its own for what it finds',
     'napkin/engine/failures.py': 'a `SimulationError`, which pickle takes with its kind',
     'napkin/engine/timeline/plan.py': 'a `Plan`: the tables that it makes immutable, and a run copies',
-    'napkin/engine/timeline/way.py': 'the classes of a way (`Way.state`)',
     'napkin/program/artifact.py': 'the modules of the program, for their records',
     'napkin/program/canonical.py': 'an object of a class that its caller lists (`saved.OBJECTS`)',
     'napkin/program/record.py': 'a `Record`, for the index of its histories',

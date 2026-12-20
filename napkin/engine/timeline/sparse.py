@@ -104,7 +104,7 @@ from ..surfaces import (
 from ..surfaces import text as switch_text
 from .collections import Members, combined, none_selected, selected
 from .contacts import put_bounds
-from .network import IN, OUT, Instant, network_of
+from .network import IN, OUT, Instant
 from .plan import FORMULA, SPARSE
 from .reads import Held, lazily
 from .record import collocated, fitted
@@ -866,12 +866,11 @@ class Sparse(MovingTransfers):
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
         'contacted contacts band_contacts rest noted jumps slopes parts structure last_carried last_rates held_since '
         'held_slopes '
-        'sharing_notes kept_limit limits given answered netted cap_reads kink_cut rate_rows _rates_read'
+        'sharing_notes kept_limit limits given answered netted cap_reads kink_cut row _rates_read'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
-        self.plan, self.run, self.recorder = run.plan, run, run.recorder
-        self.sets, self.keys = list(sets), list(keys)
+        super().__init__(run, sets, values, t, keys, saved)
         self.key, self.alive = self.keys[0], True
         self.set_levels = [run.ways.levels[key] - run.ways.levels[self.key] for key in self.keys]
         self._network(t)
@@ -881,13 +880,8 @@ class Sparse(MovingTransfers):
 
     def _network(self, t):
         """Index the connections and the stores once for allocations, amounts and net rates."""
-        stores = self.stores = [store for connected in self.sets for store in connected.stores]
-        self.net, self.layout, self.recorded = network_of(self.run, self.sets, stores)
-        self.place = self.layout.place
-        net = self.net
-        self.flows = list(net.flows)
-        self.leg_rows = {name: k for k, name in enumerate(net.connections)}
-        self.rate_rows = {name: k for k, name in enumerate(self.recorded)}
+        self._index_network()
+        stores, net = self.stores, self.net
         single = None
         if len(net.connections) == 1:
             source, sink = net.source[0], net.sink[0]
@@ -3310,7 +3304,7 @@ class Sparse(MovingTransfers):
         y = self._step_state(t)
         self._decided()  # where the way has no step: the rates that the next step starts with
         with self._reading_rates():
-            return float(self._read_values(t, y)[0][self.rate_rows[name]])
+            return float(self._read_values(t, y)[0][self.row[name.rsplit('.', 1)[0]]])
 
     def _present_state(self):
         """The state of the stores, as the step stands."""

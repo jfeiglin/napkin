@@ -178,18 +178,17 @@ class Family(HeldLines):
     saved = 'y since slope asked rate version due settings dead alive amounts'
     derived = (
         't0 sets keys set_rows plan recorder columns flows stores source sink lower upper faces layout '
-        'recorded formula_rows stepped place row lines'
+        'recorded formula_rows stepped place row lines net leg_rows'
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
-        plan = self.plan = run.plan
+        super().__init__(run, sets, values, t, keys, saved)
+        plan = self.plan
         self.t0 = float(t)
-        self.sets = list(sets)  # its sets, one for each row, which a checkpoint names (`saved.py`)
-        self.keys = list(keys)
         self.set_rows = {key: k for k, key in enumerate(keys)}
-        self.run, self.recorder, self.columns = run, run.recorder, Columns(run, sets)
+        self.columns = Columns(run, sets)
         flows = [plan.flows[connected.flows[0]] for connected in sets]
-        self.flows = [flow.name for flow in flows]
+        self._index_flow_rows([flow.name for flow in flows])
         stores = sorted({end for flow in flows for end in (flow.source, flow.sink) if end is not None})
         place = {name: k for k, name in enumerate(stores)}
         self.stores = stores
@@ -214,7 +213,6 @@ class Family(HeldLines):
         self.due = []  # (time, row, version) of the rows whose store reaches its bound
         self.settings = {}  # the formula values recorded last, by name
         self.place = place
-        self.row = {name: k for k, name in enumerate(self.flows)}
         self.dead = np.zeros(len(flows), dtype=bool)  # the rows of sets that left the family
         self.alive = bool(len(flows))
 
@@ -302,7 +300,7 @@ class Family(HeldLines):
     # ---- the interface of a way (`ways.py`) ------------------------------------------------------
 
     def _carried(self, name):
-        row = self.row[name]
+        row = self.leg_rows[name]
         return row, 0 if self.dead[row] else self.rate[row]
 
     def retire(self, key):

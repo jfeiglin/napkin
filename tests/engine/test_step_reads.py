@@ -189,7 +189,7 @@ def test_the_rates_of_one_time_evaluate_the_network_one_time(method, monkeypatch
     with way._reading_rates():
         primary, carried = way.values(t, np.array(solution(t), dtype=float))
     expected = (
-        [float(primary[way.rate_rows[name]]) for name in rates(way)],
+        primary.tolist(),
         [float(carried[row]) for row in way.leg_rows.values()],
         dict(zip(rates(way), map(float, primary), strict=True)),
     )

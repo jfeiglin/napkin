@@ -88,7 +88,6 @@ from .network import (
     DIRECT,
     IN,
     OUT,
-    network_of,
 )
 from .plan import DECLARED, FORMULA, MOVING_DECLARED, RATE
 from .reads import lazily
@@ -106,32 +105,25 @@ class _DeclaredSolver:
     _last_reads = None  # the branch inputs of the last answer in the trace
     saved = 'value results former.requests alive amounts'
     derived = (
-        't0 sets keys key connected plan recorder declared stores net recorded former leg_rows flows '
+        't0 sets keys key connected plan recorder declared stores net layout recorded former leg_rows flows '
         'y place row lower upper faces _last_reads'
     )
 
-    def _init_solver(self, run, sets, values, t, keys):
-        (connected,) = self.sets = list(sets)
-        plan = self.plan = run.plan
-        self.run, self.key, self.keys, self.connected = run, keys[0], list(keys), connected
+    def _init_solver(self, values, t):
+        (connected,) = self.sets
+        self.connected, self.key = connected, self.keys[0]
         self.t0 = float(t)
-        self.recorder = run.recorder
-        self.declared = plan.solvers[connected.solver]
-        stores = list(connected.stores)
-        self.net, layout, self.recorded = network_of(run, [connected], stores)
-        self.former = Former(run, connected, layout)
-        self.leg_rows = {name: k for k, name in enumerate(self.net.connections)}
-        self.stores, self.flows = stores, list(self.net.flows)
-        self.place = layout.place
-        self.row = {name: f for f, name in enumerate(self.flows)}
+        self.declared = self.plan.solvers[connected.solver]
+        self._index_network()
+        self.former = Former(self.run, connected, self.layout)
         self._stocks(values)
         self.value = np.zeros(len(self.flows))
         self.results = {}
         self.alive = True
-        tolerance = run.recorder.tolerance
-        factor = plan.numerics.atol_factor
+        tolerance = self.recorder.tolerance
+        factor = self.plan.numerics.atol_factor
         for name in connected.results:
-            tolerance.setdefault(name, factor * run.own_scale(name))
+            tolerance.setdefault(name, factor * self.run.own_scale(name))
 
     def answer(self, t, lower, upper):
         """The answer of the problem at time t with the stores flagged on their bounds: (the value of
@@ -355,7 +347,8 @@ class DeclaredWay(_DeclaredSolver, HeldLines):
     derived = f'{_DeclaredSolver.derived} lines carried'
 
     def __init__(self, run, sets, values, t, keys, saved=None):
-        self._init_solver(run, sets, values, t, keys)
+        super().__init__(run, sets, values, t, keys, saved)
+        self._init_solver(values, t)
         self.amounts = HeldAmounts(t, len(self.net.connections))
         self.carried = np.zeros(len(self.net.connections))
         self.lines = LineState(self.y, np.full(len(self.stores), self.t0))
@@ -616,7 +609,8 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
-        self._init_solver(run, sets, values, t, keys)
+        super().__init__(run, sets, values, t, keys, saved)
+        self._init_solver(values, t)
         self._start_steps(t)
         self.low, self.high = self.faces.flags(self.y)
         self.prefix = None

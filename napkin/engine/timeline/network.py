@@ -500,10 +500,7 @@ class Settings(ConnectionSettings):
 
 
 def network_of(run, sets, stores):
-    """The network of connected sets of a run's plan (`plan.Connected`), its stores in the order of
-    `stores`: (the `Network`, the `Settings` of its connections and endpoints, and the engine name
-    under which the run records what the network gives of each flow: its actual rate, or its served
-    fraction)."""
+    """Build the network and its settings in connected-set order."""
     plan = run.plan
     flows = [name for connected in sets for name in connected.flows]
     place = {name: k for k, name in enumerate(stores)}
@@ -528,8 +525,7 @@ def network_of(run, sets, stores):
             'connections': [connection.name for connection in connections],
         }
     network = Network(flows, stores, source, sink, classes, flow_sets, store_sets, **extra)
-    layout = Settings(plan, network, connections, place)
-    return network, layout, layout.primary
+    return Settings(plan, network, connections, place)
 
 
 class Instant:
