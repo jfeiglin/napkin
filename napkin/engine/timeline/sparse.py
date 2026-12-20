@@ -1390,6 +1390,10 @@ class Sparse(MovingTransfers, Way):
         self._decided()
         with self._reading_rates():
             primary, carried = self._read_values(t, y)
+            # An outgoing allocation is accepted even if a stage replaces it before a
+            # step starts. Incoming answers still belong to the preceding segment.
+            if not incoming:
+                self._test_requests(t, y)
         numbers = primary if self.net.plain else np.concatenate((primary, carried))
         return dict(zip(self.answer_names(), map(float, numbers)))
 

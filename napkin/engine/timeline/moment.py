@@ -920,8 +920,15 @@ class Moment:
         joined, left = list(run.joined), set(run.left)
         touched, made = self._region(names, joined, left)
         ways.decide(touched)
-        stay = ways.restart_at_moment(touched, made, names, joined, left)
-        ways.sample(run.now)
+        # Before the first step only the last complete sharing supplies a rate at zero.
+        previous = run.published.copy() if run.now == 0 and made else None
+        try:
+            stay = ways.restart_at_moment(touched, made, names, joined, left)
+            ways.sample(run.now)
+        except Exception:
+            if previous is not None:
+                run.recorder.restore_starting_rates(previous)
+            raise
         return stay
 
     def _region(self, names, joined, left):

@@ -972,6 +972,18 @@ class Recorder:
             else:
                 del self.transfers[store][1][count:]
 
+    def restore_starting_rates(self, previous):
+        """A failed settling at zero leaves no partial rates. Keep the committed settings,
+        and recover the preceding sharing if there was one. A moving stock's first rate
+        may not have a piece yet, since it has taken no step."""
+        for name in sorted(self.pieces.keys() | previous.keys()):
+            value = self.plan.values.get(name)
+            if value is None or value.kind != RATE:
+                continue
+            self.pieces.pop(name, None)
+            if name in previous:
+                self.add(name, 0.0, previous[name], 0.0)
+
     def add(self, name, t, value, rate):
         """One piece of a value, which a run gives as it goes."""
         self._writable(name).append((t, value, rate))
