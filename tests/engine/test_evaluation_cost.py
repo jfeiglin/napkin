@@ -25,6 +25,7 @@ that it had done:
 import threading
 from collections import Counter
 from dataclasses import replace
+from weakref import ref
 
 import numpy as np
 import pytest
@@ -32,7 +33,7 @@ import pytest
 from napkin.core import arrays, comparisons, evaluation, expr
 from napkin.core.errors import ExpressionError
 from napkin.core.units import UnitRegistry, UnitSystem
-from napkin.engine.timeline import Plan, Run, reads, record
+from napkin.engine.timeline import Plan, Run, reads, record, sparse
 from napkin.engine.timeline.record import Reader
 from napkin.model.compile import compile_text
 from tests import texts
@@ -368,3 +369,16 @@ def test_the_schedule_of_a_fixed_list_is_found_by_the_list_itself():
     vector.forget()
     assert vector.schedule(names) == steps
     assert values(way.t, way.y).tolist() == first.tolist()
+
+
+def test_a_successful_sparse_probe_releases_its_state_without_a_collection():
+    model = compile_text(TANK, {'L': {'volume': 1}, 'h': {'time': 1}})
+    run = Run(Plan.of(model.program, replace(model.configuration, method='sparse')))
+    assert run.run().failure is None
+    way = run.ways.instance_of('yard.a')
+    state = way.y.copy()
+    previous = ref(state)
+    probe = sparse._Evaluation(way.vector, way.t, state)
+    assert probe.value('yard.half') == way.level_at('yard.a', way.t) / 2 + way.level_at('yard.b', way.t) / 4
+    del probe, state
+    assert previous() is None

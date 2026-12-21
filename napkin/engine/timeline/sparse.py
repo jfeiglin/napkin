@@ -320,12 +320,12 @@ class Vector:
             evaluation = _Evaluation(self, t, y, rates)
             if steady is None:
                 return evaluation.gathered(names, kind)
-            evaluation.environment.update(steady.kept)
+            evaluation.update(steady.kept)
             if steady.template is not None:
                 return evaluation.moved(steady)
             found = evaluation.gathered(names, kind)
             if not steady.kept:
-                steady.keep(names, found, self.schedule(names), evaluation.environment)
+                steady.keep(names, found, self.schedule(names), evaluation)
             return found
 
         return values
@@ -604,39 +604,33 @@ class Vector:
         return float(keyed.value(read, plan.units, t, members))
 
 
-class _Environment(dict):
-    """The values of one evaluation by name, which the compiled code of a formula reads. A comparison's
-    scale can read a value that its formula does not (`Reads.for_scale`): it is computed then."""
+class _Evaluation(dict):
+    """Values of one vector at time t and state y, including any held failures.
+    Compiled expressions read this mapping directly. Each probe can release its
+    state and computed values together without a cycle through a separate mapping."""
 
-    __slots__ = ('evaluation',)
-
-    def for_scale(self, node):
-        for name in nodes.names(node):
-            if name not in self:
-                # Held in the environment if it fails: it fails where the scale reads it.
-                with suppress(Exception):
-                    self.evaluation.value(name)
-        return self
-
-
-class _Evaluation:
-    """One evaluation of a vector at a time `t` and a state `y` (see `Vector`): the values that it
-    computed, each once, in its environment, and those that failed, held there (`Held`)."""
-
-    __slots__ = ('environment', 'rates', 't', 'vector', 'y')
+    __slots__ = ('rates', 't', 'vector', 'y')
 
     def __init__(self, vector, t, y, rates=None):
         self.vector, self.t, self.y = vector, t, y
         self.rates = rates
-        self.environment = _Environment(t=float(t))
-        self.environment.evaluation = self
+        self['t'] = float(t)
+
+    def for_scale(self, node):
+        """A comparison's scale can read a name its formula did not use."""
+        for name in nodes.names(node):
+            if name not in self:
+                # A failed read stays held until the scale uses it.
+                with suppress(Exception):
+                    self.value(name)
+        return self
 
     def value(self, name):
         """The value of a name in this evaluation, computed with what it reads if it is not yet."""
-        found = self.environment.get(name, _MISSING)
+        found = self.get(name, _MISSING)
         if found is _MISSING:
             self.run(self.vector.schedule((name,)))
-            found = self.environment[name]
+            found = self[name]
         if isinstance(found, Held):
             raise found.problem
         return found
@@ -644,30 +638,30 @@ class _Evaluation:
     def gathered(self, names, kind):
         """The array of the values of `names`: the first that failed raises its failure."""
         self.run(self.vector.schedule(names))
-        return np.array(_unheld(list(map(self.environment.__getitem__, names))), dtype=kind)
+        return np.array(_unheld(list(map(self.__getitem__, names))), dtype=kind)
 
     def moved(self, steady):
         """`gathered` for the names of `steady` after its first evaluation (`_Steady.keep`): the steps of
         their schedule that move, and the array of that evaluation with the values of the names that
         move. The others hold no failure, so the first of these that failed raises its failure."""
         self.run(steady.steps)
-        moved = _unheld(list(map(self.environment.__getitem__, steady.moved)))
+        moved = _unheld(list(map(self.__getitem__, steady.moved)))
         found = steady.template.copy()
         found[steady.at] = np.array(moved, dtype=float)
         return found
 
     def run(self, steps):
         """Compute each step that this evaluation has not, in its order. A step that fails is held."""
-        environment, vector = self.environment, self.vector
+        vector = self.vector
         registry, y, t = vector.registry, self.y, self.t
         for name, kind, what in steps:
-            if name in environment:
+            if name in self:
                 continue
             try:
                 if kind == _FORMULA:
                     node, function = what
                     try:
-                        found = float(function(environment, registry))
+                        found = float(function(self, registry))
                     except (ExpressionError, SimulationError):
                         raise
                     except ARITHMETIC as exc:
@@ -685,9 +679,7 @@ class _Evaluation:
                     found = way.level_at(name, t) if what else way.rate_at(name, t)
                 elif kind == _REDUCTION:
                     reduction, count, members = what
-                    values = (
-                        [None] * count if members is None else [environment[member] for member in members]
-                    )
+                    values = [None] * count if members is None else [self[member] for member in members]
                     found = float(combined(reduction.op, values, reduction.spelled))
                 elif kind == _CYCLE:
                     raise SimulationError(
@@ -699,7 +691,7 @@ class _Evaluation:
                 if isinstance(problem, InternalFault):  # a fault of the engine leaves now
                     raise
                 found = Held(problem)
-            environment[name] = found
+            self[name] = found
 
 
 def _unheld(values):
