@@ -984,3 +984,32 @@ alone cannot establish the size of the effect of releasing the probes earlier.
 | `prototype_0.5y` | 0.955 | 0.948, 0.921, 0.955, 1.086, 0.954, 0.973, 1.127, 0.927, 1.032 |
 | `prototype_1y` | 1.049 | 1.122, 0.970, 0.960, 1.046, 1.049, 1.096, 1.078, 1.083, 0.991 |
 | `prototype_5y` | 0.971 | 0.943, 0.933, 0.922, 1.002, 1.012, 1.100, 0.867, 1.013, 0.971 |
+
+### Time to try another assumption
+
+On `4767d6ff` the examples took under a second each from a fresh process to the first
+result. After compilation, a single run took milliseconds. A study of 1,000 samples
+took from seconds to over a minute. These timings are for one core with the run store off.
+
+| Example | First result, including startup and compilation | Median of 21 runs after compilation | 1,000 samples on one worker |
+| --- | ---: | ---: | ---: |
+| Piano tuners | 0.785 s | 1.9 ms | 3.65 s |
+| Incident response, standard | 0.987 s | 13.3 ms | No random draw |
+| Reservoir | 0.920 s | 61.9 ms | 72.05 s |
+
+The command was `python -B -m tools.bench --example --repeats 21 --samples 1000 --jobs 1`
+pinned to one core. Each first result is a single measurement. The repeated runs time
+the engine alone. The study includes the central run.
+
+A separate check varied `tuners.staff` from one to ten, ten times, on the same compiled
+model after one warmup. Making the edit with `edits_for`, configuring and running the
+model, then reading four values at 0, 4,380 and 8,760 h took a median of 3.1 ms.
+All 100 runs agreed within 10⁻⁸ tunings with
+`min(5000, staff × annual rate per tuner × hours / 8760)`. Completed and outstanding
+tunings summed to 5,000 at each reading. At the median rate, three tuners complete
+2,923.54 tunings in the year and six complete all 5,000.
+
+Larger models take longer to explore. In the second paired campaign above, the median
+of the nine engine times ranged from 0.507 s for `cyber_wartime` to 18.370 s for
+`washington_dc`. The one-year prototype took 2.355 s. These times exclude compilation
+and reporting.
