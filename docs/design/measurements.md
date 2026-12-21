@@ -879,9 +879,11 @@ after selecting the branch that supplies its request.
 | Before this pass `e1e8410e` | 42,199 | 23,194 | 7,282 | 2,380 | 86,786 |
 | Corrected `1a0bade2` | 42,300 | 23,249 | 7,301 | 2,387 | 86,887 |
 | Redesigned `0f22215e` | 42,157 | 23,207 | 7,272 | 2,392 | 86,744 |
+| After merging Sparse probe storage `da4de206` | 42,149 | 23,204 | 7,272 | 2,392 | 86,736 |
 
-The redesign removes 143 engine lines, 42 statement starts and 29 branches, and adds
-five functions on balance. The complete pass removes 42 lines relative to `e1e8410e`.
+From the corrected baseline to the final build, the redesign removes 151 engine lines,
+45 statement starts and 29 branches, and adds five functions on balance. The complete
+pass removes 50 engine lines relative to `e1e8410e` and 113 relative to development.
 The code is still about the same size. Physical lines count every Python source line.
 Statement starts count distinct lines per file excluding string statements. Branches
 count conditionals, loops, comprehensions, try blocks and match statements in the syntax tree.
@@ -899,10 +901,80 @@ count conditionals, loops, comprehensions, try blocks and match statements in th
 
 **Work counts.** These use the timing models with the store off, counting method calls
 in separate runs from the speed tests. On `heat_wave`, Sparse constructed 12,235
-`_Evaluation` objects on development, 13,492 before this pass and 12,312 on both the
-corrected and redesigned builds. The 6,384 calls to `_asked` can reuse a single
+`_Evaluation` objects on development, 13,492 before this pass and 12,312 on each of
+the corrected and redesigned builds. The 6,384 calls to `_asked` can reuse a single
 evaluation for all negative columns in one probe. The setting watch took 113 samples,
-up from 101 to cover incoming arms at contacts. All four builds took 270 accepted-step
+up from 101 to cover incoming arms at contacts. All builds took 270 accepted-step
 calls and 3,114 calls to `Run.share`. On `prototype_1y`, the corresponding evaluation
-counts were 2,123, 2,127, 2,131 and 2,131. The watch went from four samples to eight.
-All four builds took 84 step calls and 1,148 calls to `Run.share`.
+counts were 2,123, 2,127 and then 2,131 on each subsequent build. The watch went from
+four samples to eight. All builds took 84 step calls and 1,148 calls to `Run.share`.
+
+### Verification of the allocation and method changes
+
+All three regressions failed on their respective parents. The full engine tier ran for
+each correction with the store off. There were five skips and three expected failures
+in each run.
+
+| Correction | Regression cases failing before the change | Engine tests passing after it |
+| --- | ---: | ---: |
+| A follower retains its history | 12 | 17,583 |
+| Held fields see the allocated rate | 6 | 17,595 |
+| A breach before a switch ends the step | 9 | 17,606 |
+
+The first run used the engine in `bb0dd757` before its test began comparing error kinds
+and numeric timestamps independently of the wording. The next two ran on `469528bd`
+and `bc68e3b3`.
+
+The engines at `0f22215e` and `da4de206` both matched development (`a7fa7a6a`), the engine
+of `e1e8410e` and the corrected baseline (`1a0bade2`) on every exact comparison. That covers 28 quick
+cases, the same 28 with fast-path verification, 19 audit cases and seven timing models.
+The comparison includes the records, readings and checkpoints apart from the build
+version. The examples above cover changes outside these sets. All 63 committed summaries
+matched a fresh render, 298 samples were checked and three stored runs replayed exactly.
+
+The regular suite on `da4de206` finished with 20,906 passes, six skips and three
+expected failures. An earlier run on `9de4e4fe` during other checks exceeded the
+five-second wall time limit for the El Dorado drawing. Both the isolated test and
+a complete rerun passed on that same commit with the original limit.
+
+### Timing the method changes
+
+Both campaigns used `tools.bench.paired` with development (`a7fa7a6a`) as the base.
+Each ran alone on one CPU core with the store off, Python 3.12.14 and one thread
+for linear algebra. Each used nine pairs per model, fixed before the run, with the
+order of the builds alternating. The limit is a median candidate/base ratio of 1.05
+on each model. In both campaigns all 63 pairs completed with identical record digests.
+
+**First campaign at `9de4e4fe`.** The one-year prototype missed the limit.
+
+| Model | Median | All nine paired ratios in order |
+| --- | ---: | --- |
+| `heat_wave` | 0.958 | 1.118, 0.985, 0.879, 1.000, 0.925, 0.942, 0.958, 0.934, 1.011 |
+| `washington_dc` | 1.011 | 1.011, 1.228, 1.056, 1.014, 0.877, 0.903, 0.953, 1.253, 0.931 |
+| `juneau` | 0.968 | 0.920, 1.024, 0.974, 0.968, 0.926, 1.041, 1.089, 0.954, 0.961 |
+| `cyber_wartime` | 1.048 | 0.804, 1.048, 0.999, 1.114, 1.204, 1.062, 0.932, 1.056, 0.983 |
+| `prototype_0.5y` | 0.917 | 0.866, 0.917, 0.982, 0.999, 1.093, 0.895, 0.949, 0.902, 0.903 |
+| `prototype_1y` | 1.062 | 1.084, 0.998, 1.062, 1.077, 1.095, 1.010, 1.119, 0.900, 1.050 |
+| `prototype_5y` | 0.947 | 1.180, 0.871, 0.968, 0.849, 1.101, 0.924, 0.954, 0.817, 0.947 |
+
+Each Sparse probe stored its computed values in a separate dictionary that pointed
+back to the probe for comparison scales. That reference cycle kept even a successful
+probe's state alive until cyclic collection. `test_evaluation_cost.py` checks that the
+state can be released as soon as the probe goes out of scope. It failed on `9de4e4fe`.
+In `da4de206` the probe itself supplies the mapping, eliminating the back reference
+and one object per probe. The test passes. The change preserves the order of reads
+and the treatment of failures in untaken branches.
+
+**Second campaign at `da4de206`.** All seven models passed. At 1.049 the one-year
+prototype has very little margin. The samples vary enough that the change in timing
+alone cannot establish the size of the effect of releasing the probes earlier.
+
+| Model | Median | All nine paired ratios in order |
+| --- | ---: | --- |
+| `heat_wave` | 0.916 | 0.759, 1.103, 0.977, 0.896, 0.916, 0.868, 0.860, 0.981, 1.099 |
+| `washington_dc` | 1.024 | 1.069, 0.904, 1.100, 1.024, 1.109, 0.855, 1.044, 0.974, 0.922 |
+| `juneau` | 0.934 | 0.951, 0.932, 0.894, 0.934, 0.974, 1.026, 0.977, 0.878, 0.844 |
+| `cyber_wartime` | 1.014 | 1.304, 0.853, 1.014, 1.077, 1.247, 0.950, 0.783, 0.924, 1.219 |
+| `prototype_0.5y` | 0.955 | 0.948, 0.921, 0.955, 1.086, 0.954, 0.973, 1.127, 0.927, 1.032 |
+| `prototype_1y` | 1.049 | 1.122, 0.970, 0.960, 1.046, 1.049, 1.096, 1.078, 1.083, 0.991 |
+| `prototype_5y` | 0.971 | 0.943, 0.933, 0.922, 1.002, 1.012, 1.100, 0.867, 1.013, 0.971 |
