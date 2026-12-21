@@ -932,10 +932,16 @@ The comparison includes the records, readings and checkpoints apart from the bui
 version. The examples above cover changes outside these sets. All 63 committed summaries
 matched a fresh render, 298 samples were checked and three stored runs replayed exactly.
 
-The regular suite on `da4de206` finished with 20,906 passes, six skips and three
-expected failures. An earlier run on `9de4e4fe` during other checks exceeded the
-five-second wall time limit for the El Dorado drawing. Both the isolated test and
-a complete rerun passed on that same commit with the original limit.
+Both test tiers ran on `da4de206`, including all catalogue scenarios.
+
+| Test tier | Passed | Skipped | Expected failures | Failures |
+| --- | ---: | ---: | ---: | ---: |
+| Regular, including architecture | 20,906 | 6 | 3 | 0 |
+| Deep | 116,014 | 61 | 1 | 0 |
+
+An earlier run on `9de4e4fe` during other checks exceeded the five-second wall time
+limit for the El Dorado drawing. Both the isolated test and a complete rerun passed
+on that same commit with the original limit.
 
 ### Timing the method changes
 
