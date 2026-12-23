@@ -209,26 +209,41 @@ class Way(ABC):
         """Give the allocation at t. An incoming read uses the segment that ends here."""
 
     def answers_at(self, t, incoming, flows=None):
-        """Name one allocation, or just the changed rows of a gathered set."""
+        """Name one allocation, or just the changed rows of a gathered set (`outputs`)."""
         primary, carried, results = self.allocation(t, incoming)
-        if flows is None or not self.gathers:
-            answers = dict(zip(self.recorded, map(float, primary), strict=True))
-            if results:
-                answers.update(results)
-            if carried is not None:
-                answers.update(
-                    (f'{name}.actual_rate', float(rate))
-                    for name, rate in zip(self.net.connections, carried, strict=True)
-                )
-        else:
-            answers = {}
-            for flow in flows:
-                row = self.row[flow]
-                answers[self.recorded[row]] = float(primary[row])
-                if carried is not None:
-                    for c in self.net.conns.of(row):
-                        answers[f'{self.net.connections[c]}.actual_rate'] = float(carried[c])
+        rates, legs = self.outputs(flows)
+        answers = {name: float(primary[row]) for name, row in rates.items()}
+        if results:
+            answers.update(results)
+        answers.update((name, float(carried[row])) for name, row in legs.items())
         return answers
+
+    def outputs(self, flows=None):
+        """The names of the rows of an allocation, each with its row: those of the values of the flows
+        (of `flows` only, for a gathered set), and those of the rates of their legs, which a directed
+        flow, its own leg, does not have apart."""
+        if flows is None or not self.gathers:
+            return self._outputs
+        rows = [self.row[flow] for flow in flows]
+        legs = () if self.leg_rows is self.row else (c for row in rows for c in self.net.conns.of(row))
+        return (
+            {self.recorded[row]: row for row in rows},
+            {f'{self.net.connections[c]}.actual_rate': c for c in legs},
+        )
+
+    @cached_property
+    def _outputs(self):
+        legs = {} if self.leg_rows is self.row else self.leg_rows
+        return (
+            {name: row for row, name in enumerate(self.recorded)},
+            {f'{name}.actual_rate': row for name, row in legs.items()},
+        )
+
+    def anchor(self, t, values, rows=None, *, held=None):
+        """Open the history of the recorded values of the flows of `rows` (all: None) at the time t, from
+        `values`, those of an accepted allocation (`Recorder.anchors`)."""
+        rows = range(len(self.recorded)) if rows is None else rows
+        self.recorder.anchors(t, ((self.recorded[k], values[k]) for k in rows), held=held)
 
     @abstractmethod
     def level_at(self, store, t):

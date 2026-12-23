@@ -63,6 +63,7 @@ from bisect import insort
 from contextlib import contextmanager
 from copy import copy, deepcopy
 from dataclasses import dataclass, replace
+from itertools import chain
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
@@ -278,10 +279,7 @@ class Ways:
         except (SimulationError, ExpressionError, ArithmeticError) as problem:
             if not held:
                 raise
-            failed = Held(problem)
-            answers = dict.fromkeys(instance.recorded, failed)
-            if not instance.net.plain:
-                answers.update((f'{name}.actual_rate', failed) for name in instance.net.connections)
+            answers = dict.fromkeys(chain(*instance.outputs(flows)), Held(problem))
         run.share(answers)
         ends = {}
         for flow in instance.flows if flows is None else flows:

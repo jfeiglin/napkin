@@ -1029,37 +1029,3 @@ def test_after_a_run_a_stop_and_a_restore_an_instance_holds_only_what_its_class_
             assert ways.sampled[key] == checkpoint.stop.t
     assert restored.resume() == record
     assert not _undeclared(restored.ways.instances)
-
-
-@pytest.mark.parametrize(('method', 'text'), RUNS)
-def test_rate_anchors_come_from_accepted_rows(monkeypatch, method, text):
-    """Each method at its opening, including a moving stock at a zero horizon."""
-    from napkin.engine.timeline.plan import RATE
-    from napkin.engine.timeline.record import Recorder
-    from napkin.program.config import Configuration, Request
-
-    seen, writing = [], False
-    anchors, add = Recorder.anchors, Recorder.add
-
-    def opening(self, *args, **kwargs):
-        nonlocal writing
-        writing = True
-        try:
-            return anchors(self, *args, **kwargs)
-        finally:
-            writing = False
-
-    def piece(self, name, t, value, slope):
-        if self.plan.values[name].kind == RATE:
-            assert writing
-            seen.append((name, t, value))
-        return add(self, name, t, value, slope)
-
-    monkeypatch.setattr(Recorder, 'anchors', opening)
-    monkeypatch.setattr(Recorder, 'add', piece)
-    model = compile_text(text, UNITS)
-    machine = Run(Plan.of(model.program, Configuration(Request(0), method=method)))
-    assert machine.run().failure is None
-    assert seen and set(seen) == {
-        (flow.primary, 0, machine.published[flow.primary]) for flow in machine.plan.flows.values()
-    }

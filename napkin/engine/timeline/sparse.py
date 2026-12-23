@@ -813,7 +813,7 @@ class Sparse(MovingTransfers):
         'following vector direct decided decision_cost unpaid cap_turns setting_names settings '
         'below constant_requests levels lower upper faces atol '
         'incidence traffic reads timeless key_times through_stores held_levels '
-        'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
+        'lower_flags upper_flags node_moves region surfaces deciding switching labels '
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces contact_clocks '
         'contacted rest noted jumps slopes parts structure last_carried last_rates '
         'sharing_notes kept_limit limits given answered netted cap_reads kink_cut row _rates_read'
@@ -953,9 +953,6 @@ class Sparse(MovingTransfers):
         self.held_levels = self.y
         self.lower_flags = np.zeros(len(stores), dtype=bool)
         self.upper_flags = np.zeros(len(stores), dtype=bool)
-        # Every trajectory is recorded whatever the request (`Recorder.refresh_needed`).
-        self.kept_stores = list(range(len(stores)))
-        self.kept_flows = list(range(len(self.recorded)))
 
     def _prepare_switches(self, t):
         structure, vector, plan = self.structure, self.vector, self.plan
@@ -2414,34 +2411,28 @@ class Sparse(MovingTransfers):
         where the flow jumped at the start, the quadratic through the nodes that the step integrated. A
         set with no stores has no solver (its step holds its state): it reads what the network gives on
         the interval (`record.fitted`)."""
-        if self.kept_stores and solution.rates is not None:
-            for k in self.kept_stores:
-                yield (
-                    self.stores[k],
-                    [(solution.t_old, float(solution.y_old[k]), float(solution.rates[k]))],
-                )
-        elif self.kept_stores:
+        if self.stores and solution.rates is not None:
+            for store, level, rate in zip(self.stores, solution.y_old, solution.rates, strict=True):
+                yield store, [(solution.t_old, float(level), float(rate))]
+        elif self.stores:
             times = solution.t_old + solution.h * np.concatenate(([0.0], C))
-            states = np.array([solution(at)[self.kept_stores] for at in times])
-            columns = collocated(solution.t_old, solution.h, states)
-            for k, rows in zip(self.kept_stores, columns, strict=True):
-                yield self.stores[k], rows
+            columns = collocated(solution.t_old, solution.h, np.array([solution(at) for at in times]))
+            yield from zip(self.stores, columns, strict=True)
 
-        if self.kept_flows and not self._composed():
-            names = [self.recorded[k] for k in self.kept_flows]
+        if self.recorded and not self._composed():
+            names = self.recorded
             tolerance = np.array([self.recorder.rate_tolerance(name) for name in names])
             if self.stores:
-                rows = np.array([sample[1][self.kept_flows] for sample in solution.samples])
+                rows = np.array([sample[1] for sample in solution.samples])
                 columns = collocated(solution.t_old, solution.h, rows, jumps=tolerance)
-                for k, pieces in zip(self.kept_flows, columns, strict=True):
-                    yield self.recorded[k], pieces
+                yield from zip(names, columns, strict=True)
                 return
 
             def delivered(times):
                 rows = []
                 for at in times:
                     try:
-                        rows.append(self.values(at, solution(at))[0][self.kept_flows])
+                        rows.append(np.array(self.values(at, solution(at))[0]))
                     except (SimulationError, ExpressionError, ArithmeticError) as problem:
                         raise _RateSample(float(at), problem) from problem
                 return np.array(rows)
@@ -2660,7 +2651,7 @@ class Sparse(MovingTransfers):
     def _anchor(self):
         numbers, _ = self._read_values(self.t, self.y)
         held = None if self.surfaces or self.stepped else self.held_rates
-        self.recorder.anchors(self.t, ((self.recorded[k], numbers[k]) for k in self.kept_flows), held=held)
+        self.anchor(self.t, numbers, held=held)
 
     def unopened(self, t):
         """Whether the way started at time t and took no step. An algebraic output has its anchor."""
@@ -3076,7 +3067,7 @@ class Sparse(MovingTransfers):
 
     def finish(self, t):
         """At the horizon, where the run stands (`ways.finish`): sets built there, which have made no
-        step (and so no evaluation, which a checkpoint keeps), record the kept stores and rates of
+        step (and so no evaluation, which a checkpoint keeps), record the stores and rates of
         the state there, with the selections and the flags of a new segment, as the first step of a
         run that goes on would from there; sets that have made steps hold their values there in
         their pieces. The evaluations count for no budget of the run."""
@@ -3086,9 +3077,9 @@ class Sparse(MovingTransfers):
         with self._reading_rates():
             values, carried = self.values(t, self.y)
         slopes = self.incidence @ carried  # the rate of each store there
-        for k in self.kept_stores:
-            self.recorder.add(self.stores[k], t, float(self.y[k]), float(slopes[k]))
-        self.recorder.anchors(t, ((self.recorded[k], values[k]) for k in self.kept_flows))
+        for store, level, slope in zip(self.stores, self.y, slopes, strict=True):
+            self.recorder.add(store, t, float(level), float(slope))
+        self.anchor(t, values)
 
     def observe(self, t, through=None):
         """The run stands at a moment at time t. At an ordinary arrival, a contact due in its band

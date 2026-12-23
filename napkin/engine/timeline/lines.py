@@ -291,7 +291,7 @@ class Lines(HeldLines):
         self._noted(t)
         self.selected = bool(self.instant.selected)
         self.rate = self.net.carried(self.value, self.asked)
-        self.recorder.anchors(t, zip(self.recorded, self.value, strict=True))
+        self.anchor(t, self.value)
         self._lines(t, (), forced=range(count))
 
     def _moment(self, t, forced):
@@ -364,7 +364,7 @@ class Lines(HeldLines):
         self._moment(t, forced)
         stores = np.flatnonzero(self.lines.version != versions).tolist()
         flows = np.flatnonzero(self.value != values).tolist()
-        self.recorder.anchors(t, ((self.recorded[f], self.value[f]) for f in flows))
+        self.anchor(t, self.value, flows)
         carried = self.net.of[np.flatnonzero(self.rate != rates)].tolist()
         self.next_course(self._reached(stores, (*flows, *carried)))
         return stores, flows

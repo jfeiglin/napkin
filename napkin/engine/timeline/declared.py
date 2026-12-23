@@ -219,15 +219,14 @@ class _DeclaredSolver:
     def _accept_answer(self, t, flows, results):
         """The answer of a solve at time t becomes the present; gives the names of the rates and the
         results whose values changed."""
-        changed = {}
-        for f, found in enumerate(flows.tolist()):
-            if found != self.value[f] or t == self.t0:
-                self.value[f] = changed[self.recorded[f]] = found
-        for name, found in results.items():
-            if found != self.results.get(name):
-                self.results[name] = changed[name] = found
-        self.recorder.anchors(t, changed.items())
-        return list(changed)
+        rows = [f for f, found in enumerate(flows) if found != self.value[f] or t == self.t0]
+        found = {name: value for name, value in results.items() if value != self.results.get(name)}
+        self.value[rows] = flows[rows]
+        self.results.update(found)
+        self.anchor(t, self.value, rows)
+        for name, value in found.items():
+            self.recorder.add(name, t, value, 0.0)
+        return [*(self.recorded[f] for f in rows), *found]
 
     def _trace_answer(self, t, traced, *, solved):
         """Keep the branch inputs of committed answers, including a change that reuses the same LP, and
