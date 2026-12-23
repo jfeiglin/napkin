@@ -552,11 +552,14 @@ class Run:
         return {name: found for name, found in self.env.items() if name != 't'}
 
     def check(self):
-        """The errors of the setup that the plan found, and the assertions over inputs: each fails
-        the run at its start."""
+        """The errors of the setup that the plan found, a set that the method of the configuration
+        cannot hold, and the assertions over inputs: each fails the run at its start."""
         plan = self.plan
         if plan.failures:
             raise plan.failures[0]
+        if plan.configuration.method is not None:  # only a forced method can fail to hold a set
+            for refusal in self.ways.placed(plan.sets).refused.values():
+                raise refusal
         for origin, member, node in plan.asserts:
             if not lazily(node, self.value_of, plan.units, 0.0):
                 raise SimulationError(

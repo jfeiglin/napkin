@@ -64,7 +64,7 @@ import math
 from bisect import insort
 from contextlib import contextmanager
 from copy import copy, deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError
@@ -77,7 +77,7 @@ from .declared import DeclaredWay, MovingDeclared
 from .family import Family
 from .kept import Kept
 from .lines import Lines
-from .plan import DECLARED, ROUTE, choose, method_of
+from .plan import DECLARED, MOVING_DECLARED, ROUTE, applies, choose, holds, method_of, refusal
 from .reads import Held
 from .sparse import Sparse
 from .way import Lifecycle
@@ -101,11 +101,31 @@ def _added(total, amount):
     return total + amount
 
 
-def _batches(made, level, joined):
+@dataclass(frozen=True)
+class Placement:
+    """How new connected sets run together (`Ways.placed`): the sets, each with its way; the method of
+    each; its level; the groups of the indexes of the sets that integrate in one instance, in the order
+    of their first sets; the refusal of each set that its method cannot hold, by its index; and what is
+    wrong with the sets on every method, or None. A run with either stops."""
+
+    sets: list
+    methods: list
+    levels: list
+    joined: list
+    refused: dict
+    problem: SimulationError | None
+
+    def failure(self):
+        """The failure that stops a run of these sets, or None."""
+        return next(iter(self.refused.values()), self.problem)
+
+
+def _batches(placement):
     """The set indices of each instance in installation order, and whether they integrate together.
     Both kinds of declared solver share a way, so their relative order survives within a level."""
+    made, level = placement.sets, placement.levels
     separate = {}
-    for members in joined:
+    for members in placement.joined:
         if len(members) > 1:
             yield sorted(members, key=level.__getitem__), True
         else:
@@ -573,12 +593,12 @@ class Ways:
     def moving_sources(self, sets):
         """The ids of the sets now whose rates move between moments and that the settings of the
         connected sets `sets` of stores read: they integrate with them (`build`). A pipe and a declared
-        solver's set follow such a set where it is (`integration`). A rate names its set by its flow
+        solver's set follow such a set where it is (`placed`). A rate names its set by its flow
         and a result by its solver. In a run whose flows join and leave, the actual rate of an endpoint
         is a read of the flows there, which names none, but a setting that reads it reads their rates
         now too (`Plan.settings_reads`): flows of the set of its store, which a moment that changes
         them builds again. So the settling (`Moment._region`) builds each such set again, and
-        `integration` meets no moving rate of a set that stays."""
+        `placed` meets no moving rate of a set that stays."""
         found = set()
         for connected in sets:
             if connected.solver is not None or not connected.stores:
@@ -597,9 +617,8 @@ class Ways:
         return key is not None and moves(self.sets[key][0])
 
     def moving(self, key):
-        """Whether the rates of a set now move between moments: by its way, or because it integrates
-        with a set whose rates move."""
-        return moves(self.sets[key][0]) or key in self.grouped
+        """Whether the rates of a set now move between moments."""
+        return moves(self.sets[key][0])
 
     def producers(self, names):
         """The installed trajectories supplying changing stocks, rates or results in name order.
@@ -774,20 +793,12 @@ class Ways:
         if not sets:
             self.left = {}
             return []
-        made, level, joined, integrates = self.integration(sets)
-        forced = self.plan.configuration.method
-        methods = []
-        for index, connected in enumerate(made):
-            if integrates[index]:
-                method = choose(replace(connected.group, integrates=True), forced)
-                if not connected.stores and connected.solver is None:
-                    # A pipe runs alone. Sets sharing an instance keep their original ways in it.
-                    made[index] = replace(connected, way=method, moves=True)
-            else:
-                method = method_of(connected)
-            methods.append(method)
+        placement = self.placed(sets)
+        if (failure := placement.failure()) is not None:
+            raise failure
+        made, level, methods = placement.sets, placement.levels, placement.methods
         created = []
-        for members, together in _batches(made, level, joined):
+        for members, together in _batches(placement):
             keys = [self._register(made[index], level[index]) for index in members]
             if together:
                 self.grouped.update(keys)
@@ -800,16 +811,16 @@ class Ways:
         self.left = {}
         return created
 
-    def integration(self, sets):
-        """What `build` reads of new connected sets beyond each set alone: (the sets, their levels,
-        the groups of the indexes of the sets that integrate in one instance, in the order of their
-        first sets, and whether each set integrates with another). A set of stores whose settings read
-        a rate of another new set that moves between moments integrates with it, in one instance. A
-        pipe with no stock that reads such a rate, of a new set or of a set that stays, integrates
-        alone, and follows the steps of that set (`Sparse`). A declared solver's set that reads such a
-        rate moves, and follows those steps too (`MovingDeclared`). A set of stores reads no moving rate
-        of a set that stays: the settling builds that set again with it (`moving_sources`). One that
-        reads a rate or a result of a declared solver's set that moves stops the run (`moving_read`)."""
+    def placed(self, sets):
+        """How new connected sets run (`Placement`): the one place that gives a set its method. A set
+        of stores whose settings read a rate of another new set that moves between moments integrates
+        with it, in one instance. A pipe with no stock that reads such a rate, of a new set or of a set
+        that stays, integrates alone, and follows the steps of that set (`Sparse`). A declared solver's
+        set that reads such a rate moves, and follows those steps too (`MovingDeclared`). A set of
+        stores reads no moving rate of a set that stays: the settling builds that set again with it
+        (`moving_sources`). One that reads a rate or a result of a declared solver's set whose problem
+        moves is a problem on every method (`moving_read`); where the problem holds still, and the
+        configuration forces MovingDeclared, that method cannot hold the solver's set."""
         rate_sets = {}  # the rates and results of the sets that stay, by the set that gives each
         if any(connected.rates for connected in sets):
             for key, (connected, _) in self.sets.items():
@@ -821,22 +832,18 @@ class Ways:
             for name in self._given(connected):
                 new_rates[name] = index
         level = [None] * len(made)
+        circles = []  # the sets at which the walk of the reads of a set comes back to it
 
         def level_of(index, path):
             """The level of a new set, as a computation of `fold.walked`, so that a chain of sets that
             read the rates of the next is no limit: each new set whose rates it reads is one that it
             yields. `path` holds the sets on the way to it, which the driver walks depth first, in the
-            order of the names of the rates: a cycle fails at the same set in every process."""
+            order of the names of the rates: a cycle is found at the same set in every process."""
             if level[index] is not None:
                 return level[index]
             if index in path:
-                raise SimulationError(
-                    f'{(made[index].flows or (made[index].solver,))[0]}: requests or capacities of '
-                    "connected sets that read one another's actual rates or results: a relation between "
-                    'the rates of two calculations needs one declared solver that owns them both, '
-                    'which states it as a constraint',
-                    kind='rate_relation',
-                )
+                circles.append(index)
+                return 0
             path.add(index)
             found = 0
             for name in sorted(made[index].rates):
@@ -850,14 +857,30 @@ class Ways:
 
         for index in range(len(made)):
             walked(level_of(index, set()))
+        joined = [[index] for index in range(len(made))]
+        methods, refused = [None] * len(made), {}
+        if circles:
+            first = made[circles[0]]
+            problem = SimulationError(
+                f'{(first.flows or (first.solver,))[0]}: requests or capacities of '
+                "connected sets that read one another's actual rates or results: a relation between "
+                'the rates of two calculations needs one declared solver that owns them both, '
+                'which states it as a constraint',
+                kind='rate_relation',
+            )
+            return Placement(made, methods, level, joined, refused, problem)
         # A set whose settings read a rate of another set that moves between moments integrates
         # with it, on the sparse integrator, level by level (`Sparse`): they are one instance.
+        problem, forced = None, self.plan.configuration.method
         together = UnionFind(len(made))
         moving = [False] * len(made)  # whether the rates of each new set move between moments
-        integrates = [False] * len(made)
+        follows = [False] * len(made)  # whether each reads a rate that moves
         for index in sorted(range(len(made)), key=lambda index: level[index]):
             connected = made[index]
-            moving[index] = moves(connected)
+            group = connected.group
+            moving[index] = group.moves or (
+                forced is not None and applies(forced, group) and WAYS[forced].moves
+            )
             for name in sorted(connected.rates):  # a failure names the first rate in this order
                 owner = new_rates.get(name)
                 producer = rate_sets.get(name)
@@ -865,31 +888,41 @@ class Ways:
                     moving[owner] if owner is not None else producer is not None and self.moving(producer)
                 ):
                     continue
+                follows[index] = moving[index] = True
                 if connected.solver is not None or not connected.stores:
-                    integrates[index] = moving[index] = True  # it follows the steps of the producer
-                    continue
+                    continue  # it follows the steps of the producer
                 if owner is None:
                     # The settling built the set that gives it again with this one (`moving_sources`).
                     raise InternalFault(f'{name}: a moving rate of a set that stays, read by new stores')
-                moving[index] = True
-                if made[owner].way == DECLARED:
-                    raise SimulationError(
+                if made[owner].solver is None:
+                    together.join(index, owner)
+                elif not (made[owner].group.moves or follows[owner]):
+                    refused.setdefault(owner, refusal(forced, made[owner].group))
+                elif problem is None:
+                    problem = SimulationError(
                         f'{connected.flows[0]}: a request or a capacity of a set of stores reads {name}, a '
                         "rate or a result of a declared solver's set that moves between moments. The "
                         'engine does not integrate a set of stores with a moving solver (docs/known-issues.md)',
                         kind='moving_read',
                     )
-                together.join(index, owner)
-        for index, connected in enumerate(made):
-            if method_of(connected) == DECLARED and moving[index]:
-                # A declared solver's set that follows a set that moves moves too (`MovingDeclared`).
-                made[index] = replace(connected, moves=True, group=replace(connected.group, moves=True))
         joined = together.groups()
-        for members in joined:
-            if len(members) > 1:
-                for index in members:
-                    integrates[index] = True
-        return made, level, joined, integrates
+        shared = {index for members in joined if len(members) > 1 for index in members}
+        for index, connected in enumerate(made):
+            group = connected.group
+            if connected.solver is not None:
+                group = replace(group, moves=group.moves or follows[index])
+            elif follows[index] or index in shared:
+                group = replace(group, integrates=True)
+            method = methods[index] = choose(group, forced)
+            if not holds(method, group):
+                refused.setdefault(index, refusal(method, group))
+            made[index] = replace(
+                connected,
+                way=DECLARED if method == MOVING_DECLARED else method,
+                moves=method == MOVING_DECLARED if group.solver else group.moves or group.integrates,
+                group=group,
+            )
+        return Placement(made, methods, level, joined, refused, problem)
 
     def _register(self, connected, depth, key=None):
         """A new set: its id, its level and what it reads; a restored set keeps its own id

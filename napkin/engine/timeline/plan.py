@@ -89,7 +89,8 @@ a record declares the occurrences of the record in a plan of its own.
 - **Connected sets.** A flow joins the ends of its connections, and a request or a capacity, of a
   connection or of an endpoint at its ends, that reads a store, through formulas, reductions or
   directly, joins that store to the flow's set: what a rate reads that moves is in its own set.
-  Each set has its way (`Connected.way`), which `choose` gives it: the method that the configuration
+  Each set gets its way (`Connected.way`) when the run places it with the others (`Ways.placed`), by
+  `choose`: the method that the configuration
   forces (`Configuration.method`), where it applies to the set, else the engine's own rule. By that
   rule a set of one directed flow with no endpoint settings whose
   rates read nothing that moves runs on arrays with every other such set (`family.py`); any other
@@ -441,7 +442,7 @@ class Group:
     one directed flow, and whether all its flows are directed; whether an endpoint of its stocks has
     a setting (`Plan.settled`); whether a keyed read or a dynamic read that it reads moves (`looked`:
     `Plan.lookup_moves`, `Plan.dynamic_moves`); and whether it integrates
-    with another set (`Ways.integration`): it reads a rate of another set that moves between moments,
+    with another set (`Ways.placed`): it reads a rate of another set that moves between moments,
     or another set reads its rates so."""
 
     name: str
@@ -477,19 +478,18 @@ def holds(method, group):
     return not group.moves and (method == LINES or (group.single and not group.settled))
 
 
+def applies(method, group):
+    """Whether a method runs sets of this kind: Declared and MovingDeclared those of a declared solver,
+    each other method those of none."""
+    return (method in SOLVED) == group.solver
+
+
 def choose(group, forced=None):
     """The method of a connected set (docs/engine/methods.md, "How the plan chooses a method"): the
-    method `forced` (`Configuration.method`) where it applies to the set, a plain method to a set of
-    no declared solver and Declared or MovingDeclared to a declared solver's, else the engine's own
-    rule. A forced method that cannot hold a set that it applies to (`holds`) stops the run, and
-    names the set: no other method runs it."""
-    if forced is not None and (forced in SOLVED) == group.solver:
-        if not holds(forced, group):
-            raise SimulationError(
-                f'{group.name}: the method {forced}, which the configuration chooses, cannot hold this '
-                'connected set (docs/engine/methods.md)',
-                kind='method_cannot_hold',
-            )
+    method `forced` (`Configuration.method`) where it applies to the set, else the engine's own rule.
+    The method of the rule can hold the set (`holds`). A forced one may not: then the run stops, and
+    names the set (`refusal`); no other method runs it. `Ways.placed` asks both, for every set."""
+    if forced is not None and applies(forced, group):
         return forced
     if group.solver:
         return MOVING_DECLARED if group.moves else DECLARED
@@ -502,6 +502,15 @@ def choose(group, forced=None):
     return COMPONENT if holds(COMPONENT, group) else SPARSE
 
 
+def refusal(method, group):
+    """The failure of a run whose configuration forces a method that cannot hold a set."""
+    return SimulationError(
+        f'{group.name}: the method {method}, which the configuration chooses, cannot hold this '
+        'connected set (docs/engine/methods.md)',
+        kind='method_cannot_hold',
+    )
+
+
 @dataclass(frozen=True)
 class Connected:
     """A connected set of stores and flows, the formulas and reductions that its rates read, each
@@ -512,14 +521,15 @@ class Connected:
     through formulas, reductions and dynamic reads, so that a moment knows which writes touch it. A
     set of a declared solver has its id (`solver`), its results other than rates (`results`), and
     whether what its problem reads moves between moments (`moves`), or whether it runs on
-    MovingDeclared. `group` is what the choice of its way read of it (`choose`), when the plan made
-    it; a set that a checkpoint restores has none, and keeps its way."""
+    MovingDeclared. `group` is what the choice of its way reads of it (`choose`). The plan makes a set
+    with no way: its way depends on the sets that it meets, and `Ways.placed` gives it. A set that a
+    checkpoint restores has no group, and keeps its way."""
 
     stores: tuple[str, ...]
     flows: tuple[str, ...]
     formulas: tuple[str, ...]
     stepped: tuple[str, ...]
-    way: str
+    way: str | None
     rates: frozenset
     reads: frozenset
     solver: str | None
@@ -3324,21 +3334,13 @@ class Plan:
                 settled,
                 looked,
             )
-            try:
-                method = choose(group, self.configuration.method)
-            except SimulationError as refusal:
-                self.fail(refusal)
-                method = choose(group)  # the run stops at its start, with the refusal
-            way = DECLARED if method == MOVING_DECLARED else method
-            if sid is not None:
-                moves = method == MOVING_DECLARED
             made.append(
                 Connected(
                     tuple(stores),
                     tuple(members),
                     tuple(self.ordered(found.formulas)),
                     tuple(sorted(found.stepped)),
-                    way,
+                    None,
                     frozenset(rates),
                     self._connection_reads(found, own),
                     sid,

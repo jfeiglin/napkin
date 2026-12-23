@@ -1164,10 +1164,8 @@ def _method_names():
 # own (`method = SPARSE`) with no entry. A new one goes in this list with its reason, or asks
 # `plan.method_of` and `ways.moves`.
 METHOD_USES = {
-    'napkin/engine/field.py::_waiting': 'the sets of a declared solver, which settle after the setup',
     'napkin/engine/field.py::Field.__init__': 'a set of a declared solver whose problem moves is refused',
-    'napkin/engine/timeline/__init__.py::methods_for': 'a method of a declared solver runs the sets of one',
-    'napkin/engine/timeline/ways.py::Ways.integration': 'the sets that integrate with a declared solver',
+    'napkin/engine/timeline/ways.py::Ways.placed': 'gives each set its way, and a declared solver its flag',
 }
 # The reads of an attribute `moves` on another object than `self`, outside plan.py and ways.py, by
 # (module, function, the object): the flag of a connected set is read by `plan.method_of` and

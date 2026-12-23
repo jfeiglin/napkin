@@ -588,7 +588,7 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
     zero by more than its band (`_breaches`), where the next segment stops the run.
 
     A problem that reads a rate or a result of another set that moves between moments follows that
-    set (`following`, `ways.Ways.integration`): a segment ends by the end of the next step of each way
+    set (`following`, `ways.Ways.placed`): a segment ends by the end of the next step of each way
     that it follows, and its trial states read their rates on those steps. Nothing happens where such
     a step ends: the answer there is untraced, and the next segment starts from the state there (`step`),
     as after a cut. A set of stores that reads the rates of a moving solver stops the run

@@ -46,8 +46,8 @@ def ran(text, tables=None, forced=None):
 def method(model, flow, forced=None):
     """The method of the set of a flow in a run that forces `forced` (none: the plan's choice), and
     whether the rates of the set move."""
-    configuration = replace(model.configuration, method=forced)
-    (found,) = [s for s in Plan.of(model.program, configuration).sets if flow in s.flows]
+    plan = Plan.of(model.program, replace(model.configuration, method=forced))
+    (found,) = [s for s in Run(plan).ways.placed(plan.sets).sets if flow in s.flows]
     return found.way, found.moves
 
 

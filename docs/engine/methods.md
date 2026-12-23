@@ -48,11 +48,12 @@ The engine terms on this page (connected set, segment, residue, switch) are defi
 
 `Plan.connect` (`napkin/engine/timeline/plan.py`) makes the connected sets. A rate "moves" when a
 request or a capacity reads a moving stock or the time, through formulas, reductions or dynamic
-reads. The plan gives each set its method by these rules, in this order:
+reads. The method of a set depends on the other sets that it meets, so `Ways.placed`
+(`napkin/engine/timeline/ways.py`) gives each set its method, by these rules, in this order:
 
 1. A set that a declared solver owns runs on Declared. When its problem reads a moving stock or the
    time, it runs on MovingDeclared. When it reads a rate or a result of another set that moves, it
-   runs on MovingDeclared too: the engine finds this when it builds the set (`Ways.integration`).
+   runs on MovingDeclared too.
 2. A pipe with no stock at either end runs on Sparse when its inputs move, else on Lines.
 3. A set whose rates do not move runs on Family when it has one directed flow and no endpoint
    settings. Any other such set runs on Lines.
@@ -68,7 +69,10 @@ An endpoint setting is a capacity or a request of an `outflow` or an `inflow`, o
 that sets one (`Plan.settled`).
 
 `plan.choose` holds these rules. A configuration can choose one method for a run instead
-(`Configuration.method`, [python-api.md](../python-api.md#the-method-of-a-run)).
+(`Configuration.method`, [python-api.md](../python-api.md#the-method-of-a-run)). A method that the
+configuration chooses may not be able to hold a set (`plan.holds`). One more limit is known only from
+the sets together: MovingDeclared cannot hold a set whose rates a set of stocks reads. `Ways.placed`
+gives these refusals as results. The run raises them, and `methods_for` reads them.
 
 A moment builds a set again when one of these changes it (`ways.py`):
 

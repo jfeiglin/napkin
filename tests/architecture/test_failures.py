@@ -601,22 +601,15 @@ def test_a_check_of_the_plan_that_fails_stops_the_run_at_0_h_with_the_kind_inter
 
 
 def test_a_check_of_the_engine_that_fails_is_no_method_that_cannot_hold_a_set(monkeypatch):
-    """`methods_for` leaves out a method on which a run stops at its start, but a fault of the engine
-    is no limit of the method: it leaves `methods_for` as it is."""
+    """`methods_for` leaves out a method that cannot hold a set, as `Ways.placed` says. A fault of the
+    engine is no limit of the method: it leaves `methods_for` as it is."""
     program, configuration = _tank().finish(), Configuration(Request(4))
     assert methods_for(program, configuration)['a.pipe']
 
-    def failing(error):
-        def integration(self, sets):
-            raise error
+    def placed(self, sets):
+        raise InternalFault('a set cannot start')
 
-        return integration
-
-    monkeypatch.setattr(
-        Ways, 'integration', failing(SimulationError('a set cannot start', kind='method_cannot_hold'))
-    )
-    assert methods_for(program, configuration) == {'a.pipe': ()}
-    monkeypatch.setattr(Ways, 'integration', failing(InternalFault('a set cannot start')))
+    monkeypatch.setattr(Ways, 'placed', placed)
     with pytest.raises(InternalFault):
         methods_for(program, configuration)
 

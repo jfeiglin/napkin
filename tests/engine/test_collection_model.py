@@ -162,7 +162,8 @@ def test_the_parts_of_the_model_reach_the_code_that_they_cover(model):
     """The set of the solver is a declared solver. Each pipe moves with the levels that its request
     reads, so the recorder makes the history of each reduction that it reads."""
     found, _ = model
-    sets = {flow: s for s in Plan.of(found.program, found.configuration).sets for flow in s.flows}
+    plan = Plan.of(found.program, found.configuration)
+    sets = {flow: s for s in Run(plan).ways.placed(plan.sets).sets for flow in s.flows}
     assert {sets[draw].way for draw in ('a.draw', 'b.draw', 'c.draw')} == {'declared'}
     assert all(sets[f'pipe.{flow}'].moves for flow in ('carry', 'least', 'counted'))
 

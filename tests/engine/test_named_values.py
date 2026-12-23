@@ -42,7 +42,7 @@ import pytest
 
 from napkin import store
 from napkin.engine.report import Lag, report
-from napkin.engine.timeline import read, run
+from napkin.engine.timeline import Run, read, run
 from napkin.engine.timeline.plan import Plan, RunPlan
 from napkin.engine.timeline.record import declaration, key_of
 from napkin.model.compile import compile_text
@@ -422,7 +422,8 @@ def ways(plan, bare=False):
         for pair in unset:
             del plan.ends[pair]
         sets = plan.connect(list(plan.flows), plan.moving)
-    return {frozenset(connected.flows): connected.way for connected in sets}, len(unset)
+    placed = Run(plan).ways.placed(sets).sets
+    return {frozenset(connected.flows): connected.way for connected in placed}, len(unset)
 
 
 FAMILIES = [

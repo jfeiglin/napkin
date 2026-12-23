@@ -132,11 +132,11 @@ The plan (`napkin/engine/timeline/plan.py`) reads the program once for each conf
 
 ## Connected sets and methods
 
-Each connected set runs on one method between moments. The plan gives each set its method
-(`plan.choose`) at the start of the run and again at each moment that changes the set. When the
+Each connected set runs on one method between moments. The run gives each set its method
+(`Ways.placed`) at its start and again at each moment that changes the set. When the
 configuration forces a method (`Configuration.method`) that applies to the set, the set runs on that
 method. When the forced method cannot hold the set, the run stops with the failure
-`method_cannot_hold`. Else the plan uses its own rule, which reads only the set:
+`method_cannot_hold`. Else the engine uses its own rule (`plan.choose`):
 
 | Method | The plan uses it for |
 | --- | --- |

@@ -62,7 +62,7 @@ from ..digest import engine_digest
 from ..failures import InternalFault, Outside, SimulationError
 from .chance import paused
 from .checkpoints import dumps, unpacked
-from .plan import SOLVED, Plan, holds
+from .plan import Plan, applies
 from .record import Reading, read
 from .run import Run, refused
 from .saved import restore
@@ -90,24 +90,19 @@ def run(program, configuration, breakpoints=()):
 def methods_for(program, configuration):
     """The methods that can hold each connected set of a run of a program at its start: {the name of
     the set, its first flow or its solver: the methods, in the order of `config.METHODS`}. A method
-    holds a set when it applies to the set (`plan.choose`) and a run that forces it
-    (`Configuration.method`) runs the set on it at its start: the method can hold what the set is
-    (`plan.holds`), and the set integrates with no other set there or the method is Sparse
-    (`Ways.integration`). A part that this engine does not run is refused (`Outside`)."""
+    holds a set when it applies to the set and a run that forces it (`Configuration.method`) runs the
+    set on it at its start (`Ways.placed`). A part that this engine does not run is refused
+    (`Outside`)."""
     found = {}
     for method in METHODS:
         plan = Plan.of(program, replace(configuration, method=method))
-        try:
-            made, _, _, integrates = Run(plan).ways.integration(list(plan.sets))
-        except SimulationError:  # a run on this method stops at its start
-            made, integrates = plan.sets, None
-        for index, connected in enumerate(made):
-            group = connected.group
-            held = found.setdefault(group.name, [])
+        placement = Run(plan).ways.placed(plan.sets)
+        for index, connected in enumerate(placement.sets):
+            held = found.setdefault(connected.group.name, [])
             if (
-                integrates is not None
-                and (method in SOLVED) == group.solver
-                and holds(method, replace(group, integrates=integrates[index]))
+                placement.problem is None
+                and index not in placement.refused
+                and applies(method, connected.group)
             ):
                 held.append(method)
     return {name: tuple(methods) for name, methods in found.items()}

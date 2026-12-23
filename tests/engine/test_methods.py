@@ -11,10 +11,9 @@ import pytest
 
 from napkin.engine import methods_for, read, run
 from napkin.engine.continuous.kernels import Affine, MatrixExponential
-from napkin.engine.failures import SimulationError
 from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.engine.timeline.component import ComponentWay
-from napkin.engine.timeline.plan import SOLVED, Group, choose, holds
+from napkin.engine.timeline.plan import Group, applies, choose, holds, refusal
 from napkin.model.compile import compile_text
 from napkin.program.canonical import configuration_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint
@@ -148,14 +147,13 @@ def test_the_engine_chooses_by_the_documented_rule_a_method_that_holds_the_set()
 @pytest.mark.parametrize('forced', METHODS)
 def test_a_forced_method_runs_each_set_that_it_applies_to_or_names_the_set_it_cannot_hold(forced):
     for group in groups():
-        if (forced in SOLVED) != group.solver:
-            assert choose(group, forced) == choose(group), group  # it does not apply to the set
-        elif holds(forced, group):
-            assert choose(group, forced) == forced, group
-        else:
-            with pytest.raises(SimulationError) as refused:
-                choose(group, forced)
-            assert refused.value.kind == 'method_cannot_hold' and 'a.flow' in str(refused.value)
+        if not applies(forced, group):
+            assert choose(group, forced) == choose(group), group
+            continue
+        assert choose(group, forced) == forced, group
+        if not holds(forced, group):  # no other method runs it: the run stops
+            refused = refusal(forced, group)
+            assert refused.kind == 'method_cannot_hold' and 'a.flow' in str(refused)
 
 
 def test_a_configuration_takes_only_the_names_of_the_six_methods():

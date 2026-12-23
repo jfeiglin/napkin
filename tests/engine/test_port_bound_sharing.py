@@ -40,7 +40,7 @@ def test_a_store_at_its_bound_allows_equal_gross_flows(initial, upper, method):
     oracle, error = run_of(program, config)
     assert error is None
     runner = Run(Plan.of(program, config))
-    assert [s.way for s in runner.plan.sets] == [method]
+    assert [s.way for s in runner.ways.placed(runner.plan.sets).sets] == [method]
     record = runner.run()
     assert record.failure is None, record.failure
     times = (Fraction(0), Fraction(1, 2), Fraction(2))

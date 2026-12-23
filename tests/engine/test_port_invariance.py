@@ -212,7 +212,7 @@ def engine_view(case, program, checkpoint, sparse):
     stops = (Breakpoint('plant.work.step[1]'),) if checkpoint else ()
     # The sparse integrator, or the engine's own choice (`Configuration.method`).
     machine = Run(Plan.of(program, replace(CONFIG, method='sparse' if sparse else None)), stops)
-    ways = {flow: group.way for group in machine.plan.sets for flow in group.flows}
+    ways = {flow: group.way for group in machine.ways.placed(machine.plan.sets).sets for flow in group.flows}
     assert ways == dict.fromkeys(('plant.tap', 'plant.ramp'), 'sparse' if sparse else 'component'), ways
     rec = machine.run()
     if isinstance(rec, Checkpoint):

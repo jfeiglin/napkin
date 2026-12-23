@@ -30,7 +30,7 @@ import numpy as np
 from ..core.errors import ExpressionError
 from .allocation import StockFaces
 from .failures import SimulationError
-from .timeline.plan import DECLARED, MOVING_DECLARED, STATE, Plan, method_of
+from .timeline.plan import MOVING_DECLARED, STATE, Plan, method_of
 from .timeline.run import Run
 from .timeline.ways import moves
 
@@ -54,7 +54,7 @@ def at_start(run):
 def _waiting(plan):
     """The connected sets of a plan that wait for the solve of the setup: the sets of a declared
     solver, and the sets that read their rates or their results, also through other such sets."""
-    waiting = [connected for connected in plan.sets if connected.way == DECLARED]
+    waiting = [connected for connected in plan.sets if connected.solver is not None]
     given = set()
     for connected in waiting:
         given.update(plan.outputs(connected))
@@ -91,15 +91,16 @@ class Field:
         run = Run(plan)
         values, sizes, _ = at_start(run)
         waiting = {id(connected) for connected in run.waiting}
+        placed = Run(plan).ways.placed(plan.sets).sets
         moving, still, instances = [], [], {}
-        for connected in plan.sets:
+        for connected, found in zip(plan.sets, placed, strict=True):
             name = (connected.flows or (connected.solver,))[0]
-            if method_of(connected) == MOVING_DECLARED:
+            if method_of(found) == MOVING_DECLARED:
                 raise ValueError(
                     f'{name}: a declared solver determines these rates, and its problem moves; the '
                     'field reads the rates of the continuous engine and of the sparse integrator'
                 )
-            if moves(connected) and id(connected) in waiting:
+            if moves(found) and id(connected) in waiting:
                 raise ValueError(
                     f'{name}: these rates read what a declared solver gives, which settles after the '
                     'setup; the field reads the run at its start'
