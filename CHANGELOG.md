@@ -72,6 +72,9 @@ Use the original engine to resume a checkpoint from an older build.
   a repayment. Sparse runs its sets. `Configuration(method='component')` still works, as an older name
   of `sparse`. A value that a formula gave can change within the accuracy of the solver: the largest
   relative change in the quick set of `tools.verify` is 8.7e-11.
+  In the seven large models of its timing set it is 8.3e-9: in `juneau` the last field work ends 1.7e-8 h
+  earlier, where its level enters the band of zero, as the reference interpreter has it. The formula ended it
+  at zero. The others change by less than 7e-10 of the largest value of each result.
 - A segment whose rates hold runs on a line, on every set of Sparse: where nothing that the rates
   read moves, and each condition that they read changes one time at most, no solver steps. The trace
   can show a contact at the end of such a segment that a step of the solver passed over before.
