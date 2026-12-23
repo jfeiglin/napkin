@@ -59,7 +59,7 @@ answers. Between moments, each watched condition
 (the condition of every trigger, the reset of a disarmed trigger, the gate of a waiting occurrence,
 each assertion over state) gives the first time after now at which one of its comparisons on moving
 values can change its answer (`predict`). Where a comparison is affine in what it reads and each
-read is a line (the time; a store on its line; a rate of the family or of the lines, which holds
+read is a line (the time; a store on its line; a rate of the lines, which holds
 between their events), the prediction finds the root of its line: of a comparison whose only moving
 read is the time (`t`, `since(e)`, the time less the newest start, or `elapsed(x)`), its root in
 exact arithmetic, as the clock builds a time (`moment.Clock`); of one store on its line, its start
@@ -169,7 +169,7 @@ and of the time from which it searched (its origin). The run keeps each one (`fo
 it read: the stamp of each name (`Run.stamps`); the course of each set of the ways that it read
 (`Way.course_of`, `Ways.noted`), which grows where what the set gives for a time at or after the time
 of its instance can change, or its next event (a step made, committed or cut, a decision, a line
-started again, a set that leaves); one instance can hold the lines of several sets (the family, the
+started again, a set that leaves); one instance can hold the lines of several sets (the
 lines), and a change of one of them leaves the course of the others as it is; what it read of the
 plan of the run (`_consulted`): each name that its condition reads, through its formulas, the
 members of its dynamic reads and the fields of the rates, each name that these are under, each
@@ -2777,7 +2777,7 @@ class Triggers:
             instance = self._giver(name)
             held = instance is None or not instance.moves
             if value is not None and value.kind == RATE and held:
-                continue  # a rate of the family or of the lines holds through the window
+                continue  # a rate of the lines holds through the window
             raise SimulationError(
                 f'the first contact of {spelled} cannot be certified: it reads {name}, which moves on a '
                 'curve that the engine does not bound between moments (a rate of a set whose rates move, '
@@ -3061,7 +3061,7 @@ class Triggers:
 
     def _linear(self, moving):
         """Whether each moving read is a line through the window: the time, a store on a line, or a
-        rate of the family or of the lines, which holds between their events. A result of a solver
+        rate of the lines, which holds between their events. A result of a solver
         whose problem moves is none."""
         ways = self.run.ways
         for name in moving:

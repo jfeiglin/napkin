@@ -1,11 +1,11 @@
-"""What the methods whose values hold between moments share: the family, the lines, and a declared
-solver whose problem holds.
+"""What the methods whose values hold between moments share: the lines, and a declared solver
+whose problem holds.
 
 Between two moments, each store of such a method moves on a line: from its value at the time at which
 the line starts, at the rate of the line. A line ends at the next moment that changes its rate, or at
-the time at which its store reaches a bound. `HeldState` holds the lines and reads them. `HeldLines`
-is the part of the interface of a method (`way.Way`) that only reads the lines, which each of the three
-methods does the same way, with one definition here; the restart of a line that the lines and the
+the time at which its store reaches a bound. `LineState` holds the lines. `HeldLines`
+is the part of the interface of a method (`way.Way`) that only reads the lines, which both
+methods do the same way, with one definition here; the restart of a line that the lines and the
 solver share is here too (`HeldLines._restarted`). What differs stays with the method: which events
 its lines have (`contacts` of its state), and how it finds the rates of a moment.
 """
@@ -25,7 +25,7 @@ from .way import Allocation, Way
 def on_line(value, rate, since, t):
     """The value at time t of a line that has the value `value` at the time `since` and moves at
     `rate`: of one store, or of each store of arrays. It is the one arithmetic of a line
-    (`tests/architecture/test_ways.py`): its readers (`HeldState.value`, `HeldState.values`) and a
+    (`tests/architecture/test_ways.py`): its readers (`LineState.value`, `LineState.values`) and a
     reader of the lines that a way gives (`Triggers._forms`) call it."""
     return value + rate * (t - since)
 
@@ -41,13 +41,68 @@ def due_through(heap, through):
         pending.extend(i for i in (2 * k + 1, 2 * k + 2) if i < len(heap))
 
 
-class HeldState:
-    """The lines of the stores of a method whose values hold between moments: from its value `y` at
-    the time `since`, a store moves at the rate `slope`. `due` is the heap of the events of the lines.
-    An entry of it starts with (time, index, version): it holds while its version is the `version` of
-    its index, so a line that changes makes its old entries void with no search of the heap. A class
-    that derives from this one says what an index is, changes the lines, and gives their contacts
-    (`contacts(through)`: (time, store, kind) of each line that reaches a bound through a time)."""
+class LineState:
+    """The line of each store of a method whose values hold between moments (Lines, and a declared
+    solver whose problem holds): from its value `y` at the time `since`, the store moves at the rate
+    `slope`. `y` is the array that the way holds as its own `y`, which the stocks read. `due` is the
+    heap of the events of the lines: (time, store, version) of each line that reaches a bound. An entry
+    holds while its version is the `version` of its store, so a new line or a contact makes the old
+    entries of the store void with no search of the heap. Only the operations here change a line: the
+    way's own, and the contacts of the way (`contacts.py`)."""
+
+    def __init__(self, y, since):
+        self.y, self.since = y, since
+        self.slope = np.zeros(len(y))
+        self.version = np.zeros(len(y), dtype=np.int64)
+        self.due = []
+
+    def start(self, s, value, t, slope):
+        """Store s starts a new line at time t, from `value` at the rate `slope`."""
+        self.y[s], self.since[s], self.slope[s] = value, t, slope
+        self.version[s] += 1
+
+    def reaches(self, s, reach):
+        """The present line of store s reaches a bound at the time `reach`."""
+        heapq.heappush(self.due, (reach, s, int(self.version[s])))
+
+    def drop(self, s):
+        """The present line of store s has no event from now on."""
+        self.version[s] += 1
+
+    def end(self):
+        """No line has an event from now on."""
+        self.due = []
+
+    def contacts(self, through):
+        """(time, store, kind) of each present line that reaches a bound through `through`."""
+        for reach, s, version in due_through(self.due, through):
+            if version == self.version[s]:
+                yield reach, s, 'lower bound' if self.slope[s] < 0 else 'upper bound'
+
+    def meet(self, t=None, through=None, invalidate=True):
+        """Each line that is due through `through` (with no cutoff, the next one) meets its bound,
+        and holds there from time t (or from the time at which it meets it); unless `invalidate` is
+        false, its old prediction goes. Gives (time, store, kind) of each."""
+        met = []
+        while True:
+            self.prune()
+            if not self.due or (through is not None and self.due[0][0] > through):
+                break
+            at, s, _ = heapq.heappop(self.due)
+            met.append((at, s, 'lower bound' if self.slope[s] < 0 else 'upper bound'))
+            self.since[s], self.slope[s] = at if t is None else t, 0.0
+            if invalidate:
+                self.version[s] += 1
+            if through is None:
+                break
+        return met
+
+    def restart(self, levels, t):
+        """The stores of `levels` ({store: value}) start their lines again at time t from their
+        values, at their rates. Gives the stores."""
+        for s, level in levels.items():
+            self.y[s], self.since[s] = level, t
+        return list(levels)
 
     def value(self, s, t):
         """The value of store s at time t, on its line."""
@@ -63,7 +118,7 @@ class HeldState:
 
     def prune(self):
         """Drop the void entries at the head of the queue. A writer of the lines does it before it
-        takes the head (`meet`, `Family.step`, `Family.snap`), and a way before the run reads its
+        takes the head (`LineState.meet`), and a way before the run reads its
         next event (`HeldLines.make_next`, `HeldLines.observe`): the queue is saved, so no read
         changes it."""
         due = self.due
@@ -93,7 +148,7 @@ class HeldState:
 
 class HeldLines(Way):
     """The interface of a method whose values hold between moments, where it reads the lines of its
-    stores: `lines` is their state (`HeldState`), and `value` is what the method gives of each flow,
+    stores: `lines` is their state (`LineState`), and `value` is what the method gives of each flow,
     by its row (`row`)."""
 
     def allocation(self, t, incoming):
@@ -123,7 +178,7 @@ class HeldLines(Way):
         return [(self.stores[i], float(values[i]), int(going[i])) for i in np.flatnonzero(going).tolist()]
 
     def make_next(self):
-        """The queue of the lines starts with an entry that holds (`HeldState.prune`): a line holds
+        """The queue of the lines starts with an entry that holds (`LineState.prune`): a line holds
         to its next event, so there is no step to make."""
         self.lines.prune()
 

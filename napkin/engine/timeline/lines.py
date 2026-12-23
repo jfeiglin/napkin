@@ -38,8 +38,6 @@ of it: all are exact.
 
 from __future__ import annotations
 
-import heapq
-
 import numpy as np
 
 from ...core.errors import digits
@@ -47,74 +45,11 @@ from .. import sharing
 from ..continuous.transfers import HeldAmounts
 from ..failures import SimulationError
 from ..surfaces import held_net
+from .columns import Columns
 from .contacts import continued_lines, put_lines
-from .family import Columns
-from .held import HeldLines, HeldState, due_through
+from .held import HeldLines, LineState
 from .network import IN, OUT, Instant
 from .plan import LINES
-
-
-class LineState(HeldState):
-    """The line of each store of a way whose values hold between moments (Lines, and a declared
-    solver whose problem holds): from its value `y` at the time `since`, the store moves at the rate
-    `slope` (`held.HeldState`, which reads the lines). `y` is the array that the way holds as its own
-    `y`, which the stocks read. A new line or a contact changes the `version` of the line; `due` is
-    the heap of (time, store, version) of the lines that reach a bound. Only the operations here
-    change a line: the way's own, and the contacts of the way (`contacts.py`)."""
-
-    def __init__(self, y, since):
-        self.y, self.since = y, since
-        self.slope = np.zeros(len(y))
-        self.version = np.zeros(len(y), dtype=np.int64)
-        self.due = []
-
-    def start(self, s, value, t, slope):
-        """Store s starts a new line at time t, from `value` at the rate `slope`."""
-        self.y[s], self.since[s], self.slope[s] = value, t, slope
-        self.version[s] += 1
-
-    def reaches(self, s, reach):
-        """The present line of store s reaches a bound at the time `reach`."""
-        heapq.heappush(self.due, (reach, s, int(self.version[s])))
-
-    def drop(self, s):
-        """The present line of store s has no event from now on."""
-        self.version[s] += 1
-
-    def end(self):
-        """No line has an event from now on."""
-        self.due = []
-
-    def contacts(self, through):
-        """(time, store, kind) of each present line that reaches a bound through `through`."""
-        for reach, s, version in due_through(self.due, through):
-            if version == self.version[s]:
-                yield reach, s, 'lower bound' if self.slope[s] < 0 else 'upper bound'
-
-    def meet(self, t=None, through=None, invalidate=True):
-        """Each line that is due through `through` (with no cutoff, the next one) meets its bound,
-        and holds there from time t (or from the time at which it meets it); unless `invalidate` is
-        false, its old prediction goes. Gives (time, store, kind) of each."""
-        met = []
-        while True:
-            self.prune()
-            if not self.due or (through is not None and self.due[0][0] > through):
-                break
-            at, s, _ = heapq.heappop(self.due)
-            met.append((at, s, 'lower bound' if self.slope[s] < 0 else 'upper bound'))
-            self.since[s], self.slope[s] = at if t is None else t, 0.0
-            if invalidate:
-                self.version[s] += 1
-            if through is None:
-                break
-        return met
-
-    def restart(self, levels, t):
-        """The stores of `levels` ({store: value}) start their lines again at time t from their
-        values, at their rates. Gives the stores."""
-        for s, level in levels.items():
-            self.y[s], self.since[s] = level, t
-        return list(levels)
 
 
 class Lines(HeldLines):

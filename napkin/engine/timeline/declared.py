@@ -82,8 +82,7 @@ from ..surfaces import (
 from ..surfaces import text as switch_text
 from .contacts import continued_lines, put_bounds, put_lines
 from .former import Former
-from .held import HeldLines
-from .lines import LineState
+from .held import HeldLines, LineState
 from .network import (
     DIRECT,
     IN,

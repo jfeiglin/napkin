@@ -135,7 +135,6 @@ A connected set of stocks runs on one method between two moments (`plan.Connecte
 | Method | File | What it calculates |
 | --- | --- | --- |
 | Lines | `lines.py` | Connected sets whose rates read nothing that moves, on one network, at any size |
-| Family | `family.py` | Each connected set of one flow whose rate reads nothing that moves, on arrays |
 | Sparse | `sparse.py` | A connected set whose rates read moving values, of any size ([change 3](decisions.md#change-3)), on the continuous engine (`napkin/engine/continuous/`) |
 | Declared | `declared.py` (`DeclaredWay`) | The set of a declared solver whose rates read nothing that moves |
 | MovingDeclared | `declared.py` (`MovingDeclared`) | The set of a declared solver whose rates follow the moving state |

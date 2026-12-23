@@ -45,7 +45,7 @@ A declared solver makes a fresh HiGHS instance for each solve, from the basis th
 (`solve.Solver`), so a restored solver answers as the solver that did not stop. After a restore, the
 engine processes the sets in the same order (`moment.Moment.settle`). A way is made again by its constructor from its arguments and
 its saved state (`_made`); what its class declares derived, the constructor and `Way.restored` make
-again from that state. The instances of the family and of the lines hold the rows of sets that left
+again from that state. The instances of the lines hold the rows of sets that left
 them, and a restored instance holds the same rows, so each leg in its saved amounts has its row
 again. Caches are made again as the run reads.
 
@@ -328,7 +328,6 @@ def _state(run, recorder, arrival):
                 ('trace', tuple(recorder.trace)),
                 ('constants', _pairs(recorder.constants)),
                 ('tolerance', _pairs(recorder.tolerance)),
-                ('formulas', tuple(sorted(recorder.formulas))),
                 ('round', recorder.round),
                 ('fit_ends', tuple(recorder.fits.ends)),
                 ('wanted', None if recorder._wanted is None else tuple(sorted(recorder._wanted))),
@@ -546,7 +545,6 @@ def _recorder(recorder, found):
     recorder.load_trace(found['trace'])
     recorder.constants = dict(found['constants'])
     recorder.tolerance = dict(found['tolerance'])
-    recorder.formulas = set(found['formulas'])
     recorder.round = found['round']
     recorder.fits.ends = list(found['fit_ends'])
     # A full record retains every value (None); a selected one, the values that it saved.

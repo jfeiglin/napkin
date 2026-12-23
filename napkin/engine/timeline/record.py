@@ -18,9 +18,6 @@ pieces of each value of a run:
   out a line of a slope other than zero is a series of degree one, since its slope is the fit's over
   its span (`fitted`). The state that a step starts from opens its pieces, so a settled bound is a
   jump.
-- **The family** (`family.py`) gives exact lines: a piece of each store and of each actual rate at
-  each change of its line, and a piece of a request or a capacity that is a formula at each change
-  of its value.
 - **A status display** of a member (`member.status`) is a formula whose value is the text `case[k]`
   of the case that applies (`plan.py`), made as a formula of a text is.
 - **A formula, a reduction, a keyed read, a dynamic read and the time of a change** have no history
@@ -688,7 +685,6 @@ class Recorder:
         # rate -> (the sides and the entries of its last entry 'side', those of the entry before it)
         # (`note_sides`).
         self._moved, self._started, self._answers, self._sides = {}, {}, {}, {}
-        self.formulas = set()  # the formulas whose pieces the run gives (the family's settings)
         self.run = None  # the run, which knows the entries that each collection keeps
         self.round = 0  # the round of the moment where the run is
         # The values whose histories a selected record holds; None denotes a full record. Every
@@ -1284,33 +1280,15 @@ class Recorder:
             _freeze_pieces(pieces, finish, run.frozen.get(name, 0.0))
         return self._history(value.key, pieces)
 
-    def supplied_binding(self, name, value):
-        """The family's own postings replace the original formula from their first instant."""
-        return (
-            self.pieces.get(name, ()) if name in self.formulas and value is self.plan.original(name) else ()
-        )
-
     def _binding_rows(self, name, value, histories, epoch, start, end):
         """A scalar formula, with a native alias restricted to the lifetime of its binding; none for a
         formula that no source-to-sink rate reads (`_fitted`): the reader works it out (a formula of an
         occurrence keeps only its frozen piece, a redefined value only its captured spans)."""
         if name not in self._fitted:
             return []
-        raw = self.supplied_binding(name, value)
-        begin = raw[0][0] if raw else math.inf
-        pieces = []
-        if start < begin:
-            stop = min(begin, end)
-            if isinstance(value.node, nodes.Ref) and (source := histories.get(value.node.name)) is not None:
-                pieces = _native_rows(source, epoch, start, stop)
-            else:
-                pieces = self.formula(name, histories, stop, start=start, node=value.read_node())
-            if begin <= end:
-                pieces = [piece for piece in pieces if piece[0] < begin]
-        if begin <= end:
-            # The first family-supplied piece changes the source for this binding from that instant.
-            pieces.extend(_window(raw, max(start, begin), end, key=itemgetter(0)))
-        return pieces
+        if isinstance(value.node, nodes.Ref) and (source := histories.get(value.node.name)) is not None:
+            return _native_rows(source, epoch, start, end)
+        return self.formula(name, histories, end, start=start, node=value.read_node())
 
     def rate_tolerance(self, name):
         return self.tolerance.get(name, FIT_RATE_TOLERANCE)

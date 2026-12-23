@@ -76,7 +76,7 @@ from ...program.proofs import always
 from ..failures import UNREAD, InternalFault, SimulationError
 from ..solve import FLOW, OTHER, Problem
 from .collections import none_selected, selected
-from .family import Columns
+from .columns import Columns
 from .kept import holds
 from .network import (
     BACKWARD,

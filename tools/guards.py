@@ -23,9 +23,9 @@ it to the list of the module.
 from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 
-# A short pass through the whole engine: each method of the timeline (Lines, Family, Component,
-# Sparse, DeclaredWay and MovingDeclared), a checkpoint and its resume, records and their readers,
-# and the reference engine. About 50 s of the everyday tier.
+# A short pass through the whole engine: each method of the timeline (Lines, Sparse, DeclaredWay
+# and MovingDeclared), a checkpoint and its resume, records and their readers, and the reference
+# engine. About 50 s of the everyday tier.
 ENGINE = [
     'tests/engine/test_timeline.py',
     'tests/engine/test_runtime.py',
@@ -694,7 +694,7 @@ GUARDS = {
         'tests/architecture/test_ways.py',
         *SWITCH_SIDES,
     ],
-    'napkin/engine/timeline/family.py': [
+    'napkin/engine/timeline/columns.py': [
         'tests/engine/test_direct_rate_reads.py',
         'tests/architecture/test_dependency_reads.py',
         'tests/engine/test_key_selection_rules.py',

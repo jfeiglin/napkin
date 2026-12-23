@@ -58,12 +58,12 @@ def put_bounds(way, state, events):
 
 def continued_lines(way, levels, t):
     """Restart just the held lines whose grouped placement kept the incoming level
-    (`lines.LineState.restart`)."""
+    (`held.LineState.restart`)."""
     return way.lines.restart({way.place[name]: levels[name] for name in levels if name in way.place}, t)
 
 
 def put_lines(way, t=None, through=None, invalidate=True):
-    """Anchor each due line on its face and retire its old prediction (`lines.LineState.meet`). With
+    """Anchor each due line on its face and retire its old prediction (`held.LineState.meet`). With
     no cutoff, take one row, so a Lines step can re-share before the next row is consumed."""
     lines = way.lines
     events = [(at, way.stores[s], kind) for at, s, kind in lines.meet(t, through, invalidate)]

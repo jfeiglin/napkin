@@ -269,11 +269,11 @@ class Way(ABC):
     # under which a checkpoint saves an instance (`ways.WAYS`).
     method = None
     # Whether the sets of one level that a build makes on the method run in one instance (the
-    # family's and the lines'), not each set in an instance of its own.
+    # lines'), not each set in an instance of its own.
     gathers = False
     # Whether the rates of the way move between moments (`MovingTransfers`): its stores move on curves.
     moves = False
-    # Whether each rate that the way gives holds through the present segment (the family's and the
+    # Whether each rate that the way gives holds through the present segment (the
     # lines'). A way that moves names the rates of its that hold (`held_rates`).
     holds_rates = False
     lifecycle = Lifecycle.HELD
@@ -316,8 +316,8 @@ class Way(ABC):
         here (`course`): a step or a segment made, committed or ended, a decision taken, a line started
         again, a set that leaves. With no `keys`, the change reaches each set of the instance: each
         change of an instance whose sets move together (one set, or the sets that integrate together),
-        and the start of an instance. A method that holds the lines of sets apart (the family's and the
-        lines') names the sets whose lines or rates a change reaches. A read, a restore, the rest of a
+        and the start of an instance. A method that holds the lines of sets apart (the
+        lines) names the sets whose lines or rates a change reaches. A read, a restore, the rest of a
         step that a moment keeps and a trial that a way undoes change no course."""
         course = self.course
         if course is None:

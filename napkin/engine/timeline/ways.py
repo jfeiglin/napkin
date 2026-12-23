@@ -1,9 +1,8 @@
 """The ways of a run: the instances that run its connected sets between moments, and what a moment
 does to them.
 
-A connected set runs on one of four ways (`plan.Connected.way`): the family of one-flow sets on
-arrays (`family.py`), lines (`lines.py`),
-the sparse integrator (`sparse.py`), or the way of a declared solver (`declared.py`). `Ways` holds
+A connected set runs on one of three ways (`plan.Connected.way`): lines (`lines.py`), the sparse
+integrator (`sparse.py`), or the way of a declared solver (`declared.py`). `Ways` holds
 the instances of a run, each of one or more sets, and gives every engine of the run the same few
 operations:
 
@@ -27,9 +26,8 @@ connected sets of what they held (with the flows that joined, without those that
 again (`plan.connect`), and new instances start from the state there; every other set goes on in its
 instance. So a connected set gains and loses members at moments, and each way takes it as it is:
 
-- **the family** and **lines** hold many sets in one instance: a retired set's rows are dead in
-  it (no event, no refresh), and the touched sets of one moment form one new instance of each of
-  those ways for each level (below);
+- **lines** hold many sets in one instance: a retired set's rows are dead in it (no event, no
+  refresh), and the touched sets of one moment form one new instance of them for each level (below);
 - **a sparse set** and **a declared solver's set** are one set each: the instance
   goes, and a new one starts. A declared solver keeps its `solve.Solver` for the whole run (`kept`),
   with its last problem and answer (`last`), and the references of its stored numbers.
@@ -73,7 +71,6 @@ from ...core.union_find import UnionFind
 from ..failures import InternalFault, SimulationError
 from ..solve import Solver
 from .declared import DeclaredWay, MovingDeclared
-from .family import Family
 from .kept import Kept
 from .lines import Lines
 from .plan import DECLARED, MOVING_DECLARED, ROUTE, applies, choose, holds, method_of, refusal
@@ -82,7 +79,7 @@ from .sparse import Sparse
 from .way import Lifecycle
 
 # The classes in installation order, keyed by the method name a checkpoint saves (`plan.METHODS`).
-WAYS = {way.method: way for way in (Family, Lines, Sparse, DeclaredWay, MovingDeclared)}
+WAYS = {way.method: way for way in (Lines, Sparse, DeclaredWay, MovingDeclared)}
 
 
 def moves(connected):
@@ -717,9 +714,6 @@ class Ways:
         """The place in the record before the sets `made` replace the sets `gone`, for `_withdraw`. The
         levels of the stocks are no part of a sharing: they stay."""
         names = {name for connected in (*gone, *made) for name in self.plan.outputs(connected)}
-        # The family posts the values of its settings with its rates.
-        flows = (self.plan.flows[flow] for connected in made for flow in connected.flows)
-        names.update(name for flow in flows for name in (flow.request, flow.capacity) if name is not None)
         return self.run.recorder.savepoint(names, (), None)
 
     def _withdraw(self, first, recorded, unrecorded):

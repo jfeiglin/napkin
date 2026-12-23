@@ -365,7 +365,7 @@ def _upper(ends, capacities=0):
 
 
 class ConnectionSettings:
-    """The request and capacity columns shared by the vectorised family and network methods."""
+    """The request and capacity columns that a method and a declared solver share."""
 
     def __init__(self, plan, connections, roles=None):
         self.comparisons = plan.units.comparisons

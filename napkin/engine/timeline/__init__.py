@@ -40,8 +40,7 @@ within tolerance of its boundary is marked in its trace entry as a near-tie (`tr
 members of each template are rows of a pool (`pools.py`); collections and
 reductions are in `collections.py`. The flows and the stores are one network (`network.py`), whose
 local sharing at an instant is a closed form or the general path of rule E (`engine/sharing.py`). A
-connected set of one directed flow whose rate reads nothing that moves runs with every other such set on
-arrays (`family.py`); any other set whose rates read nothing that moves runs on lines (`lines.py`);
+connected set whose rates read nothing that moves runs on lines (`lines.py`);
 a set whose rates move runs on the sparse integrator (`sparse.py`), with the sets whose rates read its
 moving rates; `ways.py` holds them, and builds again the sets that a moment changes. A run
 (`run.py`) goes from moment to moment: the rounds of a moment (`moment.py`), the occurrences

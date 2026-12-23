@@ -92,10 +92,8 @@ a record declares the occurrences of the record in a plan of its own.
   Each set gets its way (`Connected.way`) when the run places it with the others (`Ways.placed`), by
   `choose`: the method that the configuration
   forces (`Configuration.method`), where it applies to the set, else the engine's own rule. By that
-  rule a set of one directed flow with no endpoint settings whose
-  rates read nothing that moves runs on arrays with every other such set (`family.py`); any other
-  set whose rates read nothing that moves runs on lines (`lines.py`), at any size; a set whose rates
-  move runs on the sparse integrator (`sparse.py`). A stored value that no
+  rule a set whose rates read nothing that moves runs on lines (`lines.py`), at any size, and a set
+  whose rates move runs on the sparse integrator (`sparse.py`). A stored value that no
   flow meets holds its value between moments. A directed flow
   with no store at either end moves nothing, and its set gives `min(request, capacity)` on lines or
   follows its moving inputs, settles as every rate does and stops at zero with its occurrence. A
@@ -230,9 +228,9 @@ STARTS = (INPUT, STATE, CAPTURE, LINK)  # the kinds that the start of a run eval
 FIXED = (INPUT, LINK)  # what an assertion over inputs may read
 BUILTINS = p.OCCURRENCE_PROPERTIES
 SIDES = ('outflow', 'inflow')  # the endpoints of a stored number
-# The methods of a connected set (`choose`): `Connected.way` is one of the first four, and a set of a
+# The methods of a connected set (`choose`): `Connected.way` is one of the first three, and a set of a
 # declared solver on MovingDeclared is `DECLARED` with `Connected.moves` (`method_of`).
-FAMILY, LINES, SPARSE, DECLARED, MOVING_DECLARED = METHODS
+LINES, SPARSE, DECLARED, MOVING_DECLARED = METHODS
 SOLVED = (DECLARED, MOVING_DECLARED)  # the methods of a set of a declared solver; the others are plain
 # The kinds of a flow (`Flow.kind`), and the roles of a connection (`Connection.role`).
 DIRECTED, ROUTE, LEGS = 'directed', 'route', 'legs'
@@ -257,8 +255,8 @@ class Value:
     formula. A locally allocated pipe has its request within its capacity. Other rates, reductions
     and keyed reads have none. `unit` is the spelling of the declared
     unit (`''` for a plain number or a yes/no). `shape` and `binding` are the expression as its
-    template writes it and the engine name of each of its names, so that the members of a family
-    are evaluated together over arrays (`family.py`); a value whose expression reads an entity has
+    template writes it and the engine name of each of its names, so that the members of a template
+    are evaluated together over arrays (`columns.py`); a value whose expression reads an entity has
     no shape."""
 
     name: str
@@ -435,36 +433,29 @@ class End:
 class Group:
     """What the choice of the method of a connected set reads of the set (`choose`): its name (its
     first flow, or its solver); whether a declared solver owns it; whether it moves (its settings, or
-    its solver's problem, read the time or a stock that moves); its number of stocks; whether it is
-    one directed flow; whether an endpoint of its stocks has
-    a setting (`Plan.settled`); and whether it integrates
-    with another set (`Ways.placed`): it reads a rate of another set that moves between moments,
+    its solver's problem, read the time or a stock that moves); its number of stocks; and whether it
+    integrates with another set (`Ways.placed`): it reads a rate of another set that moves between moments,
     or another set reads its rates so."""
 
     name: str
     solver: bool
     moves: bool
     stores: int
-    single: bool
-    settled: bool
     integrates: bool = False
 
 
 def holds(method, group):
     """Whether a method can hold a connected set (docs/engine/methods.md). Declared holds a declared
     solver's set whose problem does not move, and MovingDeclared every declared solver's set. Of the
-    other sets: Sparse holds each; Lines each that does not move; Family each that does not move and
-    is one directed flow with no endpoint settings. A set that integrates with another runs with it on
-    Sparse."""
+    other sets: Sparse holds each, and Lines each that does not move. A set that integrates with
+    another runs with it on Sparse."""
     if method in SOLVED:
         return group.solver and (method == MOVING_DECLARED or not group.moves)
     if group.solver:
         return False
     if method == SPARSE:
         return True
-    if group.integrates:
-        return False
-    return not group.moves and (method == LINES or (group.single and not group.settled))
+    return not (group.moves or group.integrates)
 
 
 def applies(method, group):
@@ -487,7 +478,7 @@ def choose(group, forced=None):
     if not group.stores:  # a pipe with no stock at either end
         return SPARSE if group.moves else LINES
     if not group.moves:
-        return FAMILY if group.single and not group.settled else LINES
+        return LINES
     return SPARSE
 
 
@@ -503,8 +494,8 @@ def refusal(method, group):
 @dataclass(frozen=True)
 class Connected:
     """A connected set of stores and flows, the formulas and reductions that its rates read, each
-    after those that it reads, the keyed reads by the time that they read, and its way: `FAMILY`,
-    `LINES`, `SPARSE` or `DECLARED` (see the module). `rates` are the actual rates
+    after those that it reads, the keyed reads by the time that they read, and its way: `LINES`,
+    `SPARSE` or `DECLARED` (see the module). `rates` are the actual rates
     and served fractions of other sets, and the results of other declared solvers, that its
     settings read, so it settles after them; `reads` is every engine name that its settings read,
     through formulas, reductions and dynamic reads, so that a moment knows which writes touch it. A
@@ -3285,26 +3276,11 @@ class Plan:
                     and (self._is_rate(leaf) or leaf in self.results or self._settling(leaf))
                 }
             moves = found.time or any(leaf in moving for leaf in found.leaves)
-            settled = any(
-                self.settled(self.ends[(store, side)])
-                for store in stores
-                for side in SIDES
-                if (store, side) in self.ends
-            )
-            # A route and a flow with legs are unknowns of the network: lines or the sparse integrator.
-            directed = all(self.flows[flow].kind == DIRECTED for flow in members)
             if not storeless.isdisjoint(members):
                 # A pipe with no stock of its own follows the changing stores on their installed
                 # segments. Their levels are dependencies in the same order as moving rate reads.
                 rates.update(leaf for leaf in found.leaves if leaf in moving and leaf not in stores)
-            group = Group(
-                (members or (sid,))[0],
-                sid is not None,
-                moves,
-                len(stores),
-                len(members) == 1 and directed,
-                settled,
-            )
+            group = Group((members or (sid,))[0], sid is not None, moves, len(stores))
             made.append(
                 Connected(
                     tuple(stores),

@@ -7,8 +7,8 @@ bound that they meet, and of an endpoint of two connections or more that has a c
 or flows that nothing couples (`Alone`). Only the connections that can carry flow at the instant
 (`network.carrying`) couple flows and count at their endpoints: a connection that cannot carry (a
 capacity of zero, of its own or of an endpoint that it meets; a leg that asks nothing) is in no part
-and no point, and carries nothing. Two methods give parts of their own: the groups of the stores of
-Lines that a moment reaches (`Downstream`), and a row of the family (`Single`). `share(part)` gives the
+and no point, and carries nothing. Lines gives parts of its own: the groups of the
+stores that a moment reaches (`Downstream`). `share(part)` gives the
 value of each flow of a part: a rate, a route's signed rate, or a served fraction.
 
 **Rule E** (decision D1 of the audit of December 2026; `docs/language/flows-and-solvers.md`, "Sharing
@@ -77,8 +77,6 @@ of a pair: the general path gives it rule E (`_unclaimed`). The fast paths:
   to the largest request of an endpoint that it alone serves (`lone_ends`); a route's signed request
   within the capacities of its legs; a flow with legs at the largest fraction, up to one, that its
   legs' capacities allow;
-- **a single directed flow between its stores** (`single`, a row of the family): what it asks, and
-  nothing while its source rests on its lower bound or its sink on its upper bound;
 - **one inlet and one outlet** of one store at a bound, with only their own claims (`paired`): the
   pull or the push of the store raises the partner only as far as conservation requires, within its
   capacity;
@@ -106,7 +104,7 @@ A request at or below the claim floor, the smallest normal float, is no claim (`
 but it is a request of rule E as any other: the general path gives its connection up to its request.
 The groups share by served fractions, and a share of such a request has fewer bits than a float
 (`numerics.CLAIM_FLOOR`), so a part with one has no closed form of groups or of a pair: the general
-path answers it (`_unclaimed`, the one test of it on the fast paths). A flow alone and a `Single` give
+path answers it (`_unclaimed`, the one test of it on the fast paths). A flow alone gives
 such a connection its request within its capacities, as rule E does.
 
 A flow from a store into itself counts by its net connection at its store, which is none: no bound of
@@ -175,20 +173,8 @@ class Downstream(Part):
         self.known = known
 
 
-class Single:
-    """A single directed flow between its stores, which no other flow and no setting of an endpoint
-    meets (a row of the family, `timeline/family.py`): what it asks (its request within its capacity),
-    whether its source rests on its lower bound (`empty`) and its sink on its upper bound (`full`), and
-    whether it flows from a store into itself (`loop`)."""
-
-    __slots__ = ('asked', 'empty', 'full', 'how', 'loop')
-
-    def __init__(self, asked, empty, full, loop):
-        self.asked, self.empty, self.full, self.loop, self.how = asked, empty, full, loop, (single,)
-
-
 def share(part):
-    """The value of each flow of a part, in the order of its flows (the one number of a `Single`): by
+    """The value of each flow of a part, in the order of its flows: by
     the path of the part, or by the path that `prepare` finds for it."""
     try:
         how, *arguments = part.how if part.how is not None else prepare(part)
@@ -351,12 +337,6 @@ def _refuse_request(instant, f):
                 raise SimulationError(
                     network.no_request(net, side, s, f, 'local sharing'), kind='sharing_undefined'
                 )
-
-
-def single(part):
-    """The rate of a single directed flow between its stores (`Single`): what it asks, unless a bound
-    holds it. A flow from a store into itself is no member of the points of its store."""
-    return float(part.asked) if part.loop or not (part.empty or part.full) else 0.0
 
 
 # ---- one inlet and one outlet -------------------------------------------------------------------
@@ -2392,21 +2372,17 @@ def _numbers(instant, flows):
 
 def _checked(part, found):
     """Stop where the general path gives a part other values than a fast path, by more than the band of
-    the part (`_band`; `failures.FAST_PATHS_CHECKED`). Each part is checked on its own: a `Single` is a
-    part of one flow and its two stores; of `Alone` flows, each that nothing couples is a part of its
+    the part (`_band`; `failures.FAST_PATHS_CHECKED`). Each part is checked on its own: of `Alone` flows, each that nothing couples is a part of its
     own; a `Downstream` part is checked within the coupled parts that hold its flows. The check leaves
     no mark on the instant: its count of solves and its notes stay as they were."""
-    if isinstance(part, Single):
-        instant, fast, parts = _single_twin(part), {0: found}, [[0]]
+    instant = part.instant
+    fast = dict(zip(np.asarray(part.flows).tolist(), np.asarray(found).tolist()))
+    if isinstance(part, Alone):
+        parts = [[f] for f in fast if not instant.coupled(f)]
+    elif isinstance(part, Downstream):
+        parts = instant.parts(list(fast))
     else:
-        instant = part.instant
-        fast = dict(zip(np.asarray(part.flows).tolist(), np.asarray(found).tolist()))
-        if isinstance(part, Alone):
-            parts = [[f] for f in fast if not instant.coupled(f)]
-        elif isinstance(part, Downstream):
-            parts = instant.parts(list(fast))
-        else:
-            parts = [list(fast)]
+        parts = [list(fast)]
     selected, notes = instant.selected, len(instant.notes)
     for flows in parts:
         expected = dict(zip(flows, general(Part(instant, flows)).tolist()))
@@ -2476,21 +2452,3 @@ def _band(instant, flows):
         fraction = net.kinds[f] == network.LEGS and len(requests) > 0
         least.append(rounding / min(1.0, requests.min()) if fraction else rounding)
     return float(numbers.max(initial=0.0)), least
-
-
-def _single_twin(part):
-    """The instant of a `Single` (`_checked`): one directed flow between two stores of no other flow,
-    on the bounds that the part gives."""
-    source, sink = (0, 0) if part.loop else (0, 1)
-    count = 1 if part.loop else 2
-    net = network.Network(['f'], [f's{n}' for n in range(count)], [source], [sink], {}, [0], [0] * count)
-    asked = network.Asked(
-        np.array([float(part.asked)]),
-        np.array([math.inf]),
-        np.zeros((2, count)),
-        np.full((2, count), math.inf),
-    )
-    lower, upper = np.zeros(count, dtype=bool), np.zeros(count, dtype=bool)
-    lower[source] = part.empty
-    upper[sink] = upper[sink] or part.full
-    return network.Instant(net, asked, lower, upper)

@@ -196,17 +196,17 @@ A collection operation is a call after a dot on a collection, such as `.where(..
 
 ## A new engine method rule
 
-A method is the engine part that calculates one connected set of stocks: Family, Lines,
+A method is the engine part that calculates one connected set of stocks: Lines,
 Sparse, Declared and MovingDeclared ([docs/engine/README.md](engine/README.md)). A method rule is a
 decision that each method makes for its sets. Examples are when a stock leaves a bound, which branch
 a formula takes inside a segment, and how much a full stock can pass.
 
 | Part | Where it is |
 | --- | --- |
-| The choice of a set's method | `choose` in `engine/timeline/plan.py` (`FAMILY`, `LINES`, `SPARSE`, `DECLARED`, `MOVING_DECLARED`), which `Ways.placed` calls |
+| The choice of a set's method | `choose` in `engine/timeline/plan.py` (`LINES`, `SPARSE`, `DECLARED`, `MOVING_DECLARED`), which `Ways.placed` calls |
 | The instances of the methods of a run, and their rebuild at a moment | `engine/timeline/ways.py` |
 | What every method gives the timeline | `Way` in `engine/timeline/way.py` |
-| The methods | `engine/timeline/family.py`, `lines.py`, `sparse.py` and `declared.py` (`DeclaredWay`, `MovingDeclared`) |
+| The methods | `engine/timeline/lines.py`, `sparse.py` and `declared.py` (`DeclaredWay`, `MovingDeclared`) |
 | Shared owners | `engine/allocation.py`, `engine/surfaces.py`, `engine/continuous/`, `core/comparisons.py` |
 | The state at a stop | `engine/timeline/saved.py` |
 

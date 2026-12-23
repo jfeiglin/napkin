@@ -158,21 +158,22 @@ print([(entry.t, entry.kind, entry.part) for entry in record.entries('commit')])
 
 ### The method of a run
 
-Between two moments, each connected set of a run runs on one of five methods
+Between two moments, each connected set of a run runs on one of four methods
 ([engine/methods.md](engine/methods.md)). The engine chooses the method of each set. A configuration
 can choose one method for the run (`Configuration.method`, from `napkin.program.config.METHODS`):
 
 | Method | The sets that it runs |
 | --- | --- |
-| `family`, `lines`, `sparse` | Each set that no declared solver owns |
+| `lines`, `sparse` | Each set that no declared solver owns |
 | `declared`, `moving_declared` | Each set of a declared solver |
 | None (the default) | No set: the engine chooses the method of each set |
 
 A set that the method does not run keeps the method that the engine chooses. If the method cannot
 hold a set that it runs, the run stops with a failure of the kind `method_cannot_hold` that names the
 set. The run stops at its start, or at the moment that makes the set. No other method runs that set.
-A name that is not a method raises `ConfigurationError`. The older name `component` stays accepted: the
-configuration reads it as `sparse`, which runs each set that `component` ran.
+A name that is not a method raises `ConfigurationError`. Two older names stay accepted: the
+configuration reads `component` as `sparse` and `family` as `lines`, which run each set that the older
+methods ran.
 
 The manifest of the record keeps the method (`record.manifest.method`). A checkpoint keeps it in its
 configuration, so a resumed run uses the same method.

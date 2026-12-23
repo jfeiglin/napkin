@@ -2,7 +2,7 @@
 flows (`StockFaces`: its accepted level against each finite bound, at the stock's own scale), the next
 distinct bound that a held line reaches (`StockFaces.contact`), and the bounds that the steps of a
 moving method watch, each with its band (`StockFaces.armed`, `ArmedFaces`). Each way of the timeline
-engine that has stores holds one (`sparse.py`, `declared.py`, `family.py`,
+engine that has stores holds one (`sparse.py`, `declared.py`,
 `lines.py`). The local sharing of the flows at the bounds is `timeline/network.py`.
 """
 

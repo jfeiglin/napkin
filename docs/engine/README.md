@@ -7,7 +7,7 @@ moment, stage, record and the others) have the meanings in
 
 | Page | What it tells |
 | --- | --- |
-| [methods.md](methods.md) | The five methods that calculate the stocks between moments, the bounds, the contacts and the level of a stock. |
+| [methods.md](methods.md) | The four methods that calculate the stocks between moments, the bounds, the contacts and the level of a stock. |
 | [solver.md](solver.md) | How a declared solver selects its answer: its ranks, tolerances, scales, budgets and failures. |
 | [verification.md](verification.md) | The reference interpreter, the generated corpus, the test tiers and the speed benchmarks. |
 | [owners.md](owners.md) | The one owner (file and function) of each decision of the engine, its readers and its tests. |
@@ -140,14 +140,12 @@ method. When the forced method cannot hold the set, the run stops with the failu
 
 | Method | The plan uses it for |
 | --- | --- |
-| Family | One directed flow with no endpoint settings, whose rates read nothing that moves. All such sets run together on arrays. |
-| Lines | Any other set whose rates read nothing that moves. |
-| Sparse | Any set whose rates move. |
+| Lines | A set of no declared solver whose rates read nothing that moves. |
+| Sparse | A set of no declared solver whose rates move. |
 | Declared | The set of a declared solver whose problem reads nothing that moves. |
 | MovingDeclared | The set of a declared solver whose problem reads a moving stock or the time. |
 
-An endpoint setting is a capacity or a request of an `outflow` or an `inflow`, or a stage that sets
-one. [methods.md](methods.md) tells how each method calculates its stocks.
+[methods.md](methods.md) tells how each method calculates its stocks.
 
 ## Moments and rounds
 

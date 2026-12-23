@@ -1,6 +1,6 @@
-# The five methods
+# The four methods
 
-Each connected set runs on one of five methods. A method implements the operations of
+Each connected set runs on one of four methods. A method implements the operations of
 `Way` in `napkin/engine/timeline/way.py`. Every method takes the same constructor arguments
 `(run, sets, values, t, keys, saved)`.
 
@@ -29,7 +29,7 @@ checkpoint. Each schedule determines when a moment receives its rates and histor
 
 | Schedule | Methods | At a moment |
 |---|---|---|
-| `HELD` | Family, Lines, Declared | A sharing starts lines. Their rates hold until the next change. |
+| `HELD` | Lines, Declared | A sharing starts lines. Their rates hold until the next change. |
 | `EAGER` | MovingDeclared | Solve and prepare the incoming history before a stage can change its inputs. |
 | `DEFERRED` | Sparse | Sample the incoming rates and book transfers. Keep the curve until the step ends or its accepted prefix is needed. |
 
@@ -54,13 +54,11 @@ reads. The method of a set depends on the other sets that it meets, so `Ways.pla
 1. A set that a declared solver owns runs on Declared. When its problem reads a moving stock or the
    time, it runs on MovingDeclared. When it reads a rate or a result of another set that moves, it
    runs on MovingDeclared too.
-2. A pipe with no stock at either end runs on Sparse when its inputs move, else on Lines.
-3. A set whose rates do not move runs on Family when it has one directed flow and no endpoint
-   settings. Any other such set runs on Lines.
-4. A set whose rates move runs on Sparse.
+2. Any other set whose rates do not move runs on Lines.
+3. Any other set whose rates move runs on Sparse.
 
-An endpoint setting is a capacity or a request of an `outflow` or an `inflow`, or a stage statement
-that sets one (`Plan.settled`).
+So two questions choose the method: whether a declared solver owns the set, and whether its rates
+move. The number of its flows and stocks, their kinds and the form of a rate do not count.
 
 `plan.choose` holds these rules. A configuration can choose one method for a run instead
 (`Configuration.method`, [python-api.md](../python-api.md#the-method-of-a-run)). A method that the
@@ -83,7 +81,7 @@ This package has one set of each method. Its `units.json` declares the litre:
 ```
 
 ```scn
-scenario "Five methods"
+scenario "Four methods"
     horizon 10 h
 
 pipe:
@@ -137,34 +135,21 @@ The plan lists each set with its method:
 import napkin
 from napkin.engine.timeline import Plan
 
-model = napkin.load_scenario('five')  # the folder of the package
+model = napkin.load_scenario('four')  # the folder of the package
 for found in Plan.of(model.program, model.configuration).sets:
     print(found.way, found.moves, found.flows)
 ```
 
 | Entity | Method | Why |
 | --- | --- | --- |
-| `pipe` | Family | One directed flow, a constant request, no endpoint settings. |
-| `junction` | Lines | Two flows share an endpoint with a capacity. |
+| `pipe` | Lines | The request is a constant. |
+| `junction` | Lines | The requests and the capacity of the shared endpoint are constants. |
 | `tank` | Sparse | The request reads the moving stock. |
 | `basin` | Sparse | The request moves, and the flow is a route. |
 | `provider` | Declared | A solver owns the flow, and its problem reads nothing that moves. |
 | `mover` | MovingDeclared | The solver's constraint reads the moving stock. |
 
 The `found.way` of a MovingDeclared set is `declared` with `found.moves` true.
-
-## Family
-
-`napkin/engine/timeline/family.py`. All sets of one directed flow whose rates do not move run
-together, as rows of arrays. Such a flow asks `min(request, capacity)` from moment to moment, so its
-stocks are straight lines.
-
-- `begin()` evaluates the rates of every row as columns and starts their lines.
-- `peek()` and `step()` take, in time order, each row whose stock reaches its bound. The stock is put
-  exactly on the bound, and the flow stops.
-
-A formula that the members of a template share is evaluated once over the rows. The recorder takes
-exact pieces at each change of a line.
 
 ## Lines
 
@@ -178,6 +163,8 @@ stock is a straight line.
   their connections in a coupled part. Only the connections that can carry a rate at the instant
   count (`network.carrying`): a connection with a capacity of zero, its own or that of an endpoint,
   and a leg that requests zero, are in no part and carry nothing.
+- A formula that the members of a template share is evaluated once over the rows that hold it
+  (`timeline/columns.py`).
 - A moment solves again only the coupled parts that a change reaches:
   - the flows at the stock that met its bound
   - the flows whose requests or capacities changed
@@ -588,7 +575,7 @@ One step never mixes two branches:
 - Only a located switch changes a branch. The trial states of a moving declared solver and the
   problem that it forms read the held branches (`Run.in_region`), never a fresh decision at each time.
 
-Sparse and MovingDeclared supply the same information to these functions. Family, Lines
+Sparse and MovingDeclared supply the same information to these functions. Lines
 and Declared have no moving rate, so their branches change only at moments. No switch of their rates
 moves (a set whose switch moves is not theirs: `method_cannot_hold`), so at a moment each switch of
 their rates is at rest, and inside its band its two sides are equal.
@@ -623,14 +610,14 @@ its two ends:
   `StockFaces.approaching`). A set that decides its stores at that time, also one that the moment
   builds again, leaves such a stock free where its level is that level and its net rate with it free
   still moves it toward the bound by more than that band (`Run.approaching`, `surfaces.held_flags`,
-  `Lines._stops`, `Family._start`). Its step starts on its side of the bound, so it meets the bound at
+  `Lines._stops`). Its step starts on its side of the bound, so it meets the bound at
   its root, as the step before would have (the band rule in [numerics.md](../language/numerics.md)).
   Else the moment stops or turns it there, and it counts as on the bound; so does a stock inside the
   band at the start of a run, and one whose level a stage, an edit or a placement at the moment
   changed. A checkpoint saves the kept stocks (`saved.py`). Every method does this.
 - **On a held line** (`napkin/engine/allocation.py`, `StockFaces.contact`). The time of the next
   physically distinct bound, in closed form (`locate.Line`). A residue inside the band, already on its
-  bound, cannot give the same root again. Family, Lines and Declared use it for a stock on
+  bound, cannot give the same root again. Lines and Declared use it for a stock on
   a line. A step of Sparse that is a line watches its stocks on that line
   (`ArmedFaces.on_lines`): a tank at 5 L that drains at 2 L/h reaches
   empty at 2.5 h exactly.
@@ -785,7 +772,7 @@ placement:
 ## The level of a stock
 
 A stock has one level: the float of its method ([change 37](../design/decisions.md#change-37)). It is
-the state of the integrator (Sparse, MovingDeclared) or the line `(t0, level0, rate)` of Family, Lines,
+the state of the integrator (Sparse, MovingDeclared) or the line `(t0, level0, rate)` of Lines,
 Declared and a step of Sparse whose rates hold. Every read of a level passes through `Run.level`: the
 write of the round, the level that a contact placed, the trajectory of the method
 (`Way.level_at`), or, outside a set, the value that the stock holds. A level that a contact placed,
@@ -846,9 +833,8 @@ it gives for a time at or after the time of its instance can change, or its next
 segment made, committed or cut, a decision of the start of a segment, a line that starts again, a
 set that leaves. A read, a restore, the rest of a step or a segment that a moment keeps and a trial
 that a way puts back change no course (`tests/architecture/test_courses.py`). One instance can hold
-the lines of several sets (`Way.gathers`): a change of the family grows the course of the sets of
-the rows that it makes again, and a change of the lines the course of the sets whose lines or rates
-it changes (`Lines._reached`). The part of a stock that left a bound is solved again at the next event
+the lines of several sets (`Way.gathers`): a change of the lines grows the course of the sets whose lines or rates
+it changes (`Lines._reached`), and of no other. The part of a stock that left a bound is solved again at the next event
 of the lines, of any set (`Lines.stale`), and that solve gives it the line that it has: it reaches
 no set. The sets that integrate together on the sparse integrator move at each step, and
 are made again together: each change reaches each of them
@@ -901,7 +887,7 @@ each build, with the values of that state.
 
 - **The legs' amounts are for the record.** Each method gives the cumulative amount that each leg
   carried from the start of its instance (`Way.transferred`): rate times time (`HeldAmounts`, for
-  Family, Lines and Declared), the collocation quadrature of each leg's rate on the accepted steps of
+  Lines and Declared), the collocation quadrature of each leg's rate on the accepted steps of
   the integrator (`transfers.radau_amount`; on a step that is a line, rate times time). An amount
   never makes a level.
 - **A step of Sparse books the rates of the state that it accepts.** Newton's iteration samples the

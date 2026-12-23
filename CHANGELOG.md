@@ -65,6 +65,9 @@ Use the original engine to resume a checkpoint from an older build.
   ([measurements](docs/design/measurements.md#the-cost-of-no-closed-form)).
 - The checkpoint of a set inside a step has a new layout. Resume a checkpoint of an older build with that
   build.
+- The method Family is deleted. Lines runs its sets, and `Configuration(method='family')` still works, as
+  an older name of `lines`. A run gives the same values; a rate of zero can lose its minus sign. Two real
+  models take 2% to 3% more time, and synthetic groups of many copies 5% to 10%.
 
 **The language, version 0.2.4** ([docs/language/README.md](docs/language/README.md)).
 
@@ -97,8 +100,8 @@ Use the original engine to resume a checkpoint from an older build.
 
 - One timeline engine calculates each run. It reads the compiled program, which a new process can
   load without the parser ([docs/compiler.md](docs/compiler.md)).
-- Each connected set of stocks runs on one of six methods: Family, Lines, Component, Sparse, Declared
-  and MovingDeclared ([docs/engine/methods.md](docs/engine/methods.md)).
+- Each connected set of stocks runs on one of four methods: Lines, Sparse, Declared and MovingDeclared
+  ([docs/engine/methods.md](docs/engine/methods.md)).
 - A rate can read a value that moves between moments, at any size of model. A large model can stop
   with a named failure of time, memory or accuracy, but its equations stay the same.
 - A run that cannot answer stops with a named failure. It never gives a different answer in silence.
@@ -112,8 +115,8 @@ Use the original engine to resume a checkpoint from an older build.
 **The repair of the engine** ([docs/progress.md](docs/progress.md)). The repair follows the
 [audit](docs/audit/README.md). Each item below names its package of work.
 
-- `Configuration(method=...)` sets the method of each connected set: `family`, `lines`,
-  `component`, `sparse`, `declared` or `moving_declared`. If the method cannot hold a set that it
+- `Configuration(method=...)` sets the method of each connected set: `lines`, `sparse`, `declared` or
+  `moving_declared`. If the method cannot hold a set that it
   applies to, the run stops with the failure kind `method_cannot_hold`.
   `napkin.engine.timeline.methods_for(program, configuration)` gives the methods that can hold each
   set (V2).
