@@ -5,7 +5,7 @@ from unittest.mock import patch
 import pytest
 
 from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.family import Family
+from napkin.engine.timeline.lines import Lines
 from napkin.engine.timeline.record import Recorder, requested
 from napkin.engine.timeline.saved import at_stop
 from napkin.program.build import (
@@ -79,15 +79,15 @@ def held_program(*, clock=False, pause=False, keyed=False):
 
 def run_held(program, keys, pieces, *, horizon=5):
     seen = []
-    original = Family.step
+    original = Lines.step
 
-    def step(family, levels=()):
-        seen.append(family.peek())
-        return original(family, levels)
+    def step(way, levels=()):
+        seen.append(way.peek())
+        return original(way, levels)
 
     request = Request(horizon, everything=not keys, keys=keys, pieces=pieces)
     engine = Run(Plan.of(program, Configuration(request)))
-    with patch.object(Family, 'step', step):
+    with patch.object(Lines, 'step', step):
         record = engine.run()
     return record, seen
 

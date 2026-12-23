@@ -13,7 +13,6 @@ UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 
 
 def touching(method, direction, horizon=0.5):
-    single = method == 'family'
     if direction == 'outflow':
         stock, other = '1 L in [0 L,]', '0 L'
         pipe = 'this.stock -> this.'
@@ -28,10 +27,10 @@ plant:
     one: L = {other}
     two: L = {other}
     flow first: {ends[0]}
-        request = {3 if single else 1} L/h
+        request = 1 L/h
+    flow second: {ends[1]}
+        request = 2 L/h
 """
-    if not single:
-        text += f'    flow second: {ends[1]}\n        request = 2 L/h\n'
     if method in ('declared', 'moving_declared'):
         text += """provider:
     share = solver:
@@ -48,12 +47,12 @@ plant:
     return machine
 
 
-@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('direction', ['outflow', 'inflow'])
 def test_contact_preserves_the_unequal_incoming_shares_and_both_ends(method, direction):
     machine = touching(method, direction)
     end = 0.5
-    parts = [Fraction(1)] if method == 'family' else [Fraction(1, 3), Fraction(2, 3)]
+    parts = [Fraction(1, 3), Fraction(2, 3)]
     assert machine.level('plant.stock', end) == (direction == 'inflow')
     residue = machine.books.residues.get('plant.stock', 0.0)
     assert abs(residue) <= machine.books.band('plant.stock', float(direction == 'inflow'), 0.0)

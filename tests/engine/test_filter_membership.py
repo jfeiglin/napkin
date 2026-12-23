@@ -27,10 +27,9 @@ yard:
 """
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse'])
-def test_flow_uses_the_members_selected_by_its_trial_state(method):
+def test_flow_uses_the_members_selected_by_its_trial_state():
     model = compile_text(MODEL, UNITS)
-    record = run(model.program, replace(model.configuration, method=method))
+    record = run(model.program, replace(model.configuration, method='sparse'))
     assert record.failure is None, record.failure
     rate, stock = read(record, model.program, ['yard.fill.actual_rate', 'yard.stock'], [0.5, 1.5, 2])
     assert rate.values == pytest.approx([5, 3, 3])

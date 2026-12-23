@@ -4,8 +4,7 @@ holds its threshold (4.5, D3) and a pulse above a mark (3.2, 3.4).
 
 The right-hand side of each model is written by hand from the text of its `.scn` file. Each model runs
 with the method that the plan chooses, and its values agree with the reference to the tolerance of the
-integration (`CLOSE`). The two pulses that the plan gave to Sparse at the audit run on Sparse too: the
-plan chooses Component for them since L3.
+integration (`CLOSE`).
 """
 
 from functools import cache
@@ -128,23 +127,14 @@ def test_a_relay_holds_its_threshold_with_the_rate_of_filippov():
     assert rate('relay', 'make', times) == pytest.approx([0, 2, 2, 2], **CLOSE)
 
 
-# (model, method): the method that the plan chooses (None), and Sparse for the two pulses that the plan
-# gave to Sparse at the audit
-PULSES = [
-    ('pulse', None),
-    ('pulse_three_answers', None),
-    ('pulse_plan_picks_sparse', None),
-    ('pulse_plan_picks_sparse', 'sparse'),
-    ('pulse_resolution', None),
-    ('pulse_resolution', 'sparse'),
-]
+PULSES = ['pulse', 'pulse_three_answers', 'pulse_plan_picks_sparse', 'pulse_resolution']
 
 
-@pytest.mark.parametrize(('name', 'method'), PULSES)
-def test_a_level_with_a_pulse_follows_its_closed_form(name, method):
+@pytest.mark.parametrize('name', PULSES)
+def test_a_level_with_a_pulse_follows_its_closed_form(name):
     """x = start + 2t - t^2/10: 8.5 L at 5 h from 1 L, and 7.5 L from 0 L on its bound, which the
     inflow moves off at once (audit 3.4)."""
-    program, record = ran(name, method)
+    program, record = ran(name)
     assert record.failure is None, message(record)
     times = [1, 5, 9.5, 10, 19]
     assert values(program, record, 'tank.x', times) == pytest.approx(level(name, 'x', times), **CLOSE)
@@ -152,11 +142,11 @@ def test_a_level_with_a_pulse_follows_its_closed_form(name, method):
     assert level(name, 'x', [5]) == pytest.approx([start + 7.5], **CLOSE)
 
 
-@pytest.mark.parametrize(('name', 'method'), PULSES)
-def test_a_pulse_above_a_mark_is_counted(name, method):
-    """x is above the mark from 9 h to 11 h, so seen reads 1 L at 10 h and 2 L at 19 h, whatever
-    method runs it and whatever its steps."""
-    program, record = ran(name, method)
+@pytest.mark.parametrize('name', PULSES)
+def test_a_pulse_above_a_mark_is_counted(name):
+    """x is above the mark from 9 h to 11 h, so seen reads 1 L at 10 h and 2 L at 19 h, whatever the
+    steps of the run."""
+    program, record = ran(name)
     assert record.failure is None, message(record)
     times = [5, 10, 19]
     assert values(program, record, 'tank.seen', times) == pytest.approx(level(name, 'seen', times), **CLOSE)

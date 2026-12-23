@@ -26,7 +26,7 @@ into the moment held. A run stopped at a stage inside the band resumes to the re
 not stop, bit for bit. A declared solver that gives a flow its request reads the switch as the other
 methods do. A formula beside the request that is no rate keeps the comparison band.
 
-On each of the six methods, with a value that crosses a switch of a rate (a level on the methods that
+On each of the methods, with a value that crosses a switch of a rate (a level on the methods that
 move, the time at a key time of a keyed read by the time on those that hold their values) and with
 one that stops inside the band, the record of the rate, a stage that reads it after a write of the
 stage, the read after the decision and the slope of the stock that the rate fills agree, half a band
@@ -36,14 +36,13 @@ flow, of a flow of an occurrence, of an endpoint) reads a keyed read by the time
 The expected values come from the rule, by arithmetic, and the oracle (tests/reference) gives each
 exactly."""
 
-from dataclasses import replace
 from fractions import Fraction
 
 import pytest
 
 from napkin.engine import read, run
 from napkin.engine.timeline import Plan, Run, dumps, loads, resume
-from napkin.engine.timeline.plan import COMPONENT, DECLARED, FAMILY, LINES, MOVING_DECLARED, SPARSE
+from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SINK,
@@ -133,7 +132,7 @@ LOOK = """    look{i} = event():  @note
 WRITES = {'none': ('', 1), 'double': ('            ops.factor = 2\n', 2)}
 
 
-def model(name, write, *, method=None, stops=None, times=STAGES):
+def model(name, write, *, stops=None, times=STAGES):
     """The program and the configuration of a read (`READS`): the tank moves through the stages at `times`,
     or its fill stops at the time `stops`; each stage writes `write` (`WRITES`), then reads."""
     found, members, (level, ends), *_ = READS[name]
@@ -152,7 +151,7 @@ def model(name, write, *, method=None, stops=None, times=STAGES):
         + ''.join(f'ops.look{i}.start()\n' for i in range(len(times))),
     )
     compiled = compile_text(text, UNITS)
-    return compiled.program, replace(compiled.configuration, method=method)
+    return compiled.program, compiled.configuration
 
 
 def marks(record, program, count, marks=MARKS):
@@ -200,15 +199,14 @@ def banded(name, write):
     ]
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['default', 'sparse'])
 @pytest.mark.parametrize('write', WRITES)
 @pytest.mark.parametrize('name', READS)
-def test_a_stage_reads_the_side_of_a_rate_that_its_step_uses(name, write, method):
+def test_a_stage_reads_the_side_of_a_rate_that_its_step_uses(name, write):
     """Each stage reads the request, the relay and the guard on the side in force: the side from which
     the tank comes before the root, the side to which it crosses from the root on; and after the moment
     decides, the same side, which is the request that the record gives at that time. The oracle reads
     the same values."""
-    program, configuration = model(name, write, method=method)
+    program, configuration = model(name, write)
     record = run(program, configuration)
     assert record.failure is None
     found = marks(record, program, len(STAGES))
@@ -354,7 +352,7 @@ def test_a_stage_reads_the_request_that_a_moving_solver_gives_on_the_side_that_i
     assert oracle_marks(program, configuration, len(STAGES), 'rn') == answer
 
 
-# ---- the six methods: the record, a read of the run and the slope of the stock agree ---------------------
+# ---- each method: the record, a read of the run and the slope of the stock agree ---------------------
 
 # Half a band before the root, a fifth of a band before and past it, and past the band.
 THREE = (ROOT - HALF, ROOT - 2 * HALF / 5, ROOT + 2 * HALF / 5, ROOT + 3 * HALF)
@@ -362,13 +360,13 @@ DELTA = HALF / 10  # the step of the slope of `t2` from its recorded levels
 SLOPE = 1e-3  # in L/h: the roundoff of a slope over DELTA of a level near 2000 L; the sides differ by 1 L/h
 
 
-def six(op, *, method=None, stops=None, drains=False, keyed=False, solved=False):
-    """`s` fills (or drains) at 1 L/h and meets 1000 L at 1000 h, or its fill ends at `stops`. The flow into
-    `t2` requests 2 L/h while `s.water <op> 1000 L` holds, else 1 L/h; or (`keyed`) the price of the
-    member that a keyed read by the time selects, 1 L/h from 0 h and 2 L/h from 1000 h, the key times. A
-    declared solver gives the flow its request (`solved`), and an outflow of 0.5 L/h drains `t2`
-    (`drains`). A stage at each time of `THREE` writes `ops.mark` and then reads the request (`r`), and
-    its second step reads it again after the moment decides (`n`)."""
+def rated(op, *, method=None, stops=None, keyed=False, solved=False):
+    """`s` fills (or drains) at 1 L/h and meets 1000 L at 1000 h, or its fill ends at `stops`. The flow
+    into `t2` requests 2 L/h while `s.water <op> 1000 L` holds, else 1 L/h; or (`keyed`) the price of
+    the member that a keyed read by the time selects, 1 L/h from 0 h and 2 L/h from 1000 h, the key
+    times. A declared solver gives the flow its request (`solved`). A stage at each time of `THREE`
+    writes `ops.mark` and then reads the request (`r`), and its second step reads it again after the
+    moment decides (`n`)."""
     b = Builder(UNITS)
     ends = (this.water, SINK) if falls(op) else (SOURCE, this.water)
     pipe = flow('pipe', *ends, request=q(1, 'L/h'))
@@ -382,8 +380,6 @@ def six(op, *, method=None, stops=None, drains=False, keyed=False, solved=False)
     else:
         request = formula(ifelse(comparison_of(op), q(2, 'L/h'), q(1, 'L/h')))
     parts = [value('water', 'L', 100, lower=0), flow('feed', SOURCE, this.water, request=request)]
-    if drains:
-        parts.append(flow('drain', this.water, SINK, request=q(0.5, 'L/h')))
     if solved:
         parts.append(solver('share', given('out', named('t2').feed), solve_for(local.out.actual_rate)))
     b.entity('t2', *parts)
@@ -405,31 +401,23 @@ def six(op, *, method=None, stops=None, drains=False, keyed=False, solved=False)
 
 
 # id: (the comparison, or None for the keyed read by the time; the method that the configuration names;
-# whether an outflow drains `t2`; whether a declared solver gives the flow its request; the method of the
-# set of the flow at the horizon).
+# whether a declared solver gives the flow its request; the method of the set of the flow at the horizon).
 CROSSES = (
-    {f'sparse{op}': (op, SPARSE, False, False, SPARSE) for op in ('<=', '<', '>=', '>')}
-    | {f'closed-form{op}': (op, None, False, False, COMPONENT) for op in ('<=', '<', '>=', '>')}
-    | {f'moving-declared{op}': (op, None, False, True, MOVING_DECLARED) for op in ('<=', '<', '>=', '>')}
-    | {
-        'family': (None, None, False, False, FAMILY),
-        'lines': (None, None, True, False, LINES),
-        'declared': (None, None, False, True, DECLARED),
-    }
+    {f'sparse{op}': (op, SPARSE, False, SPARSE) for op in ('<=', '<', '>=', '>')}
+    | {f'moving-declared{op}': (op, None, True, MOVING_DECLARED) for op in ('<=', '<', '>=', '>')}
+    | {'lines': (None, None, False, LINES), 'declared': (None, None, True, DECLARED)}
 )
 STOPS_AT = (
-    {f'sparse{op}': (op, SPARSE, False, False, SPARSE) for op in ('<=', '<', '>=', '>')}
-    | {f'closed-form{op}': (op, COMPONENT, False, False, COMPONENT) for op in ('<=', '<', '>=', '>')}
-    | {f'family{op}': (op, None, False, False, FAMILY) for op in ('<=', '<', '>=', '>')}
-    | {f'lines{op}': (op, None, True, False, LINES) for op in ('<=', '<', '>=', '>')}
-    | {f'declared{op}': (op, None, False, True, DECLARED) for op in ('<=', '<', '>=', '>')}
+    {f'sparse{op}': (op, SPARSE, False, SPARSE) for op in ('<=', '<', '>=', '>')}
+    | {f'lines{op}': (op, None, False, LINES) for op in ('<=', '<', '>=', '>')}
+    | {f'declared{op}': (op, None, True, DECLARED) for op in ('<=', '<', '>=', '>')}
 )
 
 
-def agree(program, configuration, flow, answer, drains):
+def agree(program, configuration, answer):
     """At each time of `THREE`, the record of the request, the stage that reads it, the read after the
-    moment decides, and the slope of `t2` from its recorded levels over `DELTA` from there (less the outflow)
-    give `answer`, and the oracle gives the record and the reads exactly."""
+    moment decides, and the slope of `t2` from its recorded levels over `DELTA` from there give
+    `answer`, and the oracle gives the record and the reads exactly."""
     record = run(program, configuration)
     assert record.failure is None
     request, water = Key('t2', ('feed', 'request')), Key('t2', ('water',))
@@ -441,10 +429,7 @@ def agree(program, configuration, flow, answer, drains):
         'n': [float(value) for value in answer['n']],
     }
     levels = read(record, program, [water], [x for at in THREE for x in (float(at), float(at + DELTA))])[0]
-    slopes = [
-        (levels.values[2 * i + 1] - levels.values[2 * i]) / float(DELTA) + (0.5 if drains else 0)
-        for i in range(len(THREE))
-    ]
+    slopes = [(levels.values[2 * i + 1] - levels.values[2 * i]) / float(DELTA) for i in range(len(THREE))]
     assert all(abs(slope - value) <= SLOPE for slope, value in zip(slopes, answer['n'], strict=True)), slopes
     oracle, failure = run_of(program, configuration)
     assert failure is None
@@ -462,15 +447,15 @@ def test_on_each_method_a_value_that_crosses_a_switch_gives_one_rate_to_the_reco
     decision reads it, also after a write of the stage, and the stock that it fills moves at that rate. A
     rate reads a keyed read by the time at its key time, as its step does, also inside the band of the
     key."""
-    op, method, drains, solved, at_the_horizon = CROSSES[case]
-    program, configuration = six(op or '<=', method=method, drains=drains, keyed=op is None, solved=solved)
+    op, method, solved, at_the_horizon = CROSSES[case]
+    program, configuration = rated(op or '<=', method=method, keyed=op is None, solved=solved)
     assert methods_at_the_horizon(program, configuration, 't2.feed') == [at_the_horizon]
     if op is None:
         request = [1 if at < ROOT else 2 for at in THREE]
     else:
         before = 2 if holds_before(op) else 1
         request = [before if at < ROOT else 3 - before for at in THREE]
-    agree(program, configuration, 't2.feed', {'r': request, 'n': request}, drains)
+    agree(program, configuration, {'r': request, 'n': request})
 
 
 @pytest.mark.parametrize('stop', [ROOT - HALF, ROOT + HALF], ids=['before-the-root', 'past-the-root'])
@@ -484,15 +469,15 @@ def test_on_each_method_a_value_that_stops_inside_the_band_gives_one_rate_to_the
     configuration names or that the set holds then: the record, the stage after the decision and the
     slope of the stock give that, and a stage at the time of the stop, before the decision, the side of
     the step into it."""
-    op, method, drains, solved, at_the_horizon = STOPS_AT[case]
-    program, configuration = six(op, method=method, stops=stop, drains=drains, solved=solved)
+    op, method, solved, at_the_horizon = STOPS_AT[case]
+    program, configuration = rated(op, method=method, stops=stop, solved=solved)
     assert methods_at_the_horizon(program, configuration, 't2.feed') == [at_the_horizon]
     before = 2 if holds_before(op) else 1
     equal = 2 if op in ('<=', '>=') else 1
     held = [before if at < ROOT else 3 - before for at in THREE]
     after_decision = [equal if at >= stop else side for at, side in zip(THREE, held, strict=True)]
     opening = [equal if at > stop else side for at, side in zip(THREE, held, strict=True)]
-    agree(program, configuration, 't2.feed', {'r': opening, 'n': after_decision}, drains)
+    agree(program, configuration, {'r': opening, 'n': after_decision})
 
 
 # ---- a keyed read by the time in each kind of rate ---------------------------------------------------

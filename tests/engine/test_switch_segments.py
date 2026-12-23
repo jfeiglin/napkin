@@ -170,9 +170,7 @@ def test_a_drain_that_slows_as_the_tank_empties_has_no_water_left_to_take():
     check(program, 4, [('s1.water', 1, 0), ('s1.water', F(5, 4), 0), ('f0.pipe.actual_rate', F(5, 4), 0)])
 
 
-@pytest.mark.parametrize(
-    'method', [None, 'sparse', 'moving_declared'], ids=['component', 'sparse', 'declared']
-)
+@pytest.mark.parametrize('method', [None, 'moving_declared'], ids=['sparse', 'declared'])
 def test_a_trial_keeps_the_branch_of_its_segment(method):
     """A tank starts at 1 L. Below 3 L the rate is water / 1 h, then it is 7 L/h. A trial state of the
     solver past the switch (4 L, say) still uses the first branch and asks for 4 L/h, so the switch is
@@ -235,12 +233,11 @@ def test_sparse_template_rows_keep_their_own_branches():
     )
 
 
-@pytest.mark.parametrize('way', ['component', 'sparse'])
 @pytest.mark.parametrize(
     ('guard', 'gap'),
     [('clock', gap) for gap in (-2, -1, 0, 1, 2)] + [('level', gap) for gap in (-2, -0.5, 0, 0.5, 2)],
 )
-def test_a_located_switch_belongs_to_the_scheduled_moment_only_inside_its_time_band(way, gap, guard):
+def test_a_located_switch_belongs_to_the_scheduled_moment_only_inside_its_time_band(gap, guard):
     """An authored binary clock time tests the closed edge exactly. A located store crossing
     tests both sides with room for roundoff in the numerical trajectory."""
     crossing = 2**-16
@@ -249,7 +246,7 @@ def test_a_located_switch_belongs_to_the_scheduled_moment_only_inside_its_time_b
     builder = Builder(UNITS)
     builder.entity(
         'tank',
-        value('water', 'L', 0, lower=0, inflow=endpoint(capacity=rate(10)) if way == 'sparse' else None),
+        value('water', 'L', 0, lower=0),
         value('incoming', 'L/h', -1),
         value('outgoing', 'L/h', -1),
         flow('fill', SOURCE, this.water, request=formula(ifelse(condition, rate(1), rate(3)))),
@@ -260,11 +257,10 @@ def test_a_located_switch_belongs_to_the_scheduled_moment_only_inside_its_time_b
         ),
     )
     builder.setup(start(named('tank').look))
-    method = 'sparse' if way == 'sparse' else None
     program = builder.finish()
-    config = Configuration(Request(2), numerics=Numerics(crossing=crossing), method=method)
+    config = Configuration(Request(2), numerics=Numerics(crossing=crossing))
     _, _, (instance,) = at_start(Run(Plan.of(program, config)))
-    assert instance.method == way
+    assert instance.method == 'sparse'
     record = run(program, config)
     assert record.failure is None
     oracle, error = run_of(program, config)
@@ -285,13 +281,13 @@ def test_a_located_switch_belongs_to_the_scheduled_moment_only_inside_its_time_b
 
 
 @pytest.mark.parametrize('gap', [F(-1, 10**10), F(1, 10**10)], ids=['early', 'late'])
-@pytest.mark.parametrize('way', ['component', 'sparse', 'declared'])
+@pytest.mark.parametrize('way', ['sparse', 'declared'])
 def test_a_clock_inside_the_comparison_band_of_a_stage_keeps_its_outgoing_rate(gap, way):
     at = 2 + gap
     b = Builder(UNITS)
     tank = b.entity(
         'tank',
-        value('water', 'L', 0, lower=0, inflow=endpoint(capacity=rate(10)) if way == 'sparse' else None),
+        value('water', 'L', 0, lower=0),
         value('incoming', 'L/h', 0),
         value('outgoing', 'L/h', 0),
         flow('fill', SOURCE, this.water, request=formula(ifelse(t <= q(2, 'h'), rate(1), rate(3)))),
@@ -305,7 +301,7 @@ def test_a_clock_inside_the_comparison_band_of_a_stage_keeps_its_outgoing_rate(g
         b.entity('provider', solver('dispatch', given('fill', tank.fill), solve_for(local.fill.actual_rate)))
     b.setup(start(named('tank').look))
     program = b.finish()
-    rec = run(program, Configuration(Request(3), method='sparse' if way == 'sparse' else None))
+    rec = run(program, Configuration(Request(3)))
     assert rec.failure is None
     (clock,) = rec.entries('contact', 'tank.fill')
     assert clock.t == float(at) and clock.detail('located') == 2
@@ -315,9 +311,8 @@ def test_a_clock_inside_the_comparison_band_of_a_stage_keeps_its_outgoing_rate(g
     )
 
 
-@pytest.mark.parametrize('capped', [False, True], ids=['component', 'sparse'])
 @pytest.mark.parametrize('rebuild', [False, True], ids=['same set', 'rewritten request'])
-def test_a_grouped_clock_switch_stays_consumed_through_two_short_subsequent_waits(capped, rebuild):
+def test_a_grouped_clock_switch_stays_consumed_through_two_short_subsequent_waits(rebuild):
     """An early stage groups the 2 h switch. The two waits of 1e-9 h precede its original
     clock time. The shared rate stays 1, including across a rebuild and a restored breakpoint."""
     builder = Builder(UNITS)
@@ -327,7 +322,7 @@ def test_a_grouped_clock_switch_stays_consumed_through_two_short_subsequent_wait
     reset = (assign(this.want, rate(4)),) if rebuild else ()
     builder.entity(
         'tank',
-        value('water', 'L', 0, lower=0, inflow=endpoint(capacity=rate(10)) if capped else None),
+        value('water', 'L', 0, lower=0),
         value('want', 'L/h', 4),
         *(value(name, 'L/h', -1) for name in names),
         flow('fill', SOURCE, this.water, request=formula(ifelse(t < q(2, 'h'), this.want, rate(1)))),
@@ -340,7 +335,7 @@ def test_a_grouped_clock_switch_stays_consumed_through_two_short_subsequent_wait
         ),
     )
     builder.setup(start(named('tank').look))
-    program, config = builder.finish(), Configuration(Request(3), method='sparse' if capped else None)
+    program, config = builder.finish(), Configuration(Request(3))
     paused = Run(Plan.of(program, config), [Breakpoint('tank.look.step[2]')])
     stop = paused.run()
     assert isinstance(stop, Checkpoint)
@@ -352,8 +347,7 @@ def test_a_grouped_clock_switch_stays_consumed_through_two_short_subsequent_wait
         assert [(e.t, e.detail('located')) for e in record.entries('contact')] == [(float(first), 2)]
 
 
-@pytest.mark.parametrize('capped', [False, True], ids=['component', 'sparse'])
-def test_each_moving_set_publishes_one_time_at_each_moment_and_a_stop_keeps_the_samples(capped, monkeypatch):
+def test_each_moving_set_publishes_one_time_at_each_moment_and_a_stop_keeps_the_samples(monkeypatch):
     """Each set whose answers move between moments publishes them one time where the run arrives at a
     moment (`Ways.opening`, `Ways.sample`), and no read publishes. A run that stops at a moment has
     published there: the run that resumes, in this process or from the file, does not publish there
@@ -362,7 +356,7 @@ def test_each_moving_set_publishes_one_time_at_each_moment_and_a_stop_keeps_the_
     for name in ('tank', 'garden'):
         builder.entity(
             name,
-            value('water', 'L', 0, lower=0, inflow=endpoint(capacity=rate(20)) if capped else None),
+            value('water', 'L', 0, lower=0),
             flow('fill', SOURCE, this.water, request=formula(t * q(1, 'L/h/h'))),
         )
     builder.entity(
@@ -379,7 +373,7 @@ def test_each_moving_set_publishes_one_time_at_each_moment_and_a_stop_keeps_the_
         ),
     )
     builder.setup(start(named('clinic').look))
-    program, config = builder.finish(), Configuration(Request(4), method='sparse' if capped else None)
+    program, config = builder.finish(), Configuration(Request(4))
     samples = []
     publish = Ways.publish
 
@@ -409,13 +403,12 @@ def test_each_moving_set_publishes_one_time_at_each_moment_and_a_stop_keeps_the_
     assert list(read(direct, program, ['clinic.seen'], [1, 2, 3])[0].values) == [0, 4, 3]
 
 
-@pytest.mark.parametrize('capped', [False, True], ids=['component', 'sparse'])
-def test_a_departed_moving_flow_counts_in_the_opening_total_and_its_next_delay(capped):
+def test_a_departed_moving_flow_counts_in_the_opening_total_and_its_next_delay():
     b = Builder(UNITS)
     tank = named('tank')
     b.entity(
         'tank',
-        value('water', 'L', 0, lower=0, inflow=endpoint(capacity=rate(20)) if capped else None),
+        value('water', 'L', 0, lower=0),
         flow('fill', SOURCE, this.water, request=formula(t * q(1, 'L/h/h'))),
         flow('copy', SOURCE, SINK, unit='L/h', request=formula(this.water.inflow.actual_rate)),
     )
@@ -438,7 +431,7 @@ def test_a_departed_moving_flow_counts_in_the_opening_total_and_its_next_delay(c
         ),
     )
     b.setup(start(named('clinic').extra), start(named('clinic').take))
-    program, config = b.finish(), Configuration(Request(5), method='sparse' if capped else None)
+    program, config = b.finish(), Configuration(Request(5))
     paused = Run(Plan.of(program, config), [Breakpoint('clinic.take.step[0]')])
     stop = paused.run()
     assert isinstance(stop, Checkpoint)
@@ -455,35 +448,33 @@ def test_a_departed_moving_flow_counts_in_the_opening_total_and_its_next_delay(c
         assert copy.values == pytest.approx([4, 4.5, 2.5, 3, 5])
 
 
-@pytest.mark.parametrize('capped', [False, True])
-def test_a_segment_can_leave_a_switch_and_return_to_it(capped):
+def test_a_segment_can_leave_a_switch_and_return_to_it():
     """The tank starts at 1 L. Its fill carries it above that switch; the drain asks for t L/h.
     The level is 1 + t - t²/2 on the far side, returning to 1 L at 2 h. The fill then drops to
     one half. At 9/4 h the level is 1 + (1/2)(1/4) - ((9/4)² - 2²)/2 = 19/32 L."""
     builder = Builder(UNITS)
     builder.entity(
         'tank',
-        value('water', 'L', 1, lower=0, inflow=endpoint(capacity=rate(10)) if capped else None),
+        value('water', 'L', 1, lower=0),
         flow(
             'fill', SOURCE, this.water, request=formula(ifelse(this.water <= q(1, 'L'), rate(0.5), rate(1)))
         ),
         flow('drain', this.water, SINK, request=formula(t * q(1, 'L/h/h'))),
     )
     program = builder.finish()
-    record = run(program, Configuration(Request(2.25), method='sparse' if capped else None))
+    record = run(program, Configuration(Request(2.25)))
     assert record.failure is None
     assert read(record, program, ['tank.water'], [1, 2, 2.25])[0].values == pytest.approx([1.5, 1, 19 / 32])
 
 
-@pytest.mark.parametrize('capped', [False, True])
-def test_nearness_in_litres_cannot_make_a_later_switch_due(capped):
+def test_nearness_in_litres_cannot_make_a_later_switch_due():
     """At 1 h the level is inside the quantity band, but its crossing is still later."""
-    config = Configuration(Request(1.1), method='sparse' if capped else None)
+    config = Configuration(Request(1.1))
     (room,) = band_samples(config, 100.0001, multiples=(0.02,))
     builder = Builder(UNITS)
     builder.entity(
         'tank',
-        value('water', 'L', 100, lower=0, inflow=endpoint(capacity=rate(10)) if capped else None),
+        value('water', 'L', 100, lower=0),
         value('again', 'L/h', -1),
         flow(
             'fill',
@@ -502,9 +493,8 @@ def test_nearness_in_litres_cannot_make_a_later_switch_due(capped):
 
 
 @pytest.mark.parametrize('moves', [False, True], ids=['rests', 'moves'])
-@pytest.mark.parametrize('capped', [False, True])
 @pytest.mark.parametrize('multiple,expected', [(0.02, 0), (2, 0.0002)])
-def test_reallocation_at_a_stage_uses_the_stocks_own_bound_band(capped, multiple, expected, moves):
+def test_reallocation_at_a_stage_uses_the_stocks_own_bound_band(multiple, expected, moves):
     """At 1 h the tank holds 100.0001 L, and a stage asks 0.0002 L/h of its fill. The headroom to its
     upper bound lies inside or outside its own band there. Where the tank rests up to the stage (it
     starts at 100.0001 L, with no fill), the step from the stage starts with it at rest: inside its band
@@ -512,7 +502,7 @@ def test_reallocation_at_a_stage_uses_the_stocks_own_bound_band(capped, multiple
     fills at 0.0001 L/h from 100 L up to the stage, the stage goes on moving it toward its bound, so it
     is free inside the band too (docs/language/numerics.md, "The band rule"). Where the fill takes 0.0002
     L/h, the tank meets its bound at its root, the headroom over 0.0002 L/h after 1 h."""
-    config = Configuration(Request(1.1), method='sparse' if capped else None)
+    config = Configuration(Request(1.1))
     (room,) = band_samples(config, 100.0001, multiples=(multiple,))
     builder = Builder(UNITS)
     builder.entity(
@@ -523,7 +513,6 @@ def test_reallocation_at_a_stage_uses_the_stocks_own_bound_band(capped, multiple
             100 if moves else 100.0001,
             lower=0,
             upper=100.0001 + room,
-            inflow=endpoint(capacity=rate(10)) if capped else None,
         ),
         value('want', 'L/h', 0.0001 if moves else 0),
         value('again', 'L/h', -1),
@@ -550,17 +539,16 @@ def test_reallocation_at_a_stage_uses_the_stocks_own_bound_band(capped, multiple
         assert fill.pieces[-1].t == pytest.approx(1 + room / again, rel=1e-9)
 
 
-@pytest.mark.parametrize('capped', [False, True])
-def test_a_falling_request_reaches_zero_without_spending_negative_water(capped):
+def test_a_falling_request_reaches_zero_without_spending_negative_water():
     """The fill asks for max(0, 1 - t) L/h. The area it delivers is 1/2 L by 1 h, then it stops."""
     builder = Builder(UNITS)
     builder.entity(
         'tank',
-        value('water', 'L', 0, lower=0, inflow=endpoint(capacity=rate(10)) if capped else None),
+        value('water', 'L', 0, lower=0),
         flow('fill', SOURCE, this.water, request=formula(fmax(rate(0), rate(1) - t * q(1, 'L/h/h')))),
     )
     program = builder.finish()
-    record = run(program, Configuration(Request(2), method='sparse' if capped else None))
+    record = run(program, Configuration(Request(2)))
     assert record.failure is None
     assert read(record, program, ['tank.water'], [0.5, 1, 2])[0].values == pytest.approx([3 / 8, 0.5, 0.5])
 
@@ -602,9 +590,8 @@ def test_an_authored_clock_groups_a_bound_in_an_independent_set_without_a_stage(
 
 
 @pytest.mark.parametrize('pipe_cap', [False, True], ids=['soft-request', 'hard-cap'])
-@pytest.mark.parametrize('capped', [False, True])
 @pytest.mark.parametrize('scale', [1, 10000])
-def test_a_clock_switch_and_an_independent_bound_both_reach_the_same_stage(capped, pipe_cap, scale):
+def test_a_clock_switch_and_an_independent_bound_both_reach_the_same_stage(pipe_cap, scale):
     """The fill of the supply switches at 1 h. Its pipe, delivering a steady litre per hour,
     fills a second tank half a time tolerance later. Its own scale determines whether it groups."""
     crossing = 2**-16
@@ -612,7 +599,7 @@ def test_a_clock_switch_and_an_independent_bound_both_reach_the_same_stage(cappe
     builder = Builder(UNITS)
     builder.entity(
         'plant',
-        value('supply', 'L', 3, lower=0, inflow=endpoint(capacity=rate(10)) if capped else None),
+        value('supply', 'L', 3, lower=0),
         value('tank', 'L', 0, lower=0, upper=upper, scale=scale),
         value('level', 'L', -1),
         value('again', 'L/h', -1),
@@ -632,8 +619,7 @@ def test_a_clock_switch_and_an_independent_bound_both_reach_the_same_stage(cappe
     )
     builder.setup(start(named('plant').look))
     program = builder.finish()
-    method = 'sparse' if capped else None
-    config = Configuration(Request(2), numerics=Numerics(crossing=crossing), method=method)
+    config = Configuration(Request(2), numerics=Numerics(crossing=crossing))
     work = Run(Plan.of(program, config))
     record = work.run()
     assert record.failure is None
@@ -656,15 +642,14 @@ def test_a_clock_switch_and_an_independent_bound_both_reach_the_same_stage(cappe
         assert rate_row.values == (1, 0)
 
 
-@pytest.mark.parametrize('capped', [False, True])
-def test_an_authored_negative_request_on_the_new_side_still_fails(capped):
+def test_an_authored_negative_request_on_the_new_side_still_fails():
     builder = Builder(UNITS)
     builder.entity(
         'tank',
-        value('water', 'L', 0, lower=0, inflow=endpoint(capacity=rate(10)) if capped else None),
+        value('water', 'L', 0, lower=0),
         flow('fill', SOURCE, this.water, request=formula(ifelse(this.water < q(1, 'L'), rate(1), rate(-1)))),
     )
-    record = run(builder.finish(), Configuration(Request(2), method='sparse' if capped else None))
+    record = run(builder.finish(), Configuration(Request(2)))
     assert record.failure is not None
     assert record.failure.t == pytest.approx(1, abs=1e-8)
     assert record.failure.detail('kind') == 'bad_setting'

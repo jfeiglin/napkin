@@ -14,14 +14,12 @@ same switch is the same check where the oracle covers it: a capacity that is con
 moments. An assertion or a trigger that reads the request reads it as its step does.
 """
 
-from dataclasses import replace
 from decimal import Decimal, localcontext
 from fractions import Fraction
 
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline.plan import COMPONENT, SPARSE
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
@@ -116,7 +114,6 @@ OFFSETS = {
     'root': Fraction(0),
     **{f'{name}-past': BAND * share for name, share in SHARES.items()},
 }
-METHODS = {'default': None, 'sparse': SPARSE, 'component': COMPONENT}
 # A condition that reads the request of the box: an assertion, or a trigger that writes the time at which
 # it fires. Each reads the rate as its step does, and its own comparison with its band (change 46).
 SEEN = Key('ops', ('seen',))
@@ -143,7 +140,7 @@ def decimal(x):
         return Decimal(x.numerator) / Decimal(x.denominator)
 
 
-def program(tank, box, moment, at, method=None, *, steps=True, strict=False, condition='none'):
+def program(tank, box, moment, at, *, steps=True, strict=False, condition='none'):
     """The program and the configuration: the switch of `tank` behind the rate of `box`, and a moment of
     the kind `moment` at `at` (None: no moment). `steps`: the rate of the switch is the linear rate of
     `TANKS`; else 1 L/h, constant on each side. `strict`: the switch is `>` (`<`) in place of `>=`
@@ -166,22 +163,21 @@ def program(tank, box, moment, at, method=None, *, steps=True, strict=False, con
         + asserting,
     )
     found = compile_text(text, UNITS)
-    return found.program, replace(found.configuration, method=method)
+    return found.program, found.configuration
 
 
 def check(tank, box, moment, at, exact, *, steps=True):
     """The oracle completes and gives the exact box at the horizon; the engine gives the box of the
-    oracle, to its roundoff, on each method."""
+    oracle, to its roundoff."""
     found, configuration = program(tank, box, moment, at, steps=steps)
     oracle, failure = run_of(found, configuration)
     assert failure is None, failure
     answer = values_at(oracle, found, [TOTAL], [Fraction(1001)])[TOTAL][0]
     assert answer == exact
-    for method in METHODS.values():
-        record = run(found, replace(configuration, method=method))
-        assert record.failure is None, record.failure.detail('message')
-        (engine,) = read(record, found, [TOTAL], [1001.0])[0].values
-        assert abs(Fraction(engine) - answer) <= ROUNDOFF, (method, engine, float(answer))
+    record = run(found, configuration)
+    assert record.failure is None, record.failure.detail('message')
+    (engine,) = read(record, found, [TOTAL], [1001.0])[0].values
+    assert abs(Fraction(engine) - answer) <= ROUNDOFF, (engine, float(answer))
 
 
 @pytest.mark.parametrize('offset', [*OFFSETS, 'none'])

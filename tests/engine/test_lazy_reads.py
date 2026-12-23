@@ -188,18 +188,17 @@ def test_a_read_on_the_side_that_is_taken_still_fails_the_run():
     assert 'since(this.go)' in record.failure.detail('message')
 
 
-def table(keys=(3, 7), cap=None):
+def table():
     """Pumps of one template, each with a key k, and a flow that asks the rate of the row of a table at
     k when k is at least 5, else 1 L/h: the table's first key is 5, so a pump at 3 has no row there,
-    on the side that it does not take. `cap` gives the tank an outflow capacity, so that the set runs
-    on lines (or, with a request that reads the tank, on a component)."""
+    on the side that it does not take."""
     b = Builder(UNITS)
     row = b.template('Row', input_('key', '', 0), input_('rate', 'L/h', 0))
     b.table('rows', 'Row', [{'id': 'a', 'key': 5, 'rate': 4}, {'id': 'b', 'key': 6, 'rate': 6}])
     b.template(
         'Pump',
         input_('k', '', 0),
-        value('water', 'L', 100, lower=0, outflow=None if cap is None else endpoint(capacity=cap)),
+        value('water', 'L', 100, lower=0),
         flow(
             'out',
             this.water,
@@ -213,16 +212,15 @@ def table(keys=(3, 7), cap=None):
             ),
         ),
     )
-    for k in keys:
+    for k in (3, 7):
         b.member('Pump', f'p{k}', k=k)
     return b.finish()
 
 
-@pytest.mark.parametrize('cap', [None, q(10, 'L/h')], ids=['arrays', 'lines'])
-def test_a_setting_of_a_way_reads_only_the_side_that_it_takes(cap):
+def test_a_setting_of_a_way_reads_only_the_side_that_it_takes():
     """The pump at 3 asks 1 L/h, the pump at 7 the rate of the row at 6 (6 L/h): after 2 h they hold
     98 L and 88 L."""
-    program = table(cap=cap)
+    program = table()
     configuration = Configuration(Request(2))
     record = run(program, configuration)
     assert record.failure is None

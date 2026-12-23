@@ -1070,7 +1070,7 @@ def test_a_value_that_turns_on_a_moving_solver_is_certified_as_on_the_other_ways
     made = Run(Plan.of(program, configuration))
     record = made.run()
     assert record.failure is None, record.failure
-    assert {connected.way for connected, _ in made.ways.sets.values()} == {'declared'}
+    assert {connected.method for connected, _ in made.ways.sets.values()} == {'moving_declared'}
     assert [entry.t for entry in record.entries('fire', 'tank.high.when[0]')] == pytest.approx([2], abs=1e-6)
     assert [entry.t for entry in record.entries('fire', 'tank.low.when[0]')] == pytest.approx(
         [0, 6], abs=1e-6

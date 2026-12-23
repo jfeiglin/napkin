@@ -14,7 +14,7 @@ the search of its switch, the request against the capacity (`Triggers.switching_
 at the end of its window, past the root. That read had no value, and the run stopped at the start of the
 step: at 0 h, at the stage half a band before the root, or at a step of the tank on Sparse. Now it stops
 just after the root, to within the crossing tolerance, on each method that can hold the pipe: the default
-(Sparse, with the tank on its line) and Sparse (the tank on Sparse too). Component cannot hold it.
+(Sparse, with the tank on its line) and Sparse (the tank on Sparse too).
 
 One program for each other search that can read a formula with no value ahead of the run:
 
@@ -47,7 +47,7 @@ from napkin.engine import read, run
 from napkin.engine.continuous import dense
 from napkin.engine.locate import CROSSING as PLACED_TO_THE_CROSSING
 from napkin.engine.locate import OUTSIDE, first_change, rule
-from napkin.engine.timeline.plan import COMPONENT, MOVING_DECLARED, SPARSE
+from napkin.engine.timeline.plan import MOVING_DECLARED, SPARSE
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SINK,
@@ -99,7 +99,7 @@ from tests.engine.test_a_moment_keeps_the_side_of_a_switch import (
 from tests.reference.from_program import run_of, values_at
 
 LEVEL = Key('tank', ('level',))
-# The methods that can hold the pipe: the default, and Sparse. Component refuses it.
+# The methods that can hold the pipe: the default, and Sparse for the tank too.
 METHODS = {'default': None, 'sparse': SPARSE}
 STAGED = ['before-the-root', 'no-stage']
 # What has no value past the root, as the tank falls and as it rises.
@@ -182,13 +182,6 @@ def test_a_pipe_whose_request_has_no_value_past_a_root_stops_just_after_it(direc
         check_asked(record, program, stage, 'none', key)
     has_none_after(record, program, REQUEST, ACTUAL, LEVEL)
     assert methods_at_the_horizon(program, configuration, 'box.add') == [SPARSE]
-
-
-@pytest.mark.parametrize('direction', UNGUARDED)
-def test_component_cannot_hold_the_pipe(direction):
-    program, configuration = compiled(direction, 'no-stage', pipes('request', direction), method=COMPONENT)
-    failure = run(program, configuration).failure
-    assert failure is not None and failure.detail('kind') == 'method_cannot_hold' and failure.t == 0
 
 
 @pytest.mark.parametrize('method', METHODS.values(), ids=METHODS)
@@ -279,16 +272,15 @@ def test_a_switch_of_a_declared_solver_whose_side_has_no_value_past_a_root_stops
     has_none_after(record, program, ACTUAL, TOTAL, LEVEL)
 
 
-@pytest.mark.parametrize('method', METHODS.values(), ids=METHODS)
 @pytest.mark.parametrize('stage', STAGED)
 @pytest.mark.parametrize('direction', UNGUARDED)
 def test_a_switch_of_a_flow_into_a_store_whose_side_has_no_value_past_a_root_stops_just_after_it(
-    direction, stage, method
+    direction, stage
 ):
     """The reads of the step of the store find the side with no value past the root, and end the step at
     a band exit there (`Sparse._changes`): the box holds 1 L for each hour before it."""
     box = STORE.format(rate=SWITCHED.format(gap=GAPS[direction]))
-    program, configuration = compiled(direction, stage, box, method=method)
+    program, configuration = compiled(direction, stage, box)
     record = run(program, configuration)
     stops_just_after_the_root(record)
     assert rates(record, program, REQUEST, BEFORE) == [1.0] * len(BEFORE)

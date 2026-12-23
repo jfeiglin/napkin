@@ -1,5 +1,6 @@
 """A clock can group a located stock contact only while that stock is also within its own band."""
 
+import re
 from dataclasses import replace
 from fractions import Fraction
 
@@ -17,7 +18,7 @@ CEILING = '(2 - t / (1 h)) * (1 L/h)'
 # At 1 L/h that shifts a located time by the same number of hours. This
 # tolerance keeps the checks strictly on their own side of the 5e-9 h gap.
 KINK_ERROR = 1.5e-9
-METHODS = ('family', 'lines', 'component', 'sparse', 'declared', 'moving_declared')
+METHODS = ('lines', 'sparse', 'declared', 'moving_declared')
 
 
 def configured(case, method):
@@ -105,7 +106,7 @@ def times(record, watch):
     return [e.t for e in record.entries('fire', f'yard.{watch}.when[0]')]
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 @pytest.mark.parametrize('target', ['0.999999995', '1.000000005'])
 def test_a_time_near_stock_contact_keeps_its_true_time_on_either_side_of_the_stage(method, target):
     at = float(target)
@@ -124,7 +125,7 @@ def test_a_time_near_stock_contact_keeps_its_true_time_on_either_side_of_the_sta
         assert clock[0].round < clock[1].round
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_a_late_checkpoint_preserves_the_stock_crossing_beyond_the_hour(method):
     target = '1.000000005'
     for cut, restore in ((False, False), (True, False), (True, True)):
@@ -136,7 +137,7 @@ def test_a_late_checkpoint_preserves_the_stock_crossing_beyond_the_hour(method):
         assert times(record, 'watch') == pytest.approx([float(target)], abs=KINK_ERROR, rel=0)
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_a_stage_at_the_horizon_does_not_consume_a_later_out_of_band_contact(method):
     case = gauge(method, '1.000000005', '1')
     for restore in (False, True):
@@ -147,7 +148,7 @@ def test_a_stage_at_the_horizon_does_not_consume_a_later_out_of_band_contact(met
         assert mark.values == (-1,)
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_one_stock_can_join_a_stage_without_consuming_another_stock_on_the_same_clock(method):
     # The same 5e-9 L gap fits the 10-L scale and lies outside the 1-L stock's band.
     threshold = '1.000000005'
@@ -206,7 +207,7 @@ yard.cut.start()
     return configured(compile_text(source, UNITS), method)
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_half_a_litre_on_a_small_remaining_stock_cannot_be_moved_to_a_nearby_stage(method):
     case = half_litre(method)
     for restore in (False, True):
@@ -222,7 +223,7 @@ def test_half_a_litre_on_a_small_remaining_stock_cannot_be_moved_to_a_nearby_sta
         assert times(record, 'watch') == pytest.approx([1.000000005], abs=1e-12, rel=0)
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_half_a_litre_after_large_legs_keeps_the_books_of_its_step_off_the_clock_turn(method):
     """The capacity meets the request at 1.0000001 h, after the horizon, not at the clock: no kink ends a
     step at 1 h, and one instance carries the stock from its start to the watch at 0.5 L. The amount of
@@ -257,7 +258,7 @@ def test_the_reference_keeps_each_stocks_exact_contact_time(target, horizon, mix
 
     # With a held request and no moving constraint, all roots are rational and
     # all parts of the comparison lie inside the independent interpreter's domain.
-    case = gauge('component', target, horizon, mixed=mixed, ceiling='none')
+    case = gauge('sparse', target, horizon, mixed=mixed, ceiling='none')
     run, failure = run_of(case.program, case.configuration)
     assert failure is None
     fires = [(entry.label, entry.t) for entry in run.trace if entry.kind == 'fire']
@@ -266,7 +267,7 @@ def test_the_reference_keeps_each_stocks_exact_contact_time(target, horizon, mix
     assert fires == expected
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_a_stage_that_closes_the_pipe_cancels_only_its_later_contact(method):
     for target in ('0.999999995', '1.000000005'):
         case = gauge(method, target, '1.1', close=True)
@@ -281,7 +282,18 @@ def test_a_stage_that_closes_the_pipe_cancels_only_its_later_contact(method):
             assert seen.values == pytest.approx([1], abs=KINK_ERROR, rel=0)
 
 
+# A flow of one stock with a request that holds: the flow, its stock and its request.
+HELD_REQUEST = re.compile(
+    r'(    flow \w+: (?:SOURCE -> )?this\.(\w+)(?: -> SINK)?\n        request = )(\S+ L/h)\n'
+)
+
+
 def mixed_model(source, method):
+    """The model of `source` on `method`. A declared solver gives the rate of `fill` on the declared
+    methods. On Sparse each request reads its stock, times zero, so a solver steps the stocks: their
+    levels are the curves that go through the lines of Lines."""
+    if method == 'sparse':
+        source = HELD_REQUEST.sub(r'\1formula(\3 + 0 * this.\2 / (1 h))\n', source)
     if method in ('declared', 'moving_declared'):
         source += """owner:
     share = solver:
@@ -432,7 +444,7 @@ yard.clock.start()
 """
 
 
-# Family, Lines and Component cannot hold the meter, a pipe with no stock whose rate moves.
+# Lines cannot hold the meter, a pipe with no stock whose rate moves.
 @pytest.mark.parametrize('method', ['sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('read_stock', [True, False], ids=['stock-and-rate', 'rate-only'])
 def test_a_measured_rate_is_a_threshold_operand_but_cannot_place_its_input_stock(method, read_stock):

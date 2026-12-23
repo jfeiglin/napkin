@@ -44,11 +44,10 @@ def ran(text, tables=None, forced=None):
 
 
 def method(model, flow, forced=None):
-    """The method of the set of a flow in a run that forces `forced` (none: the plan's choice), and
-    whether the rates of the set move."""
+    """The method of the set of a flow in a run that forces `forced` (none: the plan's choice)."""
     plan = Plan.of(model.program, replace(model.configuration, method=forced))
     (found,) = [s for s in Run(plan).ways.placed(plan.sets).sets if flow in s.flows]
-    return found.way, found.moves
+    return found.method
 
 
 def check(model, record, path, times, expected, tolerance=CLOSE):
@@ -107,7 +106,7 @@ def test_a_solver_shares_two_limits_among_three_consumers(text, rates):
     2 L/h, and then only c can rise, to 3 L/h. With the total shortfall first, the solver serves 9 L/h,
     which needs b = 0 L/h."""
     model, record = ran(text, forced='declared')
-    assert method(model, 'a.draw', 'declared') == ('declared', False)
+    assert method(model, 'a.draw', 'declared') == 'declared'
     for member, rate in zip('abc', rates):
         check(model, record, f'{member}.draw.actual_rate', [0, 2], [rate, rate], EXACT)
         check(model, record, f'{member}.stored', [4], [4 * rate], EXACT)
@@ -147,7 +146,7 @@ def test_a_solver_whose_limit_reads_a_stock_moves_with_it():
     """The limit of the problem is water / 10 h, so MovingDeclared runs the set. Fair sharing gives
     each flow half of it: water = 100 e^(-t/10) L, and each rate is 5 e^(-t/10) L/h."""
     model, record = ran(SHARED_LEVEL, forced='moving_declared')
-    assert method(model, 'east.take', 'moving_declared') == ('declared', True)
+    assert method(model, 'east.take', 'moving_declared') == 'moving_declared'
     times = [1, 5, 10]
     check(model, record, 'tank.water', times, [decay(100, 10)(t) for t in times])
     for path in ('east.take.actual_rate', 'west.take.actual_rate'):
@@ -350,7 +349,7 @@ def test_pipes_whose_requests_read_reductions():
     check(model, record, 'pipe.full', *counts, EXACT)
 
 
-# --- The certificate of the closed form "coupled repayment": continuous/kernels.py:392-494 -------
+# --- A request that is the least of two arms, each of a stock that moves ---------------------------
 
 REPAYMENT = """\
 scenario "A debt repaid from the cash above a floor"
@@ -366,12 +365,11 @@ loan:
 """
 
 
-def test_a_debt_that_the_cash_covers_is_repaid_in_closed_form():
+def test_a_debt_that_the_cash_covers_is_repaid_in_proportion_to_it():
     """cash - debt starts at 400 L, above the floor of 50 L, and no flow lowers it. So the debt arm
-    is the least: pay = debt / 10 h, debt = 100 e^(-t/10) L, and cash = 500 + t L. The certificate of
-    Component gives this closed form."""
-    model, record = ran(REPAYMENT.format(horizon=20, cash=500), forced='component')
-    assert method(model, 'loan.pay', 'component') == ('component', True)
+    is the least: pay = debt / 10 h, debt = 100 e^(-t/10) L, and cash = 500 + t L."""
+    model, record = ran(REPAYMENT.format(horizon=20, cash=500))
+    assert method(model, 'loan.pay') == 'sparse'
     times = [5, 10, 20]
     check(model, record, 'loan.debt', times, [decay(100, 10)(t) for t in times])
     check(model, record, 'loan.pay.actual_rate', times, [decay(10, 10)(t) for t in times])
@@ -381,9 +379,8 @@ def test_a_debt_that_the_cash_covers_is_repaid_in_closed_form():
 def test_a_debt_repaid_first_from_the_cash_above_the_floor():
     """The cash starts at 60 L, so the cash arm is the least: pay = (10 + t) / 5 L/h, and
     debt = 100 - 2t - t^2/10 L. The two arms are equal at t1 = 20 (sqrt(3) - 1) h. Then the debt arm
-    holds: debt = debt(t1) e^(-(t - t1)/10). The certificate refuses the start, and holds from where
-    cash - debt passes the floor."""
-    model, record = ran(REPAYMENT.format(horizon=30, cash=60), forced='component')
+    holds: debt = debt(t1) e^(-(t - t1)/10)."""
+    model, record = ran(REPAYMENT.format(horizon=30, cash=60))
     t1 = 20 * (math.sqrt(3) - 1)
     at_t1 = 100 - 2 * t1 - t1 * t1 / 10
 
@@ -395,7 +392,7 @@ def test_a_debt_repaid_first_from_the_cash_above_the_floor():
     check(model, record, 'loan.pay.actual_rate', [5, 20], [3, debt(20) / 10])
 
 
-# --- RateGuard._order; a stock that leaves its bound on Component --------------------------------
+# --- RateGuard._order; a stock that leaves its bound ---------------------------------------------
 
 RELEASE = """\
 scenario "A stock held on its bound until its inflow passes its outflow"
@@ -419,10 +416,10 @@ tank:
 
 def test_a_stock_leaves_its_bound_when_its_inflow_passes_its_outflow():
     """The fill is 5 (1 - e^(-t/5)) L/h. The tank stays empty, with drain = fill, until the fill
-    passes 3 L/h at t* = 5 ln 2.5 h. Then water = 2 (t - t*) + 25 e^(-t/5) - 10 L. The run is on
-    Component. No model that package V3 tried runs the body of `RateGuard._order`."""
-    model, record = ran(RELEASE, forced='component')
-    assert method(model, 'tank.fill', 'component') == ('component', True)
+    passes 3 L/h at t* = 5 ln 2.5 h. Then water = 2 (t - t*) + 25 e^(-t/5) - 10 L. No model that
+    package V3 tried runs the body of `RateGuard._order`."""
+    model, record = ran(RELEASE)
+    assert method(model, 'tank.fill') == 'sparse'
     released = 5 * math.log(2.5)
 
     def water(t):
@@ -479,7 +476,7 @@ def test_a_model_that_reads_a_capacity_left_out(body):
     assert record.failure.detail('kind')
 
 
-# --- The closed form by a matrix exponential: continuous/kernels.py (MatrixExponential) -----------
+# --- Exchanges between tanks, whose levels are a matrix exponential ------------------------------
 
 EXCHANGE = """\
 scenario "A ring of three tanks and a chain of three tanks"
@@ -547,15 +544,6 @@ def check_exchange(model, record):
         levels = [exchanged(system, t) for t in times]
         for k, name in enumerate(names):
             check(model, record, f'{name}.water', times, [level[k] for level in levels])
-
-
-def test_linear_exchanges_in_closed_form():
-    """Component runs both sets. Each rate is linear in the levels, so a matrix exponential gives each
-    segment."""
-    model, record = ran(EXCHANGE, forced='component')
-    assert method(model, 'a.ahead', 'component') == ('component', True)
-    assert method(model, 'p.ahead', 'component') == ('component', True)
-    check_exchange(model, record)
 
 
 # --- A set that reads the rates of another set: ways.py:555-603 ---------------------------------
@@ -676,7 +664,7 @@ def test_a_smooth_set_starts_again_at_the_stages_of_another_set():
     """The stage of each hour writes only fast.rate. The step of slow ends at each hour, and its next
     step starts there from the state of the step (`Sparse.observe`). slow.water = 100 e^(-t/10) L."""
     model, record = ran(HOURLY, forced='sparse')
-    assert method(model, 'slow.first', 'sparse') == ('sparse', True)
+    assert method(model, 'slow.first', 'sparse') == 'sparse'
     times = [1, 5, 10]
     check(model, record, 'slow.water', times, [decay(100, 10)(t) for t in times])
     times = [1, 2, 3, 4.5, 10]
@@ -690,7 +678,7 @@ def test_a_smooth_set_starts_again_at_the_stages_of_another_set():
 def test_a_run_resumed_from_its_saved_state_is_the_run_that_never_stopped():
     """The stage of a.look stops the run at 3 h. The run made again from the saved state of the
     checkpoint, after `dumps` and `loads`, gives the record of the run that never stopped, bit for
-    bit, and the closed forms of both sets."""
+    bit, and the levels of both sets are the matrix exponential of each."""
     model = compiled(EXCHANGE)
     straight = run(model.program, model.configuration)
     found = Run(Plan.of(model.program, model.configuration), (Breakpoint('a.look.step[0]'),)).run()

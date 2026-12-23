@@ -16,7 +16,6 @@ UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 @pytest.mark.parametrize(
     'kind,method',
     [
-        ('pipe', 'component'),
         ('pipe', 'sparse'),
         ('pipe', 'moving_declared'),
         ('inflow', 'sparse'),
@@ -98,7 +97,7 @@ yard.cut.start()
     assert residues['yard.tank'] == pytest.approx(float(Fraction(target)) - amount, rel=0, abs=1e-13)
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_a_capacity_that_opens_at_the_cut_moves_nothing_before_it(method):
     from tests.engine.test_threshold_transfer_placement import use_method
 

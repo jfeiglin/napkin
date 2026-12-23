@@ -21,10 +21,9 @@ import napkin.engine.continuous.integrate as integrate
 from napkin.core.errors import digits
 from napkin.engine.continuous import loop
 from napkin.engine.failures import SimulationError
-from napkin.engine.field import at_start
 from napkin.engine.numerics import STEP_AIM, STEP_LONGEST_WAIT
 from napkin.engine.solvers import radau_rate
-from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline import Plan
 from napkin.expressions import evaluate
 from napkin.program import build as b
 from napkin.program.config import Configuration, Request
@@ -239,47 +238,19 @@ def test_the_stall_rule_and_a_failed_evaluation_write_their_times_as_a_stop_does
 # ---- the band exit of a held comparison ------------------------------------------------------------
 
 
-def a_set():
-    """A run's system and environment, and its state at the start. The stores a, b (at most 10
-    people), cash and debt are one connected set: a fills at the pressure, debt from cash at the
-    rate."""
-    p = b.Builder({'person': {'people': 1}, 'h': {'time': 1}})
-    p.entity(
-        's',
-        b.input_('rate', 'person/h', 2),
-        b.value('a', 'person', 5, lower=0),
-        b.value('b', 'person', 3, lower=0, upper=10),
-        b.value('cash', 'person', 4, lower=0),
-        b.value('debt', 'person', 2, lower=0),
-        b.value('pressure', 'person/h', b.formula(b.this.a / b.q(1, 'h') + b.this.b / b.q(2, 'h'))),
-        b.flow('feed', b.SOURCE, b.this.a, request=b.formula(b.this.pressure)),
-        b.flow('pass', b.this.a, b.this.b, request=b.q(1, 'person/h')),
-        b.flow('pay', b.this.cash, b.this.debt, request=b.formula(b.this.rate + 0 * b.this.a / b.q(1, 'h'))),
-    )
-    _, _, (way,) = at_start(Run(Plan.of(p.finish(), Configuration(Request(10)))))
-
-    def environment(at, state):
-        return way.context.environment(at, state, {})
-
-    return way.system, environment, way.y.copy()
-
-
 @pytest.mark.parametrize('direction', [-1, 1])
 def test_a_held_comparison_leaves_at_the_first_value_outside_its_closed_band(direction):
     """a moves away from zero at twice the band of the pair (a, 0) an hour: it is inside the closed
     band at 0.5 h and outside it at the next float after 0.5 h, where the switch is."""
-    s, environment, initial = a_set()
+    model = b.Builder({'person': {'people': 1}, 'h': {'time': 1}})
+    model.entity('s', b.value('a', 'person', 5, lower=0))
+    units = Plan.of(model.finish(), Configuration(Request(10))).units
     pair = read('s.a'), read("q(0, 'person')")
-    width = s.units.comparisons.band_floor(*pair)
-
-    def solution(at):
-        state = initial.copy()
-        state[s.index['s.a']] = direction * 2 * width * at
-        return state
+    width = units.comparisons.band_floor(*pair)
 
     def reader(at):
-        return lambda node: evaluate(node, environment(at, solution(at)), s.units)
+        return lambda node: evaluate(node, {'s.a': direction * 2 * width * at}, units)
 
     edge = math.nextafter(0.5, 1)
-    assert integrate.switch_time(pair, reader, 0, 1, s.units, 0) == edge
-    assert integrate.switch_time(pair, reader, 0, 0.5, s.units, 0) is None
+    assert integrate.switch_time(pair, reader, 0, 1, units, 0) == edge
+    assert integrate.switch_time(pair, reader, 0, 0.5, units, 0) is None

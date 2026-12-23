@@ -150,8 +150,8 @@ def _many_instances(node, units):
 @pytest.mark.parametrize('number', NUMBERS, ids=list(NUMBERS))
 @pytest.mark.parametrize('evaluate', [_one_instance, _many_instances], ids=['one instance', 'arrays'])
 def test_a_registry_converts_a_unit_literal_one_time(monkeypatch, number, evaluate):
-    """The function of a node and the evaluator of many instances (`core/arrays`, which the method
-    of a family uses) each convert the literal one time for a registry, to the number that a
+    """The function of a node and the evaluator of many instances (`core/arrays`, which the lines
+    use) each convert the literal one time for a registry, to the number that a
     conversion at each evaluation gave."""
     units = UnitSystem(CUPS)
     node = texts.read(f"x.level + q({number}, 'cup')")

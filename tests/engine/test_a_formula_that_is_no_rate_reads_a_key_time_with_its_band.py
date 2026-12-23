@@ -12,7 +12,7 @@ condition changes where the time enters the band of K (W18). The request of a fl
 `price` at K. So does a stage that reads the request. A key whose band lasts no more than the crossing
 tolerance changes at the key time itself, for a watched condition, as `t >= K` does.
 
-Each case runs on each of the six methods, with a key time that is round and one that is not, with
+Each case runs on each of the methods, with a key time that is round and one that is not, with
 the price rising and falling at K, and with the members of `Tier` made in the order of their keys or in
 the other order. The expected values and times come from the rule, by arithmetic
 (`tests/comparison_bands.py`), and the oracle (tests/reference) gives each value exactly, and each time
@@ -28,7 +28,7 @@ import pytest
 
 from napkin.engine import read, run
 from napkin.engine.timeline import Plan, Run, dumps, loads, resume
-from napkin.engine.timeline.plan import COMPONENT, DECLARED, FAMILY, LINES, MOVING_DECLARED, SPARSE
+from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
 from napkin.program.build import (
     SOURCE,
     Builder,
@@ -64,7 +64,7 @@ from tests.reference.from_program import run_of, value_at
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 NUMERICS = Configuration(Request(1)).numerics
-METHODS = (SPARSE, COMPONENT, MOVING_DECLARED, DECLARED, LINES, FAMILY)
+METHODS = (SPARSE, MOVING_DECLARED, DECLARED, LINES)
 KEYS = {'round': Fraction(1000), 'not-round': Fraction('1234.5678')}
 PRICE, RELAY, REQUEST = Key('t2', ('price',)), Key('t2', ('relay',)), Key('t2', ('feed', 'request'))
 # What a stage reads first, before any write of the stage, at each time: the price (`p`), which it reads
@@ -304,7 +304,7 @@ def test_a_key_time_whose_band_lasts_no_more_than_the_crossing_tolerance_changes
 @pytest.mark.parametrize(
     'place', [1, 2, 3], ids=['half-a-band-before', 'a-fifth-of-a-band-before', 'key-time']
 )
-@pytest.mark.parametrize('method', [SPARSE, FAMILY, DECLARED])
+@pytest.mark.parametrize('method', [SPARSE, LINES, DECLARED])
 def test_a_run_stopped_at_a_stage_inside_the_band_resumes_to_the_run_that_did_not_stop(method, place, step):
     """The run stops at a stage inside the band of the key time (or at its second step), and resumes from
     its checkpoint file or in place: the record, what the stages read and when the watched conditions
@@ -374,18 +374,9 @@ def natural(collection, method, cursor):
     return b.finish(), Configuration(Request(1002), method=method)
 
 
-# Family holds a connected set of one flow only (docs/engine/README.md, "Connected sets and methods"),
-# and the flows into `water` are two: the flows run on the other five methods.
-PAIRS = [
-    (method, collection)
-    for method in METHODS
-    for collection in NATURAL
-    if (method, collection) != (FAMILY, 'flows')
-]
-
-
 @pytest.mark.parametrize('inside', [True, False], ids=['inside-the-band', 'past-the-band'])
-@pytest.mark.parametrize(('method', 'collection'), PAIRS)
+@pytest.mark.parametrize('collection', NATURAL)
+@pytest.mark.parametrize('method', METHODS)
 def test_a_formula_that_is_no_rate_reads_a_natural_key_with_its_band(method, collection, inside):
     """A key half a band below the natural key of the later member (the start of an occurrence at 1000 h,
     the creation number 1 of a flow) selects that member, for a reader that is no rate: a stage before

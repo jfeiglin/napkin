@@ -78,6 +78,8 @@ Use the original engine to resume a checkpoint from an older build.
 - A model made only of tanks that drain in proportion to their level is slower without its formula: 10
   tanks take 1.0 s in place of 0.14 s. The time now grows with the horizon
   ([measurements](docs/design/measurements.md#the-cost-of-no-closed-form)).
+- A level that grows toward the largest float (1.8e308) stops the run at about a fifth of it, with the kind
+  `chattering`: a sum inside the solver passes the largest float first. A formula reached it before.
 - The checkpoint of a set inside a step has a new layout. Resume a checkpoint of an older build with that
   build.
 - The method Family is deleted. Lines runs its sets, and `Configuration(method='family')` still works, as

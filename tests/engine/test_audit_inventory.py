@@ -316,21 +316,20 @@ def test_a_store_range_inverted_within_the_band_is_a_single_physical_point():
     assert value_at(oracle, program, key, 1) == expected
 
 
-@pytest.mark.parametrize('sharing', ['component', 'sparse', 'declared'])
+@pytest.mark.parametrize('sharing', ['local', 'declared'])
 def test_small_curved_delivery_keeps_its_shape_beside_a_large_store_bound(sharing):
     """A request of 0.001 t² L/h delivers 0.00025 L/h at half an hour and cumulatively t³/3000 L."""
     b = Builder(UNITS)
     hours = t / q(1, 'h')
-    cap = endpoint(capacity=q(1, 'L/h')) if sharing == 'sparse' else None
     tank = b.entity(
         'tank',
-        value('water', 'L', 0, lower=0, upper=1_000_000_000, inflow=cap),
+        value('water', 'L', 0, lower=0, upper=1_000_000_000),
         flow('fill', SOURCE, this.water, request=formula(q(0.001, 'L/h') * hours * hours)),
     )
     if sharing == 'declared':
         b.entity('provider', solver('dispatch', given('fill', tank.fill), solve_for(local.fill.actual_rate)))
     program = b.finish()
-    record = run(program, Configuration(Request(1), method='sparse' if sharing == 'sparse' else None))
+    record = run(program, Configuration(Request(1)))
     assert record.failure is None
     fill, stock = read(record, program, ['tank.fill.actual_rate', 'tank.water'], [0.5, 1])
     assert fill.values == pytest.approx((0.00025, 0.001), abs=1e-10, rel=0)

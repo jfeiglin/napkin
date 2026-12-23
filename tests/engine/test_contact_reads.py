@@ -18,7 +18,7 @@ sides. For each piece it asks each way for the motion of its part of the differe
   held them (`core/expr.py`). The run keeps them (`Triggers._edges`), so what the engine keeps by
   node finds them again.
 
-The three methods that move, each on a small program with a trigger on a store on a curve.
+The two methods that move, each on a small program with a trigger on a store on a curve.
 """
 
 import collections
@@ -70,7 +70,7 @@ yard:
         after 0 h:
             this.seen = this.a
 """
-CASES = {'sparse': TANKS, 'component': TANKS, 'moving_declared': SOLVED}
+CASES = {'sparse': TANKS, 'moving_declared': SOLVED}
 
 
 def machine(method):
@@ -120,8 +120,7 @@ def searches(monkeypatch):
 
     monkeypatch.setattr(Triggers, '_contact', counted_contact)
     monkeypatch.setattr(Triggers, 'side', counted_side)
-    for name in ('of_step', 'of_exponential'):
-        monkeypatch.setattr(dense, name, counted_form(getattr(dense, name)))
+    monkeypatch.setattr(dense, 'of_step', counted_form(dense.of_step))
     for cls in {each for way in WAYS.values() for each in way.__mro__ if 'motion' in vars(each)}:
         if not getattr(vars(cls)['motion'], '__isabstractmethod__', False):
             monkeypatch.setattr(cls, 'motion', _counted_motion(vars(cls)['motion'], found, depth))
@@ -174,7 +173,7 @@ def test_a_way_prepares_the_motion_of_its_part_one_time_for_a_search(method, sea
 
 
 def test_the_weights_of_a_side_are_made_one_time_between_two_moments(monkeypatch):
-    run = machine('component')
+    run = machine('sparse')
     run.run()
     reader = run.triggers
     node = next(node for key, node in reader.watched() if key[0] != 'assert').operands[0]
@@ -219,7 +218,7 @@ def test_the_search_of_an_assertion_keeps_the_nodes_of_its_edges(monkeypatch):
 
     monkeypatch.setattr(Triggers, '_contact', kept)
     monkeypatch.setattr(Triggers, 'predict_all', counted)
-    record = machine('component').run()
+    record = machine('sparse').run()
     assert record.failure is None
     assert len([nodes for nodes in predictions if nodes]) >= 2
     assert alive[-1] and all(alive[-1])
@@ -228,6 +227,6 @@ def test_the_search_of_an_assertion_keeps_the_nodes_of_its_edges(monkeypatch):
 def test_a_motion_has_no_dictionary_and_adds_as_before():
     one = dense.Motion(1.0, 2.0, 3.0, 4.0, 5.0, 6.0)
     assert not hasattr(one, '__dict__')
-    assert one + dense.line(2.0, -1.0, 3.0) == dense.Motion(3.0, 1.0, 3.0, 7.0, 7.0, 6.0, 3.0)
+    assert one + dense.line(2.0, -1.0, 3.0) == dense.Motion(3.0, 1.0, 3.0, 7.0, 7.0, 9.0)
     with pytest.raises(AttributeError):
         one.value = 0.0

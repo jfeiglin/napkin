@@ -45,7 +45,7 @@ def check(model, method, rates, volumes, *, solver=SOLVER):
         assert row.values == pytest.approx(tuple(map(float, expected)), abs=1e-9, rel=1e-9)
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 @pytest.mark.parametrize('cap', ['pipe', 'min'])
 def test_a_valve_opening_across_its_capacity(method, cap):
     opening = '2 L/h if t > 0.5 h else 0 L/h'
@@ -58,7 +58,7 @@ def test_a_valve_opening_across_its_capacity(method, cap):
     check(model, method, [0, 1, 1, 1], [0, F(1, 100), F(1, 2), F(3, 2)])
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_a_switch_compares_with_a_held_formula_that_chooses_its_operand(method):
     """The request switches where it meets a formula that chooses an input or zero, at 0.5 h; the
     choice has the larger floor of its arms (docs/language/numerics.md)."""
@@ -72,7 +72,7 @@ def test_a_switch_compares_with_a_held_formula_that_chooses_its_operand(method):
     check(model, method, [0, 1, 1, 1], [0, F(1, 100), F(1, 2), F(3, 2)])
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_a_stock_switch_reselects_each_enclosing_operand_and_keeps_the_outgoing_slope(method):
     # driver = t². At the switch, max jumps from 1/4 to 2, min from 1/4 to 1,
     # and the outer if selects the moving rate t + 1/2. Neither outer limit was crossed on approach.
@@ -104,7 +104,7 @@ def test_a_stock_switch_reselects_each_enclosing_operand_and_keeps_the_outgoing_
     )
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_a_closing_valve_can_remain_on_its_outer_floor(method):
     # The outer max jumps to a tie and stays there. The other arm of the conditional
     # would divide by zero at closing time and must never be evaluated.

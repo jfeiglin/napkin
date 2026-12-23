@@ -8,7 +8,7 @@ from tests.engine.test_threshold_transfer_placement import use_method
 from tests.reference.from_program import run_of, value_at
 
 
-@pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'moving_declared'])
 @pytest.mark.parametrize(
     ('condition', 'expected'),
     [

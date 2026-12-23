@@ -164,8 +164,7 @@ box:
             this.x = 0
 box.tick.start()
 """,
-    # A stock with a moment inside its step: the model of tests/engine/test_sparse_prefix.py, which
-    # runs it on Sparse. Here it runs on the method that the plan chooses, Component since L3.
+    # A stock with a moment inside its step: the model of tests/engine/test_sparse_prefix.py.
     'sparse_tank': """scenario "A moment inside a step"
     horizon 2 h
 tank:

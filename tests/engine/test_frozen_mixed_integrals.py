@@ -15,7 +15,7 @@ ALLOWANCE = Fraction(1, 10)
 MEANS = (repr(math.nextafter(0.1, 0)), '0.1', repr(math.nextafter(0.1, math.inf)))
 
 
-@pytest.mark.parametrize('method', ['lines', 'declared', 'component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'declared', 'sparse', 'moving_declared'])
 @pytest.mark.parametrize('mean', MEANS, ids=['just-below', 'equal', 'just-above'])
 def test_frozen_limit_uses_only_the_accepted_amount_of_its_physical_leg(method, mean):
     # At t=1 h the occurrence freezes and its one incoming leg opens. The buffer

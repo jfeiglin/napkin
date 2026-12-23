@@ -76,9 +76,8 @@ def test_entry_is_the_first_nonnegative_time_in_band_with_bounded_work(at, monke
         assert gap < -band
 
 
-@pytest.mark.parametrize('method', [None, 'family', 'lines'])
 @pytest.mark.parametrize('guarded', [True, False])
-def test_a_failed_column_does_not_leave_a_row_waiting_for_itself(method, guarded):
+def test_a_failed_column_does_not_leave_a_row_waiting_for_itself(guarded):
     request = 'this.picked / (1 h)'
     if guarded:
         request += ' if this.i >= 0 else 0 L/h'
@@ -98,7 +97,7 @@ two: Row
 """,
         UNITS,
     )
-    record = run(model.program, replace(model.configuration, method=method))
+    record = run(model.program, model.configuration)
     if guarded:
         assert record.failure is None
         assert [row.values for row in read(record, model.program, ['one.amount', 'two.amount'], [1])] == [

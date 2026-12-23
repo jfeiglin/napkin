@@ -25,7 +25,7 @@ X0, CAPACITY = 10.0, 1000.0  # people at the start, and the most that the popula
 GROWTH = 0.5 / YEAR_H  # per hour: half a year's growth rate
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_an_explicit_time_pulse_supplies_its_integral(method):
     source = """scenario "A short delivery"
     horizon 4 h

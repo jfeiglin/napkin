@@ -14,7 +14,7 @@ from napkin.program.record import Key
 from tests.reference.from_program import run_of, value_at
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
-METHODS = ('family', 'lines', 'declared', 'sparse')
+METHODS = ('lines', 'declared', 'sparse')
 
 
 def _data(seed):

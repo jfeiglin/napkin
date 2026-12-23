@@ -7,16 +7,15 @@ import pytest
 
 from napkin.engine import read
 from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.ways import WAYS
+from napkin.engine.timeline.plan import RUNS
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from tests.engine.resume_parity import assert_resume_parity
 
 
-@pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 def test_accepted_leg_amounts_use_the_actual_allocation_through_resume(method):
-    moving = WAYS[method].moves
-    declared = method in ('declared', 'moving_declared')
+    declared, moving = RUNS[method]
     ceiling = 'formula(1 L/h + t * 1 L/h/h)' if moving else '1 L/h'
     source = f"""scenario "Constrained delivery"
     horizon 1 h

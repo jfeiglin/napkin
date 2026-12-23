@@ -77,10 +77,10 @@ from itertools import pairwise
 import pytest
 
 from napkin.engine import run
-from napkin.engine.timeline.plan import COMPONENT, FAMILY, LINES, SPARSE, Plan
+from napkin.engine.timeline.plan import LINES, SPARSE, Plan
 from napkin.engine.timeline.run import Run
 from napkin.engine.timeline.triggers import Triggers
-from napkin.program.build import SOURCE, Builder, flow, named, q, start, t, this, value
+from napkin.program.build import SOURCE, Builder, flow, formula, named, q, start, t, this, value
 from napkin.program.canonical import value_bytes
 from napkin.program.config import Configuration, Request
 from tests.engine.test_checkpoints import UNITS, alarm, ticks
@@ -103,16 +103,24 @@ CLOCK = 1.0  # the stage of the clock of `near`
 LEVELS = (0.123456789, 0.3, 0.55555555555, 0.7, 0.9, 0.999999991)
 
 
-def filling(n, level):
+def filling(n, level, method):
     """A tank fills at 2 L/h from 0 L; a trigger watches `water >= level + t * 1 L/h`, which holds from
-    `level` hours; `n` ticks come at 0.1 h to n/10 h."""
+    `level` hours; `n` ticks come at 0.1 h to n/10 h. On Sparse the request reads the tank, times zero,
+    so its level is a curve."""
+    ask = q(2, 'L/h')
     b = Builder(UNITS)
     b.entity(
         'tank',
         value('water', 'L', 0, scale=q(1, 'L')),
         value('ticks', '', 0),
         value('alarms', '', 0),
-        flow('fill', SOURCE, this.water, request=q(2, 'L/h'), capacity=q(2, 'L/h')),
+        flow(
+            'fill',
+            SOURCE,
+            this.water,
+            request=formula(ask + 0 * this.water / q(1, 'h')) if method == SPARSE else ask,
+            capacity=ask,
+        ),
         ticks(*(k / 10 for k in range(1, n + 1))),
         alarm(this.water >= q(level, 'L') + t * q(1, 'L/h')),
     )
@@ -183,7 +191,7 @@ def test_near_has_one_moment_at_its_fire_and_none_after_it_in_its_band(n, monkey
     assert value_bytes(checked) == value_bytes(again)
 
 
-@pytest.mark.parametrize('method', [SPARSE, COMPONENT, FAMILY, LINES])
+@pytest.mark.parametrize('method', [SPARSE, LINES])
 @pytest.mark.parametrize('level', LEVELS)
 def test_a_trigger_that_fires_at_its_crossing_makes_one_moment_there(method, level):
     """With each number of ticks: one fire, at the crossing, and no two moments within the crossing
@@ -191,7 +199,7 @@ def test_a_trigger_that_fires_at_its_crossing_makes_one_moment_there(method, lev
     configuration = Configuration(Request(1.1), method=method)
     crossing = configuration.numerics.crossing
     for n in range(10):
-        record, found = moments(filling(n, level), configuration)
+        record, found = moments(filling(n, level, method), configuration)
         assert record.failure is None
         (fire,) = fires(record)
         assert fire == pytest.approx(level, rel=0, abs=crossing)

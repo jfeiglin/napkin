@@ -19,13 +19,12 @@ change of the difference over 22 crossing tolerances.
 - `time`: `water >= 5.3e-9 L + t * (3.299999998 L / (1 h))`, a store against a line of the time;
 - `stores`: `water >= other`, where `other` fills at 3.299999998 L/h from 5.3e-9 L.
 
-A clock stage comes at L, at each of 45 positions from 8 crossing tolerances before the first firing
-of the program with no clock to 3 after it, on each method. On the lines of the family, the lines,
-the component and the declared solvers the root of the line is not exact (`_exact_root`): it is the
-secant of two reads; on the sparse integrator the store is on a curve. Each record is the record of
-the run that makes each prediction at each moment, bit for bit, and so is the record of the checked
-run. With a bound of no width (as if two searches placed one change within the crossing tolerance),
-the checked run stops on the program of the sparse integrator with L at 1.000000355 h.
+A clock stage comes at L, at each of 45 positions from 8 crossing tolerances before the first firing of
+the program with no clock to 3 after it, with the tank on a line and on a curve (`FILLS`). On a line
+the root is not exact (`_exact_root`): it is the secant of two reads. Each record is the record of the
+run that makes each prediction at each moment, bit for bit, and so is the record of the checked run.
+With a bound of no width (as if two searches placed one change within the crossing tolerance), the
+checked run stops at some of the positions.
 
 Two surfaces of the walk alone (`locate.first_change`, "Two searches of one change"): a root that a
 search places where its read is within the band of the operands, on a piece of its own that starts
@@ -37,7 +36,6 @@ at or after the bound of the walk.
 from __future__ import annotations
 
 import math
-from dataclasses import replace
 
 import pytest
 
@@ -46,11 +44,10 @@ from napkin.engine.continuous import dense
 from napkin.engine.continuous.dense import Motion
 from napkin.engine.failures import InternalFault
 from napkin.engine.numerics import ROOT_TOLERANCE
-from napkin.engine.timeline import triggers
-from napkin.engine.timeline.plan import SPARSE
+from napkin.engine.timeline import Plan, Run, triggers
+from napkin.engine.timeline.plan import LINES, SPARSE
 from napkin.model.compile import compile_text
 from napkin.program.canonical import value_bytes
-from napkin.program.config import METHODS
 from tests.engine.test_kept_predictions import as_before
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
@@ -59,7 +56,7 @@ TANK = """scenario "Two searches of one change"
 tank:
     water: L = 0 L in [0,] scale 1 L
 {other}    flow fill: SOURCE -> this.water
-        request = 3.3 L/h
+        request = {ask}
 {more}    full = event():
         when {condition}:
             this.full.start()
@@ -73,6 +70,9 @@ PROGRAMS = {
         'condition': 'this.water >= this.other',
     },
 }
+# The request of the fill, and the method that its tank then runs on: a request that reads the tank, times
+# zero, makes its set move, so the solver gives the same line as curves.
+FILLS = {LINES: '3.3 L/h', SPARSE: 'formula(3.3 L/h + 0 * this.water / (1 h))'}
 CLOCK = """    clock = event():
         after {at!r} h
 tank.clock.start()
@@ -83,20 +83,22 @@ POSITIONS = [k / 4 for k in range(-32, 13)]
 
 def program(name, method, at=None):
     clock = '' if at is None else CLOCK.format(at=at)
-    case = compile_text(TANK.format(clock=clock, **PROGRAMS[name]), UNITS)
-    return case.program, replace(case.configuration, method=method)
+    case = compile_text(TANK.format(clock=clock, ask=FILLS[method], **PROGRAMS[name]), UNITS)
+    return case.program, case.configuration
 
 
 def fired(record):
     return [entry.t for entry in record.trace if entry.kind == 'fire']
 
 
-@pytest.mark.parametrize('method', METHODS)
+@pytest.mark.parametrize('method', FILLS)
 @pytest.mark.parametrize('name', sorted(PROGRAMS))
 def test_the_kept_run_is_the_run_that_makes_each_prediction_at_each_moment_wherever_the_moment_is(
     name, method, monkeypatch
 ):
-    first = fired(run(*program(name, method)))[0]
+    machine = Run(Plan.of(*program(name, method)))
+    first = fired(machine.run())[0]
+    assert machine.ways.instance_of('tank.fill').method == method
     crossing = program(name, method)[1].numerics.crossing
     for k in POSITIONS:
         made = program(name, method, first + k * crossing)
@@ -112,20 +114,20 @@ def test_the_kept_run_is_the_run_that_makes_each_prediction_at_each_moment_where
         assert value_bytes(checked) == value_bytes(record), k
 
 
-def test_the_checked_run_refuses_a_bound_of_no_width(monkeypatch):
-    """With a bound of no width, the kept prediction is not searched from now before the moment at
-    1.000000355 h, and the search from now places the band entry up to there: the checked run stops."""
-    made = program('time', SPARSE, 1.000000355)
-    with monkeypatch.context() as patch:
-        as_before(patch)
-        before = run(*made)
-    assert value_bytes(run(*made)) == value_bytes(before)
+@pytest.mark.parametrize('method', FILLS)
+def test_the_checked_run_refuses_a_bound_of_no_width(method, monkeypatch):
+    """With a bound of no width, the kept prediction is not searched from now before the moment at the
+    clock stage, and at some of its positions the search from now places the band entry up to there: the
+    checked run stops."""
+    first = fired(run(*program('time', method)))[0]
+    crossing = program('time', method)[1].numerics.crossing
     none = lambda tolerance, roundoff, slope: 0.0  # noqa: E731
     monkeypatch.setattr(locate, 'spread', none)
     monkeypatch.setattr(triggers, 'spread', none)
     monkeypatch.setattr(failures, 'FAST_PATHS_CHECKED', True, raising=False)
-    failure = run(*made).failure
-    assert failure is not None and failure.detail('kind') == InternalFault.kind
+    failures_ = (run(*program('time', method, first + k * crossing)).failure for k in POSITIONS)
+    stopped = next(failure for failure in failures_ if failure is not None)
+    assert stopped.detail('kind') == InternalFault.kind
 
 
 def walk(g, motion, band, start, end, early=None, settles=False, breaks=()):

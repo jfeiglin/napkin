@@ -65,9 +65,7 @@ PATHS = ('write', 'stock', 'stop', 'start', 'finish', 'contact', 'inside', 'swit
 GOES_ON = {'write': 2, 'start': 2, 'finish': 2, 'contact': 2, 'inside': 2, 'switch': 1.999}
 # The paths whose program a method cannot hold (`method_cannot_hold`).
 CANNOT = {
-    'family': {'start', 'finish', 'inside', 'switch'},
     'lines': {'switch'},
-    'component': {'contact'},
     'declared': {'switch'},
     'sparse': set(),
     'moving_declared': set(),

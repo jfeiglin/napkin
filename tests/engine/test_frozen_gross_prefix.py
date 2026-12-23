@@ -13,7 +13,7 @@ from tests.engine.resume_parity import assert_resume_parity
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 
 
-@pytest.mark.parametrize('kind', ['held', 'component', 'sparse'])
+@pytest.mark.parametrize('kind', ['held', 'sparse'])
 def test_frozen_failure_tracks_each_direction_after_a_join_and_departure(kind):
     # An initial pulse spends 0.025 L of a retired occurrence's incoming allowance.
     # Its pipe then departs and a pair of opposing legs join. Net transport is zero,

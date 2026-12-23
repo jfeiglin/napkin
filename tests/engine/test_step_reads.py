@@ -10,22 +10,21 @@ and the network of the set for one rate. The answers that a set publishes and th
 books take evaluated the dense output again beside the reads of the same time. And a rate found its
 row with a search of a list.
 
-The rule (`way.MovingTransfers`): the last state that a dense output gave is kept, by the output and
-the time (`_dense`), and each read of the state of a step takes it there. The last amounts of the
-legs are kept, by the output and the two ends (`_amounts`). On Sparse and Component, the last answer
-of the network to a read of the rates is kept, by the time, the state and what the set decided
-(`Sparse._read_values`). Each is read-only, and no checkpoint holds them. A read at another time, of
-another step or after another decision evaluates again. A set that follows the steps of another way
-(a set with no stores whose settings read the rates of another set) evaluates its rates at each read:
-what it reads can change with no change of that key. A declared solver whose problem moves forms and
-solves its problem one time for the reads of one time (S7, S9), and each read reads what the problem
-reads of the run again (`Former.same`).
+The rule (`way.MovingTransfers`): the last state that a dense output gave is kept, by the output and the
+time (`_dense`), and each read of the state of a step takes it there. The last amounts of the legs are
+kept, by the output and the two ends (`_amounts`). On Sparse, the last answer of the network to a read
+of the rates is kept, by the time, the state and what the set decided (`Sparse._read_values`). Each is
+read-only, and no checkpoint holds them. A read at another time, of another step or after another
+decision evaluates again. A set that follows the steps of another way (a set with no stores whose
+settings read the rates of another set) evaluates its rates at each read: what it reads can change with
+no change of that key. A declared solver whose problem moves forms and solves its problem one time for
+the reads of one time (S7, S9), and each read reads what the problem reads of the run again
+(`Former.same`).
 
-The three methods that move, each on a small program that an event stops at 1 h, inside a step: the
-sparse integrator on a step of its solver, the component on a closed form, and a declared solver
-whose problem moves on its segment. The checked run (`failures.FAST_PATHS_CHECKED`) evaluates each
-read of the rates and compares it with the kept answer.
-"""
+The two methods that move, each on a small program that an event stops at 1 h, inside a step: the sparse
+integrator on a step of its solver, and a declared solver whose problem moves on its segment. The
+checked run (`failures.FAST_PATHS_CHECKED`) evaluates each read of the rates and compares it with the
+kept answer."""
 
 from dataclasses import replace
 from pathlib import Path
@@ -73,7 +72,6 @@ yard.pause.start()
 # The method, the text of its program, and the class of the dense output of its step at 1 h.
 CASES = {
     'sparse': (TANKS, '_Solution'),
-    'component': (TANKS, 'MatrixExponential'),
     'moving_declared': (SOLVED, 'OdeSolution'),
 }
 # The tanks, and an event at 2 h whose stage reads two rates of the tanks.
@@ -182,9 +180,8 @@ def test_the_levels_and_the_rates_of_one_time_evaluate_the_step_one_time(method,
     assert calls == [(t,)]
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse'])
-def test_the_rates_of_one_time_evaluate_the_network_one_time(method, monkeypatch):
-    run, way = stopped(method)
+def test_the_rates_of_one_time_evaluate_the_network_one_time(monkeypatch):
+    run, way = stopped('sparse')
     t, solution = run.now, way.pending.solution
     with way._reading_rates():
         primary, carried = way.values(t, np.array(solution(t), dtype=float))
@@ -202,9 +199,8 @@ def test_the_rates_of_one_time_evaluate_the_network_one_time(method, monkeypatch
     assert len(evaluations) == 1
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse'])
-def test_a_rate_read_at_another_time_or_after_another_decision_evaluates_again(method, monkeypatch):
-    run, way = stopped(method)
+def test_a_rate_read_at_another_time_or_after_another_decision_evaluates_again(monkeypatch):
+    run, way = stopped('sparse')
     t, name = run.now, rates(way)[0]
     later = 0.5 * (t + way.pending.end)
     evaluations = counted(monkeypatch, type(way), 'values')
@@ -234,9 +230,8 @@ def test_the_rates_of_a_set_that_follows_another_way_are_evaluated_at_each_read(
     assert evaluations.count(mirror) == 3 and evaluations.count(yard) == 1
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse'])
-def test_a_kept_answer_that_differs_from_the_answer_now_stops_the_checked_run(method, monkeypatch):
-    run, way = stopped(method)
+def test_a_kept_answer_that_differs_from_the_answer_now_stops_the_checked_run(monkeypatch):
+    run, way = stopped('sparse')
     t, name = run.now, rates(way)[0]
     monkeypatch.setattr(failures, 'FAST_PATHS_CHECKED', True, raising=False)
     evaluations = counted(monkeypatch, type(way), 'values')
@@ -326,16 +321,13 @@ def test_a_moment_that_reads_a_level_and_a_published_rate_evaluates_the_step_one
     assert times.count(1.0) == 1
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse'])
-def test_the_kept_rates_and_the_rates_made_again_give_one_run(method, monkeypatch):
-    """The tanks, stopped at 1 h and resumed to 6 h, with the set that follows them (the component
-    cannot hold a set with no stores): with the kept answers to the reads of the rates, and with each
-    read made again and compared."""
-    text = FOLLOWED if method == 'sparse' else WATCHED
+def test_the_kept_rates_and_the_rates_made_again_give_one_run(monkeypatch):
+    """The tanks, stopped at 1 h and resumed to 6 h, with the set that follows them: with the kept
+    answers to the reads of the rates, and with each read made again and compared."""
 
     def outcome():
-        model = compile_text(text, UNITS)
-        configuration = replace(model.configuration, method=method)
+        model = compile_text(FOLLOWED, UNITS)
+        configuration = replace(model.configuration, method='sparse')
         run = Run(Plan.of(model.program, configuration), (Breakpoint('yard.pause.step[0]'),))
         stop = run.run()
         assert isinstance(stop, Checkpoint) and stop.stop.t == 1

@@ -12,7 +12,7 @@ from dataclasses import replace
 import pytest
 
 from napkin.engine import failures, methods_for, run
-from napkin.engine.timeline.ways import WAYS
+from napkin.engine.timeline.plan import RUNS
 from napkin.model.compile import compile_text
 from napkin.program.canonical import value_bytes
 
@@ -85,7 +85,7 @@ def _cases():
         (listed,) = methods_for(held.program, held.configuration).values()
         for method in listed:
             name = f'{method}: {request}' + ', solved' * bool(solver)
-            yield pytest.param(moving if WAYS[method].moves else held, method, id=name)
+            yield pytest.param(moving if RUNS[method][1] else held, method, id=name)
 
 
 @pytest.mark.parametrize(('model', 'method'), tuple(_cases()))

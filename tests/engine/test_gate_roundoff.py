@@ -52,7 +52,6 @@ def test_a_gate_on_a_stock_that_empties_opens_where_it_empties_whatever_the_sign
 
     monkeypatch.setattr(triggers.Triggers, 'side', rounded)
     model = compile_text(BACKLOG, {'L': {'volume': 1}, 'h': {'time': 1}})
-    # The sparse integrator, not a component.
     record = Run(Plan.of(model.program, Configuration(Request(20), method='sparse'))).run()
     assert record.failure is None
     (release,) = [entry.t for entry in record.trace if entry.kind == 'release']

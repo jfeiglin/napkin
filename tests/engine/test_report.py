@@ -205,7 +205,7 @@ def test_a_status_display_reads_the_rating_and_the_text_of_its_case():
 def test_a_stopped_run_reads_up_to_its_stop_and_says_so():
     """A tank of 10 L drains at 2 L/h and the run stops at a breakpoint at 2 h: the report of its record
     so far reads 8 L and 6 L at 1 h and 2 h, and a time after the stop is unavailable with the reason."""
-    case = SCENARIOS['family']()
+    case = SCENARIOS['steady']()
     stopped = run(case.program, case.configuration, (Breakpoint('tank.tick.step[1]'),))
     found = report(stopped.record, case.program, case.configuration, ['tank.water'], [1, 2, 3])
     assert found.end == 2 and found.stopped.startswith(

@@ -15,7 +15,7 @@ from tests.engine.test_threshold_transfer_placement import use_method
 from tests.reference.from_program import run_of, value_at
 
 
-@pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('upper', [False, True], ids=['floor', 'ceiling'])
 @pytest.mark.parametrize(
     'larger,smaller,leaves',
@@ -86,7 +86,7 @@ yard:
     assert value_at(oracle, model.program, Key('yard', ('stock',)), 1) == initial + net
 
 
-@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('upper', [False, True], ids=['floor', 'ceiling'])
 def test_one_way_traffic_can_leave_a_bound_even_at_a_tiny_rate(method, upper):
     opening = '0.0000000001' if upper else '0'
@@ -172,7 +172,7 @@ yard.inspect.start()
         assert drain.values == (float(output_rate),) * 3
 
 
-@pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 def test_a_held_faces_history_keeps_its_level_while_its_legs_run(method):
     text = """scenario "A capped inlet at a full tank"
     horizon 40 h
@@ -203,7 +203,7 @@ yard:
     assert residue == pytest.approx(-total, rel=0, abs=math.ulp(0.01))
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_a_store_released_from_its_floor_follows_the_closed_form(method):
     # The stock is held empty until the inflow passes the outflow, at 0.5 h. Its release is found on
     # the trajectory with the store still held; the next segment then starts with it free, and each

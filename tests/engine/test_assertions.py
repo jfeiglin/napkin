@@ -139,20 +139,18 @@ def test_a_failed_stage_records_the_paid_prefix_of_an_unrelated_solver():
     live = Run(Plan.of(b.finish(), Configuration(Request(3), method='sparse')))
     record = live.run()
     assert record.failure is not None and record.end == 1
-    assert live.ways.sets[live.ways.set_of['tank.water']][0].way == 'sparse'
+    assert live.ways.sets[live.ways.set_of['tank.water']][0].method == 'sparse'
     water = record.history(Key('tank', ('water',)))
     for at in (0.8, 0.9, 1):
         assert water.at(at) == pytest.approx(10 - at - at**2 / 2, abs=1e-9, rel=0)
 
 
 @pytest.mark.parametrize('factor', [1e-9, 1e-7], ids=['tight', 'wide'])
-@pytest.mark.parametrize('method', ['component', 'sparse'])
-def test_a_leak_breaks_an_inclusive_assertion_only_at_the_band_exit(factor, method):
+def test_a_leak_breaks_an_inclusive_assertion_only_at_the_band_exit(factor):
     b = Builder(UNITS)
-    settings = {'outflow': endpoint(capacity=q(10, 'L/h'))} if method == 'sparse' else {}
     b.entity(
         'vat',
-        value('stock', 'L', 1000, lower=0, **settings),
+        value('stock', 'L', 1000, lower=0),
         flow(
             'leak',
             this.stock,
@@ -163,10 +161,9 @@ def test_a_leak_breaks_an_inclusive_assertion_only_at_the_band_exit(factor, meth
     )
     numeric = Numerics(rtol=factor, atol_factor=factor / 10)
     program = b.finish()
-    forced = 'sparse' if method == 'sparse' else None
-    live = Run(Plan.of(program, Configuration(Request(2), numerics=numeric, method=forced)))
+    live = Run(Plan.of(program, Configuration(Request(2), numerics=numeric)))
     record = live.run()
-    assert live.ways.sets[live.ways.set_of['vat.stock']][0].way == method
+    assert live.ways.sets[live.ways.set_of['vat.stock']][0].method == 'sparse'
     exit_time = (1000 - 999.999) + factor * 999.999
     assert record.failure is not None and 'vat.assert[0]' in record.failure.detail('message')
     assert abs(record.failure.t - exit_time) <= numeric.crossing

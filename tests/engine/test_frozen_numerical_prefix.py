@@ -97,7 +97,6 @@ def assert_amount(record, mean, held):
         )
         for edge, label in [(-1, 'below'), (0, 'equal'), (1, 'above')]
         for method, held in [
-            ('component', False),
             ('sparse', False),
             ('moving_declared', False),
             ('sparse', True),

@@ -39,7 +39,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline.plan import COMPONENT, MOVING_DECLARED, SPARSE
+from napkin.engine.timeline.plan import MOVING_DECLARED
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SOURCE,
@@ -71,7 +71,6 @@ BAND = band(1000, NUMERICS)  # the band of the switch at 1000 L, in L, and in h 
 BREACH = band(0, NUMERICS, scale=1)  # the band of a request against zero, in L/h, and in h at 1 L/h per h
 # The engine gives the box in floats: it differs from the exact value by the roundoff of its steps.
 ROUNDOFF = Fraction(5, 10**10)
-METHODS = {'default': None, 'sparse': SPARSE, 'component': COMPONENT}
 
 MODEL = """scenario "A request below zero"
     horizon {horizon} h
@@ -102,9 +101,9 @@ SHARES = {'0.1': Fraction(1, 10), '0.2': Fraction(1, 5), '0.5': Fraction(1, 2), 
 OUTSIDE = {'1.1': Fraction(11, 10)}
 
 
-def staged(direction, share, side, method):
+def staged(direction, share, side):
     """The program of the tank `direction` whose stage sets the level `share` of the band from 1000 L,
-    `side` before or past the root, and its configuration for `method`."""
+    `side` before or past the root, and its configuration."""
     start, ends, rate, switch, sign = TANKS[direction]
     offset = share * BAND * (-sign if side == 'before' else sign)
     text = MODEL.format(
@@ -115,7 +114,7 @@ def staged(direction, share, side, method):
         stage=STAGED.format(to=_decimal(1000 + offset)),
     )
     found = compile_text(text, UNITS)
-    return found.program, replace(found.configuration, method=method)
+    return found.program, found.configuration
 
 
 def _decimal(value):
@@ -135,29 +134,27 @@ def stops_where_it_breaches(record, oracle, failure, at):
     assert record.end == record.failure.t
 
 
-@pytest.mark.parametrize('method', METHODS.values(), ids=METHODS)
 @pytest.mark.parametrize('side', ['before', 'past'])
 @pytest.mark.parametrize('share', SHARES.values(), ids=SHARES)
 @pytest.mark.parametrize('direction', TANKS)
 def test_a_request_that_a_stage_puts_below_zero_inside_the_band_stops_where_it_breaches(
-    direction, share, side, method
+    direction, share, side
 ):
     """Before the root, the level reaches the root `share` of a band after the stage, and the request
     breaches 1e-9 h later, inside the band; past the root, the request is below zero at the stage."""
-    program, configuration = staged(direction, share, side, method)
+    program, configuration = staged(direction, share, side)
     oracle, failure = run_of(program, configuration)
     at = STAGE + share * BAND + BREACH if side == 'before' else STAGE
     stops_where_it_breaches(run(program, configuration), oracle, failure, at)
 
 
-@pytest.mark.parametrize('method', METHODS.values(), ids=METHODS)
 @pytest.mark.parametrize('side', ['before', 'past'])
 @pytest.mark.parametrize('share', OUTSIDE.values(), ids=OUTSIDE)
 @pytest.mark.parametrize('direction', TANKS)
-def test_a_stage_out_of_the_band_changes_the_switch_at_its_root(direction, share, side, method):
+def test_a_stage_out_of_the_band_changes_the_switch_at_its_root(direction, share, side):
     """The run completes, as the oracle does: the box holds the integral of the request to the stage,
     then from the stage to the root (none past the root), to within the roundoff of the steps."""
-    program, configuration = staged(direction, share, side, method)
+    program, configuration = staged(direction, share, side)
     oracle, failure = run_of(program, configuration)
     assert failure is None
     exact = values_at(oracle, program, [TOTAL], [Fraction(1001)])[TOTAL][0]
@@ -167,14 +164,13 @@ def test_a_stage_out_of_the_band_changes_the_switch_at_its_root(direction, share
     assert abs(Fraction(found) - exact) <= ROUNDOFF, (found, float(exact))
 
 
-@pytest.mark.parametrize('method', METHODS.values(), ids=METHODS)
-def test_a_request_below_zero_with_no_switch_stops_where_it_breaches(method):
+def test_a_request_below_zero_with_no_switch_stops_where_it_breaches():
     """`(5 L - tank.level) / 1 h` asks 5 - t L/h: the run stops at 5 h and the band of the request."""
     text = MODEL.format(
         horizon=10, start=0, ends='SOURCE -> this.level', rate='(5 L - tank.level) / 1 h', stage=''
     )
     found = compile_text(text, UNITS)
-    program, configuration = found.program, replace(found.configuration, method=method)
+    program, configuration = found.program, replace(found.configuration)
     oracle, failure = run_of(program, configuration)
     stops_where_it_breaches(run(program, configuration), oracle, failure, 5 + BREACH)
 
@@ -217,12 +213,11 @@ plant:
 """
 
 
-@pytest.mark.parametrize('method', METHODS.values(), ids=METHODS)
-def test_a_request_below_zero_while_a_switch_rests_stops_where_it_breaches(method):
+def test_a_request_below_zero_while_a_switch_rests_stops_where_it_breaches():
     """The stock falls at 2 L/h and the spill, 10.6 L in 4 h, and rests on the switch of `make` at 10 L
     from 4 h; the spill asks (15 - t) / 20 L/h, and the run stops at 15 h and its band, 1e-9 h."""
     found = compile_text(RELAY, UNITS)
-    record = run(found.program, replace(found.configuration, method=method))
+    record = run(found.program, replace(found.configuration))
     at = 15 + band(0, NUMERICS, scale=Fraction(1, 20)) * 20
     assert record.failure is not None and record.failure.detail('kind') == 'bad_setting', record.failure
     assert abs(record.failure.t - float(at)) <= CROSSING, record.failure.t

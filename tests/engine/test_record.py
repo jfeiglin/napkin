@@ -12,8 +12,7 @@ import math
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.numerics import FIT_RELATIVE
-from napkin.engine.timeline.plan import COMPONENT, SPARSE
+from napkin.engine.timeline.plan import SPARSE
 from napkin.engine.timeline.record import Reader, key_of, unit_of
 from napkin.program.build import (
     BOOL,
@@ -205,19 +204,6 @@ def test_each_step_of_the_solver_records_the_cubic_that_it_computed(scale):
     assert worst <= record.manifest.numerics.rtol * 1000
     pieces = record.history(Key('basin', ('sink',))).pieces
     assert all(len(piece.curve.coefficients) == 4 for piece in pieces if piece.curve is not None)
-
-
-@pytest.mark.parametrize('scale', [None, 1e9])
-def test_the_closed_form_of_a_drain_is_within_the_tolerance_of_the_record(scale):
-    """The same basin on Component: one closed form over 2000 h with no moment, which the record fits
-    (`record.fitted`). Each reading inside its pieces is within the tolerance of the sink in the record:
-    atol_factor times its scale (one litre with none), or FIT_RELATIVE of what it holds."""
-    program = slow_drain(scale)
-    record = run(program, configured(2000, method=COMPONENT))
-    tolerance = max(record.manifest.numerics.atol_factor * (scale or 1), FIT_RELATIVE * 1000)
-    times = [k / 2 for k in range(4001)]
-    readings = at(record, program, 'basin.sink', *times)
-    assert max(abs(found - drained(t)) for t, found in zip(times, readings, strict=True)) <= tolerance
 
 
 def test_a_capacity_holds_the_rate_until_the_request_falls_below_it():

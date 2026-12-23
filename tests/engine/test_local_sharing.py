@@ -25,7 +25,7 @@ are left where each flow of capacity zero, each flow of a face that nothing feed
 nothing fills, a full one that nothing drains) and each capacity that its members cannot fill leave the
 part. Where the groups decide the fixed points, the search of the whole part finds the same ones.
 
-Each method shows the note of rule E in the trace with its answer: Lines, Component and Sparse.
+Each method shows the note of rule E in the trace with its answer: Lines and Sparse.
 """
 
 from __future__ import annotations
@@ -429,16 +429,16 @@ def ring(ticks=0):
 
 
 @pytest.mark.parametrize('ticks', [0, 3], ids=['alone', 'beside a ticker'])
-@pytest.mark.parametrize('method', ['lines', 'component', 'sparse'])
+@pytest.mark.parametrize('method', ['lines', 'sparse'])
 def test_each_method_traces_the_note_of_rule_e_with_its_answer(method, ticks):
     """The pipes of the ring (`ring`) can carry any common rate up to 1/2 L/h round it: rule E has more
     than one answer, and the greatest, 1/2 L/h, is theirs (the ruling R2), with its note, as in the
     reference. Each method traces the note with its answer: the lines at each moment that touches their
-    set (`Lines._noted`), and the component and the sparse integrator, which make an instant of the
-    network at each evaluation, with the decision of a segment (`Sparse._noted_sharing`). The trace has
-    one entry `settle`, at 0 h of the first flow of the part, whose note names the stores and the flows
-    of the part. The moments of a ticker leave the ring's set and its decision as they are
-    (`Way.stands`): no method traces the note again there."""
+    set (`Lines._noted`), and the sparse integrator, which makes an instant of the network at each
+    evaluation, with the decision of a segment (`Sparse._noted_sharing`). The trace has one entry
+    `settle`, at 0 h of the first flow of the part, whose note names the stores and the flows of the
+    part. The moments of a ticker leave the ring's set and its decision as they are (`Way.stands`): no
+    method traces the note again there."""
     program = ring(ticks)
     record = run(program, Configuration(Request(1), method=method))
     assert record.failure is None

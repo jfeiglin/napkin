@@ -9,7 +9,6 @@ surface, whose average rates have no unique answer.
 """
 
 import math
-from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -267,13 +266,11 @@ plant:
 """
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
-def test_two_relays_that_reach_their_switches_at_once_rest_each_at_its_own_alpha(method):
+def test_two_relays_that_reach_their_switches_at_once_rest_each_at_its_own_alpha():
     """a falls at 2 L/h to 10 L and b at 1 L/h to 5 L, both at 5 h. There a rests with α = 2/3 (σ− = 1,
     σ+ = -2) and b with α = 1/4 (σ− = 3, σ+ = -1): make_a gives 2 L/h and make_b 1 L/h, what each sells."""
     model = compile_text(RELAYS, UNITS)
-    configuration = replace(model.configuration, method=method)
-    record = run(model.program, configuration)
+    record = run(model.program, model.configuration)
     assert record.failure is None
     rests = {
         entry.part: (entry.t, dict(entry.details)['alpha']) for entry in record.trace if entry.kind == 'rest'
@@ -331,20 +328,19 @@ plant:
 """
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
 @pytest.mark.parametrize(
     ('start', 'opens'),
     [('5.00005', 0.25), ('5', 0.0), ('5.0000000000001', 0.0)],
     ids=['in-its-band', 'on-its-switch', 'on-its-switch-to-roundoff'],
 )
-def test_a_comparison_holds_its_band_off_its_switch_and_takes_its_side_on_it(method, start, opens):
+def test_a_comparison_holds_its_band_off_its_switch_and_takes_its_side_on_it(start, opens):
     """The band of `level > 5 L` is 1e-4 L (the scale 1e5 L), and the level rises at 2e-4 L/h. From
     5.00005 L, half the band above 5 L, the comparison is at equality, false, until the level leaves the
     band at 5.0001 L at 0.25 h (the band rule): the meter opens there. From 5 L, on the switch,
     σ− = σ+ = 2e-4 L/h, so the level crosses it (change 38): the meter opens at 0 h. 1e-13 L above 5 L is
     on the switch to the roundoff of the size of its band (`surfaces.on_switch`)."""
     model = compile_text(METER.format(start=start), UNITS)
-    record = run(model.program, replace(model.configuration, method=method))
+    record = run(model.program, model.configuration)
     assert record.failure is None
     (delivery,) = read(record, model.program, ['plant.delivery'], [0.2, 0.5, 1.0])
     assert delivery.values == pytest.approx([max(t - opens, 0.0) for t in (0.2, 0.5, 1.0)], abs=1e-9)

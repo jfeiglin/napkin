@@ -33,7 +33,7 @@ import pytest
 
 from napkin.engine import read, run
 from napkin.engine.timeline import Plan, Run, dumps, loads, resume
-from napkin.engine.timeline.plan import DECLARED, FAMILY, LINES, MOVING_DECLARED, SPARSE
+from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SINK,
@@ -220,12 +220,11 @@ def check(program, configuration, answer):
     return record
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['default', 'sparse'])
 @pytest.mark.parametrize('write', WRITES)
 @pytest.mark.parametrize('side', SIDES.values(), ids=SIDES)
 @pytest.mark.parametrize('name', READS)
-def test_a_stage_inside_the_band_leaves_the_switch_at_its_root(name, side, write, method):
-    check(*model(name, side, write, method), expected(name, side, write))
+def test_a_stage_inside_the_band_leaves_the_switch_at_its_root(name, side, write):
+    check(*model(name, side, write), expected(name, side, write))
 
 
 @pytest.mark.parametrize('method', [None, 'sparse'], ids=['default', 'sparse'])
@@ -234,7 +233,7 @@ def test_a_stage_inside_the_band_leaves_the_switch_at_its_root(name, side, write
 @pytest.mark.parametrize('name', READS)
 def test_a_level_that_stops_inside_the_band_starts_the_switch_on_the_band(name, side, write, method):
     """The tank stops at the stage, inside the band: the set of the flow is built again on a level that
-    holds (on the family, by default), where the two sides of the switch are equal, and again at the
+    holds (on the lines, by default), where the two sides of the switch are equal, and again at the
     later stage, which writes the factor."""
     program, configuration = model(name, side, write, method, stops=True)
     check(program, configuration, expected(name, side, write, stops=True))
@@ -299,8 +298,8 @@ def methods_at_the_horizon(program, configuration, *flows):
     return [machine.ways.instance_of(name).method for name in flows]
 
 
-def test_a_level_that_stops_leaves_the_flow_on_the_family_or_on_the_method_that_the_configuration_names():
-    assert methods_at_the_horizon(*model('le-rising', 1, 'same', stops=True), 'box.add') == [FAMILY]
+def test_a_level_that_stops_leaves_the_flow_on_the_lines_or_on_the_method_that_the_configuration_names():
+    assert methods_at_the_horizon(*model('le-rising', 1, 'same', stops=True), 'box.add') == [LINES]
     assert methods_at_the_horizon(*model('le-rising', 1, 'same', 'sparse', stops=True), 'box.add') == [SPARSE]
 
 
@@ -335,23 +334,18 @@ def feed_of(op, side, stops):
     return rates_of(before, 3 - before, 2 if op in ('<=', '>=') else 1, side, stops)
 
 
-@pytest.mark.parametrize('drains', [False, True], ids=['family', 'lines'])
 @pytest.mark.parametrize('write', WRITES)
 @pytest.mark.parametrize('side', SIDES.values(), ids=SIDES)
 @pytest.mark.parametrize('op', OPS)
-def test_held_lines_read_a_level_that_stops_inside_the_band_on_the_band(op, side, write, drains):
+def test_held_lines_read_a_level_that_stops_inside_the_band_on_the_band(op, side, write):
     """`s` fills (or drains) by the flow of an event that ends at the stage, inside the band; `t2` takes
     2 L/h while `s.water <op> 1000 L` holds, else 1 L/h, times `ops.factor`, which a stage at 1000.5 h
-    writes. With an outflow of 0.5 L/h, `t2` is a set of the lines; else a set of the family. From the
-    stage, the two sides of the comparison are equal."""
+    writes. From the stage, the two sides of the comparison are equal."""
     b = Builder(UNITS)
     ends = (this.water, SINK) if falls(op) else (SOURCE, this.water)
     fill = event('fill', flow('pipe', *ends, request=q(1, 'L/h')), after(q(float(stage_at(side)), 'h')))
     b.entity('s', value('water', 'L', 2000 if falls(op) else 0, lower=0), fill)
-    parts = [value('water', 'L', 100, lower=0)]
-    if drains:
-        parts.append(flow('out', this.water, SINK, request=q(0.5, 'L/h')))
-    b.entity('t2', *parts)
+    b.entity('t2', value('water', 'L', 100, lower=0))
     request = formula(ifelse(comparison_of(op), q(2, 'L/h'), q(1, 'L/h')) * named('ops').factor)
     b.entity('feed', flow('pipe', SOURCE, named('t2').water, request=request))
     target, _, factor = WRITES[write]
@@ -361,11 +355,9 @@ def test_held_lines_read_a_level_that_stops_inside_the_band_on_the_band(op, side
     program, configuration = b.finish(), Configuration(Request(1002))
     record = run(program, configuration)
     assert record.failure is None
-    assert methods_at_the_horizon(program, configuration, 'feed.pipe') == [LINES if drains else FAMILY]
+    assert methods_at_the_horizon(program, configuration, 'feed.pipe') == [LINES]
     end = Fraction(1002)
     answer = 100 + integral(feed_of(op, side, True), LATER, factor, end)
-    if drains:
-        answer -= end / 2
     key = Key('t2', ('water',))
     (found,) = read(record, program, [key], [1002])[0].values
     assert abs(Fraction(found) - answer) <= ROUNDOFF, (found, float(answer))
@@ -439,12 +431,9 @@ def test_a_held_solver_reads_a_level_that_stops_inside_the_band_on_the_band(op, 
     check_t2(program, configuration, integral(feed_of(op, side, True), end, 1, end))
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['default', 'sparse'])
 @pytest.mark.parametrize('side', SIDES.values(), ids=SIDES)
 @pytest.mark.parametrize('op', OPS)
-def test_a_store_that_empties_inside_the_band_starts_a_segment_on_the_side_that_its_step_held(
-    op, side, method
-):
+def test_a_store_that_empties_inside_the_band_starts_a_segment_on_the_side_that_its_step_held(op, side):
     """A segment that starts inside the band at an event of the set itself, between moments: `t3` drains
     into `t2` at 1 L/h and empties half a band before or past the root, where `s` meets 1000 L. `t2`
     takes 2 L/h more while `s.water <op> 1000 L` holds, else 1 L/h."""
@@ -458,7 +447,7 @@ def test_a_store_that_empties_inside_the_band_starts_a_segment_on_the_side_that_
     request = formula(ifelse(comparison_of(op), q(2, 'L/h'), q(1, 'L/h')))
     b.entity('feed', flow('pipe', SOURCE, named('t2').water, request=request))
     b.entity('drain', flow('pipe', named('t3').water, named('t2').water, request=q(1, 'L/h')))
-    configuration = Configuration(Request(1002), method=method)
+    configuration = Configuration(Request(1002))
     end = Fraction(1002)
     check_t2(b.finish(), configuration, integral(feed_of(op, side, False), end, 1, end) + empties)
 
@@ -543,7 +532,7 @@ def motion_rates(name, side, net):
     return rates
 
 
-def motion_model(name, side, write, method):
+def motion_model(name, side, write):
     rate, members, *_ = READS[name]
     text = MOTION.format(
         members=members,
@@ -554,21 +543,20 @@ def motion_model(name, side, write, method):
         starts='ops.look.start()\n',
     )
     found = compile_text(text, UNITS)
-    return found.program, replace(found.configuration, method=method)
+    return found.program, found.configuration
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['default', 'sparse'])
 @pytest.mark.parametrize('spill', SPILLS)
 @pytest.mark.parametrize('side', SIDES.values(), ids=SIDES)
 @pytest.mark.parametrize('name', RISES)
 def test_a_stage_that_stops_or_turns_the_tank_inside_the_band_starts_the_switch_on_the_band(
-    name, side, spill, method
+    name, side, spill
 ):
     """The stage writes a spill from the tank, which builds the set of the tank again: half of its fill
     (the tank goes on rising, at 0.5 L/h, and the switch keeps its side to its root), all of it (the net
     rate of the tank is zero, as at a spillway) or twice it (the tank turns, at -1 L/h)."""
     written, net = SPILLS[spill]
-    program, configuration = motion_model(name, side, f'this.spill = {written}', method)
+    program, configuration = motion_model(name, side, f'this.spill = {written}')
     check(program, configuration, integral(motion_rates(name, side, net), ROOT, 1, Fraction(1001)))
 
 
@@ -581,7 +569,7 @@ LEVEL = Key('tank', ('level',))
 STAGES = {'cap': 'tank.cap = 4 L/h', 'mark': 'ops.mark = 1 L', 'none': None}
 
 
-def bound_model(name, write, method):
+def bound_model(name, write):
     """The program of `motion_model` with the upper bound 1000 L on the tank, and the stage that writes
     `write`, or none."""
     rate, members, *_ = READS[name]
@@ -594,7 +582,7 @@ def bound_model(name, write, method):
         starts='' if write is None else 'ops.look.start()\n',
     )
     found = compile_text(text, UNITS)
-    return found.program, replace(found.configuration, method=method)
+    return found.program, found.configuration
 
 
 def bound_rates(name, net):
@@ -618,16 +606,15 @@ def check_level(record, program, configuration, at, level):
     assert values_at(oracle, program, [LEVEL], [at])[LEVEL][0] == level
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['default', 'sparse'])
 @pytest.mark.parametrize('write', STAGES)
 @pytest.mark.parametrize('name', RISES)
-def test_a_tank_that_goes_on_inside_the_band_of_its_bound_meets_the_bound_at_its_root(name, write, method):
+def test_a_tank_that_goes_on_inside_the_band_of_its_bound_meets_the_bound_at_its_root(name, write):
     """The tank has the upper bound 1000 L. Half a band before 1000 h, inside the band of the bound, a stage
     writes the cap that the fill reads, and the fill keeps its rate: the set of the tank is built again
     there; or the stage writes a mark that no rate reads; or there is no stage. The tank goes on rising, so
     it meets its bound at its root, 1000 h, in each, and rests there: from 1000 h the two sides of the
     switch are equal. Half way from the stage to the root, the tank is half a band from its bound."""
-    program, configuration = bound_model(name, STAGES[write], method)
+    program, configuration = bound_model(name, STAGES[write])
     record = check(program, configuration, integral(bound_rates(name, 1), ROOT, 1, Fraction(1001)))
     check_level(record, program, configuration, ROOT - HALF / 2, 1000 - HALF / 2)
     check_level(record, program, configuration, Fraction(1001), Fraction(1000))
@@ -641,23 +628,17 @@ def moved(record):
     return histories, trace, record.failure
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['default', 'sparse'])
 @pytest.mark.parametrize('name', RISES)
-def test_a_stage_that_builds_no_set_again_inside_the_band_of_a_bound_gives_the_record_of_no_stage(
-    name, method
-):
+def test_a_stage_that_builds_no_set_again_inside_the_band_of_a_bound_gives_the_record_of_no_stage(name):
     """The stage writes a mark that no rate reads, inside the band of the bound: the tank and the box have
     the record of the run with no stage, bit for bit."""
-    marked = run(*bound_model(name, STAGES['mark'], method))
-    plain = run(*bound_model(name, STAGES['none'], method))
+    marked = run(*bound_model(name, STAGES['mark']))
+    plain = run(*bound_model(name, STAGES['none']))
     assert moved(marked) == moved(plain)
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['default', 'sparse'])
 @pytest.mark.parametrize('name', RISES)
-def test_a_stage_that_builds_the_set_again_inside_the_band_of_a_bound_gives_the_values_of_no_stage(
-    name, method
-):
+def test_a_stage_that_builds_the_set_again_inside_the_band_of_a_bound_gives_the_values_of_no_stage(name):
     """The stage writes the cap that the fill reads, inside the band of the bound, and the fill keeps its
     rate: the set of the tank is built again there, and the new set starts its solver at the stage from
     the level at which the old one left the tank (docs/engine/methods.md, "A new instance"). The tank and
@@ -676,7 +657,7 @@ def test_a_stage_that_builds_the_set_again_inside_the_band_of_a_bound_gives_the_
     keys = [LEVEL, TOTAL]
     found, exact = [], []
     for write in ('cap', 'none'):
-        program, configuration = bound_model(name, STAGES[write], method)
+        program, configuration = bound_model(name, STAGES[write])
         record = run(program, configuration)
         assert record.failure is None
         found.append([row.values for row in read(record, program, keys, [float(t) for t in times])])
@@ -689,19 +670,16 @@ def test_a_stage_that_builds_the_set_again_inside_the_band_of_a_bound_gives_the_
             assert abs(Fraction(a) - Fraction(b)) <= ROUNDOFF, (a, b)
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['default', 'sparse'])
 @pytest.mark.parametrize('spill', SPILLS)
 @pytest.mark.parametrize('name', RISES)
-def test_a_stage_that_stops_the_tank_inside_the_band_of_its_bound_counts_it_as_on_the_bound(
-    name, spill, method
-):
+def test_a_stage_that_stops_the_tank_inside_the_band_of_its_bound_counts_it_as_on_the_bound(name, spill):
     """The stage, half a band before 1000 h, writes a spill from the tank, which builds the set of the tank
     again: half of its fill (the tank goes on rising, at 0.5 L/h, and meets its bound at its root, half a
     band past 1000 h), all of it (the tank stops inside the band of its bound: it counts as on the bound,
     and keeps its level) or twice it (the tank turns, at -1 L/h, and leaves the band)."""
     written, net = SPILLS[spill]
     stage = stage_at(-1)
-    program, configuration = bound_model(name, f'ops.spill = {written}', method)
+    program, configuration = bound_model(name, f'ops.spill = {written}')
     record = check(program, configuration, integral(bound_rates(name, net), ROOT, 1, Fraction(1001)))
     level = 1000 - HALF  # at the stage
     at_horizon = {1: Fraction(1000), 0: level, -1: level - (1001 - stage)}[(net > 0) - (net < 0)]
@@ -716,7 +694,7 @@ def test_a_run_stopped_inside_the_band_of_a_bound_resumes_to_the_record_of_the_r
     """The run stops at the stage, from which the tank goes on to its bound or stops, and resumes from its
     checkpoint file or in place: the record is that of the run that did not stop, bit for bit."""
     written = STAGES['cap'] if write == 'cap' else f'ops.spill = {SPILLS[write][0]}'
-    program, configuration = bound_model(name, written, None)
+    program, configuration = bound_model(name, written)
     straight = run(program, configuration)
     machine = Run(Plan.of(program, configuration), (Breakpoint('ops.look.step[0]'),))
     stopped = machine.run()

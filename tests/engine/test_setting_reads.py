@@ -5,7 +5,6 @@ import pytest
 
 from napkin.engine import read
 from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.family import Columns
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request
 from tests.engine.test_rate_method_parity import UNITS, simulate
@@ -56,7 +55,7 @@ def test_a_bad_capacity_precedes_an_unreadable_endpoint_on_a_lazy_read(method):
     assert record.failure.detail('kind') == ('evaluation' if method == 'sparse' else 'bad_setting')
 
 
-@pytest.mark.parametrize('method', ('family', *NETWORKS))
+@pytest.mark.parametrize('method', NETWORKS)
 def test_a_bad_request_precedes_an_unreadable_capacity_on_a_lazy_read(method):
     text = """plant:
     divisor: h = 0 h
@@ -67,35 +66,7 @@ def test_a_bad_request_precedes_an_unreadable_capacity_on_a_lazy_read(method):
 """
     _, record = simulate(text + (SOLVER if method in DECLARED else ''), method, 1)
     assert record.failure.t == 0
-    together = method in ('family', 'sparse')
-    assert record.failure.detail('kind') == ('evaluation' if together else 'bad_setting')
-
-
-def test_family_records_the_raw_columns_in_one_read_before_clipping(monkeypatch):
-    calls = []
-    original = Columns.at
-
-    def counted(self, names, t):
-        calls.append((tuple(names), t))
-        return original(self, names, t)
-
-    monkeypatch.setattr(Columns, 'at', counted)
-    program, record = simulate(
-        """plant:
-    water: L = 10 L in [0,]
-    flow feed: SOURCE -> this.water
-        request = formula(8 L/h)
-        capacity = formula(3 L/h)
-""",
-        'family',
-        1,
-    )
-    assert record.failure is None
-    columns = ('plant.feed.request', 'plant.feed.capacity')
-    assert calls == [(columns, 0)]
-    request, capacity, rate = read(record, program, [*columns, 'plant.feed.actual_rate'], [0, 1])
-    assert request.values == (8, 8)
-    assert capacity.values == rate.values == (3, 3)
+    assert record.failure.detail('kind') == ('evaluation' if method == 'sparse' else 'bad_setting')
 
 
 @pytest.mark.parametrize('method', NETWORKS)

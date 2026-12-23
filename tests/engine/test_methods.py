@@ -1,19 +1,24 @@
-"""The choice of the method of each connected set (docs/engine/methods.md): the engine's own rule, a
-method that the configuration forces (`Configuration.method`), and the methods that can hold each set
-of a run (`napkin.engine.methods_for`); where Component takes a closed form, which every method that
-holds the set must agree with; and which flows are rigid, which Lines reads (`Plan.rigid`)."""
+"""The four methods of the connected sets of a run (docs/engine/methods.md). Two questions choose the
+method of a set: whether a declared solver owns it, and whether its rates move between moments
+(`plan.METHOD_OF`; `tests/architecture/test_general.py` holds that no other property of a set counts).
 
-import itertools
+| | the rates hold | the rates move |
+|---|---|---|
+| no solver | `lines` | `sparse` |
+| a declared solver | `declared` | `moving_declared` |
+
+Here: the instances and the levels in which a run makes its sets; a method that the configuration forces
+(`Configuration.method`), and the methods that can hold each set of a run (`napkin.engine.methods_for`);
+the levels of sets whose sharing raises or caps their flows; and which flows are rigid, which Lines
+reads (`Plan.rigid`)."""
+
 import math
 from dataclasses import replace
 
 import pytest
 
 from napkin.engine import methods_for, read, run
-from napkin.engine.continuous.kernels import Affine, MatrixExponential
 from napkin.engine.timeline import Plan, Run, dumps, loads, resume
-from napkin.engine.timeline.component import ComponentWay
-from napkin.engine.timeline.plan import Group, applies, choose, holds, refusal
 from napkin.model.compile import compile_text
 from napkin.program.canonical import configuration_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint
@@ -90,7 +95,7 @@ pool:
 """
 
 
-def test_joint_sets_then_gathered_and_single_sets_keep_their_levels_and_order():
+def test_the_joint_sets_come_first_and_the_lines_of_a_level_share_an_instance():
     model = compile_text(MIXED, UNITS)
     machine = Run(Plan.of(model.program, model.configuration))
     record = machine.run()
@@ -102,65 +107,23 @@ def test_joint_sets_then_gathered_and_single_sets_keep_their_levels_and_order():
         for way in ways.instances
     ] == [
         ('sparse', ['a', 'b', 'c'], [0, 1, 1]),  # Producer before its two readers in source order.
-        ('family', ['supply', 'fixed_fill'], [0, 0]),
-        ('lines', ['tap', 'drip'], [0, 0]),
-        ('component', ['heating'], [0]),
+        ('lines', ['tap', 'supply', 'drip', 'fixed_fill'], [0, 0, 0, 0]),
+        ('sparse', ['heating'], [0]),
         ('sparse', ['open'], [0]),
         ('moving_declared', ['moving'], [0]),  # Both kinds of solver keep their relative order.
         ('declared', ['still'], [0]),
-        ('family', ['copy'], [1]),
+        ('lines', ['copy'], [1]),
     ]
     # b and c integrate a's ramp. The separate copy sees the settled 2 L/h supply.
     names = ['pool.first', 'pool.second', 'pool.third', 'pool.mirror']
     assert [r.values[0] for r in read(record, model.program, names, [1])] == pytest.approx([0.5, 0.5, 0.5, 2])
 
 
-def groups():
-    """A group of each combination of the facts that the choice reads."""
-    for solver, moves, stores, single, directed, settled, looked, integrates in itertools.product(
-        (False, True), (False, True), (0, 1, 1000), *[(False, True)] * 5
-    ):
-        yield Group('a.flow', solver, moves, stores, single, directed, settled, looked, integrates)
-
-
-def documented(group):
-    """The rule of docs/engine/methods.md, "How the plan chooses a method", and the sets that
-    integrate with another, which run together on the sparse integrator (`ways.py`)."""
-    if group.solver:
-        return 'moving_declared' if group.moves else 'declared'
-    if group.integrates:
-        return 'sparse'
-    if not group.stores:
-        return 'sparse' if group.moves else 'lines'
-    if not group.moves:
-        return 'family' if group.single and not group.settled else 'lines'
-    return 'component' if group.directed and not group.looked else 'sparse'
-
-
-def test_the_engine_chooses_by_the_documented_rule_a_method_that_holds_the_set():
-    for group in groups():
-        method = choose(group)
-        assert method == documented(group), group
-        assert holds(method, group), group
-
-
-@pytest.mark.parametrize('forced', METHODS)
-def test_a_forced_method_runs_each_set_that_it_applies_to_or_names_the_set_it_cannot_hold(forced):
-    for group in groups():
-        if not applies(forced, group):
-            assert choose(group, forced) == choose(group), group
-            continue
-        assert choose(group, forced) == forced, group
-        if not holds(forced, group):  # no other method runs it: the run stops
-            refused = refusal(forced, group)
-            assert refused.kind == 'method_cannot_hold' and 'a.flow' in str(refused)
-
-
-def test_a_configuration_takes_only_the_names_of_the_six_methods():
+def test_a_configuration_takes_only_the_names_of_the_methods():
     assert Configuration(Request(1)).method is None
     for method in METHODS:
         assert Configuration(Request(1), method=method).method == method
-    with pytest.raises(ConfigurationError, match=r"the method is one of family, .*, not 'radau'"):
+    with pytest.raises(ConfigurationError, match=r"the method is one of lines, .*, not 'radau'"):
         Configuration(Request(1), method='radau')
 
 
@@ -171,36 +134,32 @@ def test_a_configuration_with_no_method_has_the_bytes_of_one_before_the_field():
 
 
 @pytest.mark.parametrize(
-    ('request_', 'listed'),
+    ('request_', 'listed', 'exact'),
     [
-        ('3 L/h', ('family', 'lines', 'component', 'sparse')),
-        ('formula(this.water / (5 h))', ('component', 'sparse')),
+        ('3 L/h', ('lines', 'sparse'), lambda t: max(0, 10 - 3 * t)),
+        ('formula(this.water / (5 h))', ('sparse',), lambda t: 10 * math.exp(-t / 5)),
     ],
     ids=['held', 'moving'],
 )
-def test_each_method_that_can_hold_the_set_gives_the_same_levels(request_, listed):
+def test_each_method_that_can_hold_the_set_gives_its_exact_levels(request_, listed, exact):
     model = compile_text(TANK.format(request=request_), UNITS)
     assert methods_for(model.program, model.configuration) == {'tank.drain': listed}
-    levels = {}
     for method in listed:
         machine = Run(Plan.of(model.program, replace(model.configuration, method=method)))
         record = machine.run()
         assert record.failure is None, (method, record.failure)
         assert machine.ways.instance_of('tank.drain').method == method
         assert record.manifest.method == method
-        (levels[method],) = read(record, model.program, ['tank.water'], [0.5, 2, 4])
-    first = levels[listed[0]].values
-    for method in listed[1:]:
-        assert levels[method].values == pytest.approx(first, rel=1e-7, abs=1e-9), method
+        (levels,) = read(record, model.program, ['tank.water'], [0.5, 2, 4])
+        assert levels.values == pytest.approx([exact(t) for t in (0.5, 2, 4)], rel=1e-7, abs=1e-9), method
 
 
 def test_a_method_that_cannot_hold_a_set_stops_the_run_at_its_start_and_names_the_set():
     model = compile_text(TANK.format(request='formula(this.water / (5 h))'), UNITS)
-    for method in ('family', 'lines'):
-        record = run(model.program, replace(model.configuration, method=method))
-        assert record.failure is not None and record.failure.t == 0
-        assert record.failure.detail('kind') == 'method_cannot_hold'
-        assert 'tank.drain' in record.failure.detail('message')
+    record = run(model.program, replace(model.configuration, method='lines'))
+    assert record.failure is not None and record.failure.t == 0
+    assert record.failure.detail('kind') == 'method_cannot_hold'
+    assert 'tank.drain' in record.failure.detail('message')
 
 
 @pytest.mark.parametrize(('limit', 'listed'), [('2 L/h', ('declared', 'moving_declared'))])
@@ -212,12 +171,7 @@ def test_a_declared_method_applies_to_the_sets_of_a_declared_solver(limit, liste
         assert record.failure is None, (method, record.failure)
         (water,) = read(record, model.program, ['tank.water'], [4])
         assert water.values == pytest.approx((2,), abs=1e-9)
-    for method in (
-        'family',
-        'lines',
-        'component',
-        'sparse',
-    ):  # a plain method: the solver's set keeps its own
+    for method in ('lines', 'sparse'):  # a plain method: the solver's set keeps its own
         record = run(model.program, replace(model.configuration, method=method))
         assert record.failure is None, (method, record.failure)
 
@@ -247,11 +201,8 @@ def test_a_checkpoint_keeps_the_method_and_a_resumed_run_uses_it():
     assert_resume_parity(run(model.program, config), record)
 
 
-# Sets on Component that local sharing raises or caps beyond the rates of their flows. A closed form
-# takes the rates that local sharing gives at its start, so it holds a segment only where nothing
-# that sharing reads moves in it: the flows that it can raise, through an empty store or an endpoint's
-# request, move what they drain, and an endpoint's setting holds no compartments (`kernels`). Each
-# method that holds the set gives the exact levels.
+# Sets whose rates move and are not what their flows ask: local sharing caps them at an endpoint or
+# raises them through an empty store or an endpoint's request. Each level is worked by hand.
 SHARED = {
     # An outflow capacity of 3 L/h binds at the start: the tank falls at 3 L/h to 10 L at 10/3 h, then
     # as w' = -w/5 - 1, so w = 15 e^(-(t - 10/3)/5) - 5, and it is empty at 10/3 + 5 ln 3 h.
@@ -345,38 +296,24 @@ pipe:
 
 
 @pytest.mark.parametrize(('text', 'path', 'times', 'expected'), SHARED.values(), ids=SHARED)
-def test_a_closed_form_holds_only_where_local_sharing_gives_the_rates_that_it_takes(
+def test_a_moving_set_whose_sharing_caps_or_raises_its_flows_has_its_exact_levels(
     text, path, times, expected
 ):
     model = compile_text(text, UNITS)
-    assert set(methods_for(model.program, model.configuration).values()) == {('component', 'sparse')}
-    for method in ('component', 'sparse'):
-        record = run(model.program, replace(model.configuration, method=method))
-        assert record.failure is None, (method, record.failure)
-        (found,) = read(record, model.program, [path], times)
-        assert found.values == pytest.approx(expected, rel=1e-7, abs=1e-9), method
+    assert set(methods_for(model.program, model.configuration).values()) == {('sparse',)}
+    record = run(model.program, model.configuration)
+    assert record.failure is None, record.failure
+    (found,) = read(record, model.program, [path], times)
+    assert found.values == pytest.approx(expected, rel=1e-7, abs=1e-9)
 
 
-def spied(monkeypatch):
-    """The kind of each closed form that Component takes from now on (None where the loop runs)."""
-    forms = []
-    closed = ComponentWay._closed
-
-    def spy(self, until):
-        found = closed(self, until)
-        forms.append(None if found is None else type(found[0].solution))
-        return found
-
-    monkeypatch.setattr(ComponentWay, '_closed', spy)
-    return forms
-
-
-def test_a_closed_form_takes_the_capacity_of_an_endpoint_that_binds_through_its_segment(monkeypatch):
-    """The request of b's outflow reads a, which is empty and fed by nothing, so it asks 2 L/h through
-    the run, and the outflow capacity of 1 L/h binds: b = 10 - t. Component takes that line in one
-    closed form, with the rate that local sharing gives."""
-    forms = spied(monkeypatch)
-    text = """scenario "Capped"
+# Sets of the same kind whose rates hold through the run, though each reads a store or the time: the level
+# is one line.
+STEADY = {
+    # The request reads an empty tank that nothing feeds, so it holds at 2 L/h, and the outflow capacity
+    # of 1 L/h binds through the run: b = 10 - t.
+    'holds': (
+        """scenario "Capped"
     horizon 4 h
 a:
     water: L = 0 L in [0 L,]
@@ -387,26 +324,14 @@ b:
         outflow.capacity = 1 L/h
     flow out: this.water -> SINK
         request = formula(a.water / (1 h) + 2 L/h)
-"""
-    model = compile_text(text, UNITS)
-    record = run(model.program, model.configuration)
-    assert record.failure is None, record.failure
-    assert forms == [Affine]
-    (b,) = read(record, model.program, ['b.water'], [1, 4])
-    assert b.values == pytest.approx([9, 6], rel=1e-12)
-
-
-@pytest.mark.parametrize(('exponent', 'closed'), [(0.5, True), (2, False)])
-def test_a_rate_of_sign_zero_lets_its_segment_take_a_closed_form_where_each_part_has_a_value(
-    exponent, closed, monkeypatch
-):
-    """`idle` asks the least of 2 L/h and a formula of sign zero (`core/signs.py`), so it carries
-    nothing, and the tank drains at 1 L/h: w = 10 - t. Component takes that line in one closed form
-    where each part of the rate has a value through the segment (`Classifier._safe`): a power of a base
-    that is never below zero has one for an exponent from 0 to 1. An exponent of 2 can make a number too
-    large to hold, so the loop integrates the segment, and gives the same line."""
-    forms = spied(monkeypatch)
-    text = f"""scenario "Idle"
+""",
+        'b.water',
+        [1, 4],
+        [9, 6],
+    ),
+    # `idle` asks the least of 2 L/h and a formula that is always zero, so it carries nothing: w = 10 - t.
+    'asks_zero': (
+        """scenario "Idle"
     horizon 4 h
 tank:
     water: L = 10 L in [0 L,]
@@ -414,46 +339,22 @@ tank:
         request = 1 L/h
     flow idle: this.water -> SINK
         request = formula(min(this.asked, 2 L/h))
-    asked = formula(0 L/h * (max(t, 1 h) / (1 h)) ** {exponent})
-"""
+    asked = formula(0 L/h * (max(t, 1 h) / (1 h)) ** 2)
+""",
+        'tank.water',
+        [1, 4],
+        [9, 6],
+    ),
+}
+
+
+@pytest.mark.parametrize(('text', 'path', 'times', 'expected'), STEADY.values(), ids=STEADY)
+def test_a_set_whose_shared_rates_hold_has_its_line_to_roundoff(text, path, times, expected):
     model = compile_text(text, UNITS)
     record = run(model.program, model.configuration)
     assert record.failure is None, record.failure
-    assert (forms == [Affine]) if closed else (set(forms) == {None})
-    (water,) = read(record, model.program, ['tank.water'], [1, 4])
-    assert water.values == pytest.approx([9, 6], rel=1e-12)
-
-
-def _chain(n):
-    """A chain of n compartments: each holds 10 L, and drains into the next (the last into SINK) at the
-    rate of its water over an hour. No store starts on its bound, so the whole run is one segment."""
-    lines = ['scenario "A chain"', '    horizon 2 h']
-    for k in range(n):
-        into = f's{k + 1}.water' if k + 1 < n else 'SINK'
-        lines += [
-            f's{k}:',
-            '    water: L = 10 L in [0 L,]',
-            f'    flow out: this.water -> {into}',
-            '        request = formula(this.water / (1 h))',
-        ]
-    return '\n'.join(lines) + '\n'
-
-
-@pytest.mark.parametrize('n', [2, 101])
-def test_a_closed_form_of_compartments_holds_at_any_number_of_stores(n, monkeypatch):
-    """Store k holds 10 e^(-t) (1 + t + ... + t^k / k!) L: each drains into the next at the rate 1/h, and
-    gets what the one before it gives. The closed form holds at any number of stores, as its
-    mathematics does: Component takes the exponential of a chain of 101 stores as it takes that of
-    two, and no size of the system decides it."""
-    forms = spied(monkeypatch)
-    model = compile_text(_chain(n), UNITS)
-    record = run(model.program, model.configuration)
-    assert record.failure is None, record.failure
-    assert forms == [MatrixExponential]
-    found = read(record, model.program, [f's{k}.water' for k in range(min(n, 4))], [1, 2])
-    for k, series in enumerate(found):
-        exact = [10 * math.exp(-t) * sum(t**j / math.factorial(j) for j in range(k + 1)) for t in (1, 2)]
-        assert series.values == pytest.approx(exact, rel=1e-7)
+    (found,) = read(record, model.program, [path], times)
+    assert found.values == pytest.approx(expected, rel=1e-12)
 
 
 PIPES = """scenario "Two pipes"

@@ -305,8 +305,9 @@ def test_a_number_whose_fit_runs_out_of_cuts_keeps_its_values_before_there(name)
     bound near the end: from where it passes the tolerance of the fit, which is that of the start of
     the stretch, no fit holds them, and their fit runs out of cuts. The pieces that the fit found
     before the piece that missed are kept, and the number is unavailable from there to the end of
-    the stretch, and then for the reason of the end. Before, the whole stretch was unavailable, from
-    the start of the run."""
+    the stretch. Each step of the solver of `a` is a stretch, which begins its cuts again: the
+    inverse has a gap at the end of two of them. From the end the number is unavailable for the
+    reason of the end."""
     model = compiled(sized(1, 0.1, 0.9, offset=1000))
     record = run(model.program, model.configuration)
     assert record.failure is None, record.failure.detail('message')
@@ -314,11 +315,14 @@ def test_a_number_whose_fit_runs_out_of_cuts_keeps_its_values_before_there(name)
     stop = math.log(1 / 0.9) / 0.1
     history = Reader(record, model.program).history(Key('tank', (name,)))
     pieces = history.pieces
-    unavailable = [k for k, piece in enumerate(pieces) if isinstance(piece.value, Unavailable)]
-    first = pieces[unavailable[0]].t
-    assert len(unavailable) == 2 and 0.5 * stop < first < stop == pytest.approx(pieces[unavailable[1]].t)
+    *missed, end = [piece for piece in pieces if isinstance(piece.value, Unavailable)]
+    assert missed and all('the fit of a value' in piece.value.reason for piece in missed)
+    assert 'the fit of a value' not in end.value.reason
+    steps = {piece.t for piece in Reader(record, model.program).history(Key('tank', ('a',))).pieces}
+    assert all(after.t in {*steps, end.t} for before, after in pairwise(pieces) if before in missed)
+    assert 0.5 * stop < missed[0].t < stop == pytest.approx(end.t)
     for t in (
         0.5 * stop,
-        *(0.5 * (left.t + right.t) for left, right in pairwise(pieces) if right.t <= first),
+        *(0.5 * (left.t + right.t) for left, right in pairwise(pieces) if left not in missed),
     ):
         assert history.at(t) == pytest.approx(exact(math.exp(-0.1 * t) - 0.9), rel=1e-6), t

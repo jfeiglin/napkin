@@ -33,7 +33,7 @@ import pytest
 
 from napkin.engine import read, run
 from napkin.engine.timeline import Plan, Run, dumps, loads, resume
-from napkin.engine.timeline.plan import COMPONENT, DECLARED, FAMILY, LINES, MOVING_DECLARED, SPARSE
+from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -84,7 +84,7 @@ TOTAL, LEVEL = Key('box', ('total',)), Key('tank', ('level',))
 REQUEST, ACTUAL = Key('box', ('add', 'request')), Key('box', ('add', 'actual_rate'))
 TABLES = ('members', 'occurrences')
 DIRECTIONS = ('falling', 'rising')
-RATE_METHODS = {'default': None, 'sparse': SPARSE, 'moving-declared': MOVING_DECLARED}
+RATE_METHODS = {'sparse': SPARSE, 'moving-declared': MOVING_DECLARED}
 # Times before the root of the first key, at which the record gives the rate: before and past the inner
 # key, a time before the band of the first key, and times inside it.
 BEFORE = (INNER_ROOT - 1, INNER_ROOT + 1, ROOT - 1, ROOT - 3 * HALF, ROOT - HALF / 5)
@@ -224,8 +224,7 @@ def test_a_rate_whose_key_leaves_the_keys_of_its_read_stops_at_the_root_of_the_f
     exact = values_at(oracle, program, [TOTAL, rate_key(method)], BEFORE)
     assert exact[TOTAL] == [filled(at) for at in BEFORE]
     assert exact[rate_key(method)] == [asked(at) for at in BEFORE]
-    if method is not None:
-        assert methods_at_the_horizon(program, configuration, 'box.add') == [method]
+    assert methods_at_the_horizon(program, configuration, 'box.add') == [method]
 
 
 def test_the_default_method_of_a_rate_that_reads_a_keyed_read_by_a_moving_value_is_sparse():
@@ -233,11 +232,11 @@ def test_the_default_method_of_a_rate_that_reads_a_keyed_read_by_a_moving_value_
     assert methods_at_the_horizon(program, configuration, 'box.add') == [SPARSE]
 
 
-@pytest.mark.parametrize('method', [COMPONENT, LINES, FAMILY, DECLARED])
+@pytest.mark.parametrize('method', [LINES, DECLARED])
 def test_a_method_that_holds_no_moving_keyed_read_refuses_the_rate(method):
-    """Component, the lines, the family and a declared solver whose problem holds cannot hold a set whose
-    rate reads a keyed read by a value that moves (docs/engine/README.md, "Connected sets and methods"):
-    the run stops by name at its start."""
+    """The lines and a declared solver whose problem holds cannot hold a set whose rate
+    reads a keyed read by a value that moves (docs/engine/README.md, "Connected sets and methods"): the
+    run stops by name at its start."""
     program, configuration = model('members', 'falling', method, guarded=True)
     if method == DECLARED:
         program, configuration = model('members', 'falling', MOVING_DECLARED, guarded=True)
@@ -329,9 +328,7 @@ def test_a_stage_just_before_the_root_leaves_the_stop_at_the_root(direction, wri
 WATCH_METHODS = {
     'default': None,
     'sparse': SPARSE,
-    'component': COMPONENT,
     'lines': LINES,
-    'family': FAMILY,
     'declared': DECLARED,
     'moving-declared': MOVING_DECLARED,
 }

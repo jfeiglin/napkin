@@ -11,7 +11,6 @@ from napkin.program.build import (
     SOURCE,
     Builder,
     after,
-    endpoint,
     event,
     flow,
     formula,
@@ -32,7 +31,7 @@ from tests.engine.networks import HORIZON, TIMES, UNITS, network
 from tests.reference.from_program import run_of, value_at
 
 
-@pytest.mark.parametrize('way', ['component', 'sparse', 'moving'])
+@pytest.mark.parametrize('way', ['sparse', 'moving_declared'])
 @pytest.mark.parametrize('split', [False, True], ids=['whole', 'empty-stage'])
 @pytest.mark.parametrize('rising', [True, False], ids=['quadratic', 'stationary-control'])
 def test_an_unconstrained_pump_runs_when_its_initially_stationary_driver_departs(way, split, rising):
@@ -42,7 +41,7 @@ def test_an_unconstrained_pump_runs_when_its_initially_stationary_driver_departs
     forcing = 2 * t / q(1, 'h') if rising else t * 0 / q(1, 'h')
     plant = b.entity(
         'plant',
-        value('driver', 'L', 0, inflow=endpoint(capacity=q(20, 'L/h')) if way == 'sparse' else None),
+        value('driver', 'L', 0),
         value('delivery', 'L', 0),
         flow('fill', SOURCE, this.driver, request=formula(forcing * q(1, 'L/h'))),
         flow(
@@ -52,7 +51,7 @@ def test_an_unconstrained_pump_runs_when_its_initially_stationary_driver_departs
             request=formula(ifelse(this.driver > q(0, 'L'), 1, 0) * q(1, 'L/h')),
         ),
     )
-    if way == 'moving':
+    if way == 'moving_declared':
         b.entity(
             'provider',
             solver(
@@ -66,19 +65,19 @@ def test_an_unconstrained_pump_runs_when_its_initially_stationary_driver_departs
     if split:
         other = b.entity('unrelated', event('wait', after(q(Fraction(1, 4), 'h'))))
         b.setup(start(other.wait))
-    program, config = b.finish(), Configuration(Request(1), method='sparse' if way == 'sparse' else None)
+    program, config = b.finish(), Configuration(Request(1))
     machine = Run(Plan.of(program, config))
     record = machine.run()
     assert record.failure is None, record.failure
     connected = machine.ways.sets[machine.ways.set_of['plant.driver']][0]
-    assert ('moving' if connected.way == 'declared' and connected.moves else connected.way) == way
+    assert connected.method == way
     times = [Fraction(1, 2), Fraction(1)]
     keys = [
         Key('plant', steps)
         for steps in [('driver',), ('pump', 'request'), ('pump', 'actual_rate'), ('delivery',)]
     ]
     expected = [[Fraction(1, 4), 1], [1, 1], [1, 1], times] if rising else [[0, 0]] * len(keys)
-    if way == 'component':
+    if way == 'sparse':
         oracle, problem = run_of(program, config)
         assert problem is None
         for key, hand in zip(keys, expected):

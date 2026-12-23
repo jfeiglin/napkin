@@ -61,7 +61,7 @@ import pytest
 
 from napkin.engine.report import report
 from napkin.engine.timeline import Plan, Run, dumps, loads, resume, run
-from napkin.engine.timeline.plan import COMPONENT, FAMILY, LINES, SPARSE
+from napkin.engine.timeline.plan import LINES, SPARSE
 from napkin.engine.timeline.way import Way
 from napkin.model.compile import compile_text
 from napkin.program.build import (
@@ -127,7 +127,7 @@ def together():
     b.entity('reader', event('pause', after(q(2, 'h')), after(q(1, 'h'))))
     b.setup(start(named('reader').pause))
     stops = (Breakpoint('reader.pause.step[0]'), Breakpoint('reader.pause.step[1]'))
-    return Case(b.finish(), Configuration(Request(4)), stops, frozenset({FAMILY}))
+    return Case(b.finish(), Configuration(Request(4)), stops, frozenset({LINES}))
 
 
 RELAYS = """
@@ -161,9 +161,7 @@ def relays():
     both switches rest there in one decision, where the inflow and the drain of each tank cancel. An
     event stops the run at 1 h."""
     model = compile_text(RELAYS, UNITS)
-    return Case(
-        model.program, model.configuration, (Breakpoint('plant.tick.step[0]'),), frozenset({COMPONENT})
-    )
+    return Case(model.program, model.configuration, (Breakpoint('plant.tick.step[0]'),), frozenset({SPARSE}))
 
 
 PIPES = """
@@ -260,7 +258,7 @@ def projections():
     )
     b.setup(start(named('m').job1), start(named('m').job2))
     stops = (Breakpoint('m.job1.step[1]'),)
-    return Case(b.finish(), Configuration(Request(4)), stops, frozenset({FAMILY}))
+    return Case(b.finish(), Configuration(Request(4)), stops, frozenset({LINES}))
 
 
 def piped_projections():
@@ -294,7 +292,7 @@ def piped_projections():
         )
     b.setup(start(named('p1').job), start(named('p2').job))
     stops = (Breakpoint('p1.job.step[1]'),)
-    return Case(b.finish(), Configuration(Request(4)), stops, frozenset({FAMILY, LINES}))
+    return Case(b.finish(), Configuration(Request(4)), stops, frozenset({LINES}))
 
 
 def two_cycles():
@@ -453,7 +451,7 @@ def held_arm():
     )
     b.setup(start(named('tap').tick))
     stops = (Breakpoint('tap.tick.step[0]'), Breakpoint('tap.tick.step[1]'))
-    return Case(b.finish(), Configuration(Request(4)), stops, frozenset({COMPONENT, SPARSE}))
+    return Case(b.finish(), Configuration(Request(4)), stops, frozenset({SPARSE}))
 
 
 def captured_delay():
@@ -487,7 +485,7 @@ def captured_delay():
     )
     b.setup(start(named('clinic').take), start(named('clinic').pause))
     stops = (Breakpoint('clinic.pause.step[0]'),)
-    return Case(b.finish(), Configuration(Request(20)), stops, frozenset({FAMILY}))
+    return Case(b.finish(), Configuration(Request(20)), stops, frozenset({LINES}))
 
 
 def producers():
@@ -602,7 +600,7 @@ def releases():
     )
     b.setup(start(named('clock').tick))
     stops = (Breakpoint('clock.tick.step[0]'), Breakpoint('clock.tick.step[1]'))
-    return Case(b.finish(), Configuration(Request(4)), stops, frozenset({COMPONENT}))
+    return Case(b.finish(), Configuration(Request(4)), stops, frozenset({SPARSE}))
 
 
 CASES = {
@@ -648,7 +646,7 @@ def written(name):
     if case.breakpoints:
         stops, _, made = in_one_process(case)
         assert stops
-        assert {connected.way for connected, _ in made.ways.sets.values()} == case.ways
+        assert {connected.method for connected, _ in made.ways.sets.values()} == case.ways
         files = [dumps(stop) for stop in stops]
     record = run(case.program, case.configuration)  # a refusal of the plan is the failure of the record
     resumed, later = [], []

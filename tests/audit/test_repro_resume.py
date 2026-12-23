@@ -2,7 +2,6 @@
 saved state of its checkpoint, after `dumps` and `loads`, gives the record of the run that never
 stopped, bit for bit: live and resumed runs restart the integrator at the same points."""
 
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -52,18 +51,16 @@ def test_a_stock_that_rests_on_its_bound_resumes_bit_for_bit():
     assert_each_stop_resumes(model.program, model.configuration, 'plant.look.step[0]')
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
-def test_a_switch_that_rests_on_its_surface_resumes_bit_for_bit(method):
+def test_a_switch_that_rests_on_its_surface_resumes_bit_for_bit():
     """models/resume_relay.scn: relay.scn, whose stock rests on the switch of `make` at 10 L from 5 h
     (at the average of Filippov, change 38), stopped at 8 h and at 9.57 h, which the step of its set
     goes past: the moment at 8 h keeps the rest of the step (`Sparse.cut`), and the one at 9.57 h leaves
     the set as it stands (`Sparse.stands`), so the checkpoint there keeps the step with the switch at
     rest. No moment decides the set again: the rest is traced once, at 5 h."""
     model = compiled('resume_relay')
-    configuration = replace(model.configuration, method=method)
-    straight = run(model.program, configuration)
+    straight = run(model.program, model.configuration)
     assert [entry.t for entry in straight.trace if entry.kind == 'rest'] == [pytest.approx(5, abs=1e-12)]
-    found = list(resumed_records(model.program, configuration, 'plant.look.step[0]'))
+    found = list(resumed_records(model.program, model.configuration, 'plant.look.step[0]'))
     assert [checkpoint.stop.t for checkpoint, _ in found] == [8, pytest.approx(6 / 0.7 + 1, abs=1e-12)]
     rest = (('plant.stock', "q(10, 'L')"),)
     assert [kept_rests(checkpoint) for checkpoint, _ in found] == [[], [rest]]

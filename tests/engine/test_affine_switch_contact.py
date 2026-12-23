@@ -14,12 +14,12 @@ from tests.comparison_bands import band_samples
 from tests.engine.test_threshold_transfer_placement import use_method
 
 
-def crossing_record(level, mirror, *, delivery_into='delivery', cap='', yes=1, no=0, drive='2.4'):
+def crossing_record(level, mirror, *, delivery_into='delivery', yes=1, no=0, drive='2.4'):
     source = f"""scenario "Moving crossings"
     horizon 1 h
 plant:
     level: L = {level} L
-{cap}    target = formula({mirror})
+    target = formula({mirror})
     delivery: L = 0 L
     flow drive: SOURCE -> this.level
         request = {drive} L/h
@@ -31,15 +31,13 @@ plant:
     config = Configuration(
         Request(1, everything=False, keys=(key,)),
         numerics=Numerics(max_evaluations=512),
-        method='sparse' if cap else None,
     )
     record = run(model, config)
     return record, lambda: read(record, model, [key], [1])[0].values[0]
 
 
-@pytest.mark.parametrize('cap', ['', '        inflow.capacity = 40 L/h\n'], ids=['component', 'sparse'])
-def test_the_meter_does_not_control_the_departure_of_its_driver(cap):
-    record, amount = crossing_record(6, '5.25 L + t * 3.6 L/h', cap=cap)
+def test_the_meter_does_not_control_the_departure_of_its_driver():
+    record, amount = crossing_record(6, '5.25 L + t * 3.6 L/h')
     assert record.failure is None
     assert amount() == pytest.approx(5 / 8, abs=2e-8, rel=0)
 
@@ -108,7 +106,7 @@ def rests(record):
 
 
 @pytest.mark.parametrize('rtol', [1e-9, 1e-7])
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 @pytest.mark.parametrize('yes,no,end', [(0, 2, 2), (2, 3, 3), (1, 3, 2)])
 def test_feedback_must_support_its_own_outgoing_branch(yes, no, end, method, rtol):
     """The level starts on its target, which rises at 1 L/h. With 0 L/h on the target and above and

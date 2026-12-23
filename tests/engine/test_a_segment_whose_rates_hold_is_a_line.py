@@ -144,12 +144,18 @@ def test_the_levels_of_a_chain_are_its_exact_solution_within_the_tolerance_of_th
         assert levels.sum() == pytest.approx(1.0, abs=1e-12)
 
 
-def test_component_is_an_older_name_of_sparse():
-    program, configuration = compiled(STEPS)
-    renamed = forced(configuration, 'component')
-    assert renamed.method == 'sparse'
-    assert renamed == forced(configuration, 'sparse')
-    assert 'component' not in METHODS
-    assert run(program, renamed) == run(program, forced(configuration, 'sparse'))
+HELD = STEPS.replace(' if this.water > 5 L else 1 L/h', '')  # a drain of 2 L/h, which Lines can hold
+
+
+@pytest.mark.parametrize(
+    ('old', 'method', 'text'), [('component', 'sparse', STEPS), ('family', 'lines', HELD)]
+)
+def test_a_configuration_takes_the_older_name_of_a_method(old, method, text):
+    program, configuration = compiled(text)
+    renamed = forced(configuration, old)
+    assert renamed == forced(configuration, method) and renamed.method == method
+    assert old not in METHODS
+    record = run(program, renamed)
+    assert record.failure is None and record == run(program, forced(configuration, method))
     with pytest.raises(ConfigurationError):
-        forced(configuration, 'compartment')
+        forced(configuration, old[:-1])

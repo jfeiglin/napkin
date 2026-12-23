@@ -423,7 +423,7 @@ def ways(plan, bare=False):
             del plan.ends[pair]
         sets = plan.connect(list(plan.flows), plan.moving)
     placed = Run(plan).ways.placed(sets).sets
-    return {frozenset(connected.flows): connected.way for connected in placed}, len(unset)
+    return {frozenset(connected.flows): connected.method for connected in placed}, len(unset)
 
 
 FAMILIES = [

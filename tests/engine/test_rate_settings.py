@@ -136,7 +136,7 @@ def test_a_spent_budget_never_becomes_a_missing_observation():
     assert failures.is_budget(error.value)
 
 
-@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_a_stock_field_uses_the_shared_expression_of_a_local_rate(monkeypatch, method):
     """A substitute allocation must reach the field even if its raw rate looks valid."""
     original = Value.read_node

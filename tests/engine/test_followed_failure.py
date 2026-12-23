@@ -53,7 +53,7 @@ def check_prefix(program, record, center):
         assert isinstance(row.values[2], Unavailable)
 
 
-@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', [None, 'moving_declared'])
 @pytest.mark.parametrize('setting', ['request', 'capacity'])
 @pytest.mark.parametrize('reader', ['request', 'capacity'])
 def test_a_follower_keeps_the_prefix_before_its_producer_fails(method, setting, reader):

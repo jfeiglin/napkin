@@ -76,7 +76,7 @@ def test_whole_balance_must_fit_both_ends_and_rollback_the_entire_stage(floor, u
     assert final == {'plant.batch': 4000000, 'plant.cash': 1, 'plant.bulk': 0, 'plant.receipt': 0}
 
 
-@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 def test_a_stage_can_move_the_residual_held_back_from_a_pipe(method):
     text = """scenario "An allocated floor with a spendable residual"
     horizon 1 h

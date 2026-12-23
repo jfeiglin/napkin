@@ -11,7 +11,7 @@ from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Numerics, Request
 from tests.engine.test_rate_method_parity import FREE_SOLVER, UNITS
 
-MOVING = (None, 'sparse', 'component', 'moving_declared')
+MOVING = (None, 'moving_declared')
 DELTA = 1e-6 - Numerics().comparison_factor
 
 
@@ -43,7 +43,7 @@ def dip(center, depth='0.000001'):
     return f'((t / (1 h) - {center}) ** 2 - {depth}) * (1 L/h)'
 
 
-@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', [None, 'moving_declared'])
 @pytest.mark.parametrize('setting', ['request', 'capacity'])
 @pytest.mark.parametrize('center', [1, 0.812345])
 def test_a_direct_pipe_checks_the_dip_on_and_between_step_cap_reads(method, setting, center):
@@ -155,7 +155,7 @@ def test_a_polynomial_in_a_level_is_observed_at_the_step_cap(method):
     assert_breach(observed(Numerics(max_step=0.001)), 0.0812345 - sqrt(DELTA))
 
 
-@pytest.mark.parametrize('method', ['sparse', 'component', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 @pytest.mark.parametrize('setting', ['request', 'capacity'])
 def test_an_earlier_switch_masks_the_dip_of_the_old_branch(method, setting):
     expression = f'1 L/h if t >= 0.5 h else {dip(0.812345)}'
@@ -177,7 +177,7 @@ def test_a_switch_cannot_hide_the_breach_on_its_incoming_arm(method, setting, ex
     assert_breach(record, 2.8 + Numerics().comparison_factor)
 
 
-@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', [None, 'moving_declared'])
 def test_a_short_capacity_dip_on_a_direct_flow_stops_before_the_switch(method):
     expression = '(abs(t / (1 h) - 2.9) - 0.000001) * (1 L/h)'
     record = simulate(method, 'capacity', expression, other=0, record_rates=True, horizon=4)

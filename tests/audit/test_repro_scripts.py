@@ -197,9 +197,9 @@ def seed_38():
 
 def test_a_network_of_the_clock_moments_completes_and_agrees_with_the_reference():
     """component_refusals.py. s0 (2 L) drains into s1 at 1 L/h while s1 is at or below 4 L, so s0 is
-    empty at 2 h. Then the occurrence of `deliver` drains s1 at 1 L/h for 1 h: s0 = max(0, 2 - t) L,
-    and s1 = t L to 2 h, 4 - t L to 3 h, then 1 L. The run completes (the plan gives the set to
-    Component today) and agrees with the reference interpreter at each quarter of an hour."""
+    empty at 2 h. Then the occurrence of `deliver` drains s1 at 1 L/h for 1 h: s0 = max(0, 2 - t) L, and
+    s1 = t L to 2 h, 4 - t L to 3 h, then 1 L. The run completes and agrees with the reference
+    interpreter at each quarter of an hour."""
     program, configuration = seed_38(), Configuration(Request(4))
     keys = [Key(owner, (name,)) for owner, name in KEYS]
     oracle, failed = run_of(program, configuration, [])

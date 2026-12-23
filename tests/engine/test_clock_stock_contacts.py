@@ -15,7 +15,6 @@ from tests.reference.from_program import run_of, value_at
 @pytest.mark.parametrize(
     'method,route',
     [
-        ('component', False),
         ('sparse', False),
         ('moving_declared', False),
         ('sparse', True),

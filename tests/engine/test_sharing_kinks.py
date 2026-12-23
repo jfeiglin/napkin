@@ -1,10 +1,9 @@
-"""Where local sharing changes which limit binds, the rates of the flows are continuous and have a kink: a
-step of the loop ends there, and no piece of the record of a flow spans it (`Sparse._kinks`,
-docs/engine/methods.md). The rates around each kink are their closed forms, on each method that holds the
-model; a limit that the rates meet for hours ends no step; a run that resumes near a kink is the run that
-did not stop, bit for bit."""
+"""Where local sharing changes which limit binds, the rates of the flows are continuous and have a kink:
+a step of the loop ends there, and no piece of the record of a flow spans it (`Sparse._kinks`,
+docs/engine/methods.md). The rates around each kink are their exact formulas; a limit that the rates
+meet for hours ends no step; a run that resumes near a kink is the run that did not stop, bit for
+bit."""
 
-from dataclasses import replace
 from fractions import Fraction as F
 from math import isclose
 
@@ -87,15 +86,6 @@ PROBES = {
 }
 
 
-def on_method(source, method):
-    """The compiled model of a source, whose run uses a method (`Configuration.method`), or the method
-    that the plan chooses (None)."""
-    found = compile_text(source, UNITS)
-    if method is None:
-        return found
-    return replace(found, configuration=replace(found.configuration, method=method))
-
-
 def assert_closed_form(record, program, exact, times):
     """Each rate of `exact` at each of the times (floats) is its closed form there, within
     max(3e-8, 1e-9 x value)."""
@@ -115,24 +105,13 @@ def assert_no_piece_spans(record, keys, kink):
                 assert not start + 1e-12 < kink < end - 1e-12, (key, start, end, kink)
 
 
-@pytest.mark.parametrize(
-    ('probe', 'method'),
-    [
-        ('interior', None),
-        ('interior', 'sparse'),
-        ('shared', None),
-        ('shared', 'sparse'),
-        ('shared', 'component'),
-        ('seed', None),
-        ('seed', 'sparse'),
-    ],
-)
-def test_the_rates_around_a_kink_of_the_sharing_are_their_closed_forms(probe, method):
+@pytest.mark.parametrize('probe', PROBES)
+def test_the_rates_around_a_kink_of_the_sharing_are_their_closed_forms(probe):
     """Around the kink, from 1e-3 h before it to 1e-3 h after it (to the horizon), each actual rate is its
     closed form: the step ends at the kink, so the cubic of the record of a flow through what the network
     gave at the start and at the nodes of a step reads no node past it."""
     source, kink, exact = PROBES[probe]
-    model = on_method(source, method)
+    model = compile_text(source, UNITS)
     horizon = float(model.configuration.request.horizon)
     record = Run(Plan.of(model.program, model.configuration)).run()
     assert record.failure is None and record.end == horizon
@@ -178,19 +157,12 @@ def equal_end(t):
     return {FA: 1 + t / 4, FB: 2 + t / 4}
 
 
-@pytest.mark.parametrize(
-    ('source', 'exact', 'method'),
-    [
-        (EQUAL, equal, 'sparse'),
-        (EQUAL_END, equal_end, 'sparse'),
-        (EQUAL_END, equal_end, 'component'),
-    ],
-)
-def test_a_limit_that_the_rates_meet_for_hours_ends_no_step(source, exact, method):
+@pytest.mark.parametrize(('source', 'exact'), [(EQUAL, equal), (EQUAL_END, equal_end)])
+def test_a_limit_that_the_rates_meet_for_hours_ends_no_step(source, exact):
     """A limit that the rates meet through the run stays in its band: it makes no event at the start of a
     step and none inside one (the band rule), so the run takes a few long steps, with no chattering, and
     the rates are their closed forms."""
-    model = on_method(source, method)
+    model = compile_text(source, UNITS)
     record = Run(Plan.of(model.program, model.configuration)).run()
     assert record.failure is None and record.end == 10.0
     assert_closed_form(record, model.program, exact, [k / 4 for k in range(41)])
@@ -220,8 +192,7 @@ def alone(t):
     return {FA: min(F(6), 1 + 10 * t * t)}
 
 
-@pytest.mark.parametrize('method', ['sparse', 'component'])
-def test_a_closed_pipe_at_an_endpoint_changes_neither_the_kink_nor_the_record(method, monkeypatch):
+def test_a_closed_pipe_at_an_endpoint_changes_neither_the_kink_nor_the_record(monkeypatch):
     """A connection that cannot carry does not count at its endpoints (`network.Instant.counts`): the
     outflow of the tank with a closed pipe is the alone endpoint of the flow that can carry, whose
     capacity holds the limit, and is no limit of its own (`sharing.Limits`). The kink where the flow
@@ -239,7 +210,7 @@ def test_a_closed_pipe_at_an_endpoint_changes_neither_the_kink_nor_the_record(me
     runs = {}
     for name, source in (('alone', ALONE), ('closed', ALONE + CLOSED)):
         found.clear()
-        model = on_method(source, method)
+        model = compile_text(source, UNITS)
         run = Run(Plan.of(model.program, model.configuration))
         record = run.run()
         assert record.failure is None and record.end == 1.0
@@ -272,17 +243,15 @@ bell.ring.start()
 """
 
 
-@pytest.mark.parametrize(
-    ('probe', 'method'), [('interior', 'sparse'), ('shared', 'sparse'), ('shared', 'component')]
-)
+@pytest.mark.parametrize('probe', ['interior', 'shared'])
 @pytest.mark.parametrize('offset', [-1e-6, 0.0, 1e-6])
-def test_a_run_that_resumes_at_a_moment_near_a_kink_is_the_run_that_did_not_stop(probe, method, offset):
+def test_a_run_that_resumes_at_a_moment_near_a_kink_is_the_run_that_did_not_stop(probe, offset):
     """A moment of another entity near the kink leaves the set as it stands, cuts its step, or, where the
     step ends at the kink, builds the set again (`Sparse.observe`): the run that stops there and resumes,
     in place or from its checkpoint, gives the record of the run that did not stop, bit for bit
     (docs/design/decisions.md, change 39), and the rates around the kink are their closed forms."""
     source, kink, exact = PROBES[probe]
-    model = on_method(source + BELL.format(at=repr(float(kink) + offset)), method)
+    model = compile_text(source + BELL.format(at=repr(float(kink) + offset)), UNITS)
     straight = Run(Plan.of(model.program, model.configuration)).run()
     live = Run(Plan.of(model.program, model.configuration), (Breakpoint('bell.ring.step[0]'),))
     stop = live.run()

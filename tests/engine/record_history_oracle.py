@@ -75,7 +75,6 @@ def _fresh(live, observed):
     ref.transfers = {name: (start, list(items)) for name, (start, items) in live.transfers.items()}
     ref.load_trace(live.trace)
     ref.round = live.round
-    ref.formulas = set(live.formulas)
     ref._wanted = None if live._wanted is None else set(live._wanted)
     ref.fits.ends = list(live.fits.ends)
 

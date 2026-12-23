@@ -17,8 +17,8 @@ from tests.reference.from_program import run_of, values_at
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 KEYS = (Key('yard', ('a',)), Key('yard', ('b',)))
-# The method that each case runs on (`Way.method`).
-METHODS = {'sparse': 'sparse', 'component': 'component', 'declared': 'moving_declared', 'secant': 'lines'}
+# The method that each spelling runs on (`Way.method`).
+METHODS = {'route': 'sparse', 'legs': 'sparse', 'declared': 'moving_declared', 'secant': 'lines'}
 DECLARED_EVALUATIONS = 1500
 
 
@@ -96,9 +96,8 @@ def _source(case, method, event):
         lines.append(f'    {key.steps[0]}: L = {_number(level)} L in [0 L,{ceiling}]')
     receiving, losing = ('b', 'a') if case.reverse else ('a', 'b')
     signed = f'-{_number(case.slope * case.turn)} L/h + ({_number(case.slope)} L/h/h) * t'
-    if method == 'component':
-        # A signed route selects Sparse. Its two rigid, nonnegative, directed
-        # legs carry exactly the same net flow on the public Component path.
+    if method == 'legs':
+        # Two rigid, nonnegative, directed flows carry exactly the net flow of the signed route.
         for flow, source, sink, sign in (
             ('forward', receiving, losing, ''),
             ('backward', losing, receiving, '-'),
@@ -171,7 +170,7 @@ def _engine(model, method, case, times):
         configuration = replace(configuration, numerics=numerics)
     machine = Run(Plan.of(model.program, configuration))
     record = machine.run()
-    flow = 'yard.forward' if method == 'component' else 'yard.pipe'
+    flow = 'yard.forward' if method == 'legs' else 'yard.pipe'
     way = machine.ways.instance_of(flow).method
     errors = {}
     if way != METHODS[method]:
@@ -224,9 +223,7 @@ def check_reversible_bounds(seed):
     """Report every divergence for the unchanged topology and its empty-event spelling."""
     case = _case(seed)
     methods = (
-        ('sparse', 'component', 'declared')
-        if seed == 0
-        else (('sparse', 'component', 'sparse', 'declared')[seed % 4],)
+        ('route', 'legs', 'declared') if seed == 0 else (('route', 'legs', 'route', 'declared')[seed % 4],)
     )
     if case.touch and seed % 12 == 0:
         methods += ('secant',)

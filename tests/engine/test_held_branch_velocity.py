@@ -13,7 +13,7 @@ from tests.engine.test_threshold_transfer_placement import UNITS, use_method
 from tests.reference.from_program import run_of, value_at
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 @pytest.mark.parametrize('cut', [False, True], ids=['direct', 'empty-event'])
 @pytest.mark.parametrize('leaves', [False, True], ids=['held', 'released'])
 def test_the_branch_obeys_the_release_decision_and_a_held_stock_keeps_its_level(method, cut, leaves):
@@ -125,7 +125,7 @@ yard.inspect.start()
     assert [value_at(oracle, model.program, key, Fraction(t)) for t in times] == [rate * t for t in times]
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 @pytest.mark.parametrize('cut', [False, True], ids=['direct', 'restored'])
 def test_a_held_stock_keeps_its_bound_while_its_legs_differ(method, cut):
     # The two physical leg amounts differ by 1e-12 L/h on a 1 L comparison scale. Held on its floor, the

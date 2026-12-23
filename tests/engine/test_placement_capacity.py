@@ -19,8 +19,7 @@ from tests.reference.from_program import run_of, value_at
         (setting, method)
         for setting in ('pipe', 'inflow', 'outflow')
         for method in ('lines', 'sparse', 'declared', 'moving_declared')
-    ]
-    + [('pipe', 'component')],
+    ],
 )
 @pytest.mark.parametrize(
     'gap', [Fraction('0.0000000001'), Fraction('0.000000005')], ids=['within', 'outside']
@@ -94,7 +93,7 @@ yard.clock.start()
     assert residue == pytest.approx(0 if outside else float(target) - 1, rel=0, abs=1e-14)
 
 
-@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize(
     'target', [Fraction('1.0000000001'), Fraction('1.000000005')], ids=['within', 'outside']
 )

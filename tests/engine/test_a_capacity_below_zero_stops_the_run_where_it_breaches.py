@@ -24,7 +24,6 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline.plan import COMPONENT, FAMILY, LINES, SPARSE
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SOURCE,
@@ -69,39 +68,28 @@ tank:
         request = 1 L/h
 """
 CAPACITY = 'formula((5 L - tank.level) / 1 h)'
-# id: the box, with the capacity `{capacity}`, and the methods that can hold it.
+# id: the box, with the capacity `{capacity}`.
 BOXES = {
-    'flow': (
-        """box:
+    'flow': """box:
     total: L = 0 L
     flow add: SOURCE -> this.total
         request = 5 L/h
         capacity = {capacity}
 """,
-        {'default': None, 'sparse': SPARSE, 'component': COMPONENT, 'family': FAMILY, 'lines': LINES},
-    ),
-    'route': (
-        """box:
+    'route': """box:
     a: L = 100 L
     b: L = 0 L
     flow add: this.a <-> this.b
         request = 5 L/h
         capacity = {capacity}
 """,
-        {'default': None, 'sparse': SPARSE, 'lines': LINES},
-    ),
-    'end': (
-        """box:
+    'end': """box:
     total: L = 0 L
         inflow.capacity = {capacity}
     flow add: SOURCE -> this.total
         request = 5 L/h
 """,
-        {'default': None, 'sparse': SPARSE, 'component': COMPONENT, 'lines': LINES},
-    ),
 }
-# The methods that can hold a capacity that moves between moments.
-MOVES = ('default', 'sparse', 'component')
 STAGE = """ops:
     look = event():
         after 1 h:
@@ -110,14 +98,6 @@ ops.look.start()
 """
 PATHS = {'flow': 'box.add.capacity', 'route': 'box.add.capacity', 'end': 'box.total.inflow.capacity'}
 SHARES = {'0.9': Fraction(9, 10), '1.1': Fraction(11, 10)}
-
-
-def moving_cases():
-    return [(box, name) for box, (_, methods) in BOXES.items() for name in MOVES if name in methods]
-
-
-def fixed_cases():
-    return [(box, name) for box, (_, methods) in BOXES.items() for name in methods]
 
 
 def stops_at_the_breach(record, program):
@@ -131,12 +111,11 @@ def stops_at_the_breach(record, program):
     assert abs(rate) <= MOVING, rate
 
 
-@pytest.mark.parametrize(('box', 'method'), moving_cases())
-def test_a_capacity_that_falls_through_zero_stops_the_run_where_it_breaches(box, method):
-    text, methods = BOXES[box]
-    found = compile_text(TANK + text.format(capacity=CAPACITY), UNITS)
+@pytest.mark.parametrize('box', BOXES)
+def test_a_capacity_that_falls_through_zero_stops_the_run_where_it_breaches(box):
+    found = compile_text(TANK + BOXES[box].format(capacity=CAPACITY), UNITS)
     program = found.program
-    stops_at_the_breach(run(program, replace(found.configuration, method=methods[method])), program)
+    stops_at_the_breach(run(program, found.configuration), program)
 
 
 def declared(box, capacity, look=None):
@@ -193,12 +172,12 @@ def stops_at_the_stage_or_carries_zero(program, configuration, share):
 
 
 @pytest.mark.parametrize('share', SHARES.values(), ids=SHARES)
-@pytest.mark.parametrize(('box', 'method'), fixed_cases())
+@pytest.mark.parametrize('method', ['lines', 'sparse'])
+@pytest.mark.parametrize('box', BOXES)
 def test_a_capacity_that_a_stage_sets_below_zero_counts_as_zero_inside_its_band(box, method, share):
-    text, methods = BOXES[box]
     stage = STAGE.format(path=PATHS[box], to=f'-{float(share * FIXED):.10f}')
-    found = compile_text(TANK + text.format(capacity='2 L/h') + stage, UNITS)
-    configuration = replace(found.configuration, method=methods[method])
+    found = compile_text(TANK + BOXES[box].format(capacity='2 L/h') + stage, UNITS)
+    configuration = replace(found.configuration, method=method)
     stops_at_the_stage_or_carries_zero(found.program, configuration, share)
 
 

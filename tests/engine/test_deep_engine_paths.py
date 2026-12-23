@@ -15,15 +15,14 @@ run goes and its record is read (the programs are made by the program's builder)
   through the nodes;
 - keyed reads on every link (`v = Node.instances.at(k - 1).v + 1`, a constant key over the natural
   keys), with a keyed read by a key that moves, read by stages, and a trigger on the last link;
-- a declared solver's input read through a chain of formulas of known values, and a solver's
-  constraint that reads the rate that it determines through a chain (`former.py`); a rate read
-  through a chain of known formulas, on arrays and on lines (`family.py`, `core/arrays.py`);
+- a declared solver's input read through a chain of formulas of known values, and a solver's constraint
+  that reads the rate that it determines through a chain (`former.py`); a rate read through a chain of
+  known formulas, on lines (`lines.py`);
 - a chain of connected sets, each of whose requests reads the actual rate of the set written after
   it, so that each settles after that one (`ways.Ways.build`, the levels of the sets);
-- a rate that moves, read through a chain, on a component (the names that a formula reads,
-  `component.Network.expanded_names`, and the proofs of `continuous/kernels.py`) and on the sparse
-  integrator (its compile and each evaluation of its settings, `sparse.Vector`), the last at 1,000
-  links, since each step of its solver evaluates the whole chain.
+- a rate that moves, read through a chain, on the sparse integrator (its compile and each evaluation
+  of its settings, `sparse.Vector`), at 1,000 links, since each step of its solver evaluates the
+  whole chain.
 
 Each expected value is a closed form: the number of links, or the exponential decay of a tank that
 drains at its water over 10 h, 10 e^(-t / 10 h) L.
@@ -38,14 +37,13 @@ from contextlib import contextmanager
 import pytest
 
 from napkin.engine.timeline import Plan, Run, read
-from napkin.engine.timeline.plan import COMPONENT, DECLARED, FAMILY, LINES, SPARSE
+from napkin.engine.timeline.plan import DECLARED, LINES, SPARSE
 from napkin.program.build import (
     SINK,
     Builder,
     after,
     assign,
     constraint,
-    endpoint,
     event,
     flow,
     fmax,
@@ -317,7 +315,7 @@ def test_a_solver_reads_its_input_through_a_chain_of_known_values(depth):
     )
     program = b.finish()
     record, made = ran(program, 1)
-    assert {connected.way for connected, _ in made.ways.sets.values()} == {DECLARED}
+    assert {connected.method for connected, _ in made.ways.sets.values()} == {DECLARED}
     assert values(record, program, ['clinic.use.actual_rate'], 0.5) == [pytest.approx(5)]
 
 
@@ -345,22 +343,16 @@ def test_a_solver_reads_the_rate_that_it_determines_through_a_chain_of_formulas(
 
 
 @pytest.mark.parametrize('depth', DEPTHS)
-@pytest.mark.parametrize('way', [FAMILY, LINES])
-def test_a_rate_read_through_a_chain_of_known_formulas_is_held_between_moments(way, depth):
-    """A tank of 100 L drains at y, a chain from 2 L/h: on arrays, alone, it holds 90 L at 5 h; on
-    lines, with a second drain of the same rate, 80 L."""
+def test_a_rate_read_through_a_chain_of_known_formulas_is_held_between_moments(depth):
+    """A tank of 100 L drains at y, a chain from 2 L/h: it holds 90 L at 5 h."""
     b = Builder(UNITS)
     chain = formula_chain(b, 'reading', q(2, 'L/h'), 'L/h', depth)
     tank = b.entity('tank', value('water', 'L', 100, lower=0))
-    drains = 2 if way == LINES else 1
-    for k in range(drains):
-        b.entity(
-            f'valve{k}', flow('drain', tank.water, SINK, request=formula(getattr(chain, f'y{depth - 1}')))
-        )
+    b.entity('valve', flow('drain', tank.water, SINK, request=formula(getattr(chain, f'y{depth - 1}'))))
     program = b.finish()
     record, made = ran(program, 5)
-    assert {connected.way for connected, _ in made.ways.sets.values()} == {way}
-    assert values(record, program, ['tank.water'], 5) == [pytest.approx(100 - 10 * drains)]
+    assert {connected.method for connected, _ in made.ways.sets.values()} == {LINES}
+    assert values(record, program, ['tank.water'], 5) == [pytest.approx(90)]
 
 
 @pytest.mark.parametrize('depth', DEPTHS)
@@ -379,26 +371,15 @@ def test_a_chain_of_sets_that_read_the_rate_of_the_set_after_settles_level_by_le
     assert values(record, program, ['tank0.water', f'tank{depth - 1}.water'], 5) == [5, 5]
 
 
-@pytest.mark.parametrize(
-    ('way', 'depth'),
-    [
-        (COMPONENT, 1500),
-        (SPARSE, 1000),
-        pytest.param(COMPONENT, 5000, marks=pytest.mark.deep),
-        pytest.param(SPARSE, 5000, marks=pytest.mark.deep),
-    ],
-)
-def test_a_rate_that_moves_through_a_chain_of_formulas_integrates_to_its_closed_form(way, depth):
-    """A tank of 10 L drains at y / 10 h, y its water through the chain: 10 e^(-t / 10 h) L. With an
-    endpoint setting on the tank, the configuration runs its set on the sparse integrator; without, on
-    a component."""
+@pytest.mark.parametrize('depth', [1000, pytest.param(5000, marks=pytest.mark.deep)])
+def test_a_rate_that_moves_through_a_chain_of_formulas_integrates_to_its_exact_level(depth):
+    """A tank of 10 L drains at y / 10 h, y its water through the chain: 10 e^(-t / 10 h) L."""
     b = Builder(UNITS)
-    settings = {'outflow': endpoint(capacity=q(100, 'L/h'))} if way == SPARSE else {}
-    tank = b.entity('tank', value('water', 'L', 10, lower=0, **settings))
+    tank = b.entity('tank', value('water', 'L', 10, lower=0))
     chain = formula_chain(b, 'reading', tank.water, 'L', depth)
     request = formula(getattr(chain, f'y{depth - 1}') / q(10, 'h'))
     b.entity('valve', flow('drain', tank.water, SINK, request=request))
     program = b.finish()
-    record, made = ran(program, 5, SPARSE if way == SPARSE else None)
-    assert {connected.way for connected, _ in made.ways.sets.values()} == {way}
+    record, made = ran(program, 5)
+    assert {connected.method for connected, _ in made.ways.sets.values()} == {SPARSE}
     assert values(record, program, ['tank.water'], 5) == [pytest.approx(10 * math.exp(-0.5), rel=1e-6)]

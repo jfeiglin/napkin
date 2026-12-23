@@ -9,7 +9,7 @@ from napkin.engine.timeline import Plan, Run, read
 from napkin.model.compile import compile_text
 
 
-@pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('top', ['', '2 L'], ids=['unbounded-above', 'bounded-above'])
 def test_an_empty_donor_and_its_two_full_receivers_keep_the_same_legs(method, top):
     # With rates 7 and 14, all three stocks reach their faces at 2/35 h.

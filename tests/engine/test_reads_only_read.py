@@ -16,11 +16,11 @@ door, and no read decides (`tests/engine/test_decisions_at_one_door.py`).
 
 The cases are those of the checkpoint tests (one for each method of the timeline,
 `tests/engine/test_checkpoints.py`), the case of the checkpoint bytes in which the lines of several
-stocks change in one moment, and two cases in which a line of an instance changes at a moment and no
-condition reads it (`slowing_family`, `slowing_lines`). Each runs with no stop, moment after moment as
-`Run.loop` runs it, and the test compares the saved state of the run (`saved.save`) before and after
-the reads. A case of the checkpoint bytes that fails (`FAILURES`) runs to its failure, which has the
-kind of its case: the reads of the moments before the failure only read.
+stocks change in one moment, and a case in which a line of an instance changes at a moment and no
+condition reads it (`slowing`). Each runs with no stop, moment after moment as `Run.loop` runs it, and
+the test compares the saved state of the run (`saved.save`) before and after the reads. A case of the
+checkpoint bytes that fails (`FAILURES`) runs to its failure, which has the kind of its case: the reads
+of the moments before the failure only read.
 
 The predictions are those of the run itself: at each place where the run makes them, after each
 moment and after each event that settles in its instance, the test compares the saved state of the
@@ -43,7 +43,7 @@ import pytest
 from napkin.engine import run as run_of
 from napkin.engine.failures import SimulationError, kind_of
 from napkin.engine.timeline import Plan, Run, saved
-from napkin.engine.timeline.plan import FAMILY, LINES
+from napkin.engine.timeline.plan import LINES
 from napkin.engine.timeline.triggers import Triggers
 from napkin.program.build import (
     SINK,
@@ -71,36 +71,25 @@ from tests.engine.test_checkpoint_bytes import FAILURES
 from tests.engine.test_checkpoints import UNITS, Case
 
 
-def _slowing(*more):
+def slowing():
+    """Two tanks of 2 L that drain at 1 L/h; from 1 h the tank `a` drains at 0.5 L/h. One instance
+    holds the lines of both: at 1 h the set of `a` leaves it, so the entry of its queue for `a` at
+    2 h is void from then, at the head of the queue. No condition reads a tank, so no prediction
+    asks for the next event."""
     b = Builder(UNITS)
     tank = b.template(
         'Tank',
         value('water', 'L', q(2, 'L'), lower=0, upper=4),
         value('pace', 'L/h', q(1, 'L/h')),
         flow('drain', this.water, SINK, request=formula(this.pace)),
-        *more,
     )
     b.table('tanks', tank, [{'id': 'a'}, {'id': 'b'}])
     b.entity('hand', event('slow', after(q(1, 'h'), assign(named('tanks.a').pace, q(0.5, 'L/h')))))
     b.setup(start(named('hand').slow))
-    return b.finish()
+    return Case(b.finish(), Configuration(Request(4)), (), frozenset({LINES}))
 
 
-def slowing_family():
-    """Two tanks of 2 L that drain at 1 L/h; from 1 h the tank `a` drains at 0.5 L/h. One instance
-    holds the lines of both: at 1 h the set of `a` leaves it, so the entry of its queue for `a` at
-    2 h is void from then, at the head of the queue. No condition reads a tank, so no prediction
-    asks for the next event."""
-    return Case(_slowing(), Configuration(Request(4)), (), frozenset({FAMILY}))
-
-
-def slowing_lines():
-    """The same tanks, each with a second flow that fills it at 0.25 L/h: on the lines."""
-    program = _slowing(flow('fill', SOURCE, this.water, request=q(0.25, 'L/h')))
-    return Case(program, Configuration(Request(4)), (), frozenset({LINES}))
-
-
-CASES = {**STOPPED, slowing_family.__name__: slowing_family, slowing_lines.__name__: slowing_lines}
+CASES = {**STOPPED, slowing.__name__: slowing}
 
 
 def state(run):
@@ -186,7 +175,7 @@ def test_the_next_event_of_a_way_and_a_prediction_only_read(name, monkeypatch):
     if name in FAILURES:
         return
     assert 'predict_all' in made
-    assert {connected.way for connected, _ in run.ways.sets.values()} == CASES[name]().ways
+    assert {connected.method for connected, _ in run.ways.sets.values()} == CASES[name]().ways
 
 
 def test_a_prediction_after_an_event_that_settles_in_its_instance_only_reads(monkeypatch):

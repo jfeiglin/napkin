@@ -270,12 +270,11 @@ def test_a_membership_of_a_moving_value_holds_from_where_the_value_reaches_an_en
 
 
 def test_a_rate_of_the_continuous_engine_fails_by_name_where_its_interval_is_reversed():
-    """One flow whose request reads the store that it fills, through a membership: a component of
-    the continuous engine, whose evaluation of each value names the failure. The stage reverses
-    [low, high] at 1 h."""
+    """One flow whose request reads the store that it fills, through a membership: the evaluation of
+    each value names the failure. The stage reverses [low, high] at 1 h."""
     text = textwrap.dedent(
         """
-        scenario "Component"
+        scenario "A membership"
             horizon 4 h
 
         plant:

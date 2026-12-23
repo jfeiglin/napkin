@@ -22,7 +22,6 @@ CEILINGS = {
     'open': ('(3 - t / (1 h)) * (1 L/h)', CUT),
 }
 CASES = [
-    ('component', 'pipe'),
     ('sparse', 'pipe'),
     ('moving_declared', 'pipe'),
     ('sparse', 'inflow'),
@@ -159,7 +158,7 @@ def test_a_grouped_threshold_puts_the_tank_on_its_target_whatever_the_room_of_it
             assert b - residue - a <= float(max_suffix) + 2e-13
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 @pytest.mark.parametrize('mode', ['empty', 'restored'])
 def test_a_new_moving_pipe_capacity_does_not_raise_its_earlier_ceiling(method, mode):
     residue, _, case, record = observe(method, 'pipe', mode, written=True)
@@ -230,9 +229,7 @@ yard.clock.start()
 @pytest.mark.parametrize(
     'method,kind',
     [
-        ('family', 'pipe'),
         ('lines', 'pipe'),
-        ('component', 'pipe'),
         ('sparse', 'pipe'),
         ('sparse', 'inflow'),
         ('sparse', 'outflow'),
@@ -249,7 +246,7 @@ def test_equal_constant_caps_have_one_outcome_across_forms_and_methods(method, k
     forms = [(literal, True)]
     if kind != 'equation':
         forms.append((literal, False))
-    if method in ('component', 'sparse', 'moving_declared'):
+    if method in ('sparse', 'moving_declared'):
         forms.append((f'({rate} + 0 * t / (1 h)) * (1 L/h)', False))
     for cap, as_literal in forms:
         for mode in ('direct', 'empty', 'restored'):
@@ -278,7 +275,7 @@ def test_the_reference_puts_the_tank_on_its_target_whatever_the_room_of_its_capa
     from tests.reference.from_program import run_of, value_at
 
     cut = Fraction('0.99999995')
-    method = 'declared' if kind == 'equation' else 'component'
+    method = 'declared' if kind == 'equation' else 'sparse'
     for expr, as_literal in ((f'{rate} L/h', True), (f'({rate} + 0 * t / (1 h)) * (1 L/h)', False)):
         for mode in ('direct', 'empty'):
             case = model(method, kind, mode, expr, float(cut), written=False, literal=as_literal)
@@ -293,7 +290,7 @@ def test_the_reference_puts_the_tank_on_its_target_whatever_the_room_of_its_capa
                 assert value_at(run, case.program, level, cut) == cut
 
 
-@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('rate', ['1.02', '2'], ids=['limited', 'open'])
 def test_a_separate_horizon_preserves_the_last_reading_and_puts_the_tank_on_its_target(rate, method):
     # The earlier authored stage brings the later clock into the same round.
@@ -344,7 +341,7 @@ def test_the_exact_horizon_respects_a_stock_read_just_before_it(kind, rate):
     from tests.reference.from_program import run_of, value_at
 
     cut = Fraction('0.999999998')
-    method = 'declared' if kind == 'equation' else 'component'
+    method = 'declared' if kind == 'equation' else 'sparse'
     for mode in ('direct', 'empty'):
         case = model(method, kind, mode, f'{rate} L/h', float(cut), written=False, literal=True)
         run, error = run_of(case.program, case.configuration)

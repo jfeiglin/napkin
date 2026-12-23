@@ -8,11 +8,11 @@ time read past the change. docs/language/events.md: a trigger with no reset can 
 condition is false.
 
 Before, a band entry had two rules. A curve (the sparse integrator, a moving solver) fired at its band
-entry only where the end of a window (a stage) came between the entry and the root, else at its root;
-a line (Family, Lines, Component, Declared) had no band entry: it fired at its root, or at a stage that
-read it within its band. A trigger with no reset rearmed at a moment where its condition was false
-1e-6 h later (`numerics.JUST_AFTER`). Where the band ends sooner, it rearmed though its answer did not
-change, and a stage later in the band fired it again.
+entry only where the end of a window (a stage) came between the entry and the root, else at its root; a
+line (Lines, Declared) had no band entry: it fired at its root, or at a stage that read it
+within its band. A trigger with no reset rearmed at a moment where its condition was false 1e-6 h later
+(`numerics.JUST_AFTER`). Where the band ends sooner, it rearmed though its answer did not change, and a
+stage later in the band fired it again.
 
 The programs: a stock with the scale 1 L, so that its band near 1 L is 1e-9 L, moves at `rate` L/h. A
 second stock `other` drains from 5 L at 0.5 L/h, far from 1 L, for the conditions with `and` and
@@ -40,6 +40,7 @@ from __future__ import annotations
 import math
 import random
 from collections import Counter
+from dataclasses import replace
 from fractions import Fraction
 
 import pytest
@@ -199,7 +200,7 @@ def test_a_trigger_fires_where_its_difference_enters_its_band(name, rising, rate
 @pytest.mark.parametrize('rising', [True, False], ids=['rise', 'fall'])
 @pytest.mark.parametrize('name', list(CONDITIONS))
 def test_a_line_and_a_curve_with_the_same_values_have_the_same_moments_and_fires(name, rising, rate, staged):
-    """Each method has the fires of the first (Family), and its moments from the band entry to the band
+    """Each method has the fires of the first (Lines), and its moments from the band entry to the band
     exit, to the crossing tolerance."""
     condition, _ = CONDITIONS[name]
     found = {}
@@ -330,7 +331,7 @@ def test_ratios_of_integers_give_the_entry_of_a_line_into_its_band_as_fractions_
     assert found[True] and found[False]
 
 
-@pytest.mark.parametrize('method', ('family', 'lines', 'component', 'declared'))
+@pytest.mark.parametrize('method', ('lines', 'sparse', 'declared'))
 def test_the_checked_run_stops_where_the_entry_in_ratios_is_not_the_entry_in_fractions(method, monkeypatch):
     """An entry in ratios of integers one float later than the entry in fractions, as a fault in the
     arithmetic of the ratios would give, is a fault of the engine: the checked run stops there. The
@@ -344,7 +345,10 @@ def test_the_checked_run_stops_where_the_entry_in_ratios_is_not_the_entry_in_fra
 
     monkeypatch.setattr(triggers, '_band_entry', later)
     monkeypatch.setattr(failures, 'FAST_PATHS_CHECKED', False, raising=False)
-    assert run(*made(text, method)).failure is None
+    # The model of Lines on Sparse too, whose stock is then on a line (`mixed_model` gives it a curve).
+    program, configuration = made(text, 'lines' if method == 'sparse' else method)
+    configuration = replace(configuration, method=method)
+    assert run(program, configuration).failure is None
     monkeypatch.setattr(failures, 'FAST_PATHS_CHECKED', True, raising=False)
-    failure = run(*made(text, method)).failure
+    failure = run(program, configuration).failure
     assert failure is not None and failure.detail('kind') == InternalFault.kind

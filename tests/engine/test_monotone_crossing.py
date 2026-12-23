@@ -1,12 +1,11 @@
 """A crossing of a store that only rises or only falls between moments (spec, "Monitoring a threshold").
 
-The rate of such a store can read the store, so its set runs on a curve: here the continuous engine's
-closed form of an exponential decay. Between moments the store less its threshold changes its sign
-once at most, so a trigger's first contact is bracketed on the curve and located by bisection
-(`timeline/triggers.py`); a store with an inflow and an outflow is certified step by step from the
-form of its segment (docs/design/decisions.md, change 20). The expected times come from the closed form of exponential
-decay, not from the engine.
-"""
+The rate of such a store can read the store, so its set runs on a curve: here an exponential decay that
+the sparse integrator takes in steps. Between moments the store less its threshold changes its sign once
+at most, so a trigger's first contact is bracketed on the curve and located by bisection
+(`timeline/triggers.py`); a store with an inflow and an outflow is certified step by step from the form
+of its segment (docs/design/decisions.md, change 20). The expected times come from the closed form of
+exponential decay, not from the engine."""
 
 from __future__ import annotations
 
@@ -85,13 +84,14 @@ def test_a_rising_tally_triggers_where_it_reaches_its_value():
 def test_a_store_that_only_approaches_its_value_triggers_within_its_tolerance():
     # Water that drains in proportion to itself never reaches 0 people. The trigger holds once the
     # water is within its tolerance of 0 people (its scale, 100 people, times the tolerance factor),
-    # so it fires by then, not at some later moment.
+    # so it fires by then, not at some later moment. The solver holds the water to its absolute
+    # tolerance: the atol factor times the scale.
     horizon = 300
     program, configuration = tank(alarm(this.water <= q(0, 'person')), horizon=horizon)
     record = run(program, configuration)
-    tolerance = Numerics().rtol * START
+    tolerance, error = Numerics().rtol * START, Numerics().atol_factor * START
     (at,) = fired(record)
-    assert decay_time(tolerance) * (1 - 1e-6) <= at <= decay_time(tolerance / 2) * (1 + 1e-6)
+    assert decay_time(tolerance + error) <= at <= decay_time(tolerance / 2 - error)
     assert at < horizon
     # It entered the comparison band without crossing zero. A near approach
     # leaves the positive physical inventory available at the firing.

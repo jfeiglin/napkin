@@ -105,9 +105,9 @@ SMALL = {
     'solver': (SOLVER, ('tank.water', 'tank.drain.actual_rate'), (1, 2, 3)),
 }
 # The everyday networks: the cheapest seeds of 0-199 that agree with the reference and that, together,
-# have each method that a network can have (158: family, lines, component and sparse) and each kind of
+# have each method that a network can have (158: lines and sparse) and each kind of
 # request (158: constant; 141: keyed; 159: least; 157: time; 150: store), and two seeds of the local
-# sharing on Component (38: a store on its bound between moving flows; 105: a ring of two empty stores,
+# sharing of a set that moves (38: a store on its bound between moving flows; 105: a ring of two empty stores,
 # where rule E has more than one answer and none is the greatest: the pulls raise each other without
 # end, so that every method stops with `sharing_undetermined`).
 EVERYDAY_SEEDS = (158, 141, 159, 157, 150, 38, 105)
@@ -124,7 +124,7 @@ def rows(cases, methods, section, package, reason):
     return {(case, method): (section, package, reason) for case in cases for method in methods}
 
 
-PLAIN = ('default', 'component', 'sparse')
+PLAIN = ('default', 'sparse')
 # Today's disagreements: {(case, method): (section of the audit, package, reason)}. The method is the
 # run that disagrees with the default or with a reference, `default` for the default itself.
 KNOWN = {}
@@ -232,6 +232,6 @@ def test_the_everyday_cases_hold_each_method_and_the_networks_each_kind_of_reque
         program, _, _ = network(seed, drawn=drawn)
         held.update(methods(program, Configuration(Request(HORIZON))))
     assert set(drawn) == set(KINDS)
-    assert held == {None, 'family', 'lines', 'component', 'sparse'}
+    assert held == {None, 'lines', 'sparse'}
     model = compile_text(SOLVER, UNITS)
     assert set(methods(model.program, model.configuration)) == {None, 'declared', 'moving_declared'}

@@ -260,7 +260,7 @@ def readings_program(rows, *, moving=False):
     """Tanks x and y of 10 L drain at their pace times the factor of the reading at the time: x at
     1 L/h and y at 2 L/h, times 1 from 0 h, 0.5 from 2 h and 2 from 5 h. `moving` adds to each
     request a part that reads the tank (times zero): the rates then read a value that moves, and
-    each tank runs as a component of the continuous engine."""
+    each tank runs on the sparse integrator."""
     b = Builder(UNITS)
     reading = b.template('Reading', input_('hour', 'h', 0), input_('factor', '', 1))
     b.table('readings', reading, rows)
@@ -550,10 +550,10 @@ def test_initializers_follow_their_dependencies_across_members_and_a_cycle_fails
     assert 'first.y reads second.x reads first.y' in found.message
 
 
-# ---- many rows on arrays ----------------------------------------------------------------------------
+# ---- many rows ---------------------------------------------------------------------------------------
 
 
-def test_a_large_table_of_like_rows_runs_on_arrays_to_its_closed_forms():
+def test_a_large_table_of_like_rows_runs_to_its_closed_forms():
     """2,000 tanks of k L for k = 1 ... 2,000 drain at 1 L/h: tank k is empty at k h, so at t h the
     total is the sum of (k - t) over k > t."""
     b = Builder(UNITS)
@@ -590,7 +590,7 @@ def test_a_flow_between_members_of_two_templates_runs():
     assert at(record, program, 'basin.level', 1) == pytest.approx([1])
 
 
-def test_a_rate_that_reads_a_reduction_of_moving_stores_joins_them_in_one_component():
+def test_a_rate_that_reads_a_reduction_of_moving_stores_joins_them_in_one_set():
     """Tanks a (6 L) and b (2 L) each drain at a tenth of their total an hour: the total S falls as
     S' = -S / 5, so S = 8 exp(-t / 5), and each tank loses half of what the total lost:
     a = 6 - (8 - S) / 2 and b = 2 - (8 - S) / 2, until b is empty at S = 4 L, t = 5 ln 2. After that

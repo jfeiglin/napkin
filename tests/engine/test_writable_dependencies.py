@@ -8,7 +8,7 @@ from napkin.core import expr as nodes
 from napkin.engine.report import Lag, report
 from napkin.engine.timeline import Plan, Run, dumps, loads, methods_for, read, resume, run
 from napkin.engine.timeline.collections import Collection
-from napkin.engine.timeline.plan import COMPONENT, DECLARED, FAMILY, LINES, MOVING_DECLARED, SPARSE
+from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.reach import reach
@@ -46,7 +46,7 @@ SOLVER = """    share = solver:
 """
 
 
-@pytest.mark.parametrize('method', (FAMILY, LINES, COMPONENT, SPARSE, DECLARED, MOVING_DECLARED))
+@pytest.mark.parametrize('method', (LINES, SPARSE, DECLARED, MOVING_DECLARED))
 def test_a_redefined_key_moves_the_step_of_a_rate(method):
     solver = SOLVER if method in (DECLARED, MOVING_DECLARED) else ''
     model = compile_text(SCHEDULE.format(solver=solver), UNITS)

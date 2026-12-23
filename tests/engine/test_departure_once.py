@@ -20,13 +20,12 @@ yard.take.start()
 """
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse'])
-def test_a_step_after_a_move_starts_on_the_side_of_the_switch_that_the_moved_state_is_on(method):
+def test_a_step_after_a_move_starts_on_the_side_of_the_switch_that_the_moved_state_is_on():
     """The stock falls at 1 L/h from 1 L to 0.75 L at 0.25 h, where the take moves 0.1 L: 0.65 L, above
     the switch at 0.5 L. So the drain goes on at 1 L/h, the stock comes to 0.5 L at 0.4 h, and from
     there the drain is 0.25 L/h: 0.35 L at 1 h, 0.1 L at 2 h. What the stock loses, the drained store
     gains."""
-    model = use_method(SOURCE, method, 'drain')
+    model = use_method(SOURCE, 'sparse', 'drain')
     record = run(model.program, model.configuration)
     assert record.failure is None
     times = [0.1, 0.3, 0.4, 1.0, 2.0]

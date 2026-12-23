@@ -11,7 +11,7 @@ from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_a_stock_leaves_its_face_when_a_stationary_start_has_a_curved_future(method):
     # All stocks downstream of a start empty. The last tank has zero initial
     # derivative and positive curvature, so its actual inflow cannot be cancelled.

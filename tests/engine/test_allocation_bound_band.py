@@ -6,17 +6,15 @@ import pytest
 
 from napkin.engine.timeline import Plan, Run, dumps, loads, read
 from napkin.program.checkpoint import Breakpoint, Checkpoint
+from napkin.program.config import METHODS
 from napkin.program.record import Key
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_local_sharing_rule import compare
 from tests.engine.test_threshold_transfer_placement import use_method
 from tests.reference.from_program import run_of, value_at
 
-CONNECTED = ('lines', 'component', 'sparse', 'declared', 'moving_declared')
-SINGLE = ('family', *CONNECTED)
 
-
-@pytest.mark.parametrize('method', CONNECTED)
+@pytest.mark.parametrize('method', METHODS)
 @pytest.mark.parametrize(
     ('opening', 'contact', 'horizon'),
     [('0.9', '0.5999999999', 1), ('4', '2.6666666666666665', 4)],
@@ -64,7 +62,7 @@ yard.wake.start()
     assert pool.values == pytest.approx((9, 9, 9 - 1.5 * (horizon - at)), abs=1e-13)
 
 
-@pytest.mark.parametrize('method', SINGLE)
+@pytest.mark.parametrize('method', METHODS)
 @pytest.mark.parametrize('upper', [False, True], ids=['lower', 'upper'])
 @pytest.mark.parametrize('inside', [False, True], ids=['outside-band', 'inside-band'])
 def test_only_the_named_stocks_own_band_can_close_a_single_pipe(method, upper, inside):
@@ -97,7 +95,7 @@ yard:
     assert value_at(oracle, model.program, Key('yard', ('a',)), 1) == expected
 
 
-@pytest.mark.parametrize('method', CONNECTED)
+@pytest.mark.parametrize('method', METHODS)
 @pytest.mark.parametrize('cap', [False, True], ids=['soft-request', 'hard-capacity'])
 def test_a_lower_bound_can_raise_a_soft_supply_only_as_far_as_its_capacity(method, cap):
     capacity = '        capacity = 0.1 L/h\n' if cap else ''
@@ -124,7 +122,7 @@ yard:
     assert run.level('yard.a', 1) == 0.001
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_a_rate_switch_rechecks_the_new_balance_against_its_bound(method):
     source = """scenario "A time switch reallocates a nearby floor"
     horizon 1.5 h
@@ -143,7 +141,7 @@ yard:
     assert rate.values == pytest.approx((0.2, 0, 0, 0), rel=0, abs=1e-15)
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 @pytest.mark.parametrize(
     ('capacity', 'rates', 'meters'),
     [
@@ -181,7 +179,7 @@ yard:
     assert run.level('yard.a', 1) == 0.001
 
 
-@pytest.mark.parametrize('method', SINGLE)
+@pytest.mark.parametrize('method', METHODS)
 @pytest.mark.parametrize('upper', [False, True], ids=['lower', 'upper'])
 def test_a_small_one_way_rate_still_obeys_a_stocks_physical_face(method, upper):
     stock = '0.999' if upper else '0.001'

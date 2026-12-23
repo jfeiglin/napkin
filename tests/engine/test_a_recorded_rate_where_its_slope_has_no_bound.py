@@ -10,20 +10,19 @@ grows without a bound toward the root. A stage half a band before the root write
 reads, or the stage comes after the horizon. The record gives the actual rate of the flow at 1 to 1000
 half bands before the root, against the exact rate at 40 digits:
 
-- On the integration loop (Sparse, Component, and the default method, which is Component: a closed
-  form holds only constant rates or a linear system of compartments, docs/engine/methods.md,
-  "Component"), the piece of a flow over a step is the cubic through what local sharing gave at the
-  step's start and at its three collocation nodes, so it has the precision of the integration, not of
-  a separate fit (docs/engine/README.md, "The record"): between the nodes it misses the rate by the
-  step's interpolation error, a small rate by a few percent of itself (docs/design/decisions.md,
-  change 34). The bound is that error: the cubic through the exact rate at the step's start and nodes,
-  and the rounding of the level that the rate reads, which its slope magnifies.
+- On the integration loop (Sparse, the default method), the piece of a flow over a step is the cubic
+  through what local sharing gave at the step's start and at its three collocation nodes, so it has the
+  precision of the integration, not of a separate fit (docs/engine/README.md, "The record"): between the
+  nodes it misses the rate by the step's interpolation error, a small rate by a few percent of itself
+  (docs/design/decisions.md, change 34). The bound is that error: the cubic through the exact rate at
+  the step's start and nodes, and the rounding of the level that the rate reads, which its slope
+  magnifies.
 - A moving declared solver (MovingDeclared) fits its answers over each segment, within the tolerance
   of its fit (docs/engine/methods.md, "MovingDeclared": "The tolerance of the fit of an answer ... is
   the larger of two values"): `HIGHS_FEASIBILITY` times the larger of the own scale of the answer
   (1 L/h) and its size at the start of the fit, which is at most the largest answer of the run, the
   rate at 0 h; the tolerance of the record for the actual rate is smaller.
-- Lines and the family hold rates that do not move, and Declared a problem that reads nothing that
+- Lines holds rates that do not move, and Declared a problem that reads nothing that
   moves (docs/engine/methods.md): a configuration that names one of them for this set stops the run at
   its start with the kind `method_cannot_hold`.
 
@@ -40,7 +39,7 @@ import pytest
 from napkin.engine import read
 from napkin.engine.numerics import HIGHS_FEASIBILITY
 from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.plan import COMPONENT, DECLARED, FAMILY, LINES, MOVING_DECLARED, SPARSE
+from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -80,7 +79,6 @@ RATES = {
     'power-0.5': (Fraction(1, 2), True),
     'power-0.25': (Fraction(1, 4), True),
 }
-LOOP = {'default': None, 'sparse': SPARSE, 'component': COMPONENT}
 MOVES = {'falling': FALLING, 'rising': RISING}
 # The level of 1000 L that the rate reads holds its value to a few units of its last place, and the rate
 # magnifies that rounding by its slope; the cubic of a step can magnify it again by its Lebesgue constant
@@ -153,20 +151,17 @@ def stops_after_the_root_or_completes(record, guarded):
 
 
 @pytest.mark.parametrize('stage', ['before-the-root', 'no-stage'])
-@pytest.mark.parametrize('method', LOOP.values(), ids=LOOP)
 @pytest.mark.parametrize('name', RATES)
 @pytest.mark.parametrize('direction', ['falling', 'rising'])
-def test_a_rate_on_the_integration_loop_misses_by_the_interpolation_error_of_its_step(
-    direction, name, method, stage
-):
+def test_a_rate_on_the_integration_loop_misses_by_the_interpolation_error_of_its_step(direction, name, stage):
     """The recorded rate at each time is the exact rate to within the error of the cubic through the
     exact rate at the start and the collocation nodes of its step (the piece of the record that holds
     the time), and the rounding of the level that it reads."""
     power, guarded = RATES[name]
-    program, configuration = model(written(name, direction), MOVES[direction], stage, 'none', method)
+    program, configuration = model(written(name, direction), MOVES[direction], stage, 'none')
     machine = Run(Plan.of(program, configuration))
     record = machine.run()
-    assert machine.ways.instance_of('box.add').method == (method or COMPONENT)
+    assert machine.ways.instance_of('box.add').method == SPARSE
     stops_after_the_root_or_completes(record, guarded)
     pieces = record.history(ACTUAL).pieces
     for found, t in zip(found_rates(record, program), TIMES, strict=True):
@@ -233,21 +228,22 @@ def test_a_rate_of_a_moving_solver_holds_the_precision_of_its_answer(direction, 
 
 
 def held(method, direction):
-    """The square root behind its switch on a method that holds its rates: the flow into the box on Lines or
-    the family, or the declared solver on Declared."""
+    """The square root behind its switch on a method that holds its rates: the flow into the box on Lines, or
+    the declared solver on Declared."""
     if method == DECLARED:
         program, configuration = solved('sqrt', direction, 'no-stage')
-        return program, replace(configuration, method=method)
-    return model(written('sqrt', direction), MOVES[direction], 'no-stage', 'none', method)
+    else:
+        program, configuration = model(written('sqrt', direction), MOVES[direction], 'no-stage', 'none')
+    return program, replace(configuration, method=method)
 
 
-HELD = {'lines': LINES, 'family': FAMILY, 'declared': DECLARED}
+HELD = {'lines': LINES, 'declared': DECLARED}
 
 
 @pytest.mark.parametrize('method', HELD)
 @pytest.mark.parametrize('direction', ['falling', 'rising'])
 def test_a_method_that_holds_its_rates_does_not_carry_a_rate_that_moves(direction, method):
-    """A configuration that names Lines, the family or Declared for the set of the tank and the box stops
+    """A configuration that names Lines or Declared for the set of the tank and the box stops
     the run at its start, by the kind `method_cannot_hold`: the record holds no rate of the flow that
     it does not carry."""
     program, configuration = held(HELD[method], direction)

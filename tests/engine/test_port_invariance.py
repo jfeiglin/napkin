@@ -72,7 +72,6 @@ TRANSFORMS = (
     'builder',
     'artifact',
     'checkpoint',
-    'sparse',
     'invariants',
     'stage_scalar',
     'stage_selection',
@@ -82,7 +81,6 @@ TRANSFORMS = (
     'authored_units',
     'authored_cells',
     'authored_cli',
-    'switch_component',
     'switch_sparse',
     'switch_declared',
     'switch_selection',
@@ -208,12 +206,13 @@ def oracle_view(case, program):
     return View(values, stages, moves, flows, (HORIZON, 'finished'))
 
 
-def engine_view(case, program, checkpoint, sparse):
+def engine_view(case, program, checkpoint):
     stops = (Breakpoint('plant.work.step[1]'),) if checkpoint else ()
-    # The sparse integrator, or the engine's own choice (`Configuration.method`).
-    machine = Run(Plan.of(program, replace(CONFIG, method='sparse' if sparse else None)), stops)
-    ways = {flow: group.way for group in machine.ways.placed(machine.plan.sets).sets for flow in group.flows}
-    assert ways == dict.fromkeys(('plant.tap', 'plant.ramp'), 'sparse' if sparse else 'component'), ways
+    machine = Run(Plan.of(program, CONFIG), stops)
+    ways = {
+        flow: group.method for group in machine.ways.placed(machine.plan.sets).sets for flow in group.flows
+    }
+    assert ways == dict.fromkeys(('plant.tap', 'plant.ramp'), 'sparse'), ways
     rec = machine.run()
     if isinstance(rec, Checkpoint):
         assert checkpoint
@@ -349,7 +348,7 @@ def plant_baseline(seed):
     case = Case.of(seed)
     original = text_program(case, Spelling())
     expected = oracle_view(case, original.program)
-    original_view = engine_view(case, original.program, checkpoint=False, sparse=False)
+    original_view = engine_view(case, original.program, checkpoint=False)
     base_tie = compare(original_view, expected, seed, 'original vs reference')
     return case, original, expected, original_view, base_tie
 
@@ -396,9 +395,7 @@ def check_transform(seed, name, record_property):
         return
     case, original, expected, original_view, base_tie = plant_baseline(seed)
     spelling = Spelling(**{name: True}) if name in Spelling.__dataclass_fields__ else Spelling()
-    if name == 'sparse':
-        candidate = original.program
-    elif name == 'builder':
+    if name == 'builder':
         candidate = builder_program(case, spelling)
     elif name == 'artifact':
         candidate = load_artifact(original.artifact().data()).program
@@ -406,7 +403,7 @@ def check_transform(seed, name, record_property):
         candidate = original.program
     else:
         candidate = text_program(case, spelling).program
-    changed = engine_view(case, candidate, checkpoint=name == 'checkpoint', sparse=name == 'sparse')
+    changed = engine_view(case, candidate, checkpoint=name == 'checkpoint')
     oracle_tie = compare(changed, expected, seed, name + ' vs reference')
     pair_tie = compare(changed, original_view, seed, name + ' vs original')
     if base_tie or oracle_tie or pair_tie:

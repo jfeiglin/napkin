@@ -8,14 +8,13 @@ seed, which loads the program from its artifact, `napkin.program.artifact`, and 
 this module), which must give the next checkpoint of the run in one process, or its final record,
 bit for bit.
 
-The cases: a continuously changing value near a trigger threshold, on the continuous engine and on the
-sparse integrator (a tank that drains at 2 sqrt(water / 1 L) L/h from 100 L holds (10 - t)^2 L, so it
-crosses 50 L at 10 - sqrt(50) h, between breakpoints at 2.9289 h and 2.929 h); a stop inside a stage
-that has drawn, queued a child and written, twice in one stage; a declared solver between two solves,
-on lines and on a moving problem; the family and the lines; and a capacity that the program leaves
-out, which an occurrence opens at its start and sets through a parameter that names the member. The
-expected values are worked by hand from these rules; none comes from a run of the engine.
-"""
+The cases: a continuously changing value near a trigger threshold, on the sparse integrator (a tank that
+drains at 2 sqrt(water / 1 L) L/h from 100 L holds (10 - t)^2 L, so it crosses 50 L at 10 - sqrt(50) h,
+between breakpoints at 2.9289 h and 2.929 h); a stop inside a stage that has drawn, queued a child and
+written, twice in one stage; a declared solver between two solves, on lines and on a moving problem; two
+tanks on lines; and a capacity that the program leaves out, which an occurrence opens at its start and
+sets through a parameter that names the member. The expected values are worked by hand from these rules;
+none comes from a run of the engine."""
 
 from __future__ import annotations
 
@@ -31,7 +30,7 @@ from typing import NamedTuple
 import pytest
 
 from napkin.engine.timeline import Plan, Run, dumps, loads, paused, read, resume, run
-from napkin.engine.timeline.plan import COMPONENT, DECLARED, FAMILY, LINES, SPARSE
+from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
 from napkin.engine.timeline.saved import OBJECTS, decoded
 from napkin.program.artifact import Artifact, value_of
 from napkin.program.build import (
@@ -44,7 +43,6 @@ from napkin.program.build import (
     categorical,
     constraint,
     draw,
-    endpoint,
     event,
     flow,
     fmax,
@@ -108,12 +106,12 @@ def alarm(test):
     )
 
 
-def _draining(sparse):
+def draining():
+    """The tank of the module: one flow out of one store."""
     b = Builder(UNITS)
-    outflow = endpoint(capacity=q(50, 'L/h')) if sparse else None
     b.entity(
         'tank',
-        value('water', 'L', 100, lower=0, outflow=outflow),
+        value('water', 'L', 100, lower=0),
         value('ticks', '', 0),
         value('alarms', '', 0),
         flow('drain', this.water, SINK, request=formula(sqrt(this.water / q(1, 'L')) * q(2, 'L/h'))),
@@ -121,26 +119,10 @@ def _draining(sparse):
         alarm(this.water <= q(50, 'L')),
     )
     b.setup(start(named('tank').tick))
-    return Case(
-        b.finish(),
-        Configuration(Request(5), method=SPARSE if sparse else None),
-        stages('tank.tick', 5),
-        frozenset({SPARSE if sparse else COMPONENT}),
-    )
+    return Case(b.finish(), Configuration(Request(5)), stages('tank.tick', 5), frozenset({SPARSE}))
 
 
-def draining():
-    """The tank of the module on the continuous engine: one flow out of one store."""
-    return _draining(False)
-
-
-def draining_sparse():
-    """The same tank with an outflow capacity (50 L/h, which never binds), on the sparse integrator,
-    which the configuration chooses."""
-    return _draining(True)
-
-
-def family():
+def steady():
     """A tank of 10 L that drains at 2 L/h: 3 L at 3.5 h, when the alarm starts, empty at 5 h."""
     b = Builder(UNITS)
     b.entity(
@@ -153,7 +135,7 @@ def family():
         alarm(this.water <= q(3, 'L')),
     )
     b.setup(start(named('tank').tick))
-    return Case(b.finish(), Configuration(Request(7)), stages('tank.tick', 6), frozenset({FAMILY}))
+    return Case(b.finish(), Configuration(Request(7)), stages('tank.tick', 6), frozenset({LINES}))
 
 
 def lines():
@@ -271,7 +253,9 @@ def tapering():
         ),
     )
     b.setup(start(named('clock').tick))
-    return Case(b.finish(), Configuration(Request(1.5)), stages('clock.tick', 2), frozenset({DECLARED}))
+    return Case(
+        b.finish(), Configuration(Request(1.5)), stages('clock.tick', 2), frozenset({MOVING_DECLARED})
+    )
 
 
 def dispatch(spares=1):
@@ -288,7 +272,7 @@ def dispatch_no_spare():
 
 
 def emptying():
-    """A tank of 1 L that drains at 1 L/h and its water an hour, a component: 2 e^-t - 1 L, empty at
+    """A tank of 1 L that drains at 1 L/h and its water an hour: 2 e^-t - 1 L, empty at
     ln 2 h, when a trigger starts a check. Its first stage reads the drain there; the run stops before
     the second, which reads it again, and goes on to 2 h with the tank empty."""
     b = Builder(UNITS)
@@ -308,7 +292,7 @@ def emptying():
         ),
     )
     breakpoints = (Breakpoint('tank.check.step[1]'),)
-    return Case(b.finish(), Configuration(Request(2)), breakpoints, frozenset({COMPONENT}))
+    return Case(b.finish(), Configuration(Request(2)), breakpoints, frozenset({SPARSE}))
 
 
 def stockless():
@@ -353,16 +337,15 @@ def opening():
         event('work', after(q(1, 'h'), start(this.cap, a))),
     )
     b.setup(start(crew.work))
-    return Case(b.finish(), Configuration(Request(4)), stages('crew.cap', 2), frozenset({FAMILY}))
+    return Case(b.finish(), Configuration(Request(4)), stages('crew.cap', 2), frozenset({LINES}))
 
 
 SCENARIOS = {
     case.__name__: case
     for case in (
         draining,
-        draining_sparse,
         emptying,
-        family,
+        steady,
         lines,
         ordering,
         staffing,
@@ -445,7 +428,7 @@ def test_a_resumed_run_is_the_run_straight_through_three_ways(name, tmp_path):
     assert straight.failure is None and paused(straight) is None
     stops, final, made = in_one_process(case)
     assert stops
-    assert {connected.way for connected, _ in made.ways.sets.values()} == case.ways
+    assert {connected.method for connected, _ in made.ways.sets.values()} == case.ways
     assert_resume_parity(straight, final)
     for checkpoint in stops:
         # The record so far is the run's to the stop, with the entry of the stop at its end.
@@ -458,10 +441,10 @@ def test_a_resumed_run_is_the_run_straight_through_three_ways(name, tmp_path):
 
 
 def bounds_of(made):
-    """The bounds that the stores of each component of a run rest on: {(row, 'min' or 'max')}."""
+    """The bounds that the stores of each moving set of a run rest on: {(row, 'min' or 'max')}."""
     found = []
     for connected, way in made.ways.sets.values():
-        if connected.way == COMPONENT:
+        if connected.method == SPARSE:
             lower = {(row, 'min') for row, held in enumerate(way.lower_flags.tolist()) if held}
             found.append(
                 frozenset(lower | {(row, 'max') for row, held in enumerate(way.upper_flags.tolist()) if held})
@@ -472,7 +455,7 @@ def bounds_of(made):
 @pytest.mark.parametrize(
     'numerics', [Numerics(rtol=1e-7, atol_factor=1e-8), Numerics()], ids=['wide', 'default']
 )
-def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_path, numerics):
+def test_a_tank_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_path, numerics):
     """The restored run decides the bound of the stopped tank again from the state that it restores, at
     its first step, so each resumed run gives the record of the straight run. Near empty the drain is
     1 L/h. Where the band of `tank.water <= 0 L` lasts less than the crossing tolerance at that rate (the
@@ -534,9 +517,9 @@ def test_a_component_that_rests_on_its_bound_at_a_stop_is_restored_on_it(tmp_pat
     assert not [entry for entry in straight.entries('settle') if entry.detail('placements')]
 
 
-def test_a_stop_after_its_moment_booked_a_resting_component_reads_its_bound():
+def test_a_stop_after_its_moment_booked_a_resting_tank_reads_its_bound():
     """The tank empties near 0.7 h and then rests on its bound. The stop at 1.5 h comes after the moment
-    booked the component's segment, which still holds there: the tank reads its bound, as its rate is
+    booked the segment of its set, which still holds there: the tank reads its bound, as its rate is
     zero there (docs/design/decisions.md, change 37), and the run that resumes there gives the record of
     the run with no stop."""
     b = Builder(UNITS)
@@ -591,11 +574,10 @@ def starts(record, part):
     return [entry.t for entry in record.entries('start', part)]
 
 
-@pytest.mark.parametrize('name', ['draining', 'draining_sparse'])
-def test_a_value_on_a_curve_crosses_its_threshold_at_the_same_time_after_a_stop_just_before(name):
+def test_a_value_on_a_curve_crosses_its_threshold_at_the_same_time_after_a_stop_just_before():
     """The alarm starts at 10 - sqrt(50) h, between the stops at 2.92893 h and 2.929 h, in the run
     straight through and in the run that stopped at each tick."""
-    case = SCENARIOS[name]()
+    case = draining()
     straight = run(case.program, case.configuration)
     stops, final, _ = in_one_process(case)
     crossing = 10 - math.sqrt(50)
@@ -609,9 +591,9 @@ def test_a_value_on_a_curve_crosses_its_threshold_at_the_same_time_after_a_stop_
     assert stops[1].state.value('tank.water') == pytest.approx((10 - 2.9289) ** 2, rel=1e-6)
 
 
-def test_family_and_lines_cross_their_thresholds_on_their_lines():
-    """The family's tank holds 3 L at 3.5 h, the lines' tank 6 L at 3 h; each alarm starts there."""
-    for name, at, store in (('family', 3.5, 3), ('lines', 3, 6)):
+def test_a_tank_on_a_line_crosses_its_threshold_where_the_line_does():
+    """The tank of `steady` holds 3 L at 3.5 h, that of `lines` 6 L at 3 h; each alarm starts there."""
+    for name, at, store in (('steady', 3.5, 3), ('lines', 3, 6)):
         stops, final, _ = in_one_process(SCENARIOS[name]())
         assert starts(final, 'tank.alarm') == [pytest.approx(at, abs=1e-12)]
         found = next(stop for stop in stops if stop.stop.t == at)
@@ -750,7 +732,7 @@ def stops_of(case, *breakpoints):
 
 
 def test_a_breakpoint_names_an_event_a_stage_or_a_statement_for_any_owner_or_one():
-    case = family()
+    case = steady()
     assert stops_of(case, Breakpoint('tank.tick')) == [('tank.tick.step[0]', 'tank.tick#0', 1)]
     assert stops_of(case, Breakpoint('tank.tick.step[1]')) == [('tank.tick.step[1]', 'tank.tick#0', 2)]
     assert stops_of(case, Breakpoint('tank.tick', 'tank.tick#1')) == []
@@ -762,7 +744,7 @@ def test_a_breakpoint_names_an_event_a_stage_or_a_statement_for_any_owner_or_one
 
 
 def test_a_breakpoint_where_a_run_cannot_stop_is_refused_by_name():
-    case = family()
+    case = steady()
     plan = Plan.of(case.program, case.configuration)
     with pytest.raises(CheckpointError, match=r'tank\.nowhere: no event, stage or statement'):
         Run(plan, (Breakpoint('tank.nowhere'),))
@@ -778,7 +760,7 @@ def test_the_file_of_a_checkpoint_holds_what_the_run_ran_and_its_saved_state():
     and the saved state, and no copy of the record or of the logical state: the process that loads it
     makes those again from the saved state, and they are the checkpoint's (`timeline/checkpoints.py`,
     "The file of a checkpoint")."""
-    case = family()
+    case = steady()
     checkpoint = Run(Plan.of(case.program, case.configuration), case.breakpoints).run()
     data = dumps(checkpoint)
     header, engine, program, _ = data.split(b'\n', 3)
@@ -796,7 +778,7 @@ def test_another_format_or_a_damaged_checkpoint_is_refused_by_name():
         loads(b'napkin checkpoint 2\n{"$": "Checkpoint"}')
     with pytest.raises(CheckpointError, match='not a napkin checkpoint'):
         loads(b'{"$": "Breakpoint"}')
-    case = family()
+    case = steady()
     checkpoint = Run(Plan.of(case.program, case.configuration), case.breakpoints).run()
     data = dumps(checkpoint)
     engine = data.split(b'\n')[1]
@@ -815,7 +797,7 @@ def test_another_format_or_a_damaged_checkpoint_is_refused_by_name():
 def test_a_state_of_another_shape_is_refused_by_the_name_of_what_differs():
     """Canonical bytes of a state that lacks a part or a field of the state that `save` gives are
     refused by its name, not by an error of the restore (`saved._parts`)."""
-    case = family()
+    case = steady()
     checkpoint = Run(Plan.of(case.program, case.configuration), case.breakpoints).run()
     parts = decoded(checkpoint.saved)
 
@@ -834,7 +816,7 @@ def test_a_state_of_another_shape_is_refused_by_the_name_of_what_differs():
 
 
 def test_a_checkpoint_resumes_only_its_own_run():
-    case = family()
+    case = steady()
     checkpoint = Run(Plan.of(case.program, case.configuration), case.breakpoints).run()
     other = lines().program
     with pytest.raises(CheckpointError, match='another program'):

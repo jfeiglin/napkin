@@ -79,17 +79,19 @@ from tests.engine.test_kept_predictions import as_before
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 SIZES = (8, 24)
 TESTS = {'time': 't >= {k} h', 'store': 'this.water >= {k} L'}
+CURVE = 'sparse, on curves'  # the solver steps the tanks: their requests read them, times zero
 
 
 def conditions(n, on, method):
     """The program of n tanks whose conditions are `on` the time or a store, on `method`; a declared
     solver gives the rate of the flow of each tank on the declared methods."""
+    ask = 'formula(1 L/h + 0 * this.water / (1 h))' if method == CURVE else '1 L/h'
     tanks = ''.join(
         f"""tank{k}:
     water: L = 0 L in [0,] scale 1 L
     fired: number = 0
     flow fill: SOURCE -> this.water
-        request = 1 L/h
+        request = {ask}
     full = event():
         when {TESTS[on].format(k=k)}:
             this.full.start()
@@ -110,7 +112,7 @@ def conditions(n, on, method):
             for k in range(1, n + 1)
         )
     case = compile_text(source, UNITS)
-    return case.program, replace(case.configuration, method=method)
+    return case.program, replace(case.configuration, method=SPARSE if method == CURVE else method)
 
 
 def searched(program, configuration):
@@ -230,17 +232,10 @@ def left_their_bound(program, configuration):
 
 
 NEW_CURVES = 'each step of the integrator is a new curve of each set of its group'
+ON_STORES = (*METHODS, pytest.param(CURVE, marks=pytest.mark.xfail(strict=True, reason=NEW_CURVES)))
 
 
-@pytest.mark.parametrize(
-    'method',
-    [
-        pytest.param(method, marks=pytest.mark.xfail(strict=True, reason=NEW_CURVES))
-        if method == SPARSE
-        else method
-        for method in METHODS
-    ],
-)
+@pytest.mark.parametrize('method', ON_STORES)
 def test_a_prediction_on_a_store_is_made_again_a_number_of_times_that_does_not_grow_with_n(method):
     """Each prediction that the run makes of a condition (`Triggers._predicted`), not the searches of the
     moment: a prediction is made again only where what it read changed. On the moving declared solver
@@ -258,7 +253,7 @@ def test_a_prediction_on_a_store_is_made_again_a_number_of_times_that_does_not_g
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(Triggers, '_predicted', making)
             _, _, record, ways = searched(program, configuration)
-        assert record.failure is None and ways == {method}
+        assert record.failure is None and ways == {configuration.method}
         expected = contacts(n, configuration.numerics)
         assert fired(record) == pytest.approx(expected, rel=0, abs=configuration.numerics.crossing)
         assert len(made) == n
@@ -266,15 +261,7 @@ def test_a_prediction_on_a_store_is_made_again_a_number_of_times_that_does_not_g
     assert counts[0] == counts[-1]
 
 
-@pytest.mark.parametrize(
-    'method',
-    [
-        pytest.param(method, marks=pytest.mark.xfail(strict=True, reason=NEW_CURVES))
-        if method == SPARSE
-        else method
-        for method in METHODS
-    ],
-)
+@pytest.mark.parametrize('method', ON_STORES)
 def test_a_condition_on_a_store_is_made_again_a_number_of_times_that_does_not_grow_with_n(method):
     """Each search of a condition, the search that the run keeps and the search of the moment: a
     prediction is made again only where what it read changed, and searched from now only where its
@@ -287,7 +274,7 @@ def test_a_condition_on_a_store_is_made_again_a_number_of_times_that_does_not_gr
         if method == LINES:
             assert len(left_their_bound(program, configuration)) == n
         found, _, record, ways = searched(program, configuration)
-        assert record.failure is None and ways == {method}
+        assert record.failure is None and ways == {configuration.method}
         # Where its difference enters its band (`contacts`), to the crossing tolerance on a curve.
         expected = contacts(n, configuration.numerics)
         assert fired(record) == pytest.approx(expected, rel=0, abs=configuration.numerics.crossing)
@@ -377,7 +364,7 @@ def test_the_checked_run_refuses_a_prediction_on_a_curve_that_is_not_searched_ag
     """A prediction on a curve that the run does not search from now gives what the search from now
     does not give past the band of the earliest contact: a checked run that compares all that it gives,
     as if its roots were exact, stops there."""
-    program, configuration = conditions(8, 'store', SPARSE)
+    program, configuration = conditions(8, 'store', CURVE)
     monkeypatch.setattr(Triggers, '_exactly', lambda self, forecast: not forecast.volatile)
     monkeypatch.setattr(failures, 'FAST_PATHS_CHECKED', True, raising=False)
     failure = run(program, configuration).failure

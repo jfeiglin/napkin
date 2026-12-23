@@ -8,21 +8,19 @@ import pytest
 from scipy.linalg import expm
 
 from napkin.engine import read, run
-from napkin.engine.continuous import loop
 from napkin.engine.failures import SimulationError
 from napkin.engine.numerics import REQUEST_MOST
 from napkin.engine.requests import requests, zero_or_more
 from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
-from napkin.program.config import Configuration, Request
+from napkin.program.config import METHODS, Configuration, Request
 from napkin.program.record import Unavailable
 from napkin.session import Session
 from tests.reference.from_program import run_of
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
-HELD = (None, 'family', 'lines', 'component', 'sparse')
-MOVING = (None, 'component', 'sparse')
+HELD = ('lines', 'sparse')
 
 
 def simulate(text, method, horizon):
@@ -79,7 +77,7 @@ def test_a_capacity_cannot_change_the_band_of_a_request(method, ask, scale, fail
         assert rate.values == (0, 0)
 
 
-FREE_METHODS = (None, 'family', 'lines', 'sparse', 'declared', 'moving_declared')
+FREE_METHODS = METHODS
 FREE_SOLVER = """    plan = solver:
         solve_for:
             this.meter.actual_rate
@@ -114,7 +112,7 @@ def test_a_free_pipe_checks_each_setting_in_its_own_band(method, setting, amount
     configuration = Configuration(Request(1), method=method)
     record = run(program, configuration)
     rejected = float(amount) < -configuration.numerics.comparison_factor
-    if method is None:
+    if method == 'lines':
         oracle, failure = run_of(program, configuration)
         assert (failure is not None) == rejected
         assert oracle.view.t == (0 if rejected else 1)
@@ -139,7 +137,7 @@ def test_a_settled_zero_rate_is_available_even_at_a_zero_horizon(method):
     assert rate.values == (0,)
 
 
-@pytest.mark.parametrize('method', [None, 'lines', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', METHODS)
 @pytest.mark.parametrize('sink', ['SINK', 'this.stock'])
 @pytest.mark.parametrize('amount', ['-1', '-0.0000000009'])
 def test_a_direct_leg_serves_only_the_nonnegative_part_of_its_request(method, sink, amount):
@@ -220,7 +218,7 @@ def test_a_leg_applies_its_floor_after_choosing_branches(slope):
     assert water.values[-1] == pytest.approx(2 + 0.5 * 0.5 * 0.9, abs=1e-8)
 
 
-@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', [None, 'moving_declared'])
 @pytest.mark.parametrize('setting', ['request', 'capacity'])
 def test_a_free_pipe_stops_where_the_setting_leaves_its_band(method, setting):
     settings = {
@@ -255,7 +253,7 @@ def test_a_free_pipe_checks_the_interior_even_without_a_recorded_rate(setting):
 
 
 @pytest.mark.parametrize('setting', ['request', 'capacity'])
-@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', [None, 'moving_declared'])
 def test_a_free_pipe_stops_when_a_producer_stock_passes_the_threshold(method, setting):
     source = """tank:
     water: L = 0 L
@@ -317,10 +315,8 @@ plant.change.start()
     assert rate.values == pytest.approx((2, 2))
 
 
-@pytest.mark.parametrize('method', MOVING)
 @pytest.mark.parametrize('bounds', ['', ' in [-4 L,]'])
-def test_a_driver_on_a_line_can_cross_zero_inside_a_compartment_segment(method, bounds):
-    """A positive coefficient times a negative driver cannot be a directed inflow."""
+def test_a_request_that_reads_a_driver_on_a_line_stops_where_the_driver_crosses_zero(bounds):
     program, record = simulate(
         f"""plant:
     driver: L = 2 L{bounds}
@@ -330,7 +326,7 @@ def test_a_driver_on_a_line_can_cross_zero_inside_a_compartment_segment(method, 
     flow fill: SOURCE -> this.water
         request = formula(this.driver / (1 h))
 """,
-        method,
+        None,
         5,
     )
     assert record.failure is not None and record.failure.detail('kind') == 'bad_setting'
@@ -339,15 +335,14 @@ def test_a_driver_on_a_line_can_cross_zero_inside_a_compartment_segment(method, 
     assert water.values == pytest.approx([1.5, 2])
 
 
-@pytest.mark.parametrize('method', MOVING)
-def test_a_small_outward_rate_does_not_prove_a_positive_compartment(method):
+def test_a_small_outward_rate_does_not_prove_a_positive_store():
     program, record = simulate(
         """plant:
     water: L = 1 L in [0,] scale 100000000 L
     flow drain: this.water -> SINK
         request = formula(0.009 L/h + this.water / (100 h))
 """,
-        method,
+        None,
         240,
     )
     assert record.failure is None
@@ -367,27 +362,16 @@ def test_a_large_source_column_preserves_equilibrium_and_approach_to_it(initial)
 """
     times = [0, 0.5, 1]
     expected = [100000 + (initial - 100000) * math.exp(-t) for t in times]
-    for method in ('component', 'sparse'):
-        program, record = simulate(text, method, 1)
-        assert record.failure is None
-        water, rate = read(record, program, ['plant.water', 'plant.drain.actual_rate'], times)
-        for values in (water.values, rate.values):
-            assert values == pytest.approx(expected, rel=1e-8)
-            if initial == 100000:
-                assert values == tuple(expected)
+    program, record = simulate(text, None, 1)
+    assert record.failure is None
+    water, rate = read(record, program, ['plant.water', 'plant.drain.actual_rate'], times)
+    for values in (water.values, rate.values):
+        assert values == pytest.approx(expected, rel=1e-8)
+        if initial == 100000:
+            assert values == tuple(expected)
 
 
-@pytest.fixture
-def no_clock_grid(monkeypatch):
-    def unexpected(*args):
-        pytest.fail('a certified compartment step needs no clock grid')
-
-    # Endpoint checks use the same observation iterator. Only the interior grid grows with time.
-    monkeypatch.setattr(loop, '_multiples', unexpected)
-
-
-def test_a_proved_zero_setting_needs_no_clock_grid(no_clock_grid):
-    """A fixed zero multiplier holds the request and capacity through the whole segment."""
+def test_a_flow_that_asks_zero_times_the_time_carries_nothing():
     text = """plant:
     water: L = 1 L
     input factor = 0
@@ -396,14 +380,14 @@ def test_a_proved_zero_setting_needs_no_clock_grid(no_clock_grid):
         request = formula(this.rate)
         capacity = formula(this.rate)
 """
-    program, record = simulate(text, 'component', 100)
+    program, record = simulate(text, 'sparse', 100)
     assert record.failure is None
     (water,) = read(record, program, ['plant.water'], [0, 100])
     assert water.values == (1, 1)
 
 
-@pytest.mark.parametrize('duration', [1, 10**12])
-def test_a_long_compartment_step_preserves_both_levels_and_integrated_flows(duration, no_clock_grid):
+@pytest.mark.parametrize('duration', [1, 1000])
+def test_a_long_run_of_two_stores_preserves_both_levels_and_integrated_flows(duration):
     """Rescale all rates and the horizon together. Both runs have the same solution."""
     program = compile_text(
         f"""plant:
@@ -420,7 +404,7 @@ def test_a_long_compartment_step_preserves_both_levels_and_integrated_flows(dura
 """,
         UNITS,
     ).program
-    machine = Run(Plan.of(program, Configuration(Request(duration), method='component')))
+    machine = Run(Plan.of(program, Configuration(Request(duration))))
     record = machine.run()
     assert record.failure is None
     a, b = read(record, program, ['plant.a', 'plant.b'], [duration])
@@ -433,7 +417,7 @@ def test_a_long_compartment_step_preserves_both_levels_and_integrated_flows(dura
         assert way.transferred(name, duration) == pytest.approx(amount, rel=1e-9)
 
 
-@pytest.mark.parametrize('method', (*MOVING, 'moving_declared'))
+@pytest.mark.parametrize('method', [None, 'moving_declared'])
 @pytest.mark.parametrize('setting', ['request', 'capacity'])
 @pytest.mark.parametrize('test', ['t >= 24 h', 'this.gate', 'this.opened'])
 def test_a_clock_switch_has_the_same_rate_behind_boolean_formulas(method, setting, test):
@@ -464,7 +448,7 @@ def test_a_clock_switch_has_the_same_rate_behind_boolean_formulas(method, settin
 
 @pytest.mark.parametrize('drain', ['0 L/h', 'formula(this.outlet / (1 h))'])
 def test_a_constant_feed_stops_on_the_same_bound_with_a_moving_outlet(drain):
-    """The feed empties at 2 h in both closed forms. The outlet then receives nothing."""
+    """The feed empties at 2 h. The outlet then receives nothing."""
     program, record = simulate(
         f"""plant:
     feed: L = 2 L in [0,]
@@ -474,7 +458,7 @@ def test_a_constant_feed_stops_on_the_same_bound_with_a_moving_outlet(drain):
     flow drain: this.outlet -> SINK
         request = {drain}
 """,
-        'component',
+        None,
         3,
     )
     assert record.failure is None
@@ -493,7 +477,7 @@ def test_a_constant_feed_stops_on_the_same_bound_with_a_moving_outlet(drain):
     assert outlet.values == pytest.approx(expected)
 
 
-@pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('capacity', [5, 7])
 def test_a_capped_connection_among_uncapped_ones_keeps_both_endpoint_limits(method, capacity):
     text = f"""plant:
@@ -525,7 +509,7 @@ def test_a_capped_connection_among_uncapped_ones_keeps_both_endpoint_limits(meth
     assert water.values == pytest.approx([10, 10 + incoming - 4])
 
 
-@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', [None, 'moving_declared'])
 def test_a_limit_introduced_by_a_stage_is_checked_between_positive_endpoints(method):
     source = """plant:
     flow meter: SOURCE -> SINK

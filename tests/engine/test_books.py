@@ -94,11 +94,10 @@ def test_a_line_that_empties_a_large_stock_meets_its_bound_within_its_band():
     assert record.manifest.residues == run.books.totals()
 
 
-@pytest.mark.parametrize('method', ['sparse', None])
-def test_a_solver_that_empties_a_tank_puts_it_on_its_bound(method):
+def test_a_solver_that_empties_a_tank_puts_it_on_its_bound():
     """A solver empties a tank at 2 L/h from 16 L: at 8 h the contact puts it on 0 L, and the residue
     of its contact and its steps is in the band of the stock."""
-    run, record = ran(DRAIN, 12, method)
+    run, record = ran(DRAIN, 12)
     assert record.failure is None
     assert run.level('tank.water') == 0
     for name, residue in run.books.residues.items():
@@ -140,14 +139,13 @@ def test_a_leg_that_misses_the_change_of_its_level_stops_the_run(monkeypatch):
     assert 'tank.water' in failure.detail('message')
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse'])
-def test_a_fast_pipe_late_on_the_clock_keeps_its_last_step_in_its_band(method):
+def test_a_fast_pipe_late_on_the_clock_keeps_its_last_step_in_its_band():
     """The amount of the pipe reads the decimal of each time (`transfers.ClockLeg`), and the level of
     the tank reads the float. At 1e8 L/h and 1 h, the two differ by up to 1.1e-8 L at each end of the
     last step: more than the band of the stock over the step, 1e-9 L. The band of the step covers it,
     and the run completes, also from a checkpoint at the watch."""
     program = compile_text(LATE, UNITS).program
-    configuration = Configuration(Request(1.000000008), method=method)
+    configuration = Configuration(Request(1.000000008), method='sparse')
     straight = Run(Plan.of(program, configuration)).run()
     assert straight.failure is None
     (seen,) = read(straight, program, ['tank.water'], [straight.end])

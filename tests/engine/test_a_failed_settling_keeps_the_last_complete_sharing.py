@@ -160,13 +160,13 @@ def test_the_reference_gives_the_same(text, names, wanted):
     assert [float(given[key][0]) for key in keys] == wanted
 
 
-@pytest.mark.parametrize('method', ['lines', 'sparse', None])
+@pytest.mark.parametrize('method', ['lines', 'sparse'])
 def test_the_settings_of_the_stage_stay(method):
     text = PAIR.format(at=1, partner='SOURCE', sink='SINK', meter='2 L/h', before='')
     assert rates_at_the_stop(text, method, ['plant.meter.request', 'plant.other.request'], 1) == [4.0, -1.0]
 
 
-@pytest.mark.parametrize('method', ['lines', 'sparse', None])
+@pytest.mark.parametrize('method', ['lines', 'sparse'])
 def test_a_first_settling_that_fails_gives_no_rate(method):
     text = PAIR.format(at=1, partner='SOURCE', sink='SINK', meter='2 L/h', before='').replace(
         '0.5 L/h', '-1 L/h'

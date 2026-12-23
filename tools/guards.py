@@ -95,6 +95,7 @@ DECLARED = [
     'tests/engine/test_keyed_filter_membership.py',
     'tests/engine/test_lazy_stock_posting.py',
     'tests/engine/test_methods.py',
+    'tests/engine/test_methods_agree.py',
     'tests/engine/test_moving_key_contact.py',
     'tests/engine/test_moving_placement_capacity.py',
     'tests/engine/test_placement_capacity.py',
@@ -102,6 +103,7 @@ DECLARED = [
     'tests/engine/test_record_claims.py',
     'tests/engine/test_resolution.py',
     'tests/engine/test_resting_stock_incidence.py',
+    'tests/engine/test_restore_is_live.py',
     'tests/engine/test_shared_placement_allowance.py',
     'tests/engine/test_simultaneous_stock_bounds.py',
     'tests/engine/test_switch_segments.py',
@@ -110,7 +112,7 @@ DECLARED = [
 ]
 
 # The side of a switch at the start of a segment, and where it changes, on each method of rates that
-# move (Component, Sparse and MovingDeclared) against hand answers and the reference engine: the switch
+# move (Sparse and MovingDeclared) against hand answers and the reference engine: the switch
 # cases of the port transforms (`switch_side_cases.py`, `switch_selection_cases.py`). The modules that
 # decide the sides of switches run them. About 45 s of the everyday tier.
 SWITCH_SIDES = ['tests/engine/test_port_invariance.py']
@@ -213,7 +215,7 @@ GUARDS = {
     ],
     'napkin/core/union_find.py': [
         'tests/engine/test_sharing_plan.py',
-        'tests/engine/test_closed_form_holds.py',
+        'tests/engine/test_rates_at_stores_on_their_bounds.py',
         'tests/program/test_check.py',
     ],
     'napkin/core/comparisons.py': [
@@ -527,12 +529,6 @@ GUARDS = {
         'tests/engine/test_moving_reads.py',
         'tests/engine/test_step_books.py',
     ],
-    'napkin/engine/continuous/kernels.py': [
-        'tests/engine/test_closed_form_holds.py',
-        'tests/engine/test_rate_method_parity.py',
-        'tests/engine/test_timeline_long_steps.py',
-        'tests/engine/test_turning_values.py',
-    ],
     'napkin/engine/continuous/rate_guard.py': [
         'tests/engine/test_rate_guard.py',
         'tests/engine/test_rate_method_parity.py',
@@ -635,21 +631,6 @@ GUARDS = {
         'tests/engine/test_named_collection_reports.py',
         'tests/engine/test_lazy_reads.py',
         'tests/language/test_collections.py',
-    ],
-    'napkin/engine/timeline/component.py': [
-        'tests/engine/test_frozen_numerical_prefix.py',
-        'tests/engine/test_frozen_mixed_integrals.py',
-        'tests/engine/test_frozen_gross_prefix.py',
-        'tests/engine/test_turning_values.py',
-        'tests/engine/test_closed_form_short.py',
-        'tests/engine/test_accepted_transfers.py',
-        'tests/engine/test_allocated_leg_amounts.py',
-        'tests/engine/test_moving_method_cutoffs.py',
-        'tests/engine/test_valve_allocation.py',
-        'tests/engine/test_contact_transfers.py',
-        'tests/engine/test_refund_prefix.py',
-        'tests/engine/test_departure_once.py',
-        'tests/engine/test_instances_of_a_method.py',
     ],
     'napkin/engine/timeline/contacts.py': [
         'tests/engine/test_grouped_contacts.py',
@@ -900,6 +881,7 @@ GUARDS = {
         'tests/engine/test_instances_of_a_method.py',
     ],
     'napkin/engine/timeline/sparse.py': [
+        'tests/engine/test_a_segment_whose_rates_hold_is_a_line.py',
         'tests/engine/test_followed_failure.py',
         'tests/engine/test_direct_rate_reads.py',
         'tests/engine/test_setting_dips.py',

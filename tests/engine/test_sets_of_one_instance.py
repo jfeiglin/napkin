@@ -1,11 +1,11 @@
 """A prediction holds through a change of another set of its instance of the ways.
 
-One instance of the ways can hold the lines of several connected sets: the family and the lines run
-the sets of one level that a build makes in one instance (`Way.gathers`), and the sets that integrate
-together run in one instance of the sparse integrator. A prediction keeps the course of each set that
-it read (`Way.course_of`), and the window of its search ends at the next event of each set that it
-reads (`Way.peek_of`). So a set that is made again, and an event of a set, make again the predictions
-that read that set, and no other.
+One instance of the ways can hold the lines of several connected sets: Lines runs the sets of one level
+that a build makes in one instance (`Way.gathers`), and the sets that integrate together run in one
+instance of the sparse integrator. A prediction keeps the course of each set that it read
+(`Way.course_of`), and the window of its search ends at the next event of each set that it reads
+(`Way.peek_of`). So a set that is made again, and an event of a set, make again the predictions that
+read that set, and no other.
 
 The program: the set of `site` (a flow `use` from `water` to `got`, whose request reads `rate`) and
 the set of `yard` (a flow `ab` from `a` to `b`) run in one instance. A condition watches
@@ -17,11 +17,12 @@ the set of `yard` (a flow `ab` from `a` to `b`) run in one instance. A condition
 - `event`: `site.water` reaches its bound at 3 h, and no condition reads what changes: the event
   settles in its instance.
 
-On the family and on the lines the prediction on `yard` is made one time. Where the flow of `yard`
-reads the actual rate of `use` (`READING`), the set of `yard` reads the set of `site` (a build makes
-it at the next level, in another instance), and each change makes the prediction on `yard` again. The flow of `yard` on the sparse integrator reads the actual rate of `use`, which moves: the two sets integrate together, in one
-instance. They are made again together, and each step of the integrator moves both, so a change of
-one is a change of the other there.
+On the lines the prediction on `yard` is made one time. Where the flow of `yard` reads the actual rate
+of `use` (`READING`), the set of `yard` reads the set of `site` (a build makes it at the next level, in
+another instance), and each change makes the prediction on `yard` again. The flow of `yard` on the
+sparse integrator reads the actual rate of `use`, which moves: the two sets integrate together, in one
+instance. They are made again together, and each step of the integrator moves both, so a change of one
+is a change of the other there.
 
 Each program runs three ways: keeping its predictions, making each prediction again at each moment
 (as the run did before A1), and with the checked run (`failures.FAST_PATHS_CHECKED`), which makes each
@@ -29,14 +30,13 @@ kept prediction again and stops with an `InternalFault` where the two differ.
 """
 
 from collections import defaultdict
-from dataclasses import replace
 
 import pytest
 
 from napkin.core import expr as nodes
 from napkin.engine import failures
 from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.plan import FAMILY, LINES, SPARSE
+from napkin.engine.timeline.plan import LINES, SPARSE
 from napkin.engine.timeline.triggers import Triggers
 from napkin.model.compile import compile_text
 from napkin.program.canonical import value_bytes
@@ -67,12 +67,10 @@ WATCHING    work = event():
             CHANGE
 yard.work.start()
 """
-# The method of the sets, the request of `use`, the request of `ab` and the method that the
-# configuration forces (None: the plan chooses it).
+# The method that the plan chooses for the sets: the request of `use` and the request of `ab`.
 METHODS = {
-    FAMILY: ('formula(this.rate)', '1 L/h', None),
-    LINES: ('formula(this.rate)', '1 L/h', LINES),
-    SPARSE: ('formula(this.rate * sqrt(this.water / 100 L))', 'formula(site.use.actual_rate / 10)', None),
+    LINES: ('formula(this.rate)', '1 L/h'),
+    SPARSE: ('formula(this.rate * sqrt(this.water / 100 L))', 'formula(site.use.actual_rate / 10)'),
 }
 GETTING = """    getting = event():
         when site.got >= 1000 L:
@@ -92,16 +90,13 @@ READING = 'formula(site.use.actual_rate / 10)'
 def program(method, change, start='1 L', reading=None):
     """The program of a method and a change; `start` is the value of `site.got` and of `yard.b` at
     the start, and `reading` the request of `ab` in place of that of the method."""
-    request, yard, forced = METHODS[method]
+    request, yard = METHODS[method]
     yard = yard if reading is None else reading
     water, stage, watching, _ = CHANGES[change]
     text = TEXT.replace('REQUEST', request).replace('YARD', yard).replace('WATER', water)
     text = text.replace('START', start)
     model = compile_text(text.replace('CHANGE', stage).replace('WATCHING', watching), UNITS)
-    configuration = model.configuration
-    if forced is not None:
-        configuration = replace(configuration, method=forced)
-    return model.program, configuration
+    return model.program, model.configuration
 
 
 def machine(method, change, *breakpoints, start='1 L', reading=None):
@@ -137,39 +132,35 @@ def searched(live, resumed=False):
 
 
 @pytest.mark.parametrize('change', sorted(CHANGES))
-@pytest.mark.parametrize('method', [FAMILY, LINES])
-def test_a_change_of_another_set_of_the_instance_keeps_the_prediction(method, change):
-    found, ((yard, held), (site, holder)), record = searched(machine(method, change))
+def test_a_change_of_another_set_of_the_instance_keeps_the_prediction(change):
+    found, ((yard, held), (site, holder)), record = searched(machine(LINES, change))
     assert record.failure is None
-    assert held is holder and held.method == yard.way == site.way == method  # one instance of the method
+    assert held is holder and held.method == yard.method == site.method == LINES
     assert found[YARD] == [0]
     if CHANGES[change][2]:
         assert found[SITE] == [0, CHANGES[change][3]]  # its set is made again there
 
 
 @pytest.mark.parametrize('change', sorted(CHANGES))
-@pytest.mark.parametrize('method', [FAMILY, LINES])
-def test_a_change_of_a_set_that_the_prediction_reads_makes_it_again(method, change, monkeypatch):
-    found, _, record = searched(machine(method, change, reading=READING))
+def test_a_change_of_a_set_that_the_prediction_reads_makes_it_again(change, monkeypatch):
+    found, _, record = searched(machine(LINES, change, reading=READING))
     assert record.failure is None
     assert found[YARD] == [0, CHANGES[change][3]]
     monkeypatch.setattr(failures, 'FAST_PATHS_CHECKED', True, raising=False)
-    checked = machine(method, change, reading=READING).run()
+    checked = machine(LINES, change, reading=READING).run()
     assert checked.failure is None and value_bytes(checked) == value_bytes(record)
     monkeypatch.setattr(failures, 'FAST_PATHS_CHECKED', False, raising=False)
     as_before(monkeypatch)
-    assert value_bytes(machine(method, change, reading=READING).run()) == value_bytes(record)
+    assert value_bytes(machine(LINES, change, reading=READING).run()) == value_bytes(record)
 
 
-@pytest.mark.parametrize('method', [FAMILY, LINES])
 @pytest.mark.parametrize('change', ['moment', 'event'])
-def test_a_store_that_left_a_bound_keeps_its_prediction_through_an_event_of_another_set(method, change):
-    """`yard.b` starts on its lower bound, and fills. On the lines, a store that left a bound has its
-    part solved again at the next event of the lines, of any set (`Lines.stale`): here the event of
-    `site` at 3 h. That solve gives `yard.b` the same line, so the course of its set holds, and the next
-    event of its set is the next event of its own lines (`Lines.peek_of`). The family solves each row by
-    itself."""
-    found, _, record = searched(machine(method, change, start='0 L'))
+def test_a_store_that_left_a_bound_keeps_its_prediction_through_an_event_of_another_set(change):
+    """`yard.b` starts on its lower bound, and fills. A store that left a bound has its part solved
+    again at the next event of the lines, of any set (`Lines.stale`): here the event of `site` at 3 h.
+    That solve gives `yard.b` the same line, so the course of its set holds, and the next event of its
+    set is the next event of its own lines (`Lines.peek_of`)."""
+    found, _, record = searched(machine(LINES, change, start='0 L'))
     assert record.failure is None
     assert found[YARD] == [0]
 
@@ -211,14 +202,13 @@ def test_the_run_that_keeps_its_predictions_is_the_run_that_makes_each_again(
 
 
 @pytest.mark.parametrize('change', sorted(CHANGES))
-@pytest.mark.parametrize('method', [FAMILY, LINES])
-def test_a_resumed_run_keeps_the_prediction_on_the_other_set(method, change):
+def test_a_resumed_run_keeps_the_prediction_on_the_other_set(change):
     """A checkpoint holds the course of each set of an instance (`Way.course`): the run that resumes
     from a stop at the stage keeps the prediction of the checkpoint, and is the run straight through."""
-    straight = machine(method, change).run()
-    stop = machine(method, change, Breakpoint('yard.work.step[0]')).run()
+    straight = machine(LINES, change).run()
+    stop = machine(LINES, change, Breakpoint('yard.work.step[0]')).run()
     assert isinstance(stop, Checkpoint)
-    made, configuration = program(method, change)
+    made, configuration = program(LINES, change)
     found, _, record = searched(Run.restored(Plan.of(made, configuration), loads(dumps(stop))), resumed=True)
     assert found[YARD] == []
     assert value_bytes(record) == value_bytes(straight)

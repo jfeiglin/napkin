@@ -217,44 +217,35 @@ def test_real_posting_ends_the_moving_step_and_the_new_balance_holds():
     assert posting.t == 1 and posting.rate == 0 and posting.curve is None
 
 
-def test_private_prefix_uses_the_same_joint_fit_as_the_completed_step(model):
-    """One stock's subdivided fit also supplies the common grid of its held neighbour."""
+def test_a_private_prefix_has_the_cubic_of_the_completed_step(model):
+    """The record of a store over a step is the cubic of the step, one piece, also where the prefix ends
+    inside it: no fit cuts it, though the times near 1000 h round by 1e-6 of this step."""
     import numpy as np
 
     from napkin.engine.continuous.loop import Step
-    from napkin.engine.continuous.scipy_adapter import step_solution
-    from napkin.engine.timeline.record import fitted
+    from napkin.engine.continuous.scipy_adapter import C, step_solution
+    from napkin.engine.timeline.record import collocated
 
     start, end = 1000.0, 1000.0000001
     solution = step_solution(
         start, end, np.array([10.0, 4.0]), np.array([[0.0, 0.0, 0.0], [0.5, 0.25, 0.25]])
     )
-    # A step whose books did not sample the network (`CollocationRates.finish`): the record fits it
-    # (`Sparse._collocated`).
-    solution.samples = None
     run = Run(Plan.of(model.program, model.configuration))
     at_start(run)
     way = run.ways.instance_of('tank.water')
     way.stores = ('tank.water', 'tank.spare')
     way.kept_stores = [0, 1]
     way.atol = np.array([1e-8, 1e-8])
-    way.kept_flows = []
+    way.kept_flows, way.recorded = [], ()
     way.t = start
     way.pending = Step(start, end, solution, solution(end), False)
     way._history_span()
     # The step is booked through its end, as a moment books it: a record never passes the booked time.
     way.t = end
 
-    def states(times):
-        return np.array([solution(t) for t in times])
-
-    expected = dict(zip(way.stores, fitted(states, start, end, way.atol), strict=True))
-    # Each store is fitted on its own and has the pieces of a fit of that store alone. A cubic dense
-    # output needs no cut: a fit cut it here only for the rounding of times near 1000 h.
-    assert len(expected['tank.water']) == 1 == len(expected['tank.spare'])
-    for k, name in enumerate(way.stores):
-        alone = fitted(lambda times, k=k: states(times)[:, k : k + 1], start, end, way.atol[k : k + 1])
-        assert alone == [expected[name]]
+    states = [solution(at) for at in start + (end - start) * np.concatenate(([0.0], C))]
+    expected = dict(zip(way.stores, collocated(start, end - start, states), strict=True))
+    assert expected['tank.water'] == [(start, 10.0, 0.0)]
     at = start + 0.7 * (end - start)
     view = run.recorder.projection()
     way.record_through(at, view)

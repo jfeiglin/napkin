@@ -57,7 +57,7 @@ plant.raise_meter.start()
         assert water.values == pytest.approx((0, 3, 7, 12))
 
 
-@pytest.mark.parametrize('method', [None, 'family', 'lines', 'sparse'])
+@pytest.mark.parametrize('method', ['lines', 'sparse'])
 def test_a_meter_chain_supplies_both_another_pipe_and_a_stock_through_an_alias(method):
     program, record = simulate(
         """plant:
@@ -83,8 +83,7 @@ def test_a_meter_chain_supplies_both_another_pipe_and_a_stock_through_an_alias(m
     assert water.values == pytest.approx((0, 4))
 
 
-@pytest.mark.parametrize('method', ['family', 'lines'])
-def test_a_column_reads_each_rows_meter_in_the_current_allocation(method):
+def test_a_column_reads_each_rows_meter_in_the_current_allocation():
     program, record = simulate(
         """Plant:
     input rate: L/h = 1 L/h
@@ -98,7 +97,7 @@ first: Plant
 second: Plant
     rate = 8 L/h
 """,
-        method,
+        'lines',
         1,
     )
     assert record.failure is None
@@ -178,7 +177,7 @@ def test_a_sampled_meter_splits_its_rate_history_where_clipping_starts(setting):
     assert rate.values == pytest.approx([9e-10, 4.5e-10, 0, 0, 0, 0], abs=1e-24)
 
 
-@pytest.mark.parametrize('method', [None, 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', [None, 'moving_declared'])
 @pytest.mark.parametrize('slope', ['2 * t / (1 h) - 1', '1 - 2 * t / (1 h)'])
 def test_a_meter_clips_to_both_limits_even_when_the_entire_bend_is_in_band(method, slope):
     """The request crosses zero and a 1e-10 ceiling. Clipping each raw reading gives

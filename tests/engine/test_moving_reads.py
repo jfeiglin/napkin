@@ -605,15 +605,13 @@ def outflow_counted(times, joins=True):
     return [10 * (math.exp(-0.5) - math.exp(-min(time, 4) / 2)) if time > 1 else 0.0 for time in times]
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'])
 @pytest.mark.parametrize('spelling', list(OUTFLOW))
-def test_a_flow_that_joins_at_a_moment_follows_a_read_of_members_that_change(spelling, method):
-    """From its join at 1 h to 4 h, copy counts what a lets out, by each spelling, on each method that
-    holds it (auto chooses the sparse integrator). The read is evaluated from its members at each state:
-    held at its value where the set was built, it counted nothing through the actual rates and 5 L/h
-    through the requests."""
+def test_a_flow_that_joins_at_a_moment_follows_a_read_of_members_that_change(spelling):
+    """From its join at 1 h to 4 h, copy counts what a lets out, by each spelling. The read is evaluated
+    from its members at each state: held at its value where the set was built, it counted nothing through
+    the actual rates and 5 L/h through the requests."""
     program = joined(spelling)
-    record = run(program, Configuration(Request(5), method=method))
+    record = run(program, Configuration(Request(5)))
     assert record.failure is None, record.failure.detail('message')
     times = [1, 2, 4, 5]
     assert values(record, program, 'b.count', times) == pytest.approx(outflow_counted(times), rel=1e-7)
@@ -627,20 +625,6 @@ def test_a_flow_there_from_the_start_follows_a_read_of_members_that_change(spell
     times = [1, 2, 4, 5]
     counted = outflow_counted(times, joins=False)
     assert values(record, program, 'b.count', times) == pytest.approx(counted, rel=1e-7)
-
-
-@pytest.mark.parametrize('spelling', ['request', 'keyed_request'])
-def test_no_component_holds_a_set_that_reads_a_read_of_members_that_moves(spelling):
-    """The requests of a's outflows read a.water, so copy is one set with a.out, and what it reads moves
-    between moments. A closed form holds what it reads as one number through its segment: auto runs
-    the set on the sparse integrator, and the configuration cannot force Component on it where copy
-    joins, as on a moving keyed read. Auto chose Component, which counted 5 L/h from 1 h."""
-    program = joined(spelling)
-    stopped = Run(Plan.of(program, Configuration(Request(5))), (Breakpoint('look.pause.step[0]'),))
-    stopped.run()
-    assert stopped.ways.instance_of('b.count').method == 'sparse'
-    forced = run(program, Configuration(Request(5), method='component'))
-    assert (forced.failure.t, forced.failure.detail('kind')) == (1, 'method_cannot_hold')
 
 
 @pytest.mark.parametrize('spelling', ['endpoint', 'request'])
@@ -683,17 +667,14 @@ def leaking(spelling, lasts):
     return b.finish()
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'])
 @pytest.mark.parametrize(('lasts', 'crossing'), [(10, 0.5 + math.log(5)), (0.5, 1.5)])
-def test_a_trigger_on_the_requests_of_flows_that_change_fires_where_their_sum_crosses(
-    lasts, crossing, method
-):
+def test_a_trigger_on_the_requests_of_flows_that_change_fires_where_their_sum_crosses(lasts, crossing):
     """The requests of a's outflows sum to w / 2 h to 1 h, then to w / h while the leak lasts, with
     w(1) = 10 e^(-1/2): 2 L/h at 0.5 + ln 5 h, or at 1.5 h, where a leak of 0.5 h leaves. The condition
     is predicted through the members of the sum now, and again where they change. Read as if the sum
     held between moments, it fired at the next moment: at the end of the run (5 h)."""
     program = leaking('request', lasts)
-    record = run(program, Configuration(Request(5), method=method))
+    record = run(program, Configuration(Request(5)))
     assert record.failure is None, record.failure.detail('message')
     assert values(record, program, 'a.seen', [5]) == pytest.approx([crossing], abs=1e-9)
 

@@ -51,8 +51,8 @@ def dense_fixture():
     """The recovery beside three accounts at 0.5 USD2025 that flows of nothing touch: a tally that
     a flow fills (at most 1), an account that a flow drains (at most 1), and a signed account in
     [-2, 2] that a flow fills. Each flow reads the pending count, times zero: so their stores have
-    dense values in the recovery's component (a set whose rates hold between moments runs on arrays
-    or on lines, with exact lines)."""
+    dense values in the recovery's set (a set whose rates hold between moments runs on
+    lines, which are exact)."""
     nothing = formula(NOTHING * this.pending / q(1, 'person'))
     b = Builder(UNITS)
     b.entity(

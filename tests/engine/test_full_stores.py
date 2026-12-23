@@ -93,8 +93,8 @@ def test_room_passed_upstream_through_two_full_tanks_is_shared_locally():
 
 
 def test_a_pipe_between_two_full_tanks_that_nothing_drains_carries_nothing():
-    """A set of one flow (the family): the lower tank is full and nothing drains it, so the pipe,
-    which asks 1 L/h, delivers nothing, and the run goes on."""
+    """A set of one flow: the lower tank is full and nothing drains it, so the pipe, which asks 1 L/h,
+    delivers nothing, and the run goes on."""
     b = Builder(UNITS)
     low = full('low', b)
     full('high', b, flow('pass_on', this.water, low.water, request=q(1, 'L/h')))

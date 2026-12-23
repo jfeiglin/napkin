@@ -61,9 +61,9 @@ def edited(case, edits):
 
 
 def test_an_edit_at_a_stop_before_a_stage_commits_at_once(tmp_path):
-    """The family's tank holds 6 L at the tick of 2 h; edited to 9 L, it drains at 2 L/h to 3 L at
-    5 h, when the alarm starts, and is empty at 6.5 h."""
-    case = SCENARIOS['family']()
+    """The tank of `steady` holds 6 L at the tick of 2 h; edited to 9 L, it drains at 2 L/h to 3 L at 5
+    h, when the alarm starts, and is empty at 6.5 h."""
+    case = SCENARIOS['steady']()
     stopped, made, final = edited(case, {1: (('tank.water', 9),)})
     assert stopped[1].stop.t == 2 and stopped[1].state.value('tank.water') == 6
     (entry,) = final.entries('edit')
@@ -183,15 +183,15 @@ def test_an_edit_that_breaks_a_rule_of_the_run_is_refused_by_name():
         made.edit('depot.spares', -1)
     with pytest.raises(CheckpointError, match='a parameter or a built-in field of its occurrence'):
         made.edit('depot.request_pump#0.active', False)
-    family = SCENARIOS['family']()
-    made = Run(Plan.of(family.program, family.configuration), family.breakpoints)
+    held = SCENARIOS['steady']()
+    made = Run(Plan.of(held.program, held.configuration), held.breakpoints)
     found = made.run()
     while found.stop.t < 4:
         found = made.resume()
     with pytest.raises(CheckpointError, match=r'finished occurrence tank\.alarm#0, which is frozen'):
         made.edit('tank.alarm#0.done', False)
     with pytest.raises(CheckpointError, match='at no stop'):
-        Run(Plan.of(family.program, family.configuration)).edit('tank.water', 1)
+        Run(Plan.of(held.program, held.configuration)).edit('tank.water', 1)
     assert checkpoint.edits == ()
 
 
@@ -235,7 +235,7 @@ def test_an_edit_that_lowers_a_tally_withdraws_its_never_falls_proof_for_the_run
 
 
 def test_a_saved_edited_checkpoint_reads_back_with_its_edits():
-    case = SCENARIOS['family']()
+    case = SCENARIOS['steady']()
     checkpoint = run(case.program, case.configuration, case.breakpoints).edit('tank.water', 9)
     assert loads(dumps(checkpoint)).edits == checkpoint.edits
     assert resume(case.program, loads(dumps(checkpoint))).edits == checkpoint.edits
@@ -279,9 +279,9 @@ def test_an_edit_names_a_value_as_the_model_does_in_its_unit_or_by_its_engine_na
 
 
 def test_an_edit_of_a_store_is_a_transfer_from_or_to_outside_in_its_books():
-    """The family's tank: 6 L at 2 h edited to 9 L (3 L in), then at 4 h, holding 5 L, to 1 L (4 L out):
-    its books hold +3 L from 2 h and -1 L from 4 h, and it is empty at 4.5 h."""
-    case = SCENARIOS['family']()
+    """The tank of `steady`: 6 L at 2 h edited to 9 L (3 L in), then at 4 h, holding 5 L, to 1 L (4 L
+    out): its books hold +3 L from 2 h and -1 L from 4 h, and it is empty at 4.5 h."""
+    case = SCENARIOS['steady']()
     _, _, final = edited(case, {1: (('tank.water', 9),), 4: (('tank.water', 1),)})
     water, external = read(final, case.program, ['tank.water', 'tank.water.external'], [1, 2, 3, 4, 4.5])
     assert water.values == pytest.approx([8, 9, 7, 1, 0], abs=1e-12)

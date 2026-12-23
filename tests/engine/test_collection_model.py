@@ -164,8 +164,8 @@ def test_the_parts_of_the_model_reach_the_code_that_they_cover(model):
     found, _ = model
     plan = Plan.of(found.program, found.configuration)
     sets = {flow: s for s in Run(plan).ways.placed(plan.sets).sets for flow in s.flows}
-    assert {sets[draw].way for draw in ('a.draw', 'b.draw', 'c.draw')} == {'declared'}
-    assert all(sets[f'pipe.{flow}'].moves for flow in ('carry', 'least', 'counted'))
+    assert {sets[draw].method for draw in ('a.draw', 'b.draw', 'c.draw')} == {'declared'}
+    assert {sets[f'pipe.{flow}'].method for flow in ('carry', 'least', 'counted')} == {'sparse'}
 
 
 def count_full(t):

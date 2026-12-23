@@ -29,7 +29,7 @@ def reversible_program(case, method, event):
     source, sink = (b.this.b, b.this.a) if case.reverse else (b.this.a, b.this.b)
     hour = quantity(case.turn, 'h')
     rate = quantity(-case.slope * case.turn, 'L/h') + quantity(case.slope, 'L/h/h') * b.t
-    if method == 'component':
+    if method == 'legs':
         for name, left, right, req in [('forward', source, sink, rate), ('backward', sink, source, -rate)]:
             positive = b.formula(b.fmax(b.q(0, 'L/h'), req))
             parts.append(b.flow(name, left, right, request=positive, capacity=positive))

@@ -8,7 +8,7 @@ import pytest
 from scipy.integrate import Radau
 
 from napkin.engine.continuous import rate_guard
-from napkin.engine.continuous.scipy_adapter import C
+from napkin.engine.continuous.scipy_adapter import C, fast_reads
 from napkin.engine.continuous.transfers import CollocationRates, radau_amount
 from napkin.engine.field import at_start
 from napkin.engine.timeline import Plan, Run, dumps, loads
@@ -55,7 +55,7 @@ def test_a_retried_trial_keeps_accepted_collocation_transfers_and_all_solver_wor
     capture = CollocationRates(solver, lambda: np.array([evaluations[-1] ** 2]))
     original_evals, original_calls = solver.nfev, len(evaluations)
     rate_guard.step(solver, g)
-    dense = solver.dense_output()
+    dense = fast_reads(solver.dense_output())
     assert dense.t < 0.1
     assert solver.nfev > original_evals + 3
     assert solver.nfev - original_evals == len(evaluations) - original_calls
@@ -207,7 +207,7 @@ def test_a_pulse_due_to_roundoff_marks_the_accepted_step():
     assert details['start'] == 0 and details['end'] == 20000
 
 
-@pytest.mark.parametrize('method', ('sparse', 'component', 'moving_declared'))
+@pytest.mark.parametrize('method', ('sparse', 'moving_declared'))
 def test_a_large_affine_through_flow_marks_roundoff_at_an_empty_store(method):
     model = use_method(
         """scenario "An affine rate through an empty store"
@@ -304,7 +304,7 @@ yard:
 
 @pytest.mark.parametrize(
     ('method', 'reinstall'),
-    [('sparse', True), ('component', True), ('moving_declared', True), ('sparse', False)],
+    [('sparse', True), ('moving_declared', True), ('sparse', False)],
 )
 def test_a_pulse_on_the_selected_clock_arm_inside_its_band(method, reinstall):
     import math
@@ -343,7 +343,7 @@ yard:
     assert record.history(key).at(record.end) == pytest.approx(expected, abs=1e-10)
 
 
-@pytest.mark.parametrize('method', ('sparse', 'component', 'moving_declared'))
+@pytest.mark.parametrize('method', ('sparse', 'moving_declared'))
 @pytest.mark.parametrize('curved', (False, True))
 def test_two_close_clock_edges_or_a_curved_time_test_can_enclose_a_pulse(method, curved):
     window = '((t - 1.25006 h) / (1 h)) ** 2 < 0.0000000025' if curved else 't > 1.25001 h and t < 1.25011 h'
@@ -476,7 +476,7 @@ def test_a_cell_bound_sees_the_halfway_error_that_a_whole_step_hides():
     # 0.003125 short. A cell has no nodes of its own: no bound may shrink the step's remainder to it.
     g = guard(texts.read('t ** 3'))
     _, node, _ = g.rates[0]
-    nodes = SimpleNamespace(t_old=0.0, h=1.0, leg_rates=tuple(float(c) ** 3 for c in C))
+    nodes = SimpleNamespace(t_old=0.0, h=1.0, rates=None, leg_rates=tuple(float(c) ** 3 for c in C))
     assert radau_amount(nodes, 1.0, None) == pytest.approx(0.25, rel=1e-12)
     assert radau_amount(nodes, 0.5, None) == pytest.approx(0.5**4 / 4 - 0.003125, rel=1e-12)
     mathematical, _ = g._bounds(node, 0.0, 1.0, 0.003, lambda: g._taken(node, 0.0, 1.0))
@@ -491,13 +491,14 @@ def test_the_cells_of_a_step_share_its_one_allowance():
     assert rate_guard._subdivided(lambda a, b: 0.6 * (a < 0.5), 0.0, 1.0, 1.0) == 0.6
 
 
-@pytest.mark.parametrize('method', ('sparse', 'component', 'moving_declared'))
+@pytest.mark.parametrize('method', ('sparse', 'moving_declared'))
 @pytest.mark.parametrize(
     ('clock', 'curve'), (('t < 0.5 h', '(t / 1 h) ** 2 < 0.25'), ('t > 0.5 h', '(t / 1 h) ** 2 > 0.25'))
 )
 def test_a_switch_on_time_gives_the_same_marks_however_it_is_written(clock, curve, method, monkeypatch):
     # The guard holds a switch whose two sides move apart monotonically up to its root, a bare clock
-    # or not (`RateGuard.holds`).
+    # or not (`RateGuard.holds`). The drain reads a level that moves, times zero, so that a solver takes
+    # the steps of both: a line has no guard.
     checks = []
     check = rate_guard.RateGuard.check
 
@@ -513,8 +514,13 @@ def test_a_switch_on_time_gives_the_same_marks_however_it_is_written(clock, curv
     horizon 1 h
 yard:
     water: L = 0 L scale 1 L
+    clock: L = 1 L scale 1 L
     flow fill: SOURCE -> this.water
         request = formula(10 L/h if {test} else 0 L/h)
+    flow drain: this.water -> SINK
+        request = formula(0 * this.clock / (1 h))
+    flow tick: SOURCE -> this.clock
+        request = 1 L/h
 """,
             method,
             'fill',
@@ -528,7 +534,7 @@ yard:
     assert counts[1] <= 2 * counts[0]
 
 
-@pytest.mark.parametrize('method', ('sparse', 'component', 'moving_declared'))
+@pytest.mark.parametrize('method', ('sparse', 'moving_declared'))
 def test_a_switch_whose_two_moving_sides_turn_inside_a_step_gives_no_note(method):
     # Both sides of the switch move with the clock, and their difference turns at 2.95 h, between its
     # roots (5.9 ∓ √2.81) / 2 h: the step over that time does not hold the switch on one side

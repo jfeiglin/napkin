@@ -24,7 +24,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline.plan import COMPONENT, LINES, SPARSE
+from napkin.engine.timeline.plan import LINES, SPARSE
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SINK,
@@ -84,10 +84,8 @@ BOXES = {
         request = 0 L/h
 """,
 }
-# The methods that can hold the request of an endpoint: one that moves between moments, or one that only
-# a stage sets.
-MOVES = {'default': None, 'sparse': SPARSE, 'component': COMPONENT}
-HOLDS = {**MOVES, 'lines': LINES}
+# The methods that can hold the request of an endpoint that only a stage sets.
+HOLDS = {'default': None, 'sparse': SPARSE, 'lines': LINES}
 STAGE = """ops:
     look = event():
         after 1 h:
@@ -108,12 +106,11 @@ def stops_at_the_breach(record, program):
     assert abs(rate) <= MOVING, rate
 
 
-@pytest.mark.parametrize('method', MOVES)
 @pytest.mark.parametrize('side', BOXES)
-def test_the_request_of_an_endpoint_that_falls_through_zero_stops_the_run_where_it_breaches(side, method):
+def test_the_request_of_an_endpoint_that_falls_through_zero_stops_the_run_where_it_breaches(side):
     found = compile_text(TANK + BOXES[side].format(request=REQUEST), UNITS)
     program = found.program
-    stops_at_the_breach(run(program, replace(found.configuration, method=MOVES[method])), program)
+    stops_at_the_breach(run(program, found.configuration), program)
 
 
 def declared(side, request, look=None):

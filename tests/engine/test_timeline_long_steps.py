@@ -1,6 +1,6 @@
 """A connected set that goes to the solver takes steps longer than the step cap, and the engine reads
 each such step inside (`napkin/engine/continuous/integrate.py`, the check interval; docs/engine/methods.md,
-"Integration tolerances"). Each model is a table of cells, each cell one component of the continuous engine,
+"Integration tolerances"). Each model is a table of cells, each cell one connected set,
 or a few entities beside a set that stops the run.
 
 The oracles are closed forms, from the numbers that each test writes into its table:
@@ -22,14 +22,12 @@ steps than the run has caps, or one of its steps holds the times that the test i
 """
 
 import math
-from dataclasses import replace
 from itertools import pairwise
 
 import pytest
 from scipy.optimize import brentq
 
 from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run
 from napkin.program import build
 from napkin.program.build import (
     SINK,
@@ -125,15 +123,14 @@ def test_a_crossing_in_a_long_quiet_time_is_where_the_closed_form_puts_it_with_f
 # ---- a short pulse in a long quiet time ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
-def test_a_short_pulse_of_a_rate_in_a_long_quiet_time_is_not_jumped_over(method):
+def test_a_short_pulse_of_a_rate_in_a_long_quiet_time_is_not_jumped_over():
     """The rate of each cell is a pulse of a tenth of an hour, or half of that, at one time of 42
     days, and nothing else: the cell ends at the area of its pulse. Before its pulse a cell does not
     move, so the solver takes steps of many caps there, and a step over the pulse reads the rate at
     no time inside it. The engine reads the rate at each half of a cap inside a long step and does
     not use the step. The pulses are at a whole cap, at a half, between the two, early in the run;
     the last one is narrow, and in the middle between two whole caps. The area of each cell says that
-    no pulse is jumped over, on each method (the step cap has one meaning: `loop.Cap`)."""
+    no pulse is jumped over (`loop.Cap`)."""
     pulses = [(500.25, 0.1), (500.0, 0.1), (499.75, 0.1), (123.4, 0.1), (700.5, 0.05)]
     rate = build.call('exp', -(((t - this.center) / this.width) ** 2)) * q(1, '1/h')
     parts = (
@@ -144,18 +141,17 @@ def test_a_short_pulse_of_a_rate_in_a_long_quiet_time_is_not_jumped_over(method)
     )
     program = cells(parts, [{'center': center, 'width': width} for center, width in pulses], total='filled')
     areas = [width * math.sqrt(math.pi) for _, width in pulses]
-    record = run(program, replace(configured(42 * DAY), method=method))
+    record = run(program, configured(42 * DAY))
     found = [at(record, program, f'cells[{row}].filled', 42 * DAY)[0] for row in range(len(pulses))]
     assert found == pytest.approx(areas, rel=1e-6)
     assert at(record, program, 'total', 42 * DAY) == pytest.approx([sum(areas)], rel=1e-7)
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
-def test_a_short_pulse_of_a_rate_that_reads_a_moving_level_is_not_jumped_over(method):
+def test_a_short_pulse_of_a_rate_that_reads_a_moving_level_is_not_jumped_over():
     """The pulses of the test above, of a level that rises at 1 h/h from 0 h in place of the time: the
     rate reads a store, so no guard of the rates of the clock sees the pulse between the points of a
-    step (`rate_guard`). Only the field at each half of the cap inside a long step sees it, on each
-    method (`loop.Cap`). The area of each cell is that of its pulse."""
+    step (`rate_guard`). Only the field at each half of the cap inside a long step sees it (`loop.Cap`).
+    The area of each cell is that of its pulse."""
     pulses = [(500.25, 0.1), (500.0, 0.1), (499.75, 0.1), (123.4, 0.1), (700.5, 0.05)]
     rate = build.call('exp', -(((this.level - this.center) / this.width) ** 2)) * q(1, '1/h')
     parts = (
@@ -168,7 +164,7 @@ def test_a_short_pulse_of_a_rate_that_reads_a_moving_level_is_not_jumped_over(me
     )
     program = cells(parts, [{'center': center, 'width': width} for center, width in pulses], total='filled')
     areas = [width * math.sqrt(math.pi) for _, width in pulses]
-    record = run(program, replace(configured(42 * DAY), method=method))
+    record = run(program, configured(42 * DAY))
     found = [at(record, program, f'cells[{row}].filled', 42 * DAY)[0] for row in range(len(pulses))]
     assert found == pytest.approx(areas, rel=1e-6)
 
@@ -243,8 +239,7 @@ def test_a_flow_whose_rate_goes_below_zero_inside_a_long_step_stops_the_run():
     assert abs(record.failure.t - breach) <= Numerics().crossing
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
-def test_a_capacity_that_goes_below_zero_inside_a_long_step_stops_the_run_where_it_does(method):
+def test_a_capacity_that_goes_below_zero_inside_a_long_step_stops_the_run_where_it_does():
     """The capacity of the fill of a cell is `1 - t / 400 h` an hour, below its request: it is zero at
     400 h, and a capacity below zero by more than its band stops the run (docs/design/decisions.md,
     change 50). Its band is 1e-9 times its floor, 0.0025 /h from its term `t / 400 h`, so it leaves the
@@ -258,15 +253,14 @@ def test_a_capacity_that_goes_below_zero_inside_a_long_step_stops_the_run_where_
         flow('fill', SOURCE, this.level, request=q(10, '1/h'), capacity=capacity),
     )
     program = cells(parts, [{}])
-    record = run(program, replace(configured(30 * DAY), method=method))
+    record = run(program, configured(30 * DAY))
     assert record.failure.detail('kind') == 'bad_setting'
     assert 'cells[0]' in record.failure.detail('message')
     assert record.failure.t == pytest.approx(400, abs=Numerics().crossing)
     assert at(record, program, 'cells[0].level', record.failure.t) == pytest.approx([200], rel=1e-9)
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
-def test_a_flow_is_drawn_from_the_states_before_a_bound_that_the_level_reaches_inside_a_long_step(method):
+def test_a_flow_is_drawn_from_the_states_before_a_bound_that_the_level_reaches_inside_a_long_step():
     """Each cell moves `out` an hour out of its level and leaks `k` times the level: the level is
     `(1 + r) e^(-k t) - r`, with `r = out / k`, until zero, its lower bound, at `ln((1 + r) / r) / k`.
     Its scale is large, so the solver takes steps of up to hours, and the step that holds the zero
@@ -289,7 +283,7 @@ def test_a_flow_is_drawn_from_the_states_before_a_bound_that_the_level_reaches_i
         flow('leak', this.level, this.lost, request=formula(this.pace * this.level)),
     )
     program = cells(parts, [{'pace': pace, 'out': out} for pace, out in paces])
-    record = run(program, replace(configured(6), method=method))
+    record = run(program, configured(6))
     assert record.failure is None
     for row, (pace, out) in enumerate(paces):
         ratio = out / pace
@@ -310,7 +304,7 @@ def test_a_flow_is_drawn_from_the_states_before_a_bound_that_the_level_reaches_i
 STOP = 10 * math.log(10 / 7.8)  # where the request of `b.fill` goes below zero
 
 
-def stopped_beside(beside, method=None):
+def stopped_beside(beside):
     """A run of `a` and `b` and of the sets that `beside` adds (a function of the builder) to 3 h. `a`
     drains as `a / 10 h` from 10, and the fill of `b` asks `(a - 7.8) / 1 h`, below zero from `STOP` on:
     the run stops there."""
@@ -327,7 +321,7 @@ def stopped_beside(beside, method=None):
     )
     beside(b)
     program = b.finish()
-    record = run(program, replace(configured(3), method=method))
+    record = run(program, configured(3))
     assert record.failure.detail('kind') == 'bad_setting'
     assert record.failure.t == pytest.approx(STOP, abs=1e-3)
     return program, record
@@ -344,8 +338,7 @@ def recorded_to_the_stop(program, record, path, closed, *times):
     assert found == pytest.approx([closed(when) for when in (*times, stop)], rel=1e-6)
 
 
-@pytest.mark.parametrize('method', [None, 'sparse'], ids=['component', 'sparse'])
-def test_a_set_inside_its_step_when_another_set_stops_the_run_is_recorded_to_the_stop(method):
+def test_a_set_inside_its_step_when_another_set_stops_the_run_is_recorded_to_the_stop():
     """Beside the stop, `slow` drains as `e^(-t / 1000 h)` in steps of hours: when the run stops, it stands
     inside a step that ends after the stop. It books the step to the stop, as a cut does: its record
     reaches the stop, and what the record gives there is what the run made, not a piece read past the
@@ -358,7 +351,7 @@ def test_a_set_inside_its_step_when_another_set_stops_the_run_is_recorded_to_the
             flow('out', this.x, SINK, request=formula(this.x / q(1000, 'h'))),
         )
 
-    program, record = stopped_beside(slow, method)
+    program, record = stopped_beside(slow)
     recorded_to_the_stop(program, record, 'slow.x', lambda when: math.exp(-when / 1000), STOP / 2)
 
 
@@ -405,12 +398,11 @@ def test_a_moving_solver_inside_its_segment_when_another_set_stops_the_run_is_re
 
 
 def test_a_value_that_is_over_a_mark_only_for_a_short_time_is_read_there():
-    """The level of a chain of two slow decays rises to a peak after 130 days and falls again. A
-    mark at two parts in a million below the peak is under the level for 12.6 hours. The rates are
-    linear in the stores, so the continuous engine gives the whole run as one segment of the matrix
-    exponential: no step of a solver can jump over that time. The reader reads the level at the peak
-    and at the two times at which it is at the mark, as the closed form has them, and a yes/no
-    formula over the mark is true at the peak and false a day before and after."""
+    """The level of a chain of two slow decays rises to a peak after 130 days and falls again. A mark at
+    two parts in a million below the peak is under the level for 12.6 hours. No formula of a rate reads
+    the mark, so a step of the solver can span that time. The reader reads the level at the peak and at
+    the two times at which it is at the mark, as the closed form has them, and a yes/no formula over the
+    mark is true at the peak and false a day before and after."""
     enter, leave = 0.0004, 0.00025
 
     def level(when):
@@ -430,61 +422,9 @@ def test_a_value_that_is_over_a_mark_only_for_a_short_time_is_read_there():
         flow('go', this.level, this.out, request=formula(q(leave, '1/h') * this.level)),
     )
     program = cells(parts, [{'mark': mark}])
-    made = Run(Plan.of(program, configured(300 * DAY)))
-    record = made.run()
-    assert {connected.way for connected, _ in made.ways.sets.values()} == {'component'}
+    record = run(program, configured(300 * DAY))
     assert at(record, program, 'cells[0].level', peak, over, under) == pytest.approx(
         [level(peak), mark, mark], rel=1e-8
     )
     assert at(record, program, 'cells[0].high', peak, over - DAY, under + DAY) == (True, False, False)
     assert under - over > 1.0
-
-
-def test_a_linear_chain_of_three_compartments_is_its_closed_form_and_quick():
-    """a -> b -> c -> SINK at 1, 1/2 and 1/3 an hour, from 100 at a: the Bateman equations give
-    a = 100 e^-t, b = 200 (e^(-t/2) - e^-t), c = 50 (3 e^-t - 12 e^(-t/2) + 9 e^(-t/3)). The segment
-    is a matrix exponential, which the record reads at each point of its fits: SciPy's took 4 to 10
-    ms for this 4 x 4 matrix on several BLAS threads, and the run 9 to 12 s; the engine's own takes
-    microseconds (`continuous/kernels.expm`), and agrees with SciPy's to rounding."""
-    import time
-
-    import numpy as np
-    from scipy.linalg import expm as scipy_expm
-
-    from napkin.engine.continuous.kernels import expm
-
-    b = Builder({'h': {'time': 1}, 'L': {'volume': 1}})
-    b.entity(
-        'chain',
-        value('a', 'L', 100, lower=0),
-        value('b', 'L', 0, lower=0),
-        value('c', 'L', 0, lower=0),
-        flow('ab', this.a, this.b, request=formula(this.a / q(1, 'h'))),
-        flow('bc', this.b, this.c, request=formula(this.b / q(2, 'h'))),
-        flow('out', this.c, build.SINK, request=formula(this.c / q(3, 'h'))),
-    )
-    program = b.finish()
-    begun = time.perf_counter()
-    made = Run(Plan.of(program, Configuration(Request(24))))
-    record = made.run()
-    took = time.perf_counter() - begun
-    assert record.failure is None and {connected.way for connected, _ in made.ways.sets.values()} == {
-        'component'
-    }
-    times = [1, 5, 24]
-    found = read(record, program, ['chain.a', 'chain.b', 'chain.c'], times)
-    e = math.exp
-    # Use a relative error for the large balances and an absolute error near zero.
-    near = {'rel': 1e-7, 'abs': 1e-8}
-    assert found[0].values == pytest.approx([100 * e(-at) for at in times], **near)
-    assert found[1].values == pytest.approx([200 * (e(-at / 2) - e(-at)) for at in times], **near)
-    assert found[2].values == pytest.approx(
-        [50 * (3 * e(-at) - 12 * e(-at / 2) + 9 * e(-at / 3)) for at in times], **near
-    )
-    assert took < 3
-    rng = np.random.default_rng(3)
-    for n in (1, 3, 8):
-        for scale in (1e-3, 1, 50):
-            matrix = rng.normal(size=(n, n)) * scale / n
-            theirs = scipy_expm(matrix)
-            assert np.abs(expm(matrix) - theirs).max() <= 1e-11 * max(1.0, np.abs(theirs).max())

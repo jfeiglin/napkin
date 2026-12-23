@@ -1,17 +1,16 @@
 """A way that has no step decides at one door, and a read of a way decides nothing.
 
-A way of the sparse integrator (a component is one too) decides the start state of each segment: the
-entries of its keyed reads, the flags of its bounds, the sides of its switches and the rests on them
-(`Sparse._decide`). The trace has an entry for each rest and for each switch that repels. A way has no
-step after a moment that ends its step, and after an event of its own. Before this package a read of
-the way decided it there: a read of a rate (`rate_at`), of the drift of its stores (`drift`) or of a
-level after its time (`level_at`), and the publication of a set that follows it. So the place of a
-decision and of its entry depended on which read came first: the sample of the answers of a moment
-that an event makes decided the supplier inside the publication of its follower, before the settling
-built the supplier again; after an arrival, a supplier with no step decided at the first read of a
-condition or of a stage, or else where the run made its next step. A stop at a stage of the moment
-then gave another record than the run that did not stop. The time of such an entry was a number of
-numpy where the decision read the time of a step.
+A way of the sparse integrator decides the start state of each segment: the entries of its keyed reads,
+the flags of its bounds, the sides of its switches and the rests on them (`Sparse._decide`). The trace
+has an entry for each rest and for each switch that repels. A way has no step after a moment that ends
+its step, and after an event of its own. Before this package a read of the way decided it there: a read
+of a rate (`rate_at`), of the drift of its stores (`drift`) or of a level after its time (`level_at`),
+and the publication of a set that follows it. So the place of a decision and of its entry depended on
+which read came first: the sample of the answers of a moment that an event makes decided the supplier
+inside the publication of its follower, before the settling built the supplier again; after an arrival,
+a supplier with no step decided at the first read of a condition or of a stage, or else where the run
+made its next step. A stop at a stage of the moment then gave another record than the run that did not
+stop. The time of such an entry was a number of numpy where the decision read the time of a step.
 
 Now a way decides at one door (`Sparse.decide`): where it starts (`Way.begin`); in each settling of a
 moment, for each way that stays there and has no step, after the arrival is committed and before the

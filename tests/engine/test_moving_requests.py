@@ -45,7 +45,7 @@ SOLVER = """owner:
 """
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 def test_the_request_watch_observes_the_first_breach_without_advancing_the_solver(method):
     declared = method == 'moving_declared'
     run, _ = stopped(DRAIN + (SOLVER if declared else ''), method, 'pause')
@@ -95,13 +95,10 @@ yard.pause.start()
 """
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse'])
-def test_an_exclusive_endpoint_sets_a_turn_and_a_shared_one_only_limits_sharing(method):
-    run, program = stopped(PUMP, method, 'set_cap', 'pause')
+def test_an_exclusive_endpoint_sets_a_turn_and_a_shared_one_only_limits_sharing():
+    run, program = stopped(PUMP, 'sparse', 'set_cap', 'pause')
     way = run.ways.instance_of('yard.pump')
     assert way.cap_turns == [2.0]
-    if method == 'component':
-        assert tuple(way.system.ends) == (('yard.donor', 'outflow'), ('yard.receiver', 'inflow'))
     assert isinstance(run.resume(), Checkpoint)
     assert run.ways.instance_of('yard.pump').cap_turns == [3.0]
     record = run.resume()
@@ -110,7 +107,7 @@ def test_an_exclusive_endpoint_sets_a_turn_and_a_shared_one_only_limits_sharing(
     assert levels.values == pytest.approx([0.5, 2, 4.5, 7.5, 10.5])
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 @pytest.mark.parametrize('side', ['outflow', 'inflow'])
 def test_a_future_capacity_has_no_turn_until_the_stage_sets_it(side, method):
     source = PUMP.replace('        outflow.capacity = 2 L/h\n', '')

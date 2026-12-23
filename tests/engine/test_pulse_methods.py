@@ -1,14 +1,12 @@
 """A condition of a rate that changes and changes back inside one step (docs/audit/README.md, 3.2 and
-7.3, repair 1): on random small models with a pulse, Sparse and Component both see the pulse.
+7.3, repair 1): on random small models with a pulse, the run sees the pulse.
 
 A level `x = x0 + a t - b t^2 / 2` has its peak at `T = a / b` and is above a mark for a time `w`
 around it; `seen` counts the hours above the mark. The `resolution` of the model is at most half of
-`w`, so each method reads the condition inside the pulse (Sparse at each multiple of its step cap, and
-Component at each interval of its roots). Each count is `w` to the band of the run in time at the two
-crossings: the comparison band of the level (change 29) over its slope there, and the crossing
-tolerance. So the two methods agree."""
+`w`, so Sparse reads the condition inside the pulse, at each multiple of its step cap. The count is `w`
+to the band of the run in time at the two crossings: the comparison band of the level (change 29) over
+its slope there, and the crossing tolerance."""
 
-from dataclasses import replace
 from fractions import Fraction
 
 import pytest
@@ -58,7 +56,7 @@ def decimal(number):
     width=st.integers(300, 4000),  # w, in thousandths of an hour
     start=st.integers(0, 20),  # x0, in tenths of a litre
 )
-def test_sparse_and_component_see_a_pulse_of_a_condition(slope, peak, width, start):
+def test_a_run_sees_a_pulse_of_a_condition(slope, peak, width, start):
     b, peak, w, x0 = Fraction(slope, 100), Fraction(peak, 4), Fraction(width, 1000), Fraction(start, 10)
     mark = x0 + b * peak**2 / 2 - b * w**2 / 8  # x is above it from T - w/2 to T + w/2
     resolution = max(r for r in (Fraction(1), Fraction(1, 2), Fraction(1, 4), Fraction(1, 8)) if r <= w / 2)
@@ -77,11 +75,7 @@ def test_sparse_and_component_see_a_pulse_of_a_condition(slope, peak, width, sta
     numerics = model.configuration.numerics
     band = max(numerics.rtol, numerics.atol_factor) * max(1.0, float(mark))
     allowed = 2 * (band / float(b * w / 2) + numerics.crossing)
-    seen = {}
-    for method in ('component', 'sparse'):
-        record = run(model.program, replace(model.configuration, method=method))
-        assert record.failure is None, (method, record.failure)
-        (reading,) = read(record, model.program, ['tank.seen'], [float(horizon)])
-        seen[method] = reading.values[0]
-        assert seen[method] == pytest.approx(float(w), abs=allowed), method
-    assert seen['sparse'] == pytest.approx(seen['component'], abs=allowed)
+    record = run(model.program, model.configuration)
+    assert record.failure is None, record.failure
+    (reading,) = read(record, model.program, ['tank.seen'], [float(horizon)])
+    assert reading.values[0] == pytest.approx(float(w), abs=allowed)

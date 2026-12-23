@@ -14,7 +14,7 @@ from tests.engine.test_threshold_transfer_placement import use_method
 from tests.reference.from_program import run_of, value_at
 
 
-@pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 def test_two_in_band_targets_fed_by_one_frozen_lot_each_take_their_target(method):
     text = """scenario "Two cuts on one frozen book"
     horizon 1 h

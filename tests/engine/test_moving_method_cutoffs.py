@@ -13,7 +13,7 @@ from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_threshold_transfer_placement import use_method
 
-METHODS = ('component', 'sparse', 'moving_declared')
+METHODS = ('sparse', 'moving_declared')
 
 
 @pytest.mark.parametrize('method', METHODS)

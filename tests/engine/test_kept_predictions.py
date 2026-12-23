@@ -65,7 +65,7 @@ from napkin.core import expr as nodes
 from napkin.engine import failures, run
 from napkin.engine.failures import InternalFault
 from napkin.engine.timeline import Plan, Run, dumps, loads, resume
-from napkin.engine.timeline.plan import COMPONENT, SPARSE
+from napkin.engine.timeline.plan import SPARSE
 from napkin.engine.timeline.run import Run as RunOf
 from napkin.engine.timeline.saved import decoded
 from napkin.engine.timeline.triggers import Triggers
@@ -215,6 +215,7 @@ def band(n=8):
 def near(n):
     """A tank on the sparse integrator fills at 2 L/h from 0 L, and a trigger watches `water >=
     0.999999995 L + t * 1 L/h`, which holds from 0.999999995 h; `n` ticks come at 0.1 h to `n`/10 h.
+    The request reads the tank, times zero, so a solver steps the tank and its level is a curve.
     The search over the window to the horizon (1.1 h) places the crossing on the dense output two
     roundings before the search over the window to the next moment (the clock at 1 h) does. Either
     places it where the difference reads -2.2e-16 L, within its band: the moment there reads the
@@ -227,7 +228,13 @@ def near(n):
         value('water', 'L', 0, scale=q(1, 'L')),
         value('ticks', '', 0),
         value('alarms', '', 0),
-        flow('fill', SOURCE, this.water, request=q(2, 'L/h'), capacity=q(2, 'L/h')),
+        flow(
+            'fill',
+            SOURCE,
+            this.water,
+            request=formula(q(2, 'L/h') + 0 * this.water / q(1, 'h')),
+            capacity=q(2, 'L/h'),
+        ),
         ticks(*(k / 10 for k in range(1, n + 1))),
         event('clock', after(q(1, 'h'))),
         alarm(this.water >= q(0.999999995, 'L') + t * q(1, 'L/h')),
@@ -280,7 +287,7 @@ def searched(program, configuration, before):
             if changed is None:
                 moments.append(self.now)
             for connected, instance in self.ways.sets.values():
-                if connected.way == SPARSE and instance.pending is not None:
+                if connected.method == SPARSE and instance.pending is not None:
                     steps.add((float(instance.pending.start), float(instance.pending.end)))
 
     with pytest.MonkeyPatch.context() as patch:
@@ -483,7 +490,7 @@ def test_a_way_that_decides_again_in_a_restore_keeps_its_course(program):
         assert isinstance(found, Checkpoint)
         again = Run.restored(Plan.of(made, configuration), loads(dumps(found)))
         assert [way.course for way in again.ways.instances] == [way.course for way in stopped.ways.instances]
-        decided += sum(way.decided for way in again.ways.instances if way.method in (SPARSE, COMPONENT))
+        decided += sum(way.decided for way in again.ways.instances if way.method == SPARSE)
     assert decided  # a way decided again in a restore
 
 

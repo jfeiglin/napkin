@@ -175,10 +175,10 @@ def test_a_narrow_record_agrees_with_the_full_one_and_holds_nothing_else(seed):
 
 
 def test_a_ledger_reads_the_books_of_the_store_whatever_the_request_names():
-    """Row 11: the family's tank holds 6 L at 2 h and an edit lowers it to 5 L, a withdrawal of 1 L.
-    Recording the stock alone, the ledger alone or both,
-    the ledger reads 0 L at 1 h and -1 L at 3 h; a stored value that is no store has no ledger."""
-    case = SCENARIOS['family']()
+    """Row 11: the tank of `steady` holds 6 L at 2 h and an edit lowers it to 5 L, a withdrawal of 1 L.
+    Recording the stock alone, the ledger alone or both, the ledger reads 0 L at 1 h and -1 L at 3 h; a
+    stored value that is no store has no ledger."""
+    case = SCENARIOS['steady']()
     stops = (Breakpoint('tank.tick.step[1]'),)
     water, ledger = Key('tank', ('water',)), Key('tank', ('water', 'external'))
     full = edited(case.program, Configuration(Request(7)), stops, (('tank.water', 5),))
@@ -191,9 +191,9 @@ def test_a_ledger_reads_the_books_of_the_store_whatever_the_request_names():
 
 
 def test_a_value_before_the_run_after_its_horizon_or_after_its_stop_is_unavailable_with_the_reason():
-    """The family's tank: nothing is read before 0 h or after the horizon of 7 h, and nothing after a
+    """The tank of `steady`: nothing is read before 0 h or after the horizon of 7 h, and nothing after a
     stop at 2 h; each says why."""
-    case = SCENARIOS['family']()
+    case = SCENARIOS['steady']()
     record = run(case.program, case.configuration)
     before, after_ = read(record, case.program, ['tank.water'], [-1, 8])[0].values
     assert before == Unavailable('the record holds no value at -1 h: the run starts at 0 h')
@@ -208,11 +208,11 @@ def test_a_value_before_the_run_after_its_horizon_or_after_its_stop_is_unavailab
 
 @pytest.mark.parametrize('seed', SEEDS)
 def test_permuting_the_times_of_a_report_permutes_its_values(seed):
-    """A report of the family at random times, some after its stop at a breakpoint and some twice,
-    with a lag and a plain read: the values at a permutation of the times are the same permutation of
-    the values."""
+    """A report of `steady` at random times, some after its stop at a breakpoint and some twice, with a
+    lag and a plain read: the values at a permutation of the times are the same permutation of the
+    values."""
     rng = random.Random(seed)
-    case = SCENARIOS['family']()
+    case = SCENARIOS['steady']()
     stopped = rng.random() < 0.5
     record = (
         run(case.program, case.configuration, (Breakpoint('tank.tick.step[2]'),)).record
@@ -231,9 +231,9 @@ def test_permuting_the_times_of_a_report_permutes_its_values(seed):
 
 
 def test_a_stopped_run_asked_for_three_hours_then_one_gives_each_its_own_value():
-    """Row 10: the family's tank stops at 2 h with 6 L; asked for [3, 1] the report gives nothing at
+    """Row 10: the tank of `steady` stops at 2 h with 6 L; asked for [3, 1] the report gives nothing at
     3 h and the 8 L of 1 h at 1 h."""
-    case = SCENARIOS['family']()
+    case = SCENARIOS['steady']()
     stopped = run(case.program, case.configuration, (Breakpoint('tank.tick.step[1]'),))
     three, one = (
         report(stopped.record, case.program, case.configuration, ['tank.water'], [3, 1]).values[0].values
@@ -649,10 +649,10 @@ def test_a_lag_of_what_is_no_number_is_refused_by_name_and_the_plain_read_stays(
 
 @pytest.mark.parametrize('pieces', [1, 2, 3, 5, 8, 13, 40])
 def test_a_record_holds_at_most_its_budget_and_agrees_with_the_whole_run_before_its_end(pieces):
-    """The family to its horizon of 7 h, recorded within a budget: the values that the record holds
-    have at most that many pieces; before the end of the record every value is the whole run's; from
-    it on each is unavailable with the budget's reason."""
-    case = SCENARIOS['family']()
+    """The run of `steady` to its horizon of 7 h, recorded within a budget: the values that the record
+    holds have at most that many pieces; before the end of the record every value is the whole run's;
+    from it on each is unavailable with the budget's reason."""
+    case = SCENARIOS['steady']()
     whole = run(case.program, case.configuration)
     request = Request(7, pieces=pieces)
     budgeted = run(case.program, Configuration(request))
@@ -670,12 +670,12 @@ def test_a_record_holds_at_most_its_budget_and_agrees_with_the_whole_run_before_
 
 
 def test_a_budget_of_one_piece_stops_the_record_by_name_before_a_pause_and_at_the_end():
-    """Row 18: with a budget of one piece the family's record, whole or of the stock alone, holds one
+    """Row 18: with a budget of one piece the record of `steady`, whole or of the stock alone, holds one
     piece at most and names the budget, at 0 h, where the stock has two (its start and its line). The
-    run with a breakpoint at 3 h stops there by its budget, with no checkpoint: its record is that of the
-    run with none (the readiness audit of `8b3a01a`, row 18: the stop once gave a checkpoint whose record
-    was past its budget)."""
-    case = SCENARIOS['family']()
+    run with a breakpoint at 3 h stops there by its budget, with no checkpoint: its record is that of
+    the run with none (the readiness audit of `8b3a01a`, row 18: the stop once gave a checkpoint whose
+    record was past its budget)."""
+    case = SCENARIOS['steady']()
     water = Key('tank', ('water',))
     for request in (Request(7, pieces=1), Request(7, everything=False, keys=(water,), pieces=1)):
         configuration = Configuration(request)

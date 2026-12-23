@@ -45,7 +45,7 @@ def test_a_storm_that_decays_past_the_smallest_float_runs_to_its_horizon():
     made = Run(Plan.of(program, configuration))
     record = made.run()
     assert record.failure is None, record.failure
-    assert {connected.way for connected, _ in made.ways.sets.values()} == {SPARSE}
+    assert {connected.method for connected, _ in made.ways.sets.values()} == {SPARSE}
     (water,) = read(record, program, [Key('reservoir', ('water',))], [5.0, 1000.0])
     assert water.values[0] == pytest.approx(9 * (math.exp(-5) - math.exp(-10)), rel=1e-6)
     assert abs(water.values[1]) <= 1e-10

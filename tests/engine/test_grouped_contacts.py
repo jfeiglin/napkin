@@ -13,7 +13,6 @@ from napkin.engine import read
 from napkin.engine.report import report
 from napkin.engine.timeline import Plan, Run, dumps, loads
 from napkin.program.build import (
-    SINK,
     SOURCE,
     Builder,
     after,
@@ -43,26 +42,25 @@ from tests.reference.from_program import run_of, value_at
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 
 
-WAYS = ['family', 'lines', 'component', 'sparse', 'declared', 'moving']
+WAYS = ['lines', 'sparse', 'declared', 'moving_declared']
 
 
-def fill(gap, way='family', scale=None):
+def fill(gap, way='lines', scale=None):
     upper = 1 + gap
     builder = Builder(UNITS)
-    if way in ('sparse', 'component'):
+    if way == 'sparse':
         amount = formula(ifelse(this.water < q(8, 'L'), q(1, 'L/h'), q(2, 'L/h')))
     else:
-        amount = q(4 if way in ('declared', 'moving') else 1, 'L/h')
+        amount = q(4 if way in ('declared', 'moving_declared') else 1, 'L/h')
     settings = {'inflow': endpoint(capacity=q(10, 'L/h'))} if way == 'sparse' else {}
-    pipes = [flow('fill', SOURCE, this.water, request=amount)]
-    if way == 'lines':
-        pipes.append(flow('extra', this.water, SINK, request=q(0, 'L/h'), capacity=q(0, 'L/h')))
     tank = builder.entity(
-        'tank', value('water', 'L', 0, lower=0, upper=upper, scale=scale, **settings), *pipes
+        'tank',
+        value('water', 'L', 0, lower=0, upper=upper, scale=scale, **settings),
+        flow('fill', SOURCE, this.water, request=amount),
     )
-    if way in ('declared', 'moving'):
+    if way in ('declared', 'moving_declared'):
         limits = [constraint(local.use.actual_rate <= q(1, 'L/h'))]
-        if way == 'moving':
+        if way == 'moving_declared':
             limits.append(
                 constraint(local.use.actual_rate <= ifelse(local.water < q(8, 'L'), q(1, 'L/h'), q(2, 'L/h')))
             )
@@ -102,7 +100,7 @@ def test_a_bound_on_either_side_of_a_scheduled_stage(fraction, way):
     made = Run(Plan.of(program, config))
     record = made.run()
     connected = made.ways.sets[made.ways.set_of['tank.water']][0]
-    assert ('moving' if connected.way == 'declared' and connected.moves else connected.way) == way
+    assert connected.method == way
     oracle, failure = run_of(program, config)
     assert record.failure is None and failure is None
     grouped = abs(fraction) <= 1 and abs(gap) <= made.comparison_band('tank.water', 1, 1 + gap)
@@ -182,16 +180,16 @@ def test_the_closed_ends_of_the_timing_window_report_an_exact_line_contact(direc
 
 
 @pytest.mark.parametrize('scale', [1, 10])
-def test_a_family_fill_meets_its_upper_bound_in_the_horizon_moments_time_band(scale):
+def test_a_fill_on_a_line_meets_its_upper_bound_in_the_horizon_moments_time_band(scale):
     """At 1 L/h the line reaches its 1.000000005 L bound half a tolerance after 1 h."""
     config = Configuration(Request(1))
     tolerance = config.numerics.crossing
     upper = 1 + tolerance / 2
-    program = fill(tolerance / 2, 'family', scale)
+    program = fill(tolerance / 2, 'lines', scale)
     work = Run(Plan.of(program, config))
     record = work.run()
     assert record.failure is None
-    assert work.ways.sets[work.ways.set_of['tank.water']][0].way == 'family'
+    assert work.ways.sets[work.ways.set_of['tank.water']][0].method == 'lines'
     paths = [
         'tank.water',
         'reader.level',

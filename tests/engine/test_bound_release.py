@@ -110,7 +110,7 @@ def ran(moving):
 def test_slack_within_the_band_of_a_release_keeps_the_empty_tank_on_its_bound(monkeypatch, moving, method):
     calls = with_slack(monkeypatch, 1e-13)
     live, record = ran(moving)
-    assert live.ways.sets[live.ways.set_of['tank.water']][0].way == method
+    assert live.ways.sets[live.ways.set_of['tank.water']][0].method == method
     assert record.failure is None
     assert any(calls), 'the general path gave the outflow a fraction inside its bounds'
     water = record.history(Key('tank', ('water',)))

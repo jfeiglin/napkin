@@ -32,7 +32,7 @@ def use_method(text, name, solved_flow):
     return replace(model, configuration=replace(model.configuration, method=name))
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse', 'moving_declared'])
+@pytest.mark.parametrize('method', ['sparse', 'moving_declared'])
 @pytest.mark.parametrize('rising', [True, False], ids=['rising', 'falling'])
 @pytest.mark.parametrize('gap', [-1, 1], ids=['early', 'late'])
 def test_a_grouped_threshold_puts_its_stock_on_it_and_leaves_the_amounts_of_its_legs(method, rising, gap):
@@ -85,7 +85,7 @@ yard.clock.start()
         ), name
 
 
-@pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('resting', [False, True], ids=['located-threshold', 'resting-bound'])
 def test_a_contact_leaves_a_second_stock_exactly_on_its_threshold(method, resting):
     declarations = (
@@ -146,7 +146,7 @@ yard.clock.start()
     assert [entry.t for entry in record.entries('fire')] == firings
 
 
-@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('threshold', ['0.9999999999', '1', '1.0000000001', '1.000000005'])
 def test_a_threshold_fed_by_a_frozen_donor_leaves_the_amount_of_its_leg(method, threshold):
     text = f"""scenario "A grouped threshold draws from a finished lot"
@@ -237,7 +237,7 @@ yard.launch.start()
         )
 
 
-@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('within', [True, False], ids=['within-band', 'outside-band'])
 @pytest.mark.parametrize('same', [False, True], ids=['two-ends', 'same-end'])
 def test_two_targets_of_one_stock_keep_its_level_and_targets_of_two_stocks_hold(method, within, same):
@@ -358,7 +358,7 @@ yard.clock.start()
 """
 
 
-@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 def test_a_stock_that_kept_its_level_at_a_tie_reads_its_own_level_at_each_later_moment(method):
     """Two targets of `a` meet at 1 h, so `a` keeps the level of its method there, 3 L, which the run
     holds for that moment (`Run.opening_level`). `a` goes on at -1 L/h. A
@@ -381,7 +381,7 @@ def test_a_stock_that_kept_its_level_at_a_tie_reads_its_own_level_at_each_later_
 TIE_STAGES = ('yard.watcha.step[0]', 'yard.watcha.step[1]', 'yard.watcha.step[2]', 'yard.watcha.step[3]')
 
 
-@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 def test_a_stock_that_kept_its_level_at_a_tie_reads_each_write_of_that_moment(method):
     """Two targets of `a` meet at 1 h, so the arrival keeps the level of its method there
     (`Run.opening_level`). In that moment a stage writes 10 L to `a` and the next one reads it, then a
@@ -455,7 +455,7 @@ def assert_each_stop_resumes(plan, stops, straight):
                 assert fresh == straight
 
 
-@pytest.mark.parametrize('method', ['family', 'lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 def test_a_stop_in_the_opening_stages_of_a_tie_resumes_as_the_run_goes_on(method):
     """Two targets of `a` meet where a stage of `clock` comes due, at 1 h, so a stop there is in the
     opening stages of the moment and keeps the level of the tie. The stage reads `a`, the next one
@@ -506,7 +506,7 @@ yard.clock.start()
     assert_each_stop_resumes(plan, stops, value_bytes(record))
 
 
-@pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 @pytest.mark.parametrize('limit', ['zero-floor', 'positive-floor', 'capacity'])
 @pytest.mark.parametrize('within', [True, False], ids=['within-band', 'outside-band'])
 def test_a_grouped_contact_leaves_the_other_endpoint_of_its_pipe(method, limit, within):
@@ -574,7 +574,7 @@ yard.clock.start()
     assert [e.label for e in oracle.trace if e.kind == 'fire' and e.t == 1] == actions
 
 
-@pytest.mark.parametrize('method', ['lines', 'component', 'sparse', 'declared', 'moving_declared'])
+@pytest.mark.parametrize('method', ['lines', 'sparse', 'declared', 'moving_declared'])
 def test_a_resting_neighbor_keeps_room_smaller_than_a_float_at_its_ceiling(method):
     text = """scenario "A pass-through stock with a carried remainder"
     horizon 1.25 h

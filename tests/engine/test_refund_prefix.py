@@ -13,9 +13,8 @@ from napkin.program.checkpoint import Breakpoint
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
 
 
-@pytest.mark.parametrize('method', ['component', 'sparse'])
 @pytest.mark.parametrize('pause', ['none', 'empty', 'serialized'])
-def test_refund_from_large_stock_uses_the_accepted_transfer(method, pause, monkeypatch):
+def test_refund_from_large_stock_uses_the_accepted_transfer(pause, monkeypatch):
     source = """scenario "Refund"
     horizon 1 h
 plant:
@@ -36,7 +35,7 @@ plant:
     if pause != 'none':
         source += '    idle = event():\n        after 0.5 h\nplant.idle.start()\n'
     model = compile_text(source + 'plant.pay.start()\n', UNITS)
-    config = replace(model.configuration, method=method)
+    config = replace(model.configuration, method='sparse')
     stops = (Breakpoint('plant.idle.step[0]'),) if pause == 'serialized' else ()
     machine = Run(Plan.of(model.program, config), stops)
     # A rate assignment at the horizon can replace the method that integrated the ramp. Patch the class:
@@ -68,7 +67,7 @@ plant:
             assert way.transferred('plant.delivery', 0.5) == prefix
         machine = Run.restored(Plan.of(model.program, config), loads(checkpoint))
         record = machine.resume()
-    assert method in ramp_methods
+    assert 'sparse' in ramp_methods
     assert record.failure is None, record.failure
     donor, pool, paid = read(record, model.program, ['plant.donor', 'plant.pool', 'plant.paid'], [0.5, 1])
     assert 1 - donor.values[0] == pytest.approx(0.0125, abs=1e-10, rel=0)

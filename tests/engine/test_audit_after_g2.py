@@ -432,10 +432,10 @@ def test_an_edit_withdraws_the_proof_of_each_formula_that_rests_on_it(target, ne
 
 
 def test_a_value_after_a_pause_is_unavailable_on_every_path():
-    """The family's tank of 10 L drains at 2 L/h; the run stops at its tick at 2 h, with 6 L. At 1 h and
-    2 h it holds 8 L and 6 L; at 4 h `read`, a formula and the record itself give `Unavailable` with
-    the reason, not the 6 L held at the stop."""
-    case_ = SCENARIOS['family']()
+    """The tank of `steady`, of 10 L, drains at 2 L/h; the run stops at its tick at 2 h, with 6 L. At 1
+    h and 2 h it holds 8 L and 6 L; at 4 h `read`, a formula and the record itself give `Unavailable`
+    with the reason, not the 6 L held at the stop."""
+    case_ = SCENARIOS['steady']()
     stopped = run(case_.program, case_.configuration, (Breakpoint('tank.tick.step[1]'),))
     record = stopped.record
     water, external = read(record, case_.program, ['tank.water', 'tank.water.external'], [1, 2, 4])

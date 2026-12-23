@@ -60,7 +60,7 @@ def reversal(at, way, simultaneous):
             after(q(0, 'h'), assign(this.shared, this.drain.actual_rate)),
         ),
     )
-    if way == 'moving':
+    if way == 'moving_declared':
         b.entity(
             'provider',
             solver(
@@ -93,7 +93,7 @@ def test_consumed_contacts_have_the_same_departure_in_each_engine(case, gap, pat
     simultaneous = case == 'coincidence'
     at = F(1) if bound else 1 + gap
     horizon = at + F(1, 4)
-    ways = ['component', 'sparse', 'moving'] + (['lines', 'family', 'declared'] if bound else [])
+    ways = ['sparse', 'moving_declared'] + (['lines', 'declared'] if bound else [])
     for way in ways:
         program = fill(float(gap), way) if bound else reversal(at, way, simultaneous)
         config = Configuration(Request(float(horizon)), method='sparse' if way == 'sparse' else None)
@@ -109,7 +109,7 @@ def test_consumed_contacts_have_the_same_departure_in_each_engine(case, gap, pat
                 work = Run.restored(Plan.of(program, config), loads(dumps(edited)))
             record = work.resume()
         connected = work.ways.sets[work.ways.set_of['tank.water']][0]
-        assert ('moving' if connected.way == 'declared' and connected.moves else connected.way) == way
+        assert connected.method == way
         assert record.failure is None, (case, way, path, record.failure)
         contacts = record.entries('contact')
         assert len(contacts) == (2 if simultaneous else 1), (way, contacts)

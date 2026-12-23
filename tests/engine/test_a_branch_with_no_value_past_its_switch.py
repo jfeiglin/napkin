@@ -41,7 +41,7 @@ import pytest
 
 from napkin.engine import read, run
 from napkin.engine.timeline import Plan, Run, dumps, loads, resume
-from napkin.engine.timeline.plan import COMPONENT, DECLARED, FAMILY, LINES, MOVING_DECLARED, SPARSE
+from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SINK,
@@ -52,7 +52,6 @@ from napkin.program.build import (
     constraint,
     event,
     flow,
-    formula,
     given,
     ifelse,
     local,
@@ -103,7 +102,6 @@ UNGUARDED = {
 # after the horizon.
 STAGES = {'before-the-root': ROOT - HALF, 'past-the-root': ROOT + 2 * HALF / 5, 'no-stage': Fraction(2000)}
 CASES = [(stage, write) for stage in STAGES for write in WRITES if stage != 'no-stage' or write == 'none']
-METHODS = {'default': None, 'sparse': SPARSE, 'component': COMPONENT}
 # The time to which the run places a change (`Numerics.crossing`).
 CROSSING = Configuration(Request(1)).numerics.crossing
 # Times before the root, and from it on, at which the record gives the rate.
@@ -111,7 +109,7 @@ BEFORE = (ROOT - 1, ROOT - 3 * HALF, ROOT - HALF / 5)
 FROM = (ROOT + HALF / 5, ROOT + 3 * HALF, ROOT + Fraction(1, 2))
 
 
-def model(rate, moves, stage, write, method=None):
+def model(rate, moves, stage, write):
     """The program and the configuration: the tank moves through the root at 1 L/h; the flow fills the box
     at `rate` times the factor; the stage at `stage` writes the factor or the mark (`WRITES`)."""
     level, ends = moves
@@ -127,7 +125,7 @@ def model(rate, moves, stage, write, method=None):
         starts='',
     )
     found = compile_text(text, UNITS)
-    return found.program, replace(found.configuration, method=method)
+    return found.program, found.configuration
 
 
 def filled(stage, write, end=ROOT):
@@ -181,20 +179,13 @@ def check_guarded(record, program, stage, write, key=REQUEST, times=BEFORE):
     assert at_root == found
 
 
-@pytest.mark.parametrize('method', METHODS.values(), ids=METHODS)
 @pytest.mark.parametrize(('stage', 'write'), CASES)
 @pytest.mark.parametrize('direction', GUARDED)
-def test_a_branch_with_no_value_past_its_switch_changes_at_the_root(direction, stage, write, method):
-    program, configuration = model(*GUARDED[direction], stage, write, method)
+def test_a_branch_with_no_value_past_its_switch_changes_at_the_root(direction, stage, write):
+    program, configuration = model(*GUARDED[direction], stage, write)
     record = run(program, configuration)
     check_guarded(record, program, stage, write)
-    if method is not None:
-        assert methods_at_the_horizon(program, configuration, 'box.add') == [method]
-
-
-def test_the_default_method_of_the_box_is_the_closed_form_of_component():
-    program, configuration = model(*GUARDED['falling'], 'no-stage', 'none')
-    assert methods_at_the_horizon(program, configuration, 'box.add') == [COMPONENT]
+    assert methods_at_the_horizon(program, configuration, 'box.add') == [SPARSE]
 
 
 def stops_just_after_the_root(record, program, stage, write, key=REQUEST, times=BEFORE):
@@ -213,11 +204,10 @@ def stops_just_after_the_root(record, program, stage, write, key=REQUEST, times=
         assert all(isinstance(each, Unavailable) for each in after_stop.values), key
 
 
-@pytest.mark.parametrize('method', METHODS.values(), ids=METHODS)
 @pytest.mark.parametrize('stage', ['before-the-root', 'no-stage'])
 @pytest.mark.parametrize('direction', UNGUARDED)
-def test_a_rate_with_no_value_past_a_root_stops_the_run_just_after_it(direction, stage, method):
-    program, configuration = model(*UNGUARDED[direction], stage, 'none', method)
+def test_a_rate_with_no_value_past_a_root_stops_the_run_just_after_it(direction, stage):
+    program, configuration = model(*UNGUARDED[direction], stage, 'none')
     stops_just_after_the_root(run(program, configuration), program, stage, 'none')
 
 
@@ -265,7 +255,7 @@ RATIONAL = {
 }
 
 
-def rational(name, stage, write, method=None):
+def rational(name, stage, write):
     """`model` with the rate of `RATIONAL`: the flow asks 1 L/h just before the root, times the factor."""
     rate, members, (level, ends), _ = RATIONAL[name]
     target, written, _ = WRITES[write]
@@ -280,19 +270,18 @@ def rational(name, stage, write, method=None):
         starts='',
     )
     found = compile_text(text, UNITS)
-    return found.program, replace(found.configuration, method=method)
+    return found.program, found.configuration
 
 
-@pytest.mark.parametrize('method', [None, SPARSE], ids=['default', 'sparse'])
 @pytest.mark.parametrize(('stage', 'write'), CASES)
 @pytest.mark.parametrize('name', RATIONAL)
 def test_a_rational_branch_with_no_value_past_its_switch_changes_at_the_root_as_the_oracle_does(
-    name, stage, write, method
+    name, stage, write
 ):
     """The oracle (tests/reference) computes in fractions and has the rule too: the run completes, the box
     holds what the flow asks up to the root, with the factor from the stage, and the engine gives what
     the oracle gives, to the roundoff of its floats."""
-    program, configuration = rational(name, stage, write, method)
+    program, configuration = rational(name, stage, write)
     record = run(program, configuration)
     assert record.failure is None
     (found,) = read(record, program, [TOTAL], [1001])[0].values
@@ -321,22 +310,21 @@ CROSSED = {
 }
 
 
-def crossed(direction, stage, method):
+def crossed(direction, stage):
     """`model` with the rate of `CROSSED`, and the stage that writes the mark."""
     rate, moves, _ = CROSSED[direction]
-    return model(rate, moves, stage, 'none', method)
+    return model(rate, moves, stage, 'none')
 
 
-@pytest.mark.parametrize('method', [None, SPARSE], ids=['default', 'sparse'])
 @pytest.mark.parametrize('stage', ['before-the-root', 'no-stage'])
 @pytest.mark.parametrize('direction', CROSSED)
 def test_a_range_whose_ends_cross_is_reversed_one_band_past_the_root_on_the_engine_and_the_oracle(
-    direction, stage, method
+    direction, stage
 ):
     """The range is not reversed at the root, nor inside its band past the root. The oracle stops at the
     exact time from which it is reversed, and the engine stops there to within the crossing tolerance,
     with the kind `evaluation`; the record ends at the stop."""
-    program, configuration = crossed(direction, stage, method)
+    program, configuration = crossed(direction, stage)
     reversed_from = CROSSED[direction][2]
     oracle, failure = run_of(program, configuration)
     assert failure is not None
@@ -430,46 +418,35 @@ def resting(method):
     return found.program, replace(found.configuration, method=method)
 
 
-def held(kind):
-    """`resting` on a held method: the box drains at 0.5 L/h, so that its set is one of the lines (`lines`),
-    or a declared solver gives the flow into the box its greatest rate under the square root behind its
-    switch (`declared`)."""
+def shared():
+    """`resting` with a declared solver, which gives the flow into the box its greatest rate under the
+    square root behind its switch."""
     b = Builder(UNITS)
     fill = event('fill', flow('pipe', this.level, SINK, request=q(1, 'L/h')), after(q(float(RESTS), 'h')))
     b.entity('tank', value('level', 'L', 2000, lower=0), fill)
     level = named('tank').level
     root = ifelse(level >= q(1000, 'L'), q(1, 'L/h') * sqrt((level - q(1000, 'L')) / q(1, 'L')), q(0, 'L/h'))
-    if kind == 'lines':
-        b.entity(
-            'box',
-            value('total', 'L', 1000, lower=0),
-            flow('add', SOURCE, this.total, request=formula(root)),
-            flow('out', this.total, SINK, request=q(0.5, 'L/h')),
-        )
-    else:
-        share = solver(
-            'share',
-            given('feed', named('box').add),
-            solve_for(local.feed.actual_rate),
-            constraint(local.feed.actual_rate <= root),
-            maximize(local.feed.actual_rate),
-        )
-        b.entity(
-            'box',
-            value('total', 'L', 0, lower=0),
-            flow('add', SOURCE, this.total, request=q(4, 'L/h')),
-            share,
-        )
+    share = solver(
+        'share',
+        given('feed', named('box').add),
+        solve_for(local.feed.actual_rate),
+        constraint(local.feed.actual_rate <= root),
+        maximize(local.feed.actual_rate),
+    )
+    b.entity(
+        'box',
+        value('total', 'L', 0, lower=0),
+        flow('add', SOURCE, this.total, request=q(4, 'L/h')),
+        share,
+    )
     b.setup(start(named('tank').fill))
     return b.finish(), Configuration(Request(1001))
 
 
 RESTING = {
-    'default': (lambda: resting(None), FAMILY),
+    'default': (lambda: resting(None), LINES),
     'sparse': (lambda: resting(SPARSE), SPARSE),
-    'component': (lambda: resting(COMPONENT), COMPONENT),
-    'lines': (lambda: held('lines'), LINES),
-    'declared': (lambda: held('declared'), DECLARED),
+    'declared': (shared, DECLARED),
 }
 
 
@@ -478,15 +455,23 @@ def test_a_level_at_rest_inside_the_band_below_the_threshold_stops_the_run_where
     """At rest inside the band, the tank counts as on the threshold, so `>=` holds and the flow asks the
     square root of the actual level, which is below 1000 L: the rate has no value at the time at which
     the tank comes to rest, a time that the run reaches, and the run stops there by name, on the method
-    of the box there (by default, the family)."""
+    of the box there (by default, the lines)."""
     made, method = RESTING[case]
     program, configuration = made()
     machine = Run(Plan.of(program, configuration))
+    placed, methods = machine.ways.placed, []
+
+    def noted(sets):
+        found = placed(sets)
+        methods.extend(connected.method for connected in found.sets if 'box.add' in connected.flows)
+        return found
+
+    machine.ways.placed = noted  # a set whose making fails leaves the run, so its method is read here
     record = machine.run()
     failure = record.failure
     assert failure is not None and failure.detail('kind') == 'evaluation'
     assert failure.t == float(RESTS)
-    assert machine.ways.instance_of('box.add').method == method
+    assert methods[-1] == method
     check_asked(record, program, 'no-stage', 'none', *((ACTUAL, SOLVED) if case == 'declared' else ()))
 
 
