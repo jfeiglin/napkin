@@ -227,14 +227,13 @@ class Vector:
         # list (`_lists`) -> its schedule, so that the list is not read again to find it.
         self._schedules = {}
         self._lists = {}  # the identity of each list of `compiled` -> the list, which this holds
-        self._step_depends = {}  # a tuple of names -> what each step of its schedule depends on (`steady`)
         # The bit of what a value that can change at each time depends on (`_dependencies`).
         self._always = 1 << len(self.place)
         # What the installations of every segment share (`_branch`, `_depends`, `_step`): a formula's node
         # with the sides of its own switches, and what a step of a node reads and computes.
         self._branch_keys, self._branched, self._node_reads, self._formula_steps = {}, {}, {}, {}
         self._node_names = {}  # a node -> its names (`_names`), with the time
-        self._made = {}  # (names, installed nodes, held entries) -> their schedule
+        self._made = {}  # (names, installed nodes, held entries) -> their schedule (`_Schedule`)
         self._entries = {}  # a reduction -> its kept entries
         # A keyed read that the instance holds (`held`) as a read of resolved entries, whose places `held`
         # gives (`collections.resolved`, `Sparse._entries_of`); else the plan's read.
@@ -350,28 +349,27 @@ class Vector:
         through what it reads (a formula, its names: `_names`; a reduction, its entries), as the bits of
         their places, with the bit `_always` where it depends on a value that can change at each time: the
         time, a rate of an earlier level, a value of another way (a trajectory), a keyed or a dynamic
-        read, or a value that the schedule does not compute before it. Found once for the installed
-        branches."""
-        key = tuple(names)
-        found = self._step_depends.get(key)
-        if found is None:
+        read, or a value that the schedule does not compute before it. The steps alone decide it, so it is
+        found once for each schedule, which keeps it (`_Schedule.depends`)."""
+        schedule = self.schedule(names)
+        if schedule.depends is None:
             always = self._always
-            depends, steps = {'t': always}, []
-            for name, kind, what in self.schedule(key):
+            depends, found = {'t': always}, []
+            for name, kind, what in schedule:
                 if kind == _STORE:
                     bits = 1 << what
                 elif kind == _CONSTANT:
                     bits = 0
                 elif kind in (_FORMULA, _REDUCTION):
                     bits = 0
-                    for read in self._names_of(what[0]) if kind == _FORMULA else self._depends(name):
+                    for read in self._names_of(what[0]) if kind == _FORMULA else what[2] or ():
                         bits |= depends.get(read, always)
                 else:
                     bits = always
                 depends[name] = bits
-                steps.append((name, bits))
-            found = self._step_depends[key] = tuple(steps)
-        return found
+                found.append((name, bits))
+            schedule.depends = tuple(found)
+        return schedule.depends
 
     def _reads(self, name):
         """What an evaluation of a derived value may read, which a compile meets."""
@@ -421,8 +419,8 @@ class Vector:
                     node = self._branch(definition.node, signs)
                     if node is not definition.node:
                         installed[name] = node
-            found = self._installed[key] = (len(self.formulas), installed, {}, {})
-        _, self.nodes, self._schedules, self._step_depends = found
+            found = self._installed[key] = (len(self.formulas), installed, {})
+        _, self.nodes, self._schedules = found
 
     def _branch(self, node, signs):
         """A formula's node with the branches of `signs` (not empty: `integrate.branch_expression`), found
@@ -441,10 +439,9 @@ class Vector:
         """A new segment: no branch is installed, and the schedules of the installations of the last go, as
         the entries that the instance holds can change. Their nodes stay, and so do the schedules that
         installations share (`_made`), by their nodes and entries."""
-        self.branches, self.nodes, self._schedules, self._step_depends = {}, {}, {}, {}
-        for _, _, schedules, reads in self._installed.values():
+        self.branches, self.nodes, self._schedules = {}, {}, {}
+        for _, _, schedules in self._installed.values():
             schedules.clear()
-            reads.clear()
 
     def node(self, name):
         """A formula's node with the installed branches."""
@@ -496,7 +493,7 @@ class Vector:
             path.add(name)
             stack.append((name, True))
             stack.extend((read, False) for read in reversed(self._depends(name)) if read not in done)
-        return tuple(steps)
+        return _Schedule(steps)
 
     def _depends(self, name):
         """What a step reads that a schedule computes before it: for a formula, the names of its
@@ -608,6 +605,13 @@ class Vector:
         found = self.run.index_for(name)
         members = None if found is None else Members(found[1], found[0])
         return float(keyed.value(read, plan.units, t, members))
+
+
+class _Schedule(tuple):
+    """The steps that compute some names, in their order (`Vector.schedule`), and what the value of each
+    depends on, once an evaluation has asked for it (`depends`, `Vector._dependencies`)."""
+
+    depends = None
 
 
 class _Evaluation(dict):
