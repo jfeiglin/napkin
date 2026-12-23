@@ -52,7 +52,7 @@ import numpy as np
 from ...core.errors import ExpressionError, digits
 from ...program.config import Numerics
 from ..failures import SimulationError, is_budget
-from ..locate import CROSSING, OUTSIDE, first_change
+from ..locate import OUTSIDE, first_change
 from ..numerics import (
     STALLED_STEPS,
     STEP_AIM,
@@ -348,8 +348,8 @@ def reads(start, end, cap, turns=(), *, coverage=Coverage.NONE):
         yield end
 
 
-def _prefix(sample, start, end, times, *, place, crossing=0.0, defer_opening=False):
-    """First failing observation and its cause, refined in the last good bracket.
+def _prefix(sample, start, end, times, *, defer_opening=False):
+    """First failing observation and its cause, refined to the first time in the last good bracket.
     A valid sample returns None. Keep only the bracket's probes, even on long steps."""
     before = start
     for after in times:
@@ -374,15 +374,15 @@ def _prefix(sample, start, end, times, *, place, crossing=0.0, defer_opening=Fal
             found[t] = sample(t)
         return 1.0 if found[t] is None else -1.0
 
-    at = first_change(kept, before, after, place=place, crossing=crossing, accepted=(1.0, -1.0))
+    at = first_change(kept, before, after, place=OUTSIDE, accepted=(1.0, -1.0))
     if at is None or kept(at) > 0:
         return after, problem
     return at, found[at]
 
 
-def first_breach(sample, start, end, cap, crossing, *, turns=(), coverage=Coverage.NONE):
-    """Find a sign breach to the crossing tolerance. A rate that cannot be read
-    is handled by the field, independently of the sign watch."""
+def first_breach(sample, start, end, cap, *, turns=(), coverage=Coverage.NONE):
+    """Find the first time of a sign breach. A switch just after it must not hide it, so no tolerance
+    places it. A rate that cannot be read is handled by the field, independently of the sign watch."""
 
     def breached(t):
         try:
@@ -393,7 +393,7 @@ def first_breach(sample, start, end, cap, crossing, *, turns=(), coverage=Covera
             return None
 
     times = reads(start, end, cap, turns, coverage=coverage)
-    at, name = _prefix(breached, start, end, times, place=CROSSING, crossing=crossing)
+    at, name = _prefix(breached, start, end, times)
     if name is not None and at > start:
         yield at, name, 'request'
 
@@ -419,9 +419,9 @@ def valued_end(read, start, end, *, cap=None, turns=(), coverage=Coverage.NONE, 
         raise failure
     if cap is None:
         times = (start, end) if start != end else (start,)
-        return _prefix(problem, start, end, times, place=OUTSIDE)
+        return _prefix(problem, start, end, times)
     times = reads(start, end, cap, turns, coverage=coverage)
-    return _prefix(problem, start, end, times, place=OUTSIDE, defer_opening=True)
+    return _prefix(problem, start, end, times, defer_opening=True)
 
 
 def rate_failure(at, problem):

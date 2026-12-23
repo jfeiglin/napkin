@@ -39,12 +39,15 @@ Use the original engine to resume a checkpoint from an older build.
 - A follower probing a future invalid setting keeps the record up to the breach. Moving methods
   check the incoming arm through a clock switch and split a rate history at a clipping point.
   If the first allocation fails, none of its rates are available.
+  See [the examples and arithmetic](docs/design/measurements.md#allocation-and-failure-records-after-e1e8410e).
 - The record of a run that stops now gives the rates of the last complete allocation at that time,
   on every method. A stage that raised a meter from 2 L/h to 4 L/h in an allocation that then failed
   could be recorded as 4 L/h. A method that moves could lose the last complete rate at that time.
 - A run that forces `moving_declared` on a solver whose rates a set of stocks reads now stops with
   the kind `method_cannot_hold`. It stopped with `moving_read`, as if the program were wrong.
-  See [the examples and arithmetic](docs/design/measurements.md#allocation-and-failure-records-after-e1e8410e).
+- A request or a capacity that goes below zero less than 1e-8 h before a switch on the clock now stops
+  the run, on every method and at the same time. A flow with a stock could miss it. The run stops at the
+  first time of the breach, where it could stop up to 1e-8 h later before.
 
 **The language, version 0.2.4** ([docs/language/README.md](docs/language/README.md)).
 

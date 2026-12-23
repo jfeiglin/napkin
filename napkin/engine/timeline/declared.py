@@ -1061,13 +1061,12 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
         return Segment(start, step.end, OdeSolution(times, outputs), events, False, openings)
 
     def _validate_requests(self, t, y):
-        former = self.former
-        before, trial = former.t, self.trial
+        trial = self.trial
         self.trial = self._held(y)
         try:
-            former.asked(t)
+            self.former.validate(t)
         finally:
-            self.trial, former.t = trial, before
+            self.trial = trial
 
     # The watches of a step (`loop.accept_step`): each gives (time, owner, kind) on the dense solution of
     # the step.
@@ -1232,6 +1231,9 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
         answer = self._at(segment.end, self._state(segment.end)) if passing else None
         self._commit(segment.end)
         due = segment.due(self.run.clock.reach(segment.end))
+        if any(kind == 'request' for _, _, kind in due):
+            # On the sides of the segment: a switch just after the breach must not hide it.
+            self._validate_requests(segment.end, self.y)
         if due:
             self._put_contacts(due)
         for name in levels:

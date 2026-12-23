@@ -2,15 +2,16 @@
 (docs/audit/README.md, 3.1 and 7.3, repair 3; docs/design/decisions.md, change 48).
 
 A flow asks a rate of zero or more. A request below zero by more than its comparison band stops the run
-by name (`bad_setting`) at the first time at which it is so, to within the crossing tolerance, as a
-formula with no value stops it with the kind `evaluation` (change 48). That time is a property of the
-program, the same on every method. A request in that band counts as zero. The band is that of the
+by name (`bad_setting`) at the first time at which it is so, as a formula with no value stops it with
+the kind `evaluation` (change 48). That time is a property of the program, the same on every method. The
+search gives the first float time of the breach (`loop.first_breach`): no tolerance places it, so a
+switch just after it cannot hide it. A request in that band counts as zero. The band is that of the
 comparison `request >= 0` in the program (change 29: a failure needs a material breach): the band of
 the node of the request against zero (`within_band`).
 
 A method tests the settings at each accepted state. Between states the shared watch checks
 regular clock reads and the interior extrema of clock polynomials on the held branch
-(`loop.first_breach`). A negative trial request calls for a fresh search on the accepted
+(`way.MovingTransfers.setting_turns`). A negative trial request calls for a fresh search on the accepted
 trajectory. A held branch can continue below zero past a switch. The earlier switch wins
 and the authored setting decides at the next accepted state.
 
@@ -27,8 +28,7 @@ A capacity follows the same rule (change 50), and so does the request of an endp
 `capacity >= 0` or `request >= 0` counts as zero (`zero_or_more`), and one below zero by more than that
 band stops the run by name (`bad_setting`), where its reader tests it. A method reads these settings at
 each state that it evaluates, trial states too, so a step that crosses that time ends there
-(`loop.accept_step`), and the run stops at the first time at which the setting is so, within the
-crossing tolerance. This holds for the capacity of a flow ([0, capacity]), of a route
+(`loop.accept_step`), and the run stops at the first time at which the setting is so. This holds for the capacity of a flow ([0, capacity]), of a route
 ([-capacity, capacity]), of a leg and of an endpoint, and for the request of an endpoint.
 """
 

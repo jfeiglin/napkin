@@ -45,7 +45,7 @@ def test_the_search_samples_each_time_once_and_names_the_first_breach():
             raise ArithmeticError('an observation can be unavailable')
         return 'fill' if t > 1.5 else None
 
-    ((time, name, kind),) = loop.first_breach(sample, 0, 3, 1, 1e-8)
+    ((time, name, kind),) = loop.first_breach(sample, 0, 3, 1)
     assert 1.5 < time <= 1.5 + 1e-8
     assert (name, kind) == ('fill', 'request')
     assert max(samples) == 2
@@ -187,7 +187,7 @@ def test_a_trial_marks_a_negative_request_with_one_sign_scan(method, monkeypatch
 def test_a_step_observes_the_missing_times_once_in_order(coverage, expected):
     samples = []
     turns = (0.1, 0.3, 1.0, 2.5, 2.75)
-    assert not list(loop.first_breach(samples.append, 0.2, 2.75, 1, 1e-8, turns=turns, coverage=coverage))
+    assert not list(loop.first_breach(samples.append, 0.2, 2.75, 1, turns=turns, coverage=coverage))
     assert samples == expected
     samples.clear()
     assert loop.valued_end(samples.append, 0.2, 2.75, cap=1, turns=turns, coverage=coverage) == (2.75, None)
@@ -226,7 +226,7 @@ def test_a_spent_budget_never_becomes_a_missing_observation():
             raise failures.budget_spent()
 
     with pytest.raises(failures.SimulationError) as error:
-        list(loop.first_breach(read, 0, 2, 1, 1e-8))
+        list(loop.first_breach(read, 0, 2, 1))
     assert failures.is_budget(error.value)
     with pytest.raises(failures.SimulationError) as error:
         loop.valued_end(read, 0, 2)

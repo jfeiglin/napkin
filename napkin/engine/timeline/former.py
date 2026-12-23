@@ -864,13 +864,22 @@ class Former(Sharing):
         tested where the problem is made at a state that the way accepts (`accepted`)."""
         self.t = t
         raw = self._settings(self.layout.requests, t)
-        authored = None
+        return self.layout.asked(raw, t, trial=None if self.accepted else self, authored=self._authored(t))
+
+    def _authored(self, t):
+        """The settings that the program writes, by their number in the layout, where the segment holds
+        a side of a switch at a state that the way accepts."""
         if self.accepted and self.region is not None and self.region.signs:
+            return lambda k: self._of_run(VALUE, self.layout.names[k], t)
+        return None
 
-            def authored(k):
-                return self._of_run(VALUE, self.layout.requests[k], t)
-
-        return self.layout.asked(raw, t, trial=None if self.accepted else self, authored=authored)
+    def validate(self, t):
+        """Test every setting at time t, on the sides that the segment holds."""
+        before, self.t = self.t, t
+        try:
+            self.layout.checked(self._settings(self.layout.names, t), t, authored=self._authored(t))
+        finally:
+            self.t = before
 
     def held_settings(self, t):
         """Observe the settings on the branches of the segment, leaving the problem's clock alone."""

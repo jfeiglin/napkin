@@ -750,11 +750,12 @@ the same formula has a band of 10⁻⁶ L/h and breaches at 5 h + 10⁻⁶ h.
 The moving methods check settings at multiples of the [step cap](methods.md#integration-tolerances)
 and at the interior extrema of supported clock polynomials on the selected branch. At the first
 contact of a step, the check includes the incoming branch through the contact, even on a retry.
-A later switch to a valid value cannot hide an earlier breach. Other formulas, including
-polynomials in a stock level, can dip between reads. Choose a cap shorter than the dip.
+A later switch to a valid value cannot hide an earlier breach, however close it is: a request
+`(c - 5e-9 h - t) * 1 L/h / 1 h` up to a switch at the time c stops the run at c − 4 × 10⁻⁹ h. A side
+of a switch that fails only where the program has already left it stops nothing. Other formulas,
+including polynomials in a stock level, can dip between reads. Choose a cap shorter than the dip.
 
-The first observed breach on the accepted trajectory gives the stop time, within the crossing
-tolerance. When a search reads another flow past its first invalid setting, `first_change`
+The first float time of the breach on the accepted trajectory gives the stop time. When a search reads another flow past its first invalid setting, `first_change`
 limits the search to the readable interval. The run can still reach an earlier event. If the
 breach stands, the record ends at the time in the failure message and keeps the earlier history.
 These checks apply even when the record omits the rate.

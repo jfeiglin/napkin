@@ -795,7 +795,6 @@ class MovingTransfers(Way):
             start,
             end,
             self.run.cap,
-            self.plan.numerics.crossing,
             turns=self.setting_turns,
             coverage=coverage,
         )

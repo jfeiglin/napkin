@@ -140,9 +140,9 @@ carry. The actual rate says what it carries.
 - At 0 h the run checks the initial allocation before any stage. If this fails, the record
   has no actual rates. A later failure to allocate at 0 h leaves the last complete rates
   and any settings the stage committed.
-- The engine checks the incoming branch up to a switch, including the switch time. It also
-  checks at the scenario resolution and at the interior turns of
-  [supported clock polynomials](../engine/methods.md#integration-tolerances). Other formulas,
+- The engine checks the incoming branch up to a switch, including the switch time, however short
+  the breach before the switch is. It also checks at the scenario resolution and at the interior
+  turns of [supported clock polynomials](../engine/methods.md#integration-tolerances). Other formulas,
   including polynomials in a stock level, can dip between checks. Choose a resolution
   shorter than the shortest dip that matters.
 - A formula of a request or a capacity that has no value at a time that the run reaches stops the

@@ -2586,11 +2586,24 @@ class Sparse(MovingTransfers):
         self.values(at, state)
         self._test_requests(at, state)
 
+    def _written(self, at):
+        """Whether the settings that the program writes, with no side held, give the rates at a time of
+        the step: a contact is found to within a tolerance, so the side that the step holds can fail
+        just before the contact, where the program has already left it."""
+        try:
+            self.rates(at, self.pending.solution(at))
+        except loop.FAILED as problem:
+            if failures.is_budget(problem):
+                raise
+            return False
+        return True
+
     def _valid_end(self):
         """Check the settings before fitting a stockless or closed-form step. A sample
         of a later dip could otherwise hide an earlier one. The fit can still find a
-        failure inside the checked prefix. At a contact the outgoing side takes over
-        within the crossing tolerance. Else the next step fails at its start."""
+        failure inside the checked prefix. Within the crossing tolerance of a contact the
+        outgoing side takes over, where the program already gives it. Else the next step
+        fails at its start."""
         pending = self.pending
         coverage = pending.solution.coverage if self.stores else loop.Coverage.NONE
         if self.constant_requests or self.held_rates:
@@ -2604,7 +2617,8 @@ class Sparse(MovingTransfers):
                 turns=self.setting_turns if coverage is loop.Coverage.NONE else (),
                 coverage=coverage,
             )
-        if problem is None or (pending.ended and pending.end - end <= self.plan.numerics.crossing):
+        near = pending.ended and pending.end - end <= self.plan.numerics.crossing
+        if problem is None or (near and self._written(end)):
             end, rows, problem = self._incoming_rows()
         else:
             end, rows, earlier = self._fit_incoming(pending.start, end)
