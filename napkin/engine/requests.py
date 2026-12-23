@@ -69,13 +69,14 @@ def requests(values, at, names, *, trial=None, within=None, exempt=None, authore
     the module). A trial records a negative directed request for the step watch and counts it
     as zero. At an accepted state a negative directed request
     stops the run unless `within(k, value)` holds for it, or for `authored(k)`, the value of the
-    request that the program writes, where a held branch gives the request."""
+    request that the program writes, where a held branch gives the request. A trial can give a row of
+    requests for each of some states."""
     found = np.array(values, dtype=float)
     finite = np.isfinite(found)
     if not finite.all():
-        k = int(np.flatnonzero(~finite)[0])
+        k = int(np.argwhere(~finite)[0][-1])
         raise SimulationError(
-            f'{names[k]}: a request that is {digits(found[k])} at {digits(at)} h', kind='bad_setting'
+            f'{names[k]}: a request that is {digits(found[~finite][0])} at {digits(at)} h', kind='bad_setting'
         )
     below = negative(found, exempt)
     if trial is not None:
@@ -120,18 +121,19 @@ def _authored(k, within, authored):
 
 
 def zero_or_more(values, at, names, *, within, upper=math.inf, authored=None):
-    """Check capacities and endpoint requests at each read. An unlimited capacity can be
-    infinite. Endpoint requests have a finite upper bound."""
+    """Check capacities and endpoint requests at each read, or a row of them for each of some states. An
+    unlimited capacity can be infinite. Endpoint requests have a finite upper bound."""
     found = np.asarray(values, dtype=float)
     below = found < 0
     if below.any():
         found = found.copy()
-        for k in np.flatnonzero(below).tolist():
-            if math.isfinite(found[k]) and (within(k, float(found[k])) or _authored(k, within, authored)):
-                found[k] = 0.0
-                below[k] = False
+        for *row, k in np.argwhere(below).tolist():
+            at_k = (*row, k)
+            value = float(found[at_k])
+            if math.isfinite(value) and (within(k, value) or _authored(k, within, authored)):
+                found[at_k], below[at_k] = 0.0, False
     bad = below | ~(found <= upper)
     if bad.any():
-        k = int(np.flatnonzero(bad)[0])
-        raise SimulationError(f'{names[k]} is {digits(found[k])} at {digits(at)} h', kind='bad_setting')
+        k = int(np.argwhere(bad)[0][-1])
+        raise SimulationError(f'{names[k]} is {digits(found[bad][0])} at {digits(at)} h', kind='bad_setting')
     return found

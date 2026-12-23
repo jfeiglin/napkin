@@ -393,8 +393,8 @@ class ConnectionSettings:
         )
         if self.roles is not None:
             forward, backward = self.roles == FORWARD, self.roles == BACKWARD
-            request[forward] = np.maximum(raw[forward], 0.0)
-            request[backward] = np.maximum(-raw[backward], 0.0)
+            request[..., forward] = np.maximum(raw[..., forward], 0.0)
+            request[..., backward] = np.maximum(-raw[..., backward], 0.0)
         return request
 
     def _capacities(self, raw, t):
@@ -448,9 +448,9 @@ class Settings(ConnectionSettings):
         return found
 
     def capacity(self, values):
-        capacity = np.full(len(self.requests), math.inf)
+        capacity = np.full((*np.shape(values)[:-1], len(self.requests)), math.inf)
         if len(self.capped):
-            capacity[self.capped] = values
+            capacity[..., self.capped] = values
         return capacity
 
     def _read_ends(self, read, t, names, upper):
@@ -476,26 +476,27 @@ class Settings(ConnectionSettings):
 
     def checked(self, raw, t, *, read=None, trial=None, authored=None):
         """Check and pack network settings. Lines needs each group checked before reading the
-        next. A moving field has evaluated the whole vector, including any trial corrections."""
+        next. A moving field has evaluated the whole vector, including any trial corrections. It can
+        give a row of settings for each of some trial states: each array of the answer has a row for each."""
         size, n = len(self.requests), len(self.capped)
-        request = self.asked(raw[:size], t, trial=trial, authored=authored)
+        request = self.asked(raw[..., :size], t, trial=trial, authored=authored)
         if read is None:
             limits = zero_or_more(
-                raw[size:],
+                raw[..., size:],
                 t,
                 self.limits,
                 within=self.limit_within,
                 upper=self.upper,
                 authored=None if authored is None else lambda k: authored(size + k),
             )
-            capacities, ends = limits[:n], limits[n:]
+            capacities, ends = limits[..., :n], limits[..., n:].T
         else:
             capacities = self._capacities(read(self.capacities, t), t) if n else ()
             ends = self._read_ends(read, t, self.limits[n:], self.upper[n:])
-        shape = (2, len(self.net.stores))
+        shape = (*request.shape[:-1], 2, len(self.net.stores))
         end_request, end_capacity = np.zeros(shape), np.full(shape, math.inf)
         for (side, s, wanted), number in zip(self.ends, ends, strict=True):
-            (end_request if wanted else end_capacity)[side, s] = number
+            (end_request if wanted else end_capacity)[..., side, s] = number
         return Asked(request, self.capacity(capacities), end_request, end_capacity)
 
 

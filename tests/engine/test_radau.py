@@ -3,7 +3,7 @@ alone, and the band exit of a held comparison (`integrate.switch_time`).
 
 - The rate of the dense solution of a Radau step (`solvers.radau_rate`), against a difference quotient
   of the dense solution itself.
-- The difference of a step from its field at a read of the step cap (`loop.departure`), by hand.
+- The difference of a step from its field at a read of the step cap (`loop.apart`), by hand.
 - The longest next step (`loop.next_limit`, `loop.Limit`): the fourth power of the step, and the wait
   for a longer step.
 
@@ -49,7 +49,7 @@ def test_the_rate_of_the_dense_solution_is_the_derivative_of_the_dense_solution(
 
 
 def test_the_difference_of_a_step_is_the_step_times_the_gap_between_field_and_rate_in_tolerances():
-    """`departure` for one quantity, by hand. The dense solution is 3 + 2x + x² - x³ with x the part
+    """`apart` for one quantity, by hand. The dense solution is 3 + 2x + x² - x³ with x the part
     of a step of length 4 from t = 10: at t = 12, x = 1/2, its value is 4.125 and its rate is
     (2 + 2x - 3x²) / 4 = 0.5625. With a field of 0.6 there, the gap is 0.0375; over the step that is
     0.15; the tolerance of the value is 1e-3 + 1e-2 × 4.125 = 0.04225."""
@@ -58,34 +58,26 @@ def test_the_difference_of_a_step_is_the_step_times_the_gap_between_field_and_ra
     solution = SimpleNamespace(t_old=10.0, h=4.0, order=2, Q=np.array([[2.0, 1.0, -1.0]]))
     state = np.array([4.125])
     assert radau_rate(solution, 12.0) == pytest.approx([0.5625], rel=1e-14)
-    far = loop.departure(lambda t, y: np.array([0.6]), solution, 12.0, state, 1e-2, 1e-3)
+
+    def apart(solution, field, state, rows=None):
+        rate = radau_rate(solution, 12.0)
+        return loop.apart(solution.h, np.array(field), rate, np.array(state), 1e-2, 1e-3, rows)
+
+    far = apart(solution, [0.6], state)
     assert far == pytest.approx(4.0 * 0.0375 / 0.04225, rel=1e-12)
     # Two quantities: the root of the mean of the squares of the two.
     two = SimpleNamespace(t_old=10.0, h=4.0, order=2, Q=np.array([[2.0, 1.0, -1.0], [0.0, 0.0, 0.0]]))
-    far = loop.departure(lambda t, y: np.array([0.6, 0.0]), two, 12.0, np.array([4.125, 1.0]), 1e-2, 1e-3)
+    far = apart(two, [0.6, 0.0], [4.125, 1.0])
     assert far == pytest.approx(4.0 * 0.0375 / 0.04225 / math.sqrt(2), rel=1e-12)
 
     # The rows that the check compares: the second quantity, far from its field, is not compared.
     def rows(field):
         return np.array([True, False])
 
-    far = loop.departure(
-        lambda t, y: np.array([0.6, 9.0]), two, 12.0, np.array([4.125, 1.0]), 1e-2, 1e-3, rows
-    )
+    far = apart(two, [0.6, 9.0], [4.125, 1.0], rows)
     assert far == pytest.approx(4.0 * 0.0375 / 0.04225, rel=1e-12)
     # No row to compare: no difference.
-    assert (
-        loop.departure(
-            lambda t, y: np.array([0.6, 9.0]),
-            two,
-            12.0,
-            np.array([4.125, 1.0]),
-            1e-2,
-            1e-3,
-            lambda field: np.array([False, False]),
-        )
-        == 0.0
-    )
+    assert apart(two, [0.6, 9.0], [4.125, 1.0], lambda field: np.array([False, False])) == 0.0
 
 
 def test_the_next_step_brings_the_difference_to_its_aim_by_the_fourth_power_of_the_step():
@@ -206,6 +198,25 @@ def test_a_step_of_the_cap_whose_end_the_clock_rounds_up_is_used_as_it_is():
 
     cap = loop.Cap(1.0, field, 1e-6, 1e-9, 1e-9)
     assert cap.used(None, start, end)
+
+
+def test_one_read_stands_for_a_still_step_that_starts_on_the_clock_of_the_cap():
+    """The step starts at the seventh half of a cap of 1/6 h. The quotient of that time and the half cap
+    rounds to less than 7, so the seventh half is the first that the cap looks at: it is not inside the
+    step. A field that changes only with the state is read once in a step where no state moves."""
+    half = (1 / 6) / 2
+    start = 7 * half
+    assert start / half < 7
+    solver = Radau(lambda t, y: 0.0 * y, start, [1.0], start + 10.0, first_step=2.0)
+    solver.step()
+    solution, asked = solver.dense_output(), []
+
+    def field(_):
+        return lambda times, states: (asked.append(t) or np.zeros(1) for t in times.tolist())
+
+    cap = loop.Cap(1 / 6, field, 1e-6, 1e-9, 1e-9, timeless=True)
+    assert cap.used(solution, start, solver.t)
+    assert asked == [8 * half]
 
 
 def test_a_stop_writes_its_time_with_the_digits_that_tell_it_from_every_other_time():

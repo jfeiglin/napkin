@@ -49,6 +49,7 @@ from scipy.integrate import Radau
 from scipy.integrate._ivp.radau import RadauDenseOutput
 
 from ..numerics import RADAU_SHORTEST_SPACINGS
+from ..solvers import each_product
 
 C = np.array([(4 - 6**0.5) / 10, (4 + 6**0.5) / 10, 1])
 """The nodes of a step of Radau IIA of order 5, as parts of the step: (4 - √6)/10, (4 + √6)/10 and 1
@@ -177,6 +178,12 @@ def fast_reads(solution):
     if type(solution) is RadauDenseOutput:
         solution.__class__ = _Solution
     return solution
+
+
+def states_at(solution, times):
+    """The states that `solution` gives at the times of an array, a row each, bit for bit (`_Solution`)."""
+    x = (times - solution.t_old) / solution.h
+    return each_product(solution.Q, np.stack((x, x * x, x * x * x), axis=1)) + solution.y_old
 
 
 class _Solution(RadauDenseOutput):

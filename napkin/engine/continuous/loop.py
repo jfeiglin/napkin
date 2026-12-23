@@ -62,6 +62,7 @@ from ..numerics import (
     STEP_LEAST_DIFFERENCE,
     STEP_LONGEST_WAIT,
     STEP_MARGIN,
+    STEP_READS,
     STEP_WORTH,
 )
 from ..solvers import radau_rate
@@ -78,6 +79,7 @@ from .scipy_adapter import (
     restart_newton,
     retry_shorter,
     snapshot,
+    states_at,
 )
 
 # What an evaluation of the rates raises where it fails: a value that cannot be evaluated, a setting that
@@ -202,7 +204,7 @@ def stalled(counter, start, end, crossing):
     return counter.brief >= STALLED_STEPS
 
 
-def apart(length, field, rate, state, rtol, atol):
+def apart(length, field, rate, state, rtol, atol, rows=None):
     """How far the solution of a step of `length` is from the field at a time inside the step, from
     the field there and the rate of the solution there: their difference times the length of the
     step, in the solver's own norm (the root of the mean of the squares of the differences, each
@@ -212,24 +214,18 @@ def apart(length, field, rate, state, rtol, atol):
 
     A step that the solver accepts has a small value between its own points when the field is
     smooth there. The value is large where the field changes between those points in a way that
-    they do not see: a short pulse, or a switch of a rate inside the step."""
-    scale = atol + rtol * np.abs(state)
-    difference = length * (field - rate) / scale
-    return math.sqrt(difference.dot(difference)) / difference.size**0.5
+    they do not see: a short pulse, or a switch of a rate inside the step.
 
-
-def departure(fun, solution, at, state, rtol, atol, rows=None):
-    """`apart` for the dense solution of one Radau step: the field is asked for at the time. `rows`, a
-    function of the field there, gives the mask of the stores to compare; by default, all of them. With
-    no store to compare, the difference is zero."""
-    field, rate = fun(at, state), radau_rate(solution, at)
+    `rows`, a function of the field there, gives the mask of the stores to compare; by default, all of
+    them. With no store to compare, the difference is zero."""
     if rows is not None:
         mask = rows(field)
         if not mask.any():
             return 0.0
         atol = atol[mask] if np.ndim(atol) else atol
         field, rate, state = field[mask], rate[mask], state[mask]
-    return apart(solution.h, field, rate, state, rtol, atol)
+    difference = length * (field - rate) / (atol + rtol * np.abs(state))
+    return math.sqrt(difference.dot(difference)) / difference.size**0.5
 
 
 def next_limit(length, far, check, ceiling):
@@ -307,15 +303,16 @@ class Cap:
     the solver adds the two, is such a step, also where the sum rounds up. The limit is the cap at the
     least, so the solver always gets a step that the loop uses. Inside a longer step, at each multiple
     of half the cap on the clock of the run (a resumed run reads at the same times), the loop compares
-    the field with the rate of the dense solution (`departure`). Where they are too far apart, the
+    the field with the rate of the dense solution (`apart`). Where they are too far apart, the
     loop does not use the step: the solver goes back to the start of the step, with a shorter limit
     (`retry_shorter`). A method reads its conditions at each multiple of the cap (`reads`).
 
-    `field(solution)` gives the field of the reads inside the step of the dense `solution`: a function
-    of the time and the state. It can keep the values of settings that do not move in that step
-    (`Sparse._read_field`). `rows`, when given, is a function of the field at a read that gives
-    the mask of the stores to compare there. The field must give the same rate as the field of the
-    solver for each of these stores.
+    `field(solution)` gives the field of the reads inside the step of the dense `solution`: a function of
+    some times and the states there, which gives the field at each, one after the other, as the loop asks
+    for it: a read that the loop does not reach is not made. It can keep the values of settings that do not
+    move in that step, and ask those of the reads together (`Sparse._read_field`). `rows`, when given, is a
+    function of the field at a read that gives the mask of the stores to compare there. The field must give
+    the same rate as the field of the solver for each of these stores.
 
     A field is `timeless` when it changes only with the state. In a step whose solution does not move
     (each coefficient of its polynomial is zero), such a field is the same at each time of the step,
@@ -331,20 +328,25 @@ class Cap:
         if not end > start + self.interval:
             self.limit.short()
             return True
-        field = self.field(solution)
-        half, largest = self.interval / 2, 0.0
-        k = math.floor(start / half) + 1
+        read, half, largest = self.field(solution), self.interval / 2, 0.0
+        k, size = math.floor(start / half) + 1, 1
+        while k * half <= start:  # the quotient can round down
+            k += 1
         once = self.timeless and not np.any(solution.Q)
-        while (at := k * half) < end:
-            if at > start:
-                far = departure(field, solution, at, solution(at), self.rtol, self.atol, self.rows)
+        while k * half < end:
+            # The first read alone, then as many together as the step has passed.
+            times = np.arange(k, k + size) * half
+            times = times[times < end]
+            states, rates = states_at(solution, times), radau_rate(solution, times)
+            for field, rate, state in zip(read(times, states), rates, states, strict=True):
+                far = apart(solution.h, field, rate, state, self.rtol, self.atol, self.rows)
                 if not far <= 1.0:
                     self.limit.unused(end - start, far)
                     return False
                 largest = max(largest, far)
-                if once:
-                    break
-            k += 1
+            if once:
+                break
+            k, size = k + size, min(2 * size, STEP_READS)
         self.limit.used(end - start, largest)
         solution.coverage = Coverage.GRID
         return True

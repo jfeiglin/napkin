@@ -68,8 +68,9 @@ from bisect import bisect_left
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
-from itertools import pairwise, takewhile
+from itertools import pairwise, repeat, takewhile
 from operator import is_, itemgetter
+from types import SimpleNamespace
 
 import numpy as np
 import scipy.sparse as sp
@@ -105,7 +106,7 @@ from ..surfaces import (
 from ..surfaces import text as switch_text
 from .collections import Members, combined, none_selected, selected
 from .contacts import put_bounds
-from .network import IN, OUT, Instant
+from .network import IN, OUT, Asked, Instant
 from .plan import FORMULA, SPARSE
 from .reads import Held, lazily
 from .record import collocated, fitted
@@ -325,7 +326,7 @@ class Vector:
                 return evaluation.moved(steady)
             found = evaluation.gathered(names, kind)
             if not steady.kept:
-                steady.keep(names, found, self.schedule(names), evaluation)
+                steady.keep(names, found, self._dependencies(names), evaluation)
             return found
 
         return values
@@ -336,7 +337,7 @@ class Vector:
         schedule holds through the step where it depends on no store that moves and on no value that can
         change at each time (`_dependencies`). None when every value moves."""
         moved = int.from_bytes(np.packbits(moving, bitorder='little').tobytes(), 'little') | self._always
-        still = tuple(name for name, depends in self._dependencies(names) if not depends & moved)
+        still = tuple(step[0] for step, _, depends in self._dependencies(names) if not depends & moved)
         return _Steady(still) if still else None
 
     def hold(self, names, moving):
@@ -345,29 +346,28 @@ class Vector:
         return found is not None and set(names) <= set(found.still)
 
     def _dependencies(self, names):
-        """The steps of the schedule of `names` (`schedule`), each with the stores that its value depends on
-        through what it reads (a formula, its names: `_names`; a reduction, its entries), as the bits of
-        their places, with the bit `_always` where it depends on a value that can change at each time: the
-        time, a rate of an earlier level, a value of another way (a trajectory), a keyed or a dynamic
-        read, or a value that the schedule does not compute before it. The steps alone decide it, so it is
-        found once for each schedule, which keeps it (`_Schedule.depends`)."""
+        """The steps of the schedule of `names` (`schedule`), each with the names that it reads (a formula,
+        its names: `_names`; a reduction, its entries) and the stores that its value depends on through
+        them, as the bits of their places, with the bit `_always` where it depends on a value that can
+        change at each time: the time, a rate of an earlier level, a value of another way (a trajectory),
+        a keyed or a dynamic read. A step whose reads only its evaluation finds reads the time. The steps
+        alone decide it, so it is found once for each schedule, which keeps it (`_Schedule.depends`)."""
         schedule = self.schedule(names)
         if schedule.depends is None:
             always = self._always
             depends, found = {'t': always}, []
-            for name, kind, what in schedule:
-                if kind == _STORE:
-                    bits = 1 << what
-                elif kind == _CONSTANT:
-                    bits = 0
-                elif kind in (_FORMULA, _REDUCTION):
-                    bits = 0
-                    for read in self._names_of(what[0]) if kind == _FORMULA else what[2] or ():
-                        bits |= depends.get(read, always)
-                else:
-                    bits = always
+            for step in schedule:
+                name, kind, what = step
+                reads = () if kind in (_STORE, _CONSTANT) else ('t',)
+                if kind == _FORMULA:
+                    reads = self._names_of(what[0])
+                elif kind == _REDUCTION:
+                    reads = what[2] or ()
+                bits = 1 << what if kind == _STORE else 0
+                for read in reads:
+                    bits |= depends.get(read, always)
                 depends[name] = bits
-                found.append((name, bits))
+                found.append((step, reads, bits))
             schedule.depends = tuple(found)
         return schedule.depends
 
@@ -609,7 +609,7 @@ class Vector:
 
 class _Schedule(tuple):
     """The steps that compute some names, in their order (`Vector.schedule`), and what the value of each
-    depends on, once an evaluation has asked for it (`depends`, `Vector._dependencies`)."""
+    reads and depends on, once an evaluation has asked for it (`depends`, `Vector._dependencies`)."""
 
     depends = None
 
@@ -653,8 +653,25 @@ class _Evaluation(dict):
     def moved(self, steady):
         """`gathered` for the names of `steady` after its first evaluation (`_Steady.keep`): the steps of
         their schedule that move, and the array of that evaluation with the values of the names that
-        move. The others hold no failure, so the first of these that failed raises its failure."""
-        self.run(steady.steps)
+        move. The others hold no failure, so the first of these that failed raises its failure. A step
+        that reads no value that changed since the evaluation before (`_Steady.last`) has its value there:
+        it is a function of the values that it reads, as the band of a comparison comes from its two values
+        and from the definitions alone (`Comparisons.floor`)."""
+        last, changed = steady.last, {'t'}
+        for step, reads in steady.steps:
+            name = step[0]
+            if reads and changed.isdisjoint(reads):  # a store that moves reads none
+                self[name] = last[name]
+                continue
+            self.run((step,))
+            found, kept = self[name], last[name]
+            if (
+                found != kept
+                or type(found) is not float
+                or math.copysign(1.0, found) != math.copysign(1.0, kept)
+            ):
+                changed.add(name)
+        steady.last = self
         moved = _unheld(list(map(self.__getitem__, steady.moved)))
         found = steady.template.copy()
         found[steady.at] = np.array(moved, dtype=float)
@@ -724,21 +741,23 @@ class _Steady:
     values from the first evaluation that gave all of them (`kept`), which each later one starts
     from (`Vector.compiled`). Each is the value that a new evaluation gives, bit for bit: it reads the
     same values. Where the names are numbers, a later evaluation runs only the steps of their schedule
-    that move (`steps`), and its array is that of the first (`template`) with the values of the names
-    that move (`moved`, at their places `at`)."""
+    that move (`steps`, each with the names that it reads), and its array is that of the first
+    (`template`) with the values of the names that move (`moved`, at their places `at`). `last` is the
+    last of these evaluations."""
 
-    __slots__ = ('at', 'kept', 'moved', 'steps', 'still', 'template')
+    __slots__ = ('at', 'kept', 'last', 'moved', 'steps', 'still', 'template')
 
     def __init__(self, still):
         self.still, self.kept = still, {}
-        self.at = self.moved = self.steps = self.template = None
+        self.at = self.last = self.moved = self.steps = self.template = None
 
     def keep(self, names, found, steps, environment):
         """Keep what the first evaluation that gave each of `names` found in its `environment`, with
-        `steps`, the schedule of the names, and `found`, their array."""
+        `steps`, those of the names (`Vector._dependencies`), and `found`, their array."""
         kept = self.kept = {name: environment[name] for name in self.still}
         if found.dtype == float:
-            self.steps = tuple(step for step in steps if step[0] not in kept)
+            self.last = environment
+            self.steps = tuple((step, reads) for step, reads, _ in steps if step[0] not in kept)
             at = [k for k, name in enumerate(names) if name not in kept]
             self.at, self.moved = np.array(at, dtype=np.intp), tuple(names[k] for k in at)
             self.template = found.copy()
@@ -1338,9 +1357,9 @@ class Sparse(MovingTransfers):
         finally:
             self.evaluations, self.unpaid = spent, unpaid
 
-    def values(self, t, y, steady=None):
+    def values(self, t, y, steady=None, asked=None):
         """What the network gives of each flow at time t and state y, with the flags of the segment,
-        and the rate of each connection (`steady`: `asked`). On a rest, what it gives at rest
+        and the rate of each connection (`steady`, `asked`: `_given`). On a rest, what it gives at rest
         (`_rested`): each corner of the rest is an evaluation."""
         self._count(1 if self.rest is None else len(self.rest.corners))
         t, trial = self._held(t, y)
@@ -1353,7 +1372,7 @@ class Sparse(MovingTransfers):
             found = self._rested(t, trial)
             self.given = None  # the blend of the corners of the rest is the answer of no instant
             return found
-        return self._given(t, trial, steady)
+        return self._given(t, trial, steady, asked)
 
     def _read_values(self, t, y):
         """What the network gives at time t and state y (`values`) for a read of the run (`rate_at`,
@@ -1438,14 +1457,15 @@ class Sparse(MovingTransfers):
         elif self.unpaid is not None:
             self.unpaid += count
 
-    def _given(self, t, trial, steady=None):
+    def _given(self, t, trial, steady=None, asked=None):
         """What the network gives of each flow at time t and the state `trial`, with the branches that
-        the vector installs, and the rate of each connection. Each evaluation makes its own instant
-        (`network.Instant`), which `given` holds until the next one: where a decision collects them
-        (`sharing_notes`, `_flags`), the notes of rule E of its sharing go there. The sharing of the
-        upstream levels of a probe (`_prefix`) gives only the rates that later settings read, with the
-        settings of later levels not yet found: its notes are not of the answer and do not go there."""
-        asked = self.asked(t, trial, steady=steady)
+        the vector installs, and the rate of each connection. `asked` is what its connections ask there,
+        where the caller has it (`_asked_at`). Each evaluation makes its own instant (`network.Instant`),
+        which `given` holds until the next one: where a decision collects them (`sharing_notes`,
+        `_flags`), the notes of rule E of its sharing go there. The sharing of the upstream levels of a
+        probe (`_prefix`) gives only the rates that later settings read, with the settings of later levels
+        not yet found: its notes are not of the answer and do not go there."""
+        asked = self.asked(t, trial, steady=steady) if asked is None else asked
         instant, values, carried = self._answer(asked)
         self.given = instant
         if self.sharing_notes is not None:
@@ -1530,8 +1550,8 @@ class Sparse(MovingTransfers):
             return None
         return UNKNOWN
 
-    def field(self, t, y, *, allocation=False, watched=None, steady=None):
-        primary, carried = self.values(t, y, steady)
+    def field(self, t, y, *, allocation=False, watched=None, steady=None, asked=None):
+        primary, carried = self.values(t, y, steady, asked)
         self.last_carried, self.last_rates = carried, (carried, primary, self.given)
         return self._net(carried, allocation=allocation, watched=watched)
 
@@ -1601,23 +1621,45 @@ class Sparse(MovingTransfers):
         return missed
 
     def _read_field(self, solution):
-        """Read only settings that move and keep every sample for the search for kinks.
-        With `allocation=True` a held store that stays needs no physical net (`_net`)."""
-        steady = None
+        """The field at the reads of the step cap inside the step of the dense `solution` (`loop.Cap`). Only
+        the settings that move in the step are read again (`Vector.steady`), at some times together
+        (`_asked_at`). It keeps every sample for the search for kinks. With `allocation=True` a held store
+        that stays needs no physical net (`_net`)."""
+        steady, reads = None, {}
         if not self.levels and self.rest is None:
             steady = self.vector.steady(self.setting_names, np.any(solution.Q, axis=1))
-        read = partial(self.field, allocation=True, steady=steady)
-        if self.limits is None:
-            return read
-        reads = {}
-        self.cap_reads = solution, reads
+        if self.limits is not None:
+            self.cap_reads = solution, reads
 
-        def sample(t, y):
-            change = read(t, y)
-            reads[t] = self.last_rates
-            return change
+        def read(times, states):
+            for t, y, asked in zip(
+                times.tolist(), states, self._asked_at(times, states, steady), strict=False
+            ):
+                change = self.field(t, y, allocation=True, steady=steady, asked=asked)
+                reads[t] = self.last_rates
+                yield change
 
-        return sample
+        return read
+
+    def _asked_at(self, times, states, steady):
+        """What the connections and the endpoints ask at each of some times and states of a step, whose
+        settings `steady` keeps: each as `asked` gives it, from one check of them all. None for each, so
+        that each read finds its own, where one of them needs more: a setting that has no value or that
+        the run refuses, whose failure is that of its time, a request below zero, which a read notes
+        (`below`), or a setting that needs what the program writes past a switch (`_asked`)."""
+        if steady is None or steady.template is None:
+            return repeat(None)
+        trial = SimpleNamespace(below=False)
+        try:
+            found = [
+                self.settings(*at, steady=steady) for at in zip(times.tolist(), self.faces.trial(states))
+            ]
+            asked = self.layout.checked(np.array(found), times[0], trial=trial)
+        except Exception:  # each read finds its own
+            return repeat(None)
+        if trial.below:
+            return repeat(None)
+        return map(Asked, asked.request, asked.capacity, asked.end_request, asked.end_capacity)
 
     def _net(self, carried, *, allocation=False, watched=None):
         """The net rate into each store. The departure comparison applies to the held stores, or to

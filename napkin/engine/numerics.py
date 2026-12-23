@@ -111,6 +111,8 @@ STEP_MARGIN = 0.9
 """The next step is this part of the step that would bring its difference to STEP_AIM (`next_limit`)."""
 STEP_LEAST_DIFFERENCE = 1e-6
 """The least difference of a step that `next_limit` divides by: a smaller one lengthens the step no more."""
+STEP_READS = 256
+"""The most reads inside a step whose states and settings the step cap finds together (`Cap.used`)."""
 STEP_LONGEST_WAIT = 32
 """The most steps of the check interval that the solver takes before it tries a longer step again."""
 # With the default crossing, a stalled segment has moved less than 1e-5 h in that many steps. This is

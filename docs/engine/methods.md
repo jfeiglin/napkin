@@ -400,7 +400,7 @@ The scale of a stock is its declared `scale`, or else 1 in its unit.
 The control of the error of the solver decides its steps. Inside a step longer than the cap:
 
 1. At each half of the cap, the engine compares the field with the rate of the dense solution
-   (`loop.departure`). Their difference times the step must be inside the solver's tolerance. Else
+   (`loop.apart`). Their difference times the step must be inside the solver's tolerance. Else
    the engine does not use the step, and tries again from its start with a shorter limit. The engine
    reads at each half of the cap on the clock of the run, so a resumed run reads at the same times.
    It compares the stores that no bound holds, and each held store that the field moves off its
@@ -409,9 +409,13 @@ The control of the error of the solver decides its steps. Inside a step longer t
    at each half of the cap, so one read stands for all of them. There, a read calculates again only
    the settings that read a value that can move in the step (a store that moves, the time, a rate, a
    keyed or a dynamic read), also through the scale of a comparison. The other settings keep their
-   values from the first read of the step (`Vector.steady`). On MovingDeclared, each read asks for
-   the problem at the state of the read, which the kept problem serves where its values are the same
-   (`Former.same`).
+   values from the first read of the step (`Vector.steady`). The later reads ask their settings some
+   at a time, twice as many each time (`Sparse._asked_at`): a value whose reads are those of the time
+   before keeps its value, and one check takes them all. Where one of
+   these times needs more, such as a setting with no value, each read asks by itself, and the failure
+   is that of its time. Then the network gives the field of each read in turn, up to the first that
+   is too far. On MovingDeclared, each read asks for the problem at the state of the read, which the
+   kept problem serves where its values are the same (`Former.same`).
 2. At each whole cap on the clock of the run, the engine reads the conditions. A shorter
    step that straddles such a time still checks the settings there.
 

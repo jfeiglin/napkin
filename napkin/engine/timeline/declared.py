@@ -890,8 +890,8 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
         return np.concatenate((moving, self.physical_rates(flows, requests)))
 
     def _read_field(self, solution):
-        """The step cap reads the field of the solver."""
-        return self._integrated_rates
+        """The step cap reads the field of the solver, one time after the other."""
+        return lambda times, states: map(self._integrated_rates, times.tolist(), states)
 
     def pattern(self, t, y):
         """The sparse pattern of the Jacobian of the field: each rate can read each store, and no rate
