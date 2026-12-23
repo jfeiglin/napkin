@@ -250,3 +250,38 @@ of 5 runs). `formulas` at the sizes 10 and 40, the median of the warm runs of `t
 `events` is slower than the base since the band rules of W18 and A7 (0.073 s at 44b93bd); S12 took back
 part of it (0.060 s at 35bed9c), and each ring still makes its prediction again, with the entry into the
 band of its comparison.
+
+## Four general methods, 2026-12-23
+
+The engine has six methods, and two of them serve one shape of a model: Component has formulas for
+chains of tanks and for one form of a repayment, and Family runs copies of a set with one flow. The owner
+decided on 2026-12-23 that the engine has no code for a shape of a model. This plan deletes that code,
+then the copies, and repairs four wrong behaviours that a review found. It follows
+[the rules above](#the-review-of-2026-12-09). Each commit gives the lines of `napkin/engine` before and
+after: to move code is not to delete it. The base is `51c59c1`, with 42,149 lines.
+
+After the plan, two questions choose the method of a connected set, for each model:
+
+| | The rates hold until the next event | The rates move between events |
+| --- | --- | --- |
+| No declared solver | Lines | Sparse |
+| A declared solver | Declared | MovingDeclared |
+
+| Finding | Package | Type | Exit check | State |
+| --- | --- | --- | --- | --- |
+| A run that stops keeps a rate that never took effect: 4 L/h in place of 2 L/h after a settling that fails, or 2 L/h in place of 3 L/h for a reader of the failed set. Found with it: on Sparse, a set that a moment makes again loses its last complete rate where the run stops later at that moment, whatever stops it | C1 | A | On every method, at 0 h and at 1 h, the record of a run that stops gives the rates of the last complete sharing at that time, as the reference does (`tests/engine/test_a_failed_settling_keeps_the_last_complete_sharing.py`) | Done: a settling that fails takes back what it gave the record (`Ways._withdraw`), and a run that stops records the sharing of each way that took no step (`Ways.openings`). The special case for 0 h is gone. The quick set has 0 of 28 cases changed. 42,149 to 42,180 lines |
+| `moving_declared`, forced where it cannot work, stops with the kind of another problem. Four places decide which method holds a set | C2 | A | The kind is `method_cannot_hold`; `choose` has one call site | Open |
+| A request that goes below zero just before a switch on the clock is missed on a flow with a stock | C3 | A | A dip 5e-9 h to 1e-7 h before a switch stops the run at the same time on every method | Open |
+| A short dip is missed where the program stores its time, and found where it writes the time as a number | C4 | A | The stored and the written time stop the run at the same time | Open |
+| The tests that compare the methods use programs written for one defect each | T1 | Tests | 200 or more seeded programs on every method that holds them and on the reference, and a restored run against the run that goes on; undoing C1, C3 or C4 fails them | Open |
+| Most tests of `tests/architecture` hold where code sits, not what it does | T2 | Tests | Each test is in the list of the commit: kept, with the rule of the owner or of the documents that it holds, or deleted | Open |
+| Component has formulas for two shapes of a model | S1 | A | No formula for compartments, no repayment form and no matrix exponential in the engine; a chain agrees with an independent exact solution within the tolerance of the solver; `heat_wave` within 5% of its CPU time | Open |
+| Family runs copies of a set with one flow, which Lines runs too | S2 | A | No code of Family in the engine | Open |
+| The choice of a method has cases | S3 | R | `choose` asks the two questions of the table, and `tests/architecture/test_general.py` fails with a third | Open |
+| Sparse and MovingDeclared each drive a step of the solver | S4 | R | `loop.solver` and `loop.accept_step` have one caller each | Open |
+| Several places write a rate to the record, and two name the rows of an answer | S5 | R | Past 0 h too, each recorded rate comes from an accepted answer | Open |
+| Placeholders in the checkpoint, and a kept read of long steps | S6 | R | The names are gone; a restored run is exact; no timed model takes 5% more CPU time | Open |
+| The recorder fits the values of a step one by one | G1 | R | Bit for bit, with less CPU time | Open |
+| Sparse finds what depends on what for each combination of switches | G2 | R | Bit for bit; one table for each schedule | Open |
+| A long step reads its settings one time at a time | G3 | R | Bit for bit, and 5% less CPU time on `juneau` and `heat_wave`; if not, the row closes with the numbers | Open |
+| The documents describe six methods, and four known issues have no row | D1 | Docs | `docs/engine/methods.md`, `docs/design/measurements.md` and `docs/known-issues.md` say what the code does | Open |

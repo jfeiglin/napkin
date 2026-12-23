@@ -142,6 +142,11 @@ class Way(ABC):
     def retire(self, key):
         """The set `key` leaves the instance at the run's time: nothing of it moves from now on."""
 
+    def unopened(self, t):
+        """Whether the way started at time t and gave the record no rate yet (`Ways.openings`): a way
+        whose first step gives them (`Sparse.unopened`). Any other way gives them as it starts."""
+        return False
+
     @abstractmethod
     def make_next(self):
         """Make what the next event of the instance is read from (`peek`), where it is not made yet:

@@ -760,9 +760,15 @@ breach stands, the record ends at the time in the failure message and keeps the 
 These checks apply even when the record omits the rate.
 
 At 0 h the run checks the first allocation before a stage or step, even at a zero horizon.
-If it fails, all actual rates are unavailable. A successful zero rate reads zero. If a stage
-commits new settings at 0 h and the next allocation fails, the record keeps those settings
-and the last complete allocation.
+If it fails, all actual rates are unavailable. A successful zero rate reads zero.
+
+**The rates at the time of the stop.** A record that stops at a time holds the rates of the last
+complete allocation at that time, on every method. If a stage commits new settings and the next
+allocation fails, the record keeps those settings, and the rates from before the stage. It keeps no
+rate of the failed allocation, not even of a flow that the engine had already served. If the
+allocation completes and the run stops later at the same time, the record gives its rates. For
+example, a stage at 1 h raises a meter from 2 L/h to 4 L/h and sets another flow to −1 L/h. The run
+stops at 1 h, where the meter requests 4 L/h and delivers 2 L/h.
 
 The failure entry gives the words of the failure (`detail('message')`) and its kind
 (`detail('kind')`): the name of the rule that stopped the run. A contact that misses its targets

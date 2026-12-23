@@ -965,18 +965,6 @@ class Recorder:
             else:
                 del self.transfers[store][1][count:]
 
-    def restore_starting_rates(self, previous):
-        """A failed settling at zero leaves no partial rates. Keep the committed settings,
-        and recover the preceding sharing if there was one. A moving stock's first rate
-        may not have a piece yet, since it has taken no step."""
-        for name in sorted(self.pieces.keys() | previous.keys()):
-            value = self.plan.values.get(name)
-            if value is None or value.kind != RATE:
-                continue
-            self.pieces.pop(name, None)
-            if name in previous:
-                self.anchors(0.0, ((name, previous[name]),))
-
     def anchors(self, t, rows, *, held=None):
         """Open the selected rows of an accepted allocation. When a direct rate is
         composed from settings, only rows in held start constant pieces."""

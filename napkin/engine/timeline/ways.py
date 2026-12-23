@@ -470,7 +470,10 @@ class Ways:
     def accept_incoming(self, t, *, terminal=False):
         """Book all moving transfers before recording any history. A moving solver records
         before a stage can change its inputs. A failure closes every step, including a
-        deferred one, as far as its rates are available."""
+        deferred one, as far as its rates are available, and records the sharing of each way that
+        took no step (`openings`)."""
+        if terminal:
+            self.run.recorder.anchors(t, self.openings(t, self.instances))
         records = []
         for way in self.cut_order():
             if not way.moves or (not terminal and way.stands(t)):
@@ -641,17 +644,20 @@ class Ways:
     # ---- rebuilding sets -------------------------------------------------------------------------
 
     def restart_at_moment(self, affected, made, changed_names, joined, left):
-        """Replace the region found by Moment.settle. Other installed Radau groups may continue."""
+        """Replace the region found by Moment.settle. Other installed Radau groups may continue. Where
+        the region cannot be made, the record keeps the last complete sharing (`_withdraw`)."""
         run, t = self.run, self.run.now
         stay = set()
         if affected or made or left:
-            for key in affected:
-                changed_names.update(self._given(self.sets[key][0]))
+            gone = [self.sets[key][0] for key in sorted(affected)]
+            for connected in (*gone, *made):
+                changed_names.update(self._given(connected))
+            unrecorded = self.openings(t, dict.fromkeys(self.sets[key][1] for key in sorted(affected)))
             values = self.retire(affected, t)
+            mark = self._next, self._recorded_of(gone, made), unrecorded
             values.update(run.bound_at)
             values.update(run.written)
             for connected in made:
-                changed_names.update(self._given(connected))
                 for store in connected.stores:
                     stay.add(store)
                     if store not in values:
@@ -673,7 +679,11 @@ class Ways:
         run.contacts = ()
         run.triggers.invalidate(changed_names)
         if made:
-            self.build(made, values, t)
+            try:
+                self.build(made, values, t)
+            except Exception:
+                self._withdraw(*mark)
+                raise
         else:
             self.left = {}  # no set that left is made again: their problems go (`left_problem`)
         if affected or made or left:
@@ -685,13 +695,39 @@ class Ways:
         run.bound_at = {}
         return stay
 
+    def _recorded_of(self, gone, made):
+        """The place in the record before the sets `made` replace the sets `gone`, for `_withdraw`. The
+        levels of the stocks are no part of a sharing: they stay."""
+        names = {name for connected in (*gone, *made) for name in self.plan.outputs(connected)}
+        # The family posts the values of its settings with its rates.
+        flows = (self.plan.flows[flow] for connected in made for flow in connected.flows)
+        names.update(name for flow in flows for name in (flow.request, flow.capacity) if name is not None)
+        return self.run.recorder.savepoint(names, (), None)
+
+    def _withdraw(self, first, recorded, unrecorded):
+        """A settling failed: no set from the id `first` on is in force. They leave, with what they
+        gave the record, and it holds the rates of the last complete sharing (`openings`)."""
+        self.version += 1
+        for key in [key for key in self.sets if key >= first]:
+            self._leave(key)
+        self.instances = [way for way in self.instances if max(way.keys) < first]
+        recorder = self.run.recorder
+        recorder.discard(recorded)
+        recorder.anchors(self.run.now, unrecorded)
+
+    def openings(self, t, ways):
+        """The rates at time t of those of `ways` that took no step since a settling at t made them. The
+        first step of a way that moves gives them to the record; a run that stops at t, or a settling
+        that replaces the way there and fails, makes no step."""
+        published = self.run.published
+        return [(name, published[name]) for way in ways if way.unopened(t) for name in way.recorded]
+
     def retire(self, ids, t):
         """The sets `ids` leave their instances at time t; gives the values of their stores there, in
         the order of the sets' ids (a set of ids has no order of its own)."""
         self.version += 1
         values = {}
         retiring = sorted(ids)
-        self._stale = True
         # A delivered rate can read another retiring group's incoming step.
         # Materialize all outgoing spans while every supplier is still installed.
         for key in retiring:
@@ -703,28 +739,33 @@ class Ways:
             for store in connected.stores:
                 values[store] = level = self.run.level(store, t)
                 self.run.books.retire(store, t, level)  # the books read its last step (`books.py`)
-            del self.sets[key]
+            self._leave(key)
             instance.retire(key)
-            self.sampled.pop(key, None)
-            self.moving_solvers.pop(key, None)
-            for name in (*connected.stores, *connected.flows):
-                if self.set_of.get(name) == key:
-                    del self.set_of[name]
-            for name in connected.results:
-                if self.result_of.get(name) == key:
-                    del self.result_of[name]
-            for name in connected.reads:
-                found = self.readers.get(name)
-                if found is not None:
-                    found.discard(key)
-            self.levels.pop(key, None)
-            self.grouped.discard(key)
-            self.followers.discard(key)
         for stock in values:
             self.run.stock_state.ends.pop((stock, 'inflow'), None)
             self.run.stock_state.ends.pop((stock, 'outflow'), None)
         self.instances = [instance for instance in self.instances if instance.alive]
         return values
+
+    def _leave(self, key):
+        """The set `key` leaves the registries."""
+        self._stale = True
+        connected, _ = self.sets.pop(key)
+        self.sampled.pop(key, None)
+        self.moving_solvers.pop(key, None)
+        for name in (*connected.stores, *connected.flows):
+            if self.set_of.get(name) == key:
+                del self.set_of[name]
+        for name in connected.results:
+            if self.result_of.get(name) == key:
+                del self.result_of[name]
+        for name in connected.reads:
+            found = self.readers.get(name)
+            if found is not None:
+                found.discard(key)
+        self.levels.pop(key, None)
+        self.grouped.discard(key)
+        self.followers.discard(key)
 
     def build(self, sets, values, t):
         """Check all dependencies before installing any set. Install each integrated group first,

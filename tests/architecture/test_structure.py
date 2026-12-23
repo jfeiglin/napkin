@@ -585,7 +585,7 @@ def _outside_readers(path):
 
 
 def test_the_names_of_the_sets_change_at_two_methods_that_say_so():
-    """`set_of` and `result_of` get and lose their names in `Ways._register` and `Ways.retire` only,
+    """`set_of` and `result_of` get and lose their names in `Ways._register` and `Ways._leave` only,
     and each marks the names as changed (`_stale`), so that `Ways.registered` finds them again."""
     writers = set()
     for path in sorted(ENGINE.rglob('*.py')):
@@ -613,9 +613,9 @@ def test_the_names_of_the_sets_change_at_two_methods_that_say_so():
                 name = max(around, key=lambda f: f.lineno).name if around else '<module>'
                 if name != '__init__' or table is not target:  # a new registry makes its empty tables
                     writers.add((str(path.relative_to(ENGINE)), name))
-    assert writers == {('timeline/ways.py', '_register'), ('timeline/ways.py', 'retire')}
+    assert writers == {('timeline/ways.py', '_register'), ('timeline/ways.py', '_leave')}
     methods = _methods(_class(WAYS, 'Ways'))
-    for name in ('_register', 'retire'):
+    for name in ('_register', '_leave'):
         assert any(
             isinstance(node, ast.Assign)
             and any(isinstance(target, ast.Attribute) and target.attr == '_stale' for target in node.targets)

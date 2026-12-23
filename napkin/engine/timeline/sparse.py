@@ -2742,6 +2742,10 @@ class Sparse(MovingTransfers):
         held = None if self.surfaces or self.stepped else self.held_rates
         self.recorder.anchors(self.t, ((self.recorded[k], numbers[k]) for k in self.kept_flows), held=held)
 
+    def unopened(self, t):
+        """Whether the way started at time t and took no step. An algebraic output has its anchor."""
+        return self.recorded_through is None and self.t == t and not self.direct
+
     def retire(self, key):
         """The set leaves the run's ways."""
         self.alive = False

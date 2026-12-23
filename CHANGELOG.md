@@ -38,8 +38,10 @@ Use the original engine to resume a checkpoint from an older build.
   whose negative request is within the band carries zero. This also applies to direct legs.
 - A follower probing a future invalid setting keeps the record up to the breach. Moving methods
   check the incoming arm through a clock switch and split a rate history at a clipping point.
-  If the first allocation fails, none of its rates are available. A failed later settlement at
-  the same instant preserves the last successful allocation.
+  If the first allocation fails, none of its rates are available.
+- The record of a run that stops now gives the rates of the last complete allocation at that time,
+  on every method. A stage that raised a meter from 2 L/h to 4 L/h in an allocation that then failed
+  could be recorded as 4 L/h. A method that moves could lose the last complete rate at that time.
   See [the examples and arithmetic](docs/design/measurements.md#allocation-and-failure-records-after-e1e8410e).
 
 **The language, version 0.2.4** ([docs/language/README.md](docs/language/README.md)).
