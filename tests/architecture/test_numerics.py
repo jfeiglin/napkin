@@ -67,7 +67,6 @@ ELSEWHERE = {
     'napkin.engine.continuous.kernels._THETA': 'the largest norm for which that approximant holds (Higham)',
     'napkin.engine.estimators.CONFIDENCE': 'the confidence of an interval where the caller chooses none',
     'napkin.engine.expectations.PERCENTILES': 'the percentiles that a summary shows',
-    'napkin.engine.solve.kept.DUAL_SIMPLEX': CODE + ': an option value of HiGHS',
     'napkin.engine.solve.kept.PRIMAL_SIMPLEX': CODE + ': an option value of HiGHS',
     'napkin.engine.solve.problem.INF': 'infinity: the bound of an unknown with no bound',
     'napkin.engine.solve.problem.INTERNAL': CODE + ': the kind of an unknown',

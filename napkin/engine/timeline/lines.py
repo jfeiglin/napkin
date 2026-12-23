@@ -57,17 +57,27 @@ class Lines(HeldLines):
     ids that the run gives the sets."""
 
     method, gathers, holds_rates = LINES, True, True
-    # Its state (`Way.state`): the lines of its stores (`LineState`, whose values where they start are
+    # Its state (`Way.saved`): the lines of its stores (`LineState`, whose values where they start are
     # the values of the arguments), what it asked and its rates, the flags of its stores (`instant`),
     # and its members, those of the sets that left it too, as they are; the constructor makes the rest
     # from its arguments, and the instant from the saved flags.
     saved = (
-        'lines.since lines.slope lines.version lines.due value rate asked instant.lower instant.upper '
-        'instant.selected stale selected closed members flows_of dead dead_flows alive amounts'
-    )
-    derived = (
-        't0 sets keys plan recorder columns net recorded flows stores layout stepped y lines lower upper '
-        'faces instant place row leg_rows owner flow_owner stopped'
+        *HeldLines.saved,
+        'value',
+        'rate',
+        'asked',
+        'instant.lower',
+        'instant.upper',
+        'instant.selected',
+        'stale',
+        'selected',
+        'closed',
+        'members',
+        'flows_of',
+        'dead',
+        'dead_flows',
+        'alive',
+        'amounts',
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):

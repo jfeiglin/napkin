@@ -263,10 +263,9 @@ class CollocationRates:
     `read_rates` gives a sample at each evaluation, and `legs` the physical rates of a sample (the
     sample itself by default). A method that records what it computed passes `start`, its sample at
     the solver's first state (`Radau.__init__` evaluates there before any step): each step then has
-    `samples`, its sample at its start and at its three nodes (`record.collocated`), and
-    `start_rates`. A step's start is the end node of the step before, the same state (SciPy evaluates
-    its rates at the accepted state, `f_new`), never the sample that a rejected step's error
-    estimate left at that time.
+    `samples`, its sample at its start and at its three nodes (`record.collocated`). A step's start is
+    the end node of the step before, the same state (SciPy evaluates its rates at the accepted state,
+    `f_new`), never the sample that a rejected step's error estimate left at that time.
 
     With `again` and `missed`, a step books the rates of the state that it accepts (`settle`): its
     samples at the interior nodes are those of the stage values that it accepted wherever the samples
@@ -277,7 +276,6 @@ class CollocationRates:
 
     def __init__(self, solver, read_rates, start=None, legs=None, again=None, missed=None):
         self.samples = {}
-        self.previous = None
         self.last = start
         self.legs = (lambda sample: sample) if legs is None else legs
         self.again, self.missed = again, missed
@@ -345,10 +343,7 @@ class CollocationRates:
         first, second = step.t_old + step.h * C[:2]
         nodes = self.samples[first], self.samples[second], self.samples[step.t]
         step.leg_rates = tuple(map(self.legs, nodes))
-        step.prior_rates = None
-        if self.previous is not None and self.previous[0] == step.t_old:
-            step.prior_rates = self.previous[1:]
-        step.start_rates = step.samples = None
+        step.samples = None
         if self.last is not None:
             at, start = self.last
             if at != step.t_old:
@@ -356,9 +351,8 @@ class CollocationRates:
                     f'the rates of a step from {digits(step.t_old)} h, after a step that ended at '
                     f'{digits(at)} h'
                 )
-            step.start_rates, step.samples = self.legs(start), (start, *nodes)
+            step.samples = start, *nodes
             self.last = step.t, nodes[2]
-        self.previous = step.t, step.h, step.leg_rates
         self.samples.clear()
 
 
@@ -381,7 +375,6 @@ def hold_samples(step, sample, legs):
     gives those of a step of the solver: `sample`, what its field read at its start, at each node too, and
     the rates `legs` of its legs."""
     step.samples, step.leg_rates = (sample,) * 4, (legs,) * 3
-    step.start_rates, step.prior_rates = legs, None
 
 
 def radau_amount(step, end, single, *, start=None):

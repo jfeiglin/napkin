@@ -14,7 +14,6 @@ import numpy as np
 
 from ...core import expr as nodes
 from ...core.units import rational
-from .. import failures
 from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop, rate_guard
 from ..continuous.scipy_adapter import line_solution, step_solution
@@ -294,14 +293,11 @@ class Way(ABC):
     lifecycle = Lifecycle.HELD
     probe_until = inf  # a held value or an outgoing line can be read at each time after a moment
 
-    # The state of an instance, which each class of a method declares (`state`), as names apart. A
-    # checkpoint saves the arguments of its constructor (`arguments`) and the value of each path of
-    # `saved` (a dotted path reaches into a member); at load the constructor makes the instance from
-    # them, each path takes its value again, and `restored` makes what derives from those values.
-    # Every other attribute that an instance holds is in `derived`: its constructor, the run or
-    # `restored` makes it again. Every way saves its course (`course`).
-    saved = derived = ''
-    reserved = ()  # empty fields retained in older checkpoint positions
+    # The state of an instance, which each class of a method declares. A checkpoint saves the arguments of
+    # its constructor (`arguments`), its course and the value of each path of `saved` (a dotted path
+    # reaches into a member); at load the constructor makes the instance from the arguments, each path
+    # takes its value again, and `restored` makes what derives from those values.
+    saved = ('course',)
     # The course of each set of the instance, by the id of the set: a count that grows where what a
     # read of the set gives for a time at or after the time of the instance can change, or its next
     # event (`next_course`, `peek_of`). A change that reaches one set of an instance leaves the course
@@ -309,13 +305,6 @@ class Way(ABC):
     # while each course holds (`triggers.py`). A checkpoint saves it, so a restored instance has the
     # courses of the instance that did not stop. None: no course grew yet, and each set is at 0.
     course = None
-
-    @classmethod
-    def state(cls):
-        """Common state, then the method's explicitly ordered fields, independent of its bases."""
-        saved = ('course', *cls.saved.split())
-        derived = frozenset(('run', 'clock_rates', 'arrival_amounts', *cls.derived.split()))
-        return saved, derived
 
     @property
     def arguments(self):
@@ -526,11 +515,7 @@ class MovingTransfers(Way):
     # stores stand (their levels are in the arguments of the constructor), the first step of its next
     # solver (`last_step`, `loop.accept_step`), its evaluations of the rates, the count of the stall
     # rule (`brief`, `brief_from`) and the held comparisons of its segment.
-    saved = 't last_step evaluations brief brief_from held_comparisons'
-    derived = (
-        'pending solver step_cap capture first recorded_through _selected_guard _authored_guard _clocked '
-        '_turns_on _dense_read _amount_read _moving_allocations'
-    )
+    saved = (*Way.saved, 't', 'last_step', 'evaluations', 'brief', 'brief_from', 'held_comparisons')
     # Whether its next step is a segment: the steps of the solver from one event to the next (`_advance`).
     segments = False
     # The solver of its segment, its step cap and the rates of its steps (`loop.accept_step`), and the
@@ -647,24 +632,6 @@ class MovingTransfers(Way):
                 break
         self.solver = self.step_cap = None
         return loop.joined(steps, failed)
-
-    def _cap_field(self, field, first):
-        """Keep the first reusable read of one step. Checked runs repeat the actual evaluation.
-        Each method accounts for a read and restores its own side effects in `_again`."""
-        kept = None
-
-        def read(t, y):
-            nonlocal kept
-            if kept is None:
-                change, kept = first(t, y)
-            elif failures.FAST_PATHS_CHECKED:
-                change = field(t, y)
-                self._same_read(kept, change, t)
-            else:
-                change = self._again(kept, t)
-            return change
-
-        return read
 
     @abstractmethod
     def drift(self):

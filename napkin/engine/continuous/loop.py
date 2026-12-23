@@ -312,8 +312,8 @@ class Cap:
     (`retry_shorter`). A method reads its conditions at each multiple of the cap (`reads`).
 
     `field(solution)` gives the field of the reads inside the step of the dense `solution`: a function
-    of the time and the state. It can keep what does not move in that step (`Sparse._read_field`,
-    `MovingDeclared._read_field`). `rows`, when given, is a function of the field at a read that gives
+    of the time and the state. It can keep the values of settings that do not move in that step
+    (`Sparse._read_field`). `rows`, when given, is a function of the field at a read that gives
     the mask of the stores to compare there. The field must give the same rate as the field of the
     solver for each of these stores.
 

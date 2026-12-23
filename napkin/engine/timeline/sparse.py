@@ -800,23 +800,22 @@ class Sparse(MovingTransfers):
     # connections; the instant that it left, or `_NO_INSTANT`; the notes of rule E of its sharing;
     # whether a request was below zero).
     _rates_read = None
-    # Its state (`Way.state`) beyond the state of its step (`MovingTransfers`): the levels of its stores,
+    # Its state (`Way.saved`) beyond the state of its step (`MovingTransfers`): the levels of its stores,
     # the constants that it read (`vector.constants`, which the constructor reads again), the branches
     # and keyed entries that it selected, which `restored` installs again, and the rest of a step that a
     # moment kept, with the decision of its segment (`kept`), and the course at which it last decided
     # (`_at_course`).
-    saved = f'{MovingTransfers.saved} y vector.constants selected signs selection held_rates amounts kept decision_course'
-    derived = (
-        f'{MovingTransfers.derived} '
-        'sets keys set_levels key alive _history_end _history_rows _drift '
-        'plan recorder stores place net recorded flows leg_rows stepped layout '
-        'following vector direct decided decision_cost unpaid cap_turns setting_names settings '
-        'below constant_requests levels lower upper faces atol '
-        'incidence traffic reads timeless key_times through_stores held_levels '
-        'lower_flags upper_flags node_moves region surfaces deciding switching labels '
-        'rank_switches lookup_flows sided _sides_of switch_layers armed_faces contact_clocks '
-        'contacted rest noted jumps slopes parts structure last_carried last_rates '
-        'sharing_notes kept_limit limits given answered netted cap_reads kink_cut row _rates_read'
+    saved = (
+        *MovingTransfers.saved,
+        'y',
+        'vector.constants',
+        'selected',
+        'signs',
+        'selection',
+        'held_rates',
+        'amounts',
+        'kept',
+        'decision_course',
     )
 
     def __init__(self, run, sets, values, t, keys, saved=None):
@@ -847,7 +846,6 @@ class Sparse(MovingTransfers):
             shape=(len(stores), len(net.connections)),
         )
         self.traffic = abs(self.incidence)
-        self.through_stores = (net.counts[OUT] > 0) & (net.counts[IN] > 0)
 
     def _prepare_field(self, saved):
         """Compile the settings and the rates supplied to later levels of this field."""
@@ -1588,13 +1586,7 @@ class Sparse(MovingTransfers):
         steady = None
         if not self.levels and self.rest is None:
             steady = self.vector.steady(self.setting_names, np.any(solution.Q, axis=1))
-        field = partial(self.field, allocation=True, steady=steady)
-
-        def first(t, y):
-            change = field(t, y)
-            return change, self._held_read(steady, change)
-
-        read = self._cap_field(field, first) if steady is not None and not self.direct else field
+        read = partial(self.field, allocation=True, steady=steady)
         if self.limits is None:
             return read
         reads = {}
@@ -1606,48 +1598,6 @@ class Sparse(MovingTransfers):
             return change
 
         return sample
-
-    def _held_read(self, steady, change):
-        """Reuse only a fully steady field. A negative limit under a held branch needs
-        the authored setting at the state of each read (`_asked`)."""
-        if steady.template is None or steady.moved:
-            return None
-        size = len(self.net.source)
-        settings = steady.template
-        if self.vector.nodes and np.any(settings[size:] < 0):
-            return None
-        carried, primary, instant = self.last_rates
-        return instant, primary.copy(), carried.copy(), change.copy()
-
-    def _again(self, kept, t):
-        """A read of the field at a time and a state of a step whose reads give one answer (`kept`,
-        `_held_read`): what `field` leaves, in its order, with no evaluation of a setting. It counts as
-        an evaluation (`_count`); the first read already noted any negative request. It leaves the instant, the notes of
-        its sharing where a decision collects them, and the last rates, as arrays of its own. It gives
-        the net change of the stores, an array of its own."""
-        instant, primary, carried, change = kept
-        self._count(1)
-        self.given = instant
-        if self.sharing_notes is not None:
-            self.sharing_notes += instant.notes
-        carried = carried.copy()
-        self.last_carried, self.last_rates = carried, (carried, primary.copy(), instant)
-        return change.copy()
-
-    def _same_read(self, kept, change, t):
-        """Stop where a read of the field that the step made again at the time t gives another answer
-        than the one that the step keeps (`failures.FAST_PATHS_CHECKED`)."""
-        _, primary, carried, held = kept
-        found = self.last_rates
-        if not (
-            np.array_equal(change, held)
-            and np.array_equal(found[0], carried)
-            and np.array_equal(found[1], primary)
-        ):
-            raise InternalFault(
-                f'{self.stores[0]}: a read of the step cap at {digits(t)} h gives {change.tolist()}, '
-                f'the read that its step keeps {held.tolist()}'
-            )
 
     def _net(self, carried, *, allocation=False, watched=None):
         """The net rate into each store. The departure comparison applies to the held stores, or to

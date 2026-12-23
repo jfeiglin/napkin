@@ -32,16 +32,12 @@ from ..core.errors import ExpressionError
 # of a fast path with that of the general path within the band of the part (`sharing._checked`):
 # `numerics.SHARING_AGREE` of the largest number that its values are made of or are, and the roundoff of
 # the products and quotients that underflow (`numerics.UNDERFLOW_ROUNDOFF`). The run keeps the answer of
-# the fast path. A read of the step cap that a step keeps (`Sparse._read_field`) is made again from the
-# steady values of the step (`Vector.steady`) and the last answer of the network (`Sparse._answer`): it
-# evaluates no setting, and the network only where what the connections ask changed. A kept prediction
-# of a condition finds its times within `numerics.KEPT_CONTACT` of the time of the run and one hour
-# (`Triggers._same_forecast`). The other users compare what they find again with what they kept, bit for
+# the fast path. A kept prediction of a condition finds its times within `numerics.KEPT_CONTACT` of the
+# time of the run and one hour (`Triggers._same_forecast`). The other users compare what they find again with what they kept, bit for
 # bit or as equal findings, and the run goes on with one of the two, which are the same. A module reads
 # the switch here at each use (`failures.FAST_PATHS_CHECKED`), so it has one switch. Its users: local
-# sharing, the reads of the step cap that a step keeps (`Sparse._read_field`,
-# `MovingDeclared._read_field`), the kept problem of a declared solver (`_DeclaredSolver._formed`), the kept
-# derivative of a switch (`_Structure.slope`), the kept answer to a read of the rates of a set
+# sharing, the kept problem of a declared solver (`_DeclaredSolver._formed`), the kept derivative of a
+# switch (`_Structure.slope`), the kept answer to a read of the rates of a set
 # (`Sparse._read_values`), the kept reads of a round and the kept tables of what holds
 # (`Triggers._read_once`, `Triggers._still`), the kept predictions and the searches that the run does
 # not make again (`Triggers._kept_forecast`, `Triggers._of_the_moment`, `Triggers._later`), the kept

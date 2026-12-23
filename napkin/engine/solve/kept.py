@@ -68,8 +68,7 @@ STEP = 'the instance of HiGHS'
 # The statuses that say something of the program. Any other (kUnknown, an error of HiGHS) says nothing
 # of it: the run is no answer (`Kept.run`).
 STATED = (OPTIMAL, EMPTY, Status.kInfeasible, Status.kUnbounded, Status.kUnboundedOrInfeasible)
-DUAL_SIMPLEX = 1  # HiGHS's simplex_strategy for the dual simplex
-PRIMAL_SIMPLEX = 4  # and for the primal simplex
+PRIMAL_SIMPLEX = 4  # HiGHS's simplex_strategy for the primal simplex
 
 
 class Run:

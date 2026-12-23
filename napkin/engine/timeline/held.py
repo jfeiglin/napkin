@@ -151,6 +151,8 @@ class HeldLines(Way):
     stores: `lines` is their state (`LineState`), and `value` is what the method gives of each flow,
     by its row (`row`)."""
 
+    saved = (*Way.saved, 'lines.since', 'lines.slope', 'lines.version', 'lines.due')
+
     def allocation(self, t, incoming):
         return Allocation(self.value, None if self.net is None or self.net.plain else self.rate)
 

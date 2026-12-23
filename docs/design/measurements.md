@@ -714,8 +714,7 @@ found no discrepancy in either product or quotient floors.
 Each moving method now uses one sign scan per trial request vector. The three trial tests
 in `test_rate_settings.py` measured two scans on `94995361`. The accepted-state check lives
 in `MovingTransfers`. The same network layout supplies the raw columns for a solver step
-and for a sign observation. The first field read keeps its negative mark across repeated
-cap reads, so neither method copies the mark to a separate replay tuple.
+and for a sign observation.
 
 The directed rate that a downstream formula reads and the one that a history composes
 share `Value.read_node`. A failed first settlement leaves no anchor. On the amplified
@@ -902,10 +901,10 @@ count conditionals, loops, comprehensions, try blocks and match statements in th
 | Missing operands in a lazy read | Separate retry and cycle handling in Run and Columns | `Dependencies.evaluate` |
 | Register, construct and start an instance | Three sites for each operation | One ordered pass in `Ways.build` |
 | Name a numeric allocation | Five implementations of `answers_at` | One in `Way`, with totals in `Ways.publish` |
-| Open an accepted rate history | Writes within the individual solvers | `Recorder.anchors` |
+| Open an accepted rate history | Writes within the individual solvers | `Way.anchor` |
 | Decide which entries to publish and record at a moment | Four separate flags | One schedule per method bound by `Ways._enrol` |
 | Share declared solver work | MovingDeclared inherited the held trajectory | Both methods share only `_DeclaredSolver` and use their own trajectory |
-| Advance a numerical step | Two callers of `loop.accept_step` | `MovingTransfers._advance_step` |
+| Advance a numerical step | Two callers of `loop.accept_step` | `MovingTransfers._advance` |
 | Refine the last valid bracket | Separate searches for sign, fit, direct and fallback failures | `loop._prefix` with the placement rule of each caller |
 
 **Work counts.** These use the timing models with the store off, counting method calls

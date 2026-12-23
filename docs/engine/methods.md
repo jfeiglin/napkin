@@ -14,9 +14,10 @@ Each connected set runs on one of four methods. A method implements the operatio
 - `cut(t)` commits a segment through the moment at t. A method that moves can keep the rest
   of a step that the moment leaves unchanged (`MovingTransfers.outlasts`).
 
-`Way.answers_at` names the rows of an allocation. `Ways.publish` gives them and their endpoint
-totals to `Run.share`. A partial update on held lines includes unchanged neighbours in those totals.
-`Recorder.anchors` starts the selected rate histories at accepted allocations. A trial or a read
+`Way.outputs` names the rows of an allocation, and `Way.answers_at` gives each its number.
+`Ways.publish` gives them and their endpoint totals to `Run.share`. A partial update on held lines
+includes unchanged neighbours in those totals. `Way.anchor` starts the selected rate histories at
+accepted allocations (`Recorder.anchors`). A trial or a read
 cannot publish a rate. For field readers outside simulation (`napkin/engine/field.py`), Sparse
 also gives the stock derivatives at a state through `rates(t, y)`. This leaves the instance
 as it was and spends no evaluation budget.
@@ -36,9 +37,8 @@ checkpoint. Each schedule determines when a moment receives its rates and histor
 `HeldLines` owns line reads, contacts and held transfers. `MovingTransfers` owns the producer
 window, integrator setup and accepted step, including retries and the setting watch. The solver
 code shared by Declared and MovingDeclared lives in `_DeclaredSolver`. Each of these two methods
-uses only its own trajectory implementation. A checkpoint saves the paths declared by `Way.state`.
-The codec in `timeline/saved.py` keeps the old empty line fields of moving solvers in their original
-positions.
+uses only its own trajectory implementation. A checkpoint saves the paths that a method names in
+`Way.saved`.
 
 The engine terms on this page (connected set, segment, residue, switch) are defined in
 [README.md](README.md#engine-terms). The other terms are in
@@ -409,15 +409,9 @@ The control of the error of the solver decides its steps. Inside a step longer t
    at each half of the cap, so one read stands for all of them. There, a read calculates again only
    the settings that read a value that can move in the step (a store that moves, the time, a rate, a
    keyed or a dynamic read), also through the scale of a comparison. The other settings keep their
-   values from the first read of the step (`Vector.steady`). Where no setting moves in the step, each
-   read asks the same of the network: the first read keeps its answer, and a later read counts as an
-   evaluation and leaves what a read leaves, with no evaluation of a setting
-   (`Sparse._read_field`). On MovingDeclared, the same holds where the problem reads nothing that
-   moves in the step: no time, no stepped value, no rate or result of another set, no store of
-   another set, and no store of its set that the step moves. The first read keeps its field, and a
-   later read counts as an evaluation and leaves what a read leaves, with no problem formed or read
-   (`MovingDeclared._read_field`). Elsewhere, each read asks for the problem at the state of the
-   read, which the kept problem serves where its values are the same (`Former.same`).
+   values from the first read of the step (`Vector.steady`). On MovingDeclared, each read asks for
+   the problem at the state of the read, which the kept problem serves where its values are the same
+   (`Former.same`).
 2. At each whole cap on the clock of the run, the engine reads the conditions. A shorter
    step that straddles such a time still checks the settings there.
 

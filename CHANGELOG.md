@@ -72,6 +72,8 @@ Use the original engine to resume a checkpoint from an older build.
   flows, and do its rates move between events ([methods](docs/engine/methods.md)).
 - Sparse and MovingDeclared share one driver of a step, and a checkpoint keeps the step of each in one
   layout (`loop.Step`).
+- A checkpoint has no placeholders for the fields of older builds. A long step no longer keeps the answer
+  of its first read.
 
 **The language, version 0.2.4** ([docs/language/README.md](docs/language/README.md)).
 

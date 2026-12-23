@@ -1579,17 +1579,12 @@ class Triggers:
     def saved(self):
         """The predictions that the run keeps, as data, for a checkpoint (`saved.py`), in their order:
         each that holds its bound and its keys (`keeps`) and whose reads hold (`_unchanged`), with its
-        condition, what it read and what it found: `exit` and `exact` (`_Atom`) where it has them, last,
-        so that a comparison with neither is the data that it was before it had the fields. The stamps
-        are of this process, and stay."""
+        condition, what it read and what it found. The stamps are of this process, and stay."""
         found = []
         for key, forecast in self.forecasts.items():
             if forecast.keeps is not True or not self._unchanged(forecast):
                 continue
-            atoms = tuple(
-                (*atom[:4], tuple(sorted(atom.moving)), *atom[5:_EXIT], *_last_fields(atom))
-                for atom in forecast.atoms
-            )
+            atoms = tuple((*atom[:4], tuple(sorted(atom.moving)), *atom[5:]) for atom in forecast.atoms)
             found.append(
                 (
                     key,
@@ -3217,20 +3212,6 @@ def _summed(names):
 
 def _untested(node):
     return None
-
-
-_EXIT = _Atom._fields.index('exit')
-_LAST_DEFAULTS = tuple(_Atom._field_defaults[name] for name in _Atom._fields[_EXIT:])
-
-
-def _last_fields(atom):
-    """The fields `exit`, `exact`, `early`, `width` and `stretch` of a comparison that a checkpoint saves
-    (`Triggers.saved`): up to the last one that is not its default, so that a comparison with none
-    of them is the data that it was before it had them."""
-    fields = list(atom[_EXIT:])
-    while fields and fields[-1] == _LAST_DEFAULTS[len(fields) - 1]:
-        fields.pop()
-    return tuple(fields)
 
 
 def _exact_sides(sides):

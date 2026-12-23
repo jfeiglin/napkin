@@ -22,7 +22,7 @@ of a run reads is here, or is made again from what is here by the same code:
 - **the occurrences** (where each waits, the steps due, the delays that wait for the round's
   settling), **the triggers** (armed, rearm, firings) and **the moment** (its round, the stages held);
 - **the ways**: each connected set by its id and level; each instance by its method (`ways.WAYS`),
-  the ids of its live sets and its state (`Way.state`): the arguments of its constructor, then each
+  the ids of its live sets and its state (`Way.saved`): the arguments of its constructor, then each
   path that its class declares saved, with its value (the course of each of its sets, `Way.course`,
   too); and each declared solver's program and basis (`solve.Solver`) with its last problem (a
   digest) and answer;
@@ -427,19 +427,11 @@ def _solver(solver):
 
 def _instance(instance):
     """An instance of a way as data: its method (`ways.WAYS`), the ids of its live sets, and its state
-    (`Way.state`): the arguments of its constructor, then each saved path with its value."""
+    (`Way.saved`): the arguments of its constructor, then each saved path with its value."""
     ways = instance.run.ways
     keys = tuple(key for key in instance.keys if key in ways.sets and ways.sets[key][1] is instance)
-    saved, _ = instance.state()
-    fields = [(path, _at(instance, path)) for path in saved]
-    # Moving solvers used to inherit the empty fields of held lines after the course.
-    if instance.reserved:
-        fields[1:1] = [(path, None) for path in instance.reserved]
-    return (
-        instance.method,
-        keys,
-        (('arguments', instance.arguments), *fields),
-    )
+    fields = ((path, _at(instance, path)) for path in instance.saved)
+    return instance.method, keys, (('arguments', instance.arguments), *fields)
 
 
 def _at(owner, path):
@@ -601,11 +593,7 @@ def _made(run, method, data, *, observe):
     way = WAYS[method]
     sets, keys, t, values = data['arguments']
     instance = way(run, sets, values, t, keys, data)
-    for path in way.reserved:
-        if data[path] is not None:
-            raise Malformed(f'the reserved field {path} of {method} must be empty')
-    saved, _ = way.state()
-    for path in saved:
+    for path in way.saved:
         _put(instance, path, data[path])
     instance.restored()
     instance.prepare_clock_rates(observe=observe)
