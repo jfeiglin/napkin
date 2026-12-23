@@ -106,3 +106,27 @@ def test_a_short_dip_is_found_whatever_holds_its_time(centre, sink, solver):
     assert found
     for at, kind in found.values():
         assert kind == 'bad_setting' and at == pytest.approx(0.912345 - math.sqrt(1e-6 - 1e-9), abs=1e-14)
+
+
+@pytest.mark.parametrize('method', [None, 'sparse'])
+@pytest.mark.parametrize('floor', [75.2, 88.2, 96.2, 98.2])
+def test_a_breach_past_which_a_leg_stops_ends_the_step_there(method, floor):
+    """The leg stops past the breach, so the step is taken again to end there. The step taken again can
+    read the request inside its band by a roundoff, and still ends at the breach."""
+    model = compile_text(
+        f"""scenario "A request that falls below zero"
+    horizon 100 h
+tank:
+    level: L = 100 L
+    flow drain: this.level -> SINK
+        request = 1 L/h
+box:
+    total: L = 0 L
+    flow add: SOURCE -> this.total
+        request = formula((tank.level - {floor} L) / (1 h))
+""",
+        UNITS,
+    )
+    record = run(model.program, Configuration(Request(100), method=method))
+    assert record.failure.detail('kind') == 'bad_setting'
+    assert record.failure.t == pytest.approx(100 - floor + 1e-9, rel=0, abs=1e-8)

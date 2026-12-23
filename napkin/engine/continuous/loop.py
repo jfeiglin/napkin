@@ -585,7 +585,7 @@ def accept_step(
       or without one: past the kink each node reads the values of the flows on the other side of it,
       and the record of a flow draws its piece of the step through the nodes. The step taken again
       ends where the solver stands: a kink that its watches find in it is the kink that it was taken
-      to, which is the event at its end where it finds no other. A kink ends the step, and its segment
+      to, which is the event at its end where it finds no other, as a breach of a setting is. A kink ends the step, and its segment
       goes on with the solver: the decision of the segment holds on both sides of it.
     - Where no event ends the segment, `accepted(end, y)` tests the state that the solver accepted at
       the end of the step, where it evaluated the rates; not at the end of a line where the rates have
@@ -605,19 +605,20 @@ def accept_step(
     events = _events(taken, solver.y, watches, breaches)
     cut = min((at for at, _, _ in events), default=end)
     kinks = [event for event in events if event[2] == KINK and event[0] < end]
+    ends = [event for event in events if event[2] in (KINK, 'request') and event[0] == cut]
     again = start < cut < end and not taken.line
     stops = again and cut < end - crossing and capture is not None and capture.stops(solution, cut)
     if again and (kinks or stops):
         taken = _again(solver, taken.held, cut, solution, guard, crossing, capture)
         start, end, solution = taken.start, taken.end, taken.solution
         y = solution(end)
-        # The step taken again ends where the solver stands: at the kink that it was taken to, short of
-        # it, or at an event of another kind that it finds.
+        # The step taken again ends where the solver stands: at the kink or the breach that it was taken
+        # to (its solution there can differ from the first by a roundoff, and hide a breach from the
+        # watch), short of it, or at an event of another kind that it finds.
         events = _events(taken, solver.y, watches, breaches)
         events = [event for event in events if event[2] != KINK]
-        first_kink = next((event for event in kinks if event[0] == cut), None)
-        if first_kink is not None and not events and end == cut:
-            events = [first_kink]
+        if not events and end == cut:
+            events = ends
     if capture is not None:
         capture.finish(solution)
     ended = any(kind != KINK for _, _, kind in events)
