@@ -833,7 +833,8 @@ At `c − 0.002` the two rates remain readable as 0.000003 and 1.000003 L/h.
 
 **A switch after a breach.** In `test_setting_dips.py` the incoming arm of
 `abs(t − 2.9) − 0.1` and the capacity `2.8 − t` until 2.9 h both leave the band at
-`2.8 + 10⁻⁹` h. The run used to stop at the switch at 2.9 h. With depth 10⁻⁶ the
+`2.8 + 10⁻⁹` h. With the request, the run used to stop at the switch at 2.9 h, and with the
+capacity it used to go on to its horizon. With depth 10⁻⁶ the
 direct capacity instead breaches at `2.9 − 10⁻⁶ + 10⁻⁹ = 2.899999001` h.
 
 The same tests pin the limit of this check. A stock fills from zero at 1 L/h. A closed
@@ -926,7 +927,7 @@ in each run.
 | Correction | Regression cases failing before the change | Engine tests passing after it |
 | --- | ---: | ---: |
 | A follower retains its history | 12 | 17,583 |
-| Held fields see the allocated rate | 6 | 17,595 |
+| Held fields see the allocated rate | 8 | 17,595 |
 | A breach before a switch ends the step | 9 | 17,606 |
 
 The first run used the engine in `bb0dd757` before its test began comparing error kinds
