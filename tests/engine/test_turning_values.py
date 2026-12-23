@@ -173,7 +173,7 @@ def test_a_rise_and_fall_inside_one_step_is_found_though_the_ends_of_the_step_ar
 
     def spied(*args, **kwargs):
         found = accept(*args, **kwargs)
-        steps.append((found[0].start, found[0].end))
+        steps.append((found.start, found.end))
         return found
 
     monkeypatch.setattr(loop, 'accept_step', spied)

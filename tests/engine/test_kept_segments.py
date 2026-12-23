@@ -56,7 +56,7 @@ def pond_beside_a_tank(write, drain='curve'):
     writes the count of alarms of the tank, or the valve of the pond (`write`), at once; the second
     writes the count 0.1 h after it starts. With the `held` drain,
     the pond drains at 10 L/h: the problem of its solver reads nothing that moves, and its stores are
-    recorded on lines from the levels at which the segment opens (`Segment.openings`)."""
+    recorded on lines from the levels at which the way stands (`MovingDeclared._pieces`)."""
     request = 'formula(this.water * this.valve / 2 h)' if drain == 'curve' else '10 L/h'
     text = f"""scenario "A pond beside a tank"
     horizon 3 h
@@ -168,7 +168,7 @@ def test_a_stop_at_a_moment_that_keeps_the_segment_resumes_bit_for_bit(alarm, dr
     assert way.amounts.through == way.recorded_through == t
     assert (way.t == t) == (alarm == 'low')
     assert way.kept is not None and plain(way.kept)
-    assert (dict(way.kept)['openings'] is None) == (drain == 'curve')
+    assert way.held_problem == (drain == 'held')
     again = Run.restored(Plan.of(program, configuration), loads(dumps(stop)))
     assert again.ways.instance_of('pond.water').kept == way.kept
     for resumed in (live.resume(), again.resume()):

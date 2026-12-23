@@ -38,7 +38,7 @@ events of a step) and its booking. The loop owns what is the same for every meth
   `no_progress`;
 - the step of a segment whose rates hold (`line_step`): the line of its rates, as far as its first
   event, by the same rules and with no solver;
-- the shape of a pending step (`Step`).
+- the pending step of each method that moves (`Step`): one step, or the steps of a segment (`joined`).
 """
 
 import math
@@ -50,6 +50,7 @@ from itertools import groupby
 from typing import Any, NamedTuple
 
 import numpy as np
+from scipy.integrate import OdeSolution
 
 from ...core.errors import ExpressionError, digits
 from ...program.config import Numerics
@@ -98,14 +99,44 @@ class Coverage(Enum):
 
 @dataclass(frozen=True, slots=True)
 class Step:
-    """A pending step: from `start` to `end`, its dense `solution`, the state `y` at `end`, and whether
-    its segment `ended` there, at an event other than a kink."""
+    """A pending step of a way that moves: from `start` to `end`, its dense `solution`, the state `y` at
+    `end`, and whether its segment `ended` there, at an event other than a kink. It is one step of the
+    solver (Sparse), or the steps of a segment together (MovingDeclared, `joined`).
+
+    `events` are those located on it, and `beyond` those that a look ahead found after it in the time
+    band of a moment (`Sparse.lookahead`): (time, owner, kind) of each. The loop stopped the run in the
+    step after a step that `failed`: the run books the step, and the next one stops it. A step that
+    `followed` ends where the next step of a way that it reads ends (`MovingDeclared.make_next`)."""
 
     start: float
     end: float
     solution: Any
     y: np.ndarray
     ended: bool
+    events: tuple = ()
+    beyond: tuple = ()
+    failed: bool = False
+    followed: bool = False
+
+    @property
+    def located(self):
+        """The events of the step, and those that a look ahead found after it."""
+        return (*self.events, *self.beyond) if self.beyond else self.events
+
+
+def dense_of(outputs):
+    """One dense solution of the dense outputs of steps in a row."""
+    return OdeSolution([outputs[0].t_old, *(output.t for output in outputs)], outputs)
+
+
+def joined(steps, failed=False):
+    """The steps of a segment, in a row, as one `Step`, with the events of the last one; none where the
+    loop stopped the run in the step after it (`failed`)."""
+    last = steps[-1]
+    solution = dense_of([step.solution for step in steps])
+    return Step(
+        steps[0].start, last.end, solution, last.y, last.ended, () if failed else last.events, failed=failed
+    )
 
 
 def stopped(t, why):
@@ -523,7 +554,7 @@ def accept_step(
     accepted=None,
     breaches=None,
 ):
-    """One accepted step of `solver`, and the `Step` that it makes pending, with its events.
+    """One accepted step of `solver`: the `Step` that it makes pending, with its events.
 
     - The rate guard steps the solver with `guard`. The states at which the solver evaluates the rates
       inside a step are trial states, and a trial state never stops the run: where an evaluation fails
@@ -621,7 +652,7 @@ def accept_step(
         capture.finish(solution)
     if accepted is not None and taken.unvalued is None and all(kind == KINK for _, _, kind in events):
         accepted(end, solver.y)
-    return _ended(taken, events, first, failed), events
+    return _ended(taken, events, first, failed)
 
 
 def _ended(taken, events, first, failed):
@@ -633,7 +664,7 @@ def _ended(taken, events, first, failed):
         at_start = [event for event in events if event[0] <= end]
         raise SimulationError(failed(end, 'Integration made no progress', at_start), kind='no_progress')
     y = np.array(taken.solution(end), dtype=float)
-    return Step(taken.start, end, taken.solution, y, ended)
+    return Step(taken.start, end, taken.solution, y, ended, tuple(events))
 
 
 def line_step(t, y, rates, until, watches, *, counter, crossing, failed, breaches):
@@ -647,7 +678,7 @@ def line_step(t, y, rates, until, watches, *, counter, crossing, failed, breache
     step = _ended(taken, events, t, failed)
     if stalled(counter, t, step.end, crossing):
         raise SimulationError(failed(t, stall_reason(crossing, counter.brief_from)), kind='chattering')
-    return step, events
+    return step
 
 
 def _again(solver, held, cut, solution, guard, crossing, capture):

@@ -55,10 +55,10 @@ from __future__ import annotations
 import hashlib
 import math
 from contextlib import contextmanager
+from dataclasses import replace
 from itertools import pairwise
 
 import numpy as np
-from scipy.integrate import OdeSolution
 
 from ...core import expr as nodes
 from ...core.errors import ExpressionError, digits
@@ -533,27 +533,6 @@ class DeclaredWay(_DeclaredSolver, HeldLines):
         return stores, stores
 
 
-class Segment:
-    """A segment of a moving set: from `start` to `end`, its dense output (`state(t)`), the events of
-    its last step (`loop.accept_step`; none at the end of the window), whether it is plain: one
-    that ends at no event before the end of the window, at the last step that the loop accepted
-    before it stopped the run, and whether it ends where the next step of a way that it follows ends
-    (`followed`, `MovingDeclared.following`)."""
-
-    def __init__(self, start, end, solution, event, plain=False, openings=None):
-        self.start, self.end, self.solution, self.event = start, end, solution, event
-        self.plain = plain
-        self.followed = False
-        # The levels of the stores at which the history of a held problem's segment opens: at its start,
-        # or at the moment that kept it last (`MovingDeclared.cut`); read while the run stands there
-        # (`MovingDeclared._pieces`).
-        self.openings = openings
-
-    def due(self, through):
-        """Contacts on the last trial step in the settled instant's time band."""
-        return [event for event in self.event or () if event[0] <= through]
-
-
 class MovingDeclared(_DeclaredSolver, MovingTransfers):
     """A declared solver's set whose problem reads what moves between moments: a store of the set,
     through a request, a capacity, a relation or a domain, or the time. Its rates follow the state, as
@@ -595,6 +574,7 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
 
     method = MOVING_DECLARED
     lifecycle = Lifecycle.EAGER
+    segments = True
     _unread = _UNREAD
     # Its state (`Way.state`) beyond the state of its step (`MovingTransfers`): the flags of its stores,
     # the branches and keyed rows of its region, which `restored` installs again, and the rest of a
@@ -813,9 +793,6 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
     def _stopped_way(self):
         return f' (the solver {self.declared.id})'
 
-    def _located(self):
-        return self.pending.event or ()
-
     def allocation(self, t, incoming):
         """Publish every result of one trial answer, including the requests carried by its legs."""
         if self.pending is None:
@@ -1019,45 +996,23 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
 
     def _next(self, until):
         """The next segment from the present: the steps of the integration loop toward `until`
-        (`loop.accept_step`), to the end of the window or to the first event of a step, which ends the
-        segment there. A time at which a request on the clock meets a hard limit on the clock
+        (`MovingTransfers._advance`), to the end of the window or to the first event of a step, which
+        ends the segment there. A time at which a request on the clock meets a hard limit on the clock
         (`cap_turns`, `_turns`) ends the step there, a kink of the answers (`loop.KINK`), and the segment
         with it: the pieces of the record are fitted to each segment (`_pieces`), so none spans the
-        kink. Where the loop stops the run in a step after steps that it accepted, the segment ends at
-        the last of them (a plain one, which the run commits), and the next segment starts there. The
-        segment is a trial from the time of the way, and each of its steps a trial from the time of the
-        solver (`Run.trial`)."""
-        start = self.t
+        kink. The segment is a trial from the time of the way, and each of its steps a trial from the
+        time of the solver (`Run.trial`)."""
+        start, y = self.t, np.concatenate((self.y, np.zeros(len(self.leg_rows))))
         with self.run.trial(start):
-            solver, cap = self._integrator(
-                self._integrated_rates,
-                start,
-                np.concatenate((self.y, np.zeros(len(self.leg_rows)))),
-                until,
-                self.step_atol,
-            )
+            change = self._opening(self._integrated_rates, start, y)
+            self._open(self._integrated_rates, change, start, y, until, self.step_atol)
             self.armed = self.faces.armed(self.low, self.high, releases=self.y)
-            watches = self._bounds, self._releases, self._switches, self._turns
-            times, outputs, plain = [start], [], False
-            while True:
-                try:
-                    step, events = self._advance_step(solver, watches, first=start, cap=cap)
-                except SimulationError:
-                    if not outputs:
-                        raise
-                    plain = True
-                    break
-                times.append(float(step.solution.t))
-                outputs.append(step.solution)
-                if step.ended or solver.status == 'finished' or events:
-                    break
-            # A kink ends the segment with no event of it: the problem is solved there again (`step`).
-            events = [event for event in events if event[2] != loop.KINK]
-            # The level of each store at the start: a held problem records its line from there.
-            openings = dict(zip(self.stores, self._held(self.y).tolist())) if self.held_problem else None
-        if plain:
-            return Segment(start, times[-1], OdeSolution(times, outputs), None, True, openings)
-        return Segment(start, step.end, OdeSolution(times, outputs), events, False, openings)
+            return self._advance(self._bounds, self._releases, self._switches, self._turns)
+
+    def _due(self, through):
+        """The events of the pending segment as far as `through`. A kink ends the segment with no event of
+        it: the problem is solved there again (`step`)."""
+        return [event for event in self.pending.events if event[0] <= through and event[2] != loop.KINK]
 
     def _validate_requests(self, t, y):
         trial = self.trial
@@ -1128,8 +1083,8 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
 
         if self.held_problem:
             rates = self._derivative(start, self.y)
-            for store, rate in zip(self.stores, rates):
-                yield store, [(start, float(self.pending.openings[store]), float(rate))]
+            for store, level, rate in zip(self.stores, self._held(self.y), rates):
+                yield store, [(start, float(level), float(rate))]
         else:
             yield from zip(self.stores, fitted(states, start, end, self.atol, self.stores))
         names = [*self.recorded, *self.connected.results]
@@ -1211,8 +1166,7 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
         until = self._followed_until(window)
         if self.t >= until:
             return  # a way that it follows commits its step that ends here first
-        self.pending = self._next(until)
-        self.pending.followed = until < window
+        self.pending = replace(self._next(until), followed=until < window)
         self.next_course()
 
     def peek(self):
@@ -1222,14 +1176,14 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
     def step(self, levels=()):
         """Commit the next segment; at an event a store meets or leaves its bound, and the problem
         is solved there. Gives the stores and the rates and results that change, and whether an
-        event ended the segment (a plain segment, which ends before a failure, has none). Where the
+        event ended the segment (one that ends before a failure of the loop has none). Where the
         segment ends at no event, at the end of a step of a way that it follows, the answer there is
         untraced, as at a cut (`cut`)."""
         segment = self.pending
-        passing = segment.followed and not segment.event and not segment.plain
+        passing = segment.followed and not (segment.ended or segment.failed)
         answer = self._at(segment.end, self._state(segment.end)) if passing else None
+        due = self._due(self.run.clock.reach(segment.end))
         self._commit(segment.end)
-        due = segment.due(self.run.clock.reach(segment.end))
         if any(kind == 'request' for _, _, kind in due):
             # On the sides of the segment: a switch just after the breach must not hide it.
             self._validate_requests(segment.end, self.y)
@@ -1240,12 +1194,12 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
                 self.y[self.place[name]] = levels[name]
         if passing:
             self._present(answer)
-        if segment.plain or passing:
+        if segment.failed or passing:
             return list(self.stores), sorted(set(self.recorded) | set(self.connected.results)), False
         contacted = {pair: at for at, pair, kind in due if kind == 'switch'}
         departing = [name for _, name, kind in due if kind == 'release']
         changed = self._settle(segment.end, contacted, departing)
-        return list(self.stores), sorted(set(changed) | set(self.recorded)), bool(segment.event)
+        return list(self.stores), sorted(set(changed) | set(self.recorded)), segment.ended
 
     def _put_contacts(self, due):
         for _, name, kind in due:
@@ -1258,7 +1212,7 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
     def timing_events(self, through):
         """The physical switches and bounds in the pending segment."""
         if self.pending is not None:
-            for at, name, kind in self.pending.due(through):
+            for at, name, kind in self._due(through):
                 if kind in ('release', 'band exit', 'request'):
                     continue
                 if kind != 'switch':
@@ -1272,10 +1226,10 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
 
     def snap(self, t=None, through=None):
         """Commit the incoming segment and coalesced contacts after the round's stages."""
-        segment = self.pending
-        t = segment.end if t is None else t
+        t = self.pending.end if t is None else t
+        due = self._due(t if through is None else through)
         self._commit(t)
-        met = self._put_contacts(segment.due(t if through is None else through))
+        met = self._put_contacts(due)
         self.snapped = True
         return [*self.stores, *self.flows, *self.recorded, *self.connected.results], met
 
@@ -1299,8 +1253,6 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
                 first = segment.start == self.t
                 self.advance(t)
                 self.y, self.t, self.prefix = self._state(t), t, None
-                if self.held_problem:
-                    segment.openings = dict(zip(self.stores, self._held(self.y).tolist()))
                 self._present(answer)
                 if first:
                     self.kept = self.kept  # the numbers that a way made again from the data holds
@@ -1329,52 +1281,19 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
 
     @property
     def kept(self):
-        """The rest of a segment that a moment kept (`cut`), as plain data (numbers, texts, yes/no, None and
-        tuples of them), which a checkpoint saves: its start, its end, whether it is plain and whether it
-        ends where a step of a way that it follows ends, the times of its steps and the dense output of
-        each (`_output_data`), its events (`_event_data`), and the levels at which the history of a held
-        problem opens. None where no moment kept the segment."""
-        segment = self.pending
-        if segment is None or not segment.start < self.t:
+        """The rest of a segment that a moment kept (`cut`), as plain data (`_step_data`), which a checkpoint
+        saves. None where no moment kept the segment."""
+        if self.pending is None or not self.pending.start < self.t:
             return None
-        solution, openings = segment.solution, segment.openings
-        return (
-            (
-                'segment',
-                (float(segment.start), float(segment.end), bool(segment.plain), bool(segment.followed)),
-            ),
-            ('times', tuple(solution.ts.tolist())),
-            ('steps', tuple(map(self._output_data, solution.interpolants))),
-            ('events', None if segment.event is None else tuple(map(self._event_data, segment.event))),
-            (
-                'openings',
-                None if openings is None else tuple((name, float(openings[name])) for name in openings),
-            ),
-        )
+        return self._step_data()
 
     @kept.setter
     def kept(self, data):
         """Install a kept segment from its data (`kept`): a way that a checkpoint makes again does at load,
         and the live way does where a moment first keeps the segment, so that both hold the same
         numbers. Each switch of its events is the switch of the region of the way."""
-        found = dict(data)
-        start, end, plain, followed = found['segment']
-        steps = [self._output_of(parts, notes) for parts, notes in found['steps']]
         pairs = {switch_texts(pair): pair for pair in (*self.region.surfaces, *self.region.signs)}
-        events = found['events']
-        if events is not None:
-            events = [self._event_of(event, pairs) for event in events]
-        openings = found['openings']
-        segment = Segment(
-            start,
-            end,
-            OdeSolution(found['times'], steps),
-            events,
-            plain,
-            None if openings is None else dict(openings),
-        )
-        segment.followed = followed
-        self.pending = segment
+        self.pending = self._step_of(dict(data), pairs)
 
     def _incoming_state(self, t):
         segment = self.pending

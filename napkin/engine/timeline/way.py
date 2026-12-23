@@ -19,7 +19,7 @@ from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop, rate_guard
 from ..continuous.scipy_adapter import line_solution, step_solution
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
-from ..failures import UNREAD, InternalFault, budget_spent
+from ..failures import UNREAD, InternalFault, SimulationError, budget_spent
 from ..surfaces import case, motion, on_switch
 from .network import network_of
 from .plan import FORMULA, flow_sides
@@ -423,7 +423,7 @@ class Way(ABC):
     def kink_at(self, t):
         """Whether the pending step of the way ends at time t where its sharing changes which limit binds:
         a time at which a request on the clock meets a hard limit on the clock (`cap_turns`), or, on the
-        integration loop, a kink that its step found (`Sparse.kink_at`)."""
+        integration loop, a kink that its step found (`MovingTransfers.kink_at`)."""
         return t in self.cap_turns
 
     def crossed_operands(self, t, through):
@@ -497,7 +497,7 @@ class MovingTransfers(Way):
     store, the amount of a leg, the level on the incoming step, whether a moment leaves the next step
     or segment as it is, and the plain data of a step or a segment that a moment keeps): a method gives
     its own part of one at a hook (`_held_flags`, `_operand_moves`, `_side`, `_event_store`,
-    `_event_words`, `_stopped_way`, `_located`, `_incoming_state`)."""
+    `_event_words`, `_stopped_way`, `_incoming_state`)."""
 
     moves = True
     recorded_through = None  # end of the history given to the recorder (None: none yet)
@@ -513,9 +513,14 @@ class MovingTransfers(Way):
     # rule (`brief`, `brief_from`) and the held comparisons of its segment.
     saved = 't last_step evaluations brief brief_from held_comparisons'
     derived = (
-        'pending recorded_through _selected_guard _authored_guard _clocked _turns_on '
-        '_dense_read _amount_read _moving_allocations'
+        'pending solver step_cap capture first recorded_through _selected_guard _authored_guard _clocked '
+        '_turns_on _dense_read _amount_read _moving_allocations'
     )
+    # Whether its next step is a segment: the steps of the solver from one event to the next (`_advance`).
+    segments = False
+    # The solver of its segment, its step cap and the rates of its steps (`loop.accept_step`), and the
+    # start of the segment, which the progress rule reads (`_open`).
+    solver = step_cap = capture = first = None
     _dense_read = None  # (the dense output, the time, the state there) of the last read (`_dense`)
     _amount_read = None  # (the dense output, the start, the end, the amounts) of the last read (`_amounts`)
 
@@ -547,13 +552,27 @@ class MovingTransfers(Way):
             way.make_next()
         return min(until, *(way.peek() for way in producers))
 
-    def _integrator(self, field, t, y, until, atol, *, test=True, timeless=False):
-        """Start a segment with one set of tolerances for the solver and the step cap.
-        A look ahead from a kept step has already checked the opening state."""
-        numerics = self.plan.numerics
+    def _opening(self, field, t, y):
+        """What `field` gives at the start of a segment, a state that the run reached: its requests are
+        tested there."""
         self._request_state().below = False
-        solver = loop.solver(
-            field,
+        change = field(t, y)
+        self._test_requests(t, y)
+        return change
+
+    def _open(self, field, change, t, y, until, atol, *, timeless=False, limit=None):
+        """Start the solver of a segment of `field` from the state y at time t toward `until`, and its
+        step cap, with one set of tolerances. `change` is what the field gives there (`_opening`): the
+        first evaluation of the solver, before any step, is that one. The cap starts from the `limit`
+        of another solver, where one is given (`loop.Limit`: allowed, wait, after)."""
+        numerics, opening = self.plan.numerics, [change]
+
+        def rates(at, state):
+            return opening.pop() if opening else field(at, state)
+
+        self._request_state().below = False
+        self.solver = loop.solver(
+            rates,
             t,
             y,
             until,
@@ -562,9 +581,7 @@ class MovingTransfers(Way):
             atol=atol,
             sparsity=self.pattern(t, y),
         )
-        if test:
-            self._test_requests(t, y)
-        cap = loop.Cap(
+        self.step_cap = loop.Cap(
             self.run.cap,
             self._read_field,
             numerics.rtol,
@@ -573,27 +590,48 @@ class MovingTransfers(Way):
             rows=self._compared,
             timeless=timeless,
         )
-        return solver, cap
+        if limit is not None:
+            held = self.step_cap.limit
+            held.allowed, held.wait, held.after = limit
+        self.capture, self.first = None, t
 
-    def _advance_step(self, solver, watches, *, first, cap, capture=None):
-        """The solver can stand ahead of the run. All attempts share its trial clock,
-        branch guard, settings watch and counters. A cut starts a new segment that
-        validates its own opening in place of the discarded solver endpoint."""
-        self._request_state().below = False
-        with self.run.trial(float(solver.t)):
-            return loop.accept_step(
-                solver,
-                watches,
-                guard=self.guard_for(self.region.signs),
-                counter=self,
-                crossing=self.plan.numerics.crossing,
-                failed=self._failed,
-                first=first,
-                cap=cap,
-                capture=capture,
-                breaches=self._breaches,
-                accepted=self._test_requests,
-            )
+    def _advance(self, *watches):
+        """The next `loop.Step` of the way from its solver, which can stand ahead of the run: one step of
+        the solver, or with `segments` its steps as far as the first event or the end of its interval,
+        after which the solver goes. All attempts share its trial clock, branch guard, settings watch
+        and counters. Where the loop stops the run in a later step of a segment, the segment ends at the
+        step before it, and the next segment starts there. A cut starts a new segment that validates
+        its own opening in place of the discarded solver endpoint."""
+        solver, steps, failed = self.solver, [], False
+        while True:
+            self._request_state().below = False
+            try:
+                with self.run.trial(float(solver.t)):
+                    step = loop.accept_step(
+                        solver,
+                        watches,
+                        guard=self.guard_for(self.region.signs),
+                        counter=self,
+                        crossing=self.plan.numerics.crossing,
+                        failed=self._failed,
+                        first=self.first,
+                        cap=self.step_cap,
+                        capture=self.capture,
+                        breaches=self._breaches,
+                        accepted=self._test_requests,
+                    )
+            except SimulationError:
+                if not steps:
+                    raise
+                failed = True
+                break
+            if not self.segments:
+                return step
+            steps.append(step)
+            if step.events or solver.status == 'finished':
+                break
+        self.solver = self.step_cap = None
+        return loop.joined(steps, failed)
 
     def _cap_field(self, field, first):
         """Keep the first reusable read of one step. Checked runs repeat the actual evaluation.
@@ -676,10 +714,6 @@ class MovingTransfers(Way):
         """What the words of a stop add to say which method stopped: nothing for the sets of the
         network; a declared solver names itself."""
         return ''
-
-    @abstractmethod
-    def _located(self):
-        """The events located on the pending step: (time, owner, kind) of each."""
 
     @abstractmethod
     def _incoming_state(self, t):
@@ -854,10 +888,17 @@ class MovingTransfers(Way):
         """Give the recorder the history of the pending step through t, never past the booked position
         and never twice; into `recorder` (a projection, `Recorder.projection`), the live position stays."""
 
+    def _located(self):
+        """The events located on the pending step, and those that a look ahead found after it: (time,
+        owner, kind) of each."""
+        return () if self.pending is None else self.pending.located
+
+    def kink_at(self, t):
+        return super().kink_at(t) or any(at == t and kind == loop.KINK for at, _, kind in self._located())
+
     def detected_switches(self):
         """The switches located on the pending step: (time, operands) (`Way.crossed_operands`)."""
-        if self.pending is not None:
-            yield from ((at, pair) for at, pair, kind in self._located() if kind == 'switch')
+        yield from ((at, pair) for at, pair, kind in self._located() if kind == 'switch')
 
     def incoming_level(self, name, t):
         """The level of a store on the incoming step or segment, also past its end up to a moment
@@ -1302,10 +1343,46 @@ class MovingTransfers(Way):
         through = self.run.clock.reach(t)
         return self._pending_end() > through and not any(self.contacts_at(t, through))
 
+    def _step_data(self):
+        """The pending step as plain data (`kept`: numbers, texts, yes/no and tuples of them), which a
+        checkpoint saves: its two ends and how it ends, the dense output of each step of the solver in
+        it (`_solution_data`), and its events."""
+        step = self.pending
+        outputs = step.solution.interpolants if self.segments else (step.solution,)
+        return (
+            (
+                'step',
+                (float(step.start), float(step.end), bool(step.ended), step.failed, bool(step.followed)),
+            ),
+            ('solution', tuple(map(self._solution_data, outputs))),
+            ('events', tuple(map(self._event_data, step.events))),
+            ('beyond', tuple(map(self._event_data, step.beyond))),
+        )
+
+    def _step_of(self, data, pairs):
+        """A step again from its plain data (`_step_data`), with each switch of `pairs` by its texts."""
+        start, end, ended, failed, followed = data['step']
+        outputs = [self._solution_of(output) for output in data['solution']]
+        solution = loop.dense_of(outputs) if self.segments else outputs[0]
+        events, beyond = (
+            tuple(self._event_of(event, pairs) for event in data[name]) for name in ('events', 'beyond')
+        )
+        y = np.array(solution(end), dtype=float)
+        return loop.Step(start, end, solution, y, ended, events, beyond, failed, followed)
+
+    def _solution_data(self, output):
+        """The dense output of one step of the solver as plain data (`_step_data`)."""
+        return self._output_data(output)
+
+    def _solution_of(self, data):
+        """The dense output of one step again from its plain data (`_solution_data`)."""
+        return self._output_of(*data)
+
     @staticmethod
     def _event_data(event):
         """An event of a step or a segment as plain data (`kept`): its time, its owner (the place of a
-        store, the name of a store or of a keyed read, or the texts of a switch) and its kind."""
+        store, the name of a store or of a keyed read, the texts of a switch, or the words of a kink)
+        and its kind."""
         at, owner, kind = event
         if isinstance(owner, tuple):
             owner = switch_texts(owner)

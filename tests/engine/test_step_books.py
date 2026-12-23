@@ -76,7 +76,7 @@ def chain(settles):
     )
     misses = []
     while solver.status == 'running':
-        step, _ = loop.accept_step(
+        step = loop.accept_step(
             solver,
             [],
             guard=None,
@@ -141,7 +141,7 @@ def test_a_step_whose_books_miss_is_taken_again_from_its_stage_values_and_then_h
         return settle(solver, step)
 
     capture.settle = marked
-    step, _ = loop.accept_step(
+    step = loop.accept_step(
         solver,
         [],
         guard=None,
@@ -177,7 +177,7 @@ def test_the_cap_checks_the_step_once_its_books_hold():
     attempt whose books missed, and the step taken again for them once."""
     solver = Radau(lambda t, y: -y, 0.0, [1.0], 10.0, rtol=1e-9, atol=1e-12, first_step=0.01)
     capture, cap = Missing(1), Checks()
-    step, _ = loop.accept_step(
+    step = loop.accept_step(
         solver,
         [],
         guard=None,
@@ -246,7 +246,7 @@ def test_a_step_whose_nodes_past_its_event_read_another_field_is_taken_again_to_
 
     solver = Radau(field, 0.0, [1.0], 10.0, rtol=1e-9, atol=1e-12, first_step=5.0)
     capture = CollocationRates(solver, lambda: latest[0], (0.0, np.array([0.5, 0.5])))
-    step, events = loop.accept_step(
+    step = loop.accept_step(
         solver,
         [clock],
         breaches=breaches,
@@ -258,7 +258,7 @@ def test_a_step_whose_nodes_past_its_event_read_another_field_is_taken_again_to_
         capture=capture,
     )
     assert prefixes == [(5.0, 1.0, None)] + ([(1.0, 1.0, None)] if stops else [])
-    assert events == [(1.0, 'clock', 'time')]
+    assert step.events == ((1.0, 'clock', 'time'),)
     assert (step.start, step.end, step.ended) == (0.0, 1.0, True)
     np.testing.assert_allclose(step.y, [0.0], atol=1e-15)
     assert max(times) == 5.0
@@ -372,7 +372,7 @@ def test_a_failed_interior_cap_probe_retries_the_step():
 
     solver = Radau(lambda t, y: np.ones(1), 0.0, [0.0], 1.0, first_step=1.0)
     cap = Trial()
-    step, _ = loop.accept_step(
+    step = loop.accept_step(
         solver, [], guard=None, counter=counter(), crossing=1e-8, failed=None, first=-math.inf, cap=cap
     )
     assert cap.checked == [(0, 1), (0, 0.5)]

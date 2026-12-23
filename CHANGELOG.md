@@ -70,6 +70,8 @@ Use the original engine to resume a checkpoint from an older build.
   models take 2% to 3% more time, and synthetic groups of many copies 5% to 10%.
 - Two questions choose the method of a connected set, for each model: does a declared solver own its
   flows, and do its rates move between events ([methods](docs/engine/methods.md)).
+- Sparse and MovingDeclared share one driver of a step, and a checkpoint keeps the step of each in one
+  layout (`loop.Step`).
 
 **The language, version 0.2.4** ([docs/language/README.md](docs/language/README.md)).
 

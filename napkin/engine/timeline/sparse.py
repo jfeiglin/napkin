@@ -66,7 +66,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_left
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import pairwise, takewhile
 from operator import is_, itemgetter
@@ -808,14 +808,14 @@ class Sparse(MovingTransfers):
     saved = f'{MovingTransfers.saved} y vector.constants selected signs selection held_rates amounts kept decision_course'
     derived = (
         f'{MovingTransfers.derived} '
-        'sets keys set_levels key alive solver step_cap _history_end _history_rows _drift '
-        'plan recorder stores place net recorded flows leg_rows capture stepped layout '
+        'sets keys set_levels key alive _history_end _history_rows _drift '
+        'plan recorder stores place net recorded flows leg_rows stepped layout '
         'following vector direct decided decision_cost unpaid cap_turns setting_names settings '
         'below constant_requests levels lower upper faces atol '
         'incidence traffic reads timeless key_times through_stores held_levels '
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
-        'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
-        'contacted contacts band_contacts rest noted jumps slopes parts structure last_carried last_rates '
+        'rank_switches lookup_flows sided _sides_of switch_layers armed_faces contact_clocks '
+        'contacted rest noted jumps slopes parts structure last_carried last_rates '
         'sharing_notes kept_limit limits given answered netted cap_reads kink_cut row _rates_read'
     )
 
@@ -947,7 +947,7 @@ class Sparse(MovingTransfers):
         run, stores = self.run, self.stores
         self._stocks(values)
         self._start_steps(t)
-        self.capture = self.solver = self.step_cap = self.kept_limit = None
+        self.kept_limit = None
         self._history_end = self._history_rows = self._drift = None
         self.key_times = sorted({float(at) for name in self.stepped for at in run.stepped_of(name).times})
         self.held_levels = self.y
@@ -999,10 +999,6 @@ class Sparse(MovingTransfers):
         self.parts = structure.parts
         self.contact_clocks = self.run.consumed_in(self.surfaces, t)
         self.contacted = tuple(self.contact_clocks)
-        self.contacts = []  # located contacts on the pending smooth step
-        # Contacts that a look ahead found in the rest of the moment's time band, after the pending
-        # step (`lookahead`): read with the step's own until the step goes.
-        self.band_contacts = []
 
     def _structure(self, names, defined, formulas, moves):
         """What the constructor finds of the structure of the instance (`_Structure`), from the names
@@ -1224,10 +1220,9 @@ class Sparse(MovingTransfers):
     @property
     def kept(self):
         """The rest of a step that a moment kept (`cut`), as plain data (numbers, texts, yes/no, None and
-        tuples of them), which a checkpoint saves: the step and its dense output (`_solution_data`), its
-        contacts and those that a look ahead found after it, the end of its history in the recorder, and
-        the decision of its segment: the flags of the bounds and the levels that they hold, the switches
-        at rest, the branches of the field and of the switches,
+        tuples of them), which a checkpoint saves: the step (`_step_data`), the end of its history in the
+        recorder, and the decision of its segment: the flags of the bounds and the levels that they hold,
+        the switches at rest, the branches of the field and of the switches,
         the switches that a keyed read ranks, the switches that the segment reached, and the limit of the
         step cap of the solver that made the step (`loop.Limit`), which the next solver of the decision
         starts from. None where no step waits without its solver."""
@@ -1240,13 +1235,7 @@ class Sparse(MovingTransfers):
                 (switch_texts(pair), tuple(sorted(flows))) for pair, flows in self.rank_switches.items()
             )
         return (
-            (
-                'step',
-                (float(pending.start), float(pending.end), tuple(pending.y.tolist()), bool(pending.ended)),
-            ),
-            ('solution', self._solution_data(pending.solution)),
-            ('contacts', tuple(map(self._event_data, self.contacts))),
-            ('band', tuple(map(self._event_data, self.band_contacts))),
+            *self._step_data(),
             ('recorded', self.recorded_through),
             ('flags', (tuple(self.lower_flags.tolist()), tuple(self.upper_flags.tolist()))),
             ('levels', tuple(self.held_levels.tolist())),
@@ -1269,11 +1258,7 @@ class Sparse(MovingTransfers):
         branches of the field and of the switches are installed again from their data."""
         found = dict(data)
         pairs = {switch_texts(pair): pair for pair in (*self.surfaces, *self.signs)}
-        start, end, y, ended = found['step']
-        solution = self._solution_of(found['solution'])
-        self.pending = loop.Step(start, end, solution, np.array(y, dtype=float), ended)
-        self.contacts = [self._event_of(event, pairs) for event in found['contacts']]
-        self.band_contacts = [self._event_of(event, pairs) for event in found['band']]
+        self.pending = self._step_of(found, pairs)
         self.recorded_through = found['recorded']
         lower, upper = found['flags']
         self.lower_flags, self.upper_flags = np.array(lower, dtype=bool), np.array(upper, dtype=bool)
@@ -2550,7 +2535,6 @@ class Sparse(MovingTransfers):
         if end <= pending.start:
             raise loop.rate_failure(pending.start, problem) from None
         self.pending = loop.Step(pending.start, end, pending.solution, np.array(pending.solution(end)), False)
-        self.contacts, self.band_contacts = [], []
         self._history_end, self._history_rows = end, (end, rows, None)
         return end
 
@@ -2705,7 +2689,7 @@ class Sparse(MovingTransfers):
         return self._pending_end()
 
     def _snapshot(self):
-        """What a trial step changes, for `_restore`: the step with its contacts and history, the
+        """What a trial step changes, for `_restore`: the step and its history, the
         rate samples of the step, the evaluations and the state of the step. Committed transfers,
         history and positions are not part of a trial, nor the time of the run (`Run.trial`)."""
         return (
@@ -2715,8 +2699,6 @@ class Sparse(MovingTransfers):
                 self.brief,
                 self.brief_from,
                 self.last_step,
-                self.contacts,
-                self.band_contacts,
                 self.pending,
                 self._history_end,
                 self._history_rows,
@@ -2737,8 +2719,6 @@ class Sparse(MovingTransfers):
             self.brief,
             self.brief_from,
             self.last_step,
-            self.contacts,
-            self.band_contacts,
             self.pending,
             self._history_end,
             self._history_rows,
@@ -2768,7 +2748,7 @@ class Sparse(MovingTransfers):
 
     def _line(self, change, until):
         """The step on the line of the rates `change` at the present state, as far as its first event or
-        `until`, and its events (`loop.line_step`), where the rates hold through the segment: each
+        `until` (`loop.line_step`), where the rates hold through the segment: each
         setting of the set reads only what holds while the stores that move go on (`Vector.steady`), so
         the sharing of the set gives the same rates at each time. None where a setting moves, where a
         switch can change more than once (`_straight`), and at a rest, whose rates are an average of two
@@ -2781,7 +2761,7 @@ class Sparse(MovingTransfers):
         sample = self.last_rates
         self.capture = None
         with self.run.trial(self.t):
-            step, events = loop.line_step(
+            step = loop.line_step(
                 self.t,
                 self.y.copy(),
                 change,
@@ -2793,40 +2773,26 @@ class Sparse(MovingTransfers):
                 breaches=self._breaches,
             )
         hold_samples(step.solution, sample, sample[0])
-        return step, events
+        return step
 
-    def _new_solver(self, t, y, until, *, opening=None, limit=None):
-        """A new solver of the segment from the state y at time t toward `until` (`loop.solver`), with
-        the first step `last_step`, the rates of its steps (`CollocationRates`) and its step cap
-        (`loop.Cap`). `opening` is what the field gave at its start (the net rates, `last_rates`), where
-        the segment read it: the first evaluation of Radau, before any step, is that one. The solver that
-        goes on from a kept step with its decision starts from the limit of the step cap of the solver
-        that made the step (`limit`, `kept`), as that solver would have gone on."""
-        if opening is None:
-            opening = self.field(t, y), self.last_rates
-        first = [opening[0]]
-
-        def field(at, state):
-            return first.pop() if first else self.field(at, state)
-
+    def _new_solver(self, change, sample, t, y, until, limit):
+        """A new solver of the segment from the state y at time t toward `until` (`_open`), and the rates
+        of its steps (`CollocationRates`). The field gave `change` there, with the sample `sample` of the
+        network (`last_rates`). The solver that goes on from a kept step with its decision starts from
+        the limit of the step cap of the solver that made the step (`limit`, `kept`), as that solver
+        would have gone on."""
         # Time-keyed rows remain selected until the scheduled key. The incoming trial
         # may extend through its time band to bracket a simultaneous store bound.
         self.kink_cut = None
-        self.solver, self.step_cap = self._integrator(
-            field, t, y.copy(), until, self.atol, test=False, timeless=self.timeless
-        )
+        self._open(self.field, change, t, y.copy(), until, self.atol, timeless=self.timeless, limit=limit)
         self.capture = CollocationRates(
             self.solver,
             lambda: self.last_rates,
-            (t, opening[1]),
+            (t, sample),
             legs=itemgetter(0),
             again=self._sample,
             missed=self._missed,
         )
-        if limit is not None:
-            held = self.step_cap.limit
-            held.allowed, held.wait, held.after = limit
-        self.first = t
 
     def _prepare_step(self, until):
         """The next step of the way, toward `until`, as its pending step; none where the way stands
@@ -2842,9 +2808,9 @@ class Sparse(MovingTransfers):
             if until <= self.t:
                 return  # the producer commits its due step before the next window
             with self.run.trial(self.t):
-                self.contacts, self.band_contacts = list(self._turns(lambda at: self.y, self.t, until)), []
-            end = min((at for at, _, _ in self.contacts), default=until)
-            self.pending = loop.Step(self.t, end, lambda at: self.y, self.y, bool(self.contacts))
+                events = tuple(self._turns(lambda at: self.y, self.t, until))
+            end = min((at for at, _, _ in events), default=until)
+            self.pending = loop.Step(self.t, end, lambda at: self.y, self.y, bool(events), events)
             self._history_span()
             self._valid_end()
             self.next_course()
@@ -2852,28 +2818,19 @@ class Sparse(MovingTransfers):
         if self.solver is None:
             self.decide(paid=True)
             self._pay_decision()
-            self.below = False
             limit, self.kept_limit = self.kept_limit, None
-            opening = self.field(self.t, self.y), self.last_rates
-            self._test_requests(self.t, self.y)
-            line = self._line(opening[0], until)
-            if line is not None:
-                self.pending, self.contacts = line
-                self.band_contacts = []
-                self._history_span()
-                self.next_course()
-                return
-            self._new_solver(self.t, self.y, until, opening=opening, limit=limit)
-        solver = self.solver
-        # The timeline opens its next window: the solver goes on toward its new bound. Radau stops
-        # exactly at its bound: where only the window of the run ended there, the accepted state, the
-        # Jacobian and the control of the step size stay valid.
-        end_at(solver, until)
-        watches = self._faces, self._keys, self._releases, self._switches, self._rest_ends, self._kinks
-        self.pending, self.contacts = self._advance_step(
-            solver, watches, first=self.first, cap=self.step_cap, capture=self.capture
-        )
-        self.band_contacts = []
+            change = self._opening(self.field, self.t, self.y)
+            self.pending = self._line(change, until)
+            if self.pending is None:
+                self._new_solver(change, self.last_rates, self.t, self.y, until, limit)
+        if self.pending is None:
+            # The timeline opens its next window: the solver goes on toward its new bound. Radau stops
+            # exactly at its bound: where only the window of the run ended there, the accepted state, the
+            # Jacobian and the control of the step size stay valid.
+            end_at(self.solver, until)
+            self.pending = self._advance(
+                self._faces, self._keys, self._releases, self._switches, self._rest_ends, self._kinks
+            )
         self._history_span()
         self.next_course()
 
@@ -3040,8 +2997,7 @@ class Sparse(MovingTransfers):
         else:
             self._undecide()
             self.kept_limit = None
-        self.contacted = tuple(pair for at, pair, kind in self._located() if at == end and kind == 'switch')
-        self.band_contacts = []
+        self.contacted = tuple(pair for at, pair, kind in pending.located if at == end and kind == 'switch')
         self.contact_clocks = {pair: at for pair, at in self.contact_clocks.items() if at >= end}
         if ended:
             self.solver = None
@@ -3066,25 +3022,19 @@ class Sparse(MovingTransfers):
         snapshot = self._snapshot()
         try:
             if kept_step:
-                self._new_solver(pending.end, pending.y, limit, limit=self.kept_limit)
+                change = self.field(pending.end, pending.y)
+                self._new_solver(change, self.last_rates, pending.end, pending.y, limit, self.kept_limit)
                 self.first = pending.start  # the progress rule reads the start of the kept step
             while self.pending.end < limit and not self.pending.ended:
                 self.pending = None
                 self.make_next(limit)
-            found = self.contacts
+            found = self.pending.events
         finally:
             # A trial charges nothing and leaves nothing. The solver goes: kept, it would stand at the
             # end of the trial while the pending step can snap before its end.
             self._restore(snapshot)
-        self.band_contacts = found
+        self.pending = replace(self.pending, beyond=found)
         return found
-
-    def _located(self):
-        """The contacts of the pending step, and those that a look ahead found after it."""
-        return (*self.contacts, *self.band_contacts)
-
-    def kink_at(self, t):
-        return super().kink_at(t) or any(at == t and kind == loop.KINK for at, _, kind in self._located())
 
     def timing_events(self, through):
         if self.pending is not None:
@@ -3117,10 +3067,11 @@ class Sparse(MovingTransfers):
         through = pending.end if through is None else through
         y = pending.y if at == pending.end else np.array(pending.solution(at), dtype=float)
         met = self._on_contacts(through, y)
-        located = self._located()
-        self.pending = loop.Step(pending.start, at, pending.solution, y, pending.ended)
+        self.pending = replace(pending, end=at, y=y)
         stores, rates, _ = self.step()
-        self.contacted = tuple(pair for when, pair, kind in located if when <= through and kind == 'switch')
+        self.contacted = tuple(
+            pair for when, pair, kind in pending.located if when <= through and kind == 'switch'
+        )
         return stores + rates, met
 
     def finish(self, t):
@@ -3187,14 +3138,14 @@ class Sparse(MovingTransfers):
                     limit = self.step_cap.limit
                     self.kept_limit = float(limit.allowed), limit.wait, limit.after
                 self.solver = self.capture = self.step_cap = self._drift = None
-                self.band_contacts = []
+                self.pending = replace(pending, beyond=())
                 self._undecide()
                 self.kept = self.kept  # the numbers that a way made again from the data holds
                 return
             self._history_rows = None
             self.pending = None
             self.next_course()
-        self.solver, self._drift, self.band_contacts = None, None, []
+        self.solver = self._drift = None
         self.kept_limit = None
         self._undecide()
 
