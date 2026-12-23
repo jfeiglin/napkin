@@ -1022,3 +1022,61 @@ Larger models take longer to explore. In the second paired campaign above, the m
 of the nine engine times ranged from 0.507 s for `cyber_wartime` to 18.370 s for
 `washington_dc`. The one-year prototype took 2.355 s. These times exclude compilation
 and reporting.
+
+## Four general methods: the final checks
+
+The plan of 2026-12-23 ([the ledger](../progress.md#four-general-methods-2026-12-23)) goes from `51c59c1` to
+the engine of `ee049e9`; the commits after it change documents only. The engine goes from 42,149 to 40,357
+lines, and `tests/architecture` from 12,028 to 1,043.
+
+**Tests on `ee049e9`.** The engine, architecture and audit tests: 13,099 passed, 5 skipped, 3 expected
+failures. The rest of the regular suite, with the catalogue: 5,893 passed, 3 skipped. The deep tests: 112,012
+passed, 61 skipped, 1 expected failure.
+
+**Time of the large models.** `tools.bench.paired`, nine pairs of each model in alternating order, alone on
+the machine, one thread, Python 3.13.18. A restart of the machine cut the campaign after 22 samples, and it
+went on from them.
+
+| Model | Before | After | Median ratio | The ratios in order |
+| --- | ---: | ---: | ---: | --- |
+| `heat_wave` | 7.52 s | 6.87 s | 0.916 | 0.961, 1.053, 0.900, 0.822, 0.977, 0.916, 0.944, 0.822, 0.731 |
+| `washington_dc` | 15.64 s | 14.01 s | 0.897 | 0.725, 0.875, 0.907, 0.930, 0.822, 0.911, 0.950, 0.884, 0.897 |
+| `juneau` | 2.56 s | 1.87 s | 0.742 | 0.673, 0.732, 0.742, 0.730, 0.743, 0.869, 0.759, 0.724, 0.761 |
+| `cyber_wartime` | 0.50 s | 0.43 s | 0.840 | 1.037, 0.856, 0.840, 0.840, 0.859, 0.659, 0.835, 0.739, 1.075 |
+| `prototype_0.5y` | 1.37 s | 1.35 s | 0.988 | 0.968, 0.981, 1.187, 1.146, 0.916, 1.057, 0.983, 1.080, 0.988 |
+| `prototype_1y` | 1.96 s | 1.93 s | 0.987 | 1.001, 1.284, 0.987, 0.944, 0.780, 0.853, 1.349, 0.936, 1.003 |
+| `prototype_5y` | 7.26 s | 7.43 s | 1.000 | 1.058, 0.966, 1.067, 1.000, 0.919, 0.896, 0.943, 1.137, 1.161 |
+
+The tool passes no case whose records differ, so it passes the three prototypes alone. The records of the
+other four differ as the row S1 of the ledger says: by 8.3e-9 of a value at most.
+
+**Instructions of a run**, without the load, by `valgrind --tool=cachegrind`. They do not depend on what else
+the machine does.
+
+| Model | Before | After | Ratio |
+| --- | ---: | ---: | ---: |
+| `juneau` | 13,603 M | 10,635 M | 0.782 |
+| `heat_wave` | 40,297 M | 37,487 M | 0.930 |
+| `prototype_1y` | 13,130 M | 13,072 M | 0.996 |
+| `washington_dc` | 96,144 M | 88,427 M | 0.920 |
+| `cyber_wartime` | 2,606 M | 2,106 M | 0.808 |
+
+The last two were counted on an earlier form of the last package, G3, which gives the same records.
+
+**Synthetic models** (`tools/bench/families.py`), instructions of a warm run:
+
+| Model | Before | After | Ratio |
+| --- | ---: | ---: | ---: |
+| `events`, 10 | 65.4 M | 74.8 M | 1.144 |
+| `events`, 40 | 218.4 M | 258.7 M | 1.184 |
+| `formulas`, 10 | 2,770 M | 2,698 M | 0.974 |
+| `instances`, 10 | 9,809 M | 9,481 M | 0.967 |
+| `priority`, 40 | 9,581 M | 9,120 M | 0.952 |
+
+Each ring of `events` makes one set of one stock and one flow again. Lines makes such a set in about 0.25 ms
+more than the deleted method Family did (S2). In nine pairs each, the times of these small models moved by
+half or more from pair to pair, so they show no difference of this size.
+
+**Threads.** At `51c59c1` a run of `compartments` with 120 tanks gave other bits with four threads of the linear
+algebra than with one, by the exponential of its matrix. At `ee049e9` the bits are the same, and with 250 tanks
+too.

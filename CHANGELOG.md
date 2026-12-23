@@ -87,7 +87,8 @@ Use the original engine to resume a checkpoint from an older build.
   build.
 - The method Family is deleted. Lines runs its sets, and `Configuration(method='family')` still works, as
   an older name of `lines`. A run gives the same values; a rate of zero can lose its minus sign. Two real
-  models take 2% to 3% more time, and synthetic groups of many copies 5% to 10%.
+  models take 2% to 3% more time by this change alone, and synthetic groups of many copies 5% to 10%. A
+  model in which most work is one small set that each event makes again takes 16% more.
 - Two questions choose the method of a connected set, for each model: does a declared solver own its
   flows, and do its rates move between events ([methods](docs/engine/methods.md)).
 - Sparse and MovingDeclared share one driver of a step, and a checkpoint keeps the step of each in one
