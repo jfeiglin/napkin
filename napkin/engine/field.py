@@ -30,7 +30,7 @@ import numpy as np
 from ..core.errors import ExpressionError
 from .allocation import StockFaces
 from .failures import SimulationError
-from .timeline.plan import MOVING_DECLARED, STATE, Plan, method_of
+from .timeline.plan import MOVING_DECLARED, STATE, Plan
 from .timeline.run import Run
 from .timeline.ways import moves
 
@@ -94,8 +94,8 @@ class Field:
         placed = Run(plan).ways.placed(plan.sets).sets
         moving, still, instances = [], [], {}
         for connected, found in zip(plan.sets, placed, strict=True):
-            name = (connected.flows or (connected.solver,))[0]
-            if method_of(found) == MOVING_DECLARED:
+            name = connected.name
+            if found.method == MOVING_DECLARED:
                 raise ValueError(
                     f'{name}: a declared solver determines these rates, and its problem moves; the '
                     'field reads the rates of the continuous engine and of the sparse integrator'

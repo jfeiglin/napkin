@@ -96,12 +96,8 @@ def methods_for(program, configuration):
         plan = Plan.of(program, replace(configuration, method=method))
         placement = Run(plan).ways.placed(plan.sets)
         for index, connected in enumerate(placement.sets):
-            held = found.setdefault(connected.group.name, [])
-            if (
-                placement.problem is None
-                and index not in placement.refused
-                and applies(method, connected.group)
-            ):
+            held = found.setdefault(connected.name, [])
+            if placement.problem is None and index not in placement.refused and applies(method, connected):
                 held.append(method)
     return {name: tuple(methods) for name, methods in found.items()}
 

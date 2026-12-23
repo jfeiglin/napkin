@@ -129,7 +129,7 @@ See [the record and its budget](../engine/README.md#the-record).
 
 ### The methods of the engine
 
-A connected set of stocks runs on one method between two moments (`plan.Connected.way`,
+A connected set of stocks runs on one method between two moments (`plan.Connected.method`,
 `napkin/engine/timeline/ways.py`):
 
 | Method | File | What it calculates |

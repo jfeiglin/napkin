@@ -89,7 +89,7 @@ a record declares the occurrences of the record in a plan of its own.
 - **Connected sets.** A flow joins the ends of its connections, and a request or a capacity, of a
   connection or of an endpoint at its ends, that reads a store, through formulas, reductions or
   directly, joins that store to the flow's set: what a rate reads that moves is in its own set.
-  Each set gets its way (`Connected.way`) when the run places it with the others (`Ways.placed`), by
+  Each set gets its method (`Connected.method`) when the run places it with the others (`Ways.placed`), by
   `choose`: the method that the configuration
   forces (`Configuration.method`), where it applies to the set, else the engine's own rule. By that
   rule a set whose rates read nothing that moves runs on lines (`lines.py`), at any size, and a set
@@ -128,7 +128,7 @@ a record declares the occurrences of the record in a plan of its own.
   inputs and its own unknowns are the bare names of its scope, so its relations and objectives are
   nodes over engine names. Its own unknowns, and the stored numbers that its `solve_for` names, are
   values of kind RESULT (`results`), and the flows whose rates it determines are `solved_flows`.
-  `connect` makes its set (way `DECLARED`, `declared.py`): its flows, every flow that shares a store
+  `connect` makes its set (`declared.py`): its flows, every flow that shares a store
   with them, and the stores that its problem reads and that move. A request or a capacity that reads
   a rate of its own set is a relation between unknowns of one calculation, which only a declared
   solver states, as a relation of its own: the run fails, naming the rate.
@@ -146,7 +146,6 @@ lets through.
 
 from __future__ import annotations
 
-import dataclasses
 import functools
 import math
 from bisect import bisect_right
@@ -228,10 +227,7 @@ STARTS = (INPUT, STATE, CAPTURE, LINK)  # the kinds that the start of a run eval
 FIXED = (INPUT, LINK)  # what an assertion over inputs may read
 BUILTINS = p.OCCURRENCE_PROPERTIES
 SIDES = ('outflow', 'inflow')  # the endpoints of a stored number
-# The methods of a connected set (`choose`): `Connected.way` is one of the first three, and a set of a
-# declared solver on MovingDeclared is `DECLARED` with `Connected.moves` (`method_of`).
-LINES, SPARSE, DECLARED, MOVING_DECLARED = METHODS
-SOLVED = (DECLARED, MOVING_DECLARED)  # the methods of a set of a declared solver; the others are plain
+LINES, SPARSE, DECLARED, MOVING_DECLARED = METHODS  # the methods of a connected set (`choose`)
 # The kinds of a flow (`Flow.kind`), and the roles of a connection (`Connection.role`).
 DIRECTED, ROUTE, LEGS = 'directed', 'route', 'legs'
 DIRECT, FORWARD, BACKWARD, LEG = 'direct', 'forward', 'backward', 'leg'
@@ -430,97 +426,77 @@ class End:
 
 
 @dataclass(frozen=True)
-class Group:
-    """What the choice of the method of a connected set reads of the set (`choose`): its name (its
-    first flow, or its solver); whether a declared solver owns it; whether it moves (its settings, or
-    its solver's problem, read the time or a stock that moves); its number of stocks; and whether it
-    integrates with another set (`Ways.placed`): it reads a rate of another set that moves between moments,
-    or another set reads its rates so."""
-
-    name: str
-    solver: bool
-    moves: bool
-    stores: int
-    integrates: bool = False
-
-
-def holds(method, group):
-    """Whether a method can hold a connected set (docs/engine/methods.md). Declared holds a declared
-    solver's set whose problem does not move, and MovingDeclared every declared solver's set. Of the
-    other sets: Sparse holds each, and Lines each that does not move. A set that integrates with
-    another runs with it on Sparse."""
-    if method in SOLVED:
-        return group.solver and (method == MOVING_DECLARED or not group.moves)
-    if group.solver:
-        return False
-    if method == SPARSE:
-        return True
-    return not (group.moves or group.integrates)
-
-
-def applies(method, group):
-    """Whether a method runs sets of this kind: Declared and MovingDeclared those of a declared solver,
-    each other method those of none."""
-    return (method in SOLVED) == group.solver
-
-
-def choose(group, forced=None):
-    """The method of a connected set (docs/engine/methods.md, "How the plan chooses a method"): the
-    method `forced` (`Configuration.method`) where it applies to the set, else the engine's own rule.
-    The method of the rule can hold the set (`holds`). A forced one may not: then the run stops, and
-    names the set (`refusal`); no other method runs it. `Ways.placed` asks both, for every set."""
-    if forced is not None and applies(forced, group):
-        return forced
-    if group.solver:
-        return MOVING_DECLARED if group.moves else DECLARED
-    if group.integrates:
-        return SPARSE
-    if not group.stores:  # a pipe with no stock at either end
-        return SPARSE if group.moves else LINES
-    if not group.moves:
-        return LINES
-    return SPARSE
-
-
-def refusal(method, group):
-    """The failure of a run whose configuration forces a method that cannot hold a set."""
-    return SimulationError(
-        f'{group.name}: the method {method}, which the configuration chooses, cannot hold this '
-        'connected set (docs/engine/methods.md)',
-        kind='method_cannot_hold',
-    )
-
-
-@dataclass(frozen=True)
 class Connected:
     """A connected set of stores and flows, the formulas and reductions that its rates read, each
-    after those that it reads, the keyed reads by the time that they read, and its way: `LINES`,
-    `SPARSE` or `DECLARED` (see the module). `rates` are the actual rates
+    after those that it reads, the keyed reads by the time that they read, and its `method`
+    (`METHODS`). `rates` are the actual rates
     and served fractions of other sets, and the results of other declared solvers, that its
     settings read, so it settles after them; `reads` is every engine name that its settings read,
     through formulas, reductions and dynamic reads, so that a moment knows which writes touch it. A
-    set of a declared solver has its id (`solver`), its results other than rates (`results`), and
-    whether what its problem reads moves between moments (`moves`), or whether it runs on
-    MovingDeclared. `group` is what the choice of its way reads of it (`choose`). The plan makes a set
-    with no way: its way depends on the sets that it meets, and `Ways.placed` gives it. A set that a
-    checkpoint restores has no group, and keeps its way."""
+    set of a declared solver has its id (`solver`) and its results other than rates (`results`).
+    `moves` is whether what its settings, or its solver's problem, read moves between moments: the
+    time, a stock that moves, or a rate of another set that does. The plan finds the first two and
+    makes a set with no method: the third depends on the sets that it meets, so `Ways.placed`
+    completes `moves` and gives the method (`choose`)."""
 
     stores: tuple[str, ...]
     flows: tuple[str, ...]
     formulas: tuple[str, ...]
     stepped: tuple[str, ...]
-    way: str | None
+    method: str | None
     rates: frozenset
     reads: frozenset
     solver: str | None
     results: tuple[str, ...]
     moves: bool
-    group: Group | None = dataclasses.field(default=None, compare=False, repr=False)
+
+    @property
+    def name(self):
+        """The name of the set: its first flow, or its solver."""
+        return (self.flows or (self.solver,))[0]
 
 
-def method_of(connected):
-    """The method of a connected set: its way, or MovingDeclared for `DECLARED` with `moves`."""
-    return MOVING_DECLARED if connected.way == DECLARED and connected.moves else connected.way
+# The two questions that choose the method of a connected set (docs/engine/methods.md, "How the plan
+# chooses a method"): whether a declared solver owns it, and whether its rates move between moments.
+# No other property of a set counts: not its size, the kinds of its flows or the form of a rate.
+METHOD_OF = {
+    (False, False): LINES,
+    (False, True): SPARSE,
+    (True, False): DECLARED,
+    (True, True): MOVING_DECLARED,
+}
+RUNS = {method: questions for questions, method in METHOD_OF.items()}  # (solver, moves) of each method
+
+
+def applies(method, connected):
+    """Whether a method runs sets of this kind: Declared and MovingDeclared those of a declared solver,
+    Lines and Sparse those of none."""
+    return RUNS[method][0] == (connected.solver is not None)
+
+
+def holds(method, connected):
+    """Whether a method can hold a connected set: it applies to the set, and it moves where the rates of
+    the set do. A method that moves holds a set whose rates stay too."""
+    return applies(method, connected) and (RUNS[method][1] or not connected.moves)
+
+
+def choose(connected, forced=None):
+    """The method of a connected set: the method `forced` (`Configuration.method`) where it applies to
+    the set, else the one that the two questions give (`METHOD_OF`), which can hold the set (`holds`).
+    A forced one may not: then the run stops, and names the set (`refusal`); no other method runs it.
+    `Ways.placed` asks both, for every set."""
+    if forced is not None and applies(forced, connected):
+        return forced
+    return METHOD_OF[connected.solver is not None, connected.moves]
+
+
+def refusal(method, connected):
+    """The failure of a run whose configuration forces a method that cannot hold a set."""
+    return SimulationError(
+        f'{connected.name}: the method {method}, which the configuration chooses, cannot hold this '
+        'connected set (docs/engine/methods.md)',
+        kind='method_cannot_hold',
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -3280,7 +3256,6 @@ class Plan:
                 # A pipe with no stock of its own follows the changing stores on their installed
                 # segments. Their levels are dependencies in the same order as moving rate reads.
                 rates.update(leaf for leaf in found.leaves if leaf in moving and leaf not in stores)
-            group = Group((members or (sid,))[0], sid is not None, moves, len(stores))
             made.append(
                 Connected(
                     tuple(stores),
@@ -3293,7 +3268,6 @@ class Plan:
                     sid,
                     results,
                     moves,
-                    group,
                 )
             )
         return made

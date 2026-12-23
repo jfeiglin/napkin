@@ -68,6 +68,8 @@ Use the original engine to resume a checkpoint from an older build.
 - The method Family is deleted. Lines runs its sets, and `Configuration(method='family')` still works, as
   an older name of `lines`. A run gives the same values; a rate of zero can lose its minus sign. Two real
   models take 2% to 3% more time, and synthetic groups of many copies 5% to 10%.
+- Two questions choose the method of a connected set, for each model: does a declared solver own its
+  flows, and do its rates move between events ([methods](docs/engine/methods.md)).
 
 **The language, version 0.2.4** ([docs/language/README.md](docs/language/README.md)).
 

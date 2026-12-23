@@ -60,7 +60,12 @@ reads. The method of a set depends on the other sets that it meets, so `Ways.pla
 So two questions choose the method: whether a declared solver owns the set, and whether its rates
 move. The number of its flows and stocks, their kinds and the form of a rate do not count.
 
-`plan.choose` holds these rules. A configuration can choose one method for a run instead
+| | Its rates hold until the next event | Its rates move |
+| --- | --- | --- |
+| No declared solver | Lines | Sparse |
+| A declared solver | Declared | MovingDeclared |
+
+`plan.METHOD_OF` is this table, and `plan.choose` reads it. A configuration can choose one method for a run instead
 (`Configuration.method`, [python-api.md](../python-api.md#the-method-of-a-run)). A method that the
 configuration chooses may not be able to hold a set (`plan.holds`). One more limit is known only from
 the sets together: MovingDeclared cannot hold a set whose rates a set of stocks reads. `Ways.placed`
@@ -129,15 +134,16 @@ mover:
             this.serve.actual_rate <= this.store / (10 h)
 ```
 
-The plan lists each set with its method:
+A run gives each set its method:
 
 ```python
 import napkin
-from napkin.engine.timeline import Plan
+from napkin.engine.timeline import Plan, Run
 
 model = napkin.load_scenario('four')  # the folder of the package
-for found in Plan.of(model.program, model.configuration).sets:
-    print(found.way, found.moves, found.flows)
+plan = Plan.of(model.program, model.configuration)
+for found in Run(plan).ways.placed(plan.sets).sets:
+    print(found.method, found.name)
 ```
 
 | Entity | Method | Why |
@@ -148,8 +154,6 @@ for found in Plan.of(model.program, model.configuration).sets:
 | `basin` | Sparse | The request moves, and the flow is a route. |
 | `provider` | Declared | A solver owns the flow, and its problem reads nothing that moves. |
 | `mover` | MovingDeclared | The solver's constraint reads the moving stock. |
-
-The `found.way` of a MovingDeclared set is `declared` with `found.moves` true.
 
 ## Lines
 
