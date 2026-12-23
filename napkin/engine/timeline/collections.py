@@ -818,7 +818,7 @@ def _looked_up(keyed, value, units, t, index=None):
 
 
 def node_of(reduction, entries):
-    """The node of a reduction over its kept entries, for the generated programs of a component.
+    """The node of a reduction over its kept entries.
     `min` and `max` of no entry have no node: the caller fails the run where a rate reads one."""
     if reduction.names is None:
         return nodes.const(len(entries))

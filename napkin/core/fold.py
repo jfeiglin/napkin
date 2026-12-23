@@ -7,7 +7,7 @@ computation instead: a generator that yields each computation that it needs and 
 and returns its own. `walked` keeps the computations that wait on an explicit stack. The compiler
 walks the model so (`model/semantic.py`), the proofs walk the program so (`program/proofs.py`), and the
 engine walks the graph so (the start of a run, the present, the expansions of the plan, the conditions
-of a run, the near-ties of a test, the formulas of a component).
+of a run, the near-ties of a test).
 
 `fold(node, table, known)` is the walk of one expression of `expr`. A consumer gives:
 

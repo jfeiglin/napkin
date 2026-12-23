@@ -136,8 +136,7 @@ A connected set of stocks runs on one method between two moments (`plan.Connecte
 | --- | --- | --- |
 | Lines | `lines.py` | Connected sets whose rates read nothing that moves, on one network, at any size |
 | Family | `family.py` | Each connected set of one flow whose rate reads nothing that moves, on arrays |
-| Component | `component.py` | One connected set of stocks and flows, on the continuous engine (`napkin/engine/continuous/`) |
-| Sparse | `sparse.py` | A connected set whose rates read moving values, of any size ([change 3](decisions.md#change-3)) |
+| Sparse | `sparse.py` | A connected set whose rates read moving values, of any size ([change 3](decisions.md#change-3)), on the continuous engine (`napkin/engine/continuous/`) |
 | Declared | `declared.py` (`DeclaredWay`) | The set of a declared solver whose rates read nothing that moves |
 | MovingDeclared | `declared.py` (`MovingDeclared`) | The set of a declared solver whose rates follow the moving state |
 
@@ -149,7 +148,7 @@ libraries.
 
 | Library | What napkin uses it for | Where |
 | --- | --- | --- |
-| SciPy `Radau` | The integrator of the continuous engine. The integration loop makes each instance and drives it one step at a time, for Component, Sparse and MovingDeclared. `solvers.py` gives the helpers that the loop and the methods share. | `napkin/engine/continuous/loop.py`, `napkin/engine/solvers.py` |
+| SciPy `Radau` | The integrator of the continuous engine. The integration loop makes each instance and drives it one step at a time, for Sparse and MovingDeclared. `solvers.py` gives the helpers that the loop and the methods share. | `napkin/engine/continuous/loop.py`, `napkin/engine/solvers.py` |
 | HiGHS, through its Python interface `highspy` ([change 41](decisions.md#change-41)) | The instance of each solve of the solve library, which answers each declared solver. Local sharing solves no linear program: it finds the states of rule E exactly ([change 36](decisions.md#change-36)) | `napkin/engine/solve/highs.py`, `napkin/engine/solve/kept.py` |
 | `qdldl` | The LDL' factorization of the final distance step of a declared solver ([change 18](decisions.md#change-18)) | `napkin/engine/solve/distance.py` |
 | SciPy `quad` | The amount that a curved rate carries through a finished occurrence after it retires (`certified_amount`, `Occurrences.carried`). The level of a stock is the float of its method, with no quadrature ([change 37](decisions.md#change-37)) | `napkin/engine/continuous/transfers.py` |
@@ -185,10 +184,9 @@ than the limit of that recursion (`napkin/core/fold.py`):
   the value of a part is not one value of its node. The exact value of literals (`literals.py`) also
   reads the trees of the compiler, which can hold a cycle of reads.
 
-The engine reads the linear form of the core for a rate of compartments (`continuous/kernels.py`), a
+The engine reads the linear form of the core for a
 side of a watched comparison (`timeline/triggers.py`) and a value of a declared solver
-(`timeline/former.py`), the sign of the core for a rate that is zero for a segment
-(`continuous/kernels.py`), and the corners of the contracts (`switches`, `kinks`) where a run finds a
+(`timeline/former.py`), and the corners of the contracts (`switches`, `kinks`) where a run finds a
 switch (`continuous/integrate.py`, `timeline/record.py`, `surfaces.py`). It keeps one analysis of its
 own, for its reason (`REMAINING` in `tests/architecture/test_fold.py`): a polynomial in the clock
 (`continuous/transfers.py`).

@@ -213,27 +213,36 @@ same script at `3cefe5f`, on a loaded machine of four cores: 1.83 to 2.09 s on C
 `record.fitted`, which evaluates the rates again at the points of the fit. Sparse uses the samples of
 its own steps (review e4 of [the audit](../audit/README.md)).
 
-## The cost of a closed form of compartments
+## The cost of no closed form
 
-Until D9, a segment of Component took the exponential of its compartments only where it moved at
-most 100 stocks (`EXPONENTIAL_MOST_STORES`). The number came from two measured shapes: over 24 h on
-one thread, a chain of linear compartments ran faster on the integration loop than in closed form
-from about 140 stocks, and a fan of stocks that all read one from about 100. At 300 stocks of the
-chain, the closed form took 28 s and the loop 8 s.
+Until 2026-12-23 a method of its own, Component, gave some segments in closed form: a positive linear
+system of compartments by the exponential of its matrix, and a set whose rates hold as lines. The
+owner decided that the engine has no code for a shape of a model, so the method is deleted. The rule
+for rates that hold is general, and Sparse has it now ([methods.md](../engine/methods.md#sparse)).
 
-The engine does not use these numbers. The exponential of the m stocks that it moves costs about m³
-at each point at which the record reads it. The integration costs at most about n³ for n stocks at
-each factorization of the matrix of its step, and less where that matrix is sparse (a chain
-factorizes in about n). Which one is faster depends on how many points and steps a segment has,
-which the engine knows only after it makes the segment, on how sparse its matrix is, and on what one
-operation of each costs on the machine, which the engine does not measure. A limit of size, or a
-comparison of two counts of operations, would need a constant measured on cases. The closed form is
-exact, and the integration is within its tolerance ([change 10](decisions.md#change-10):
-defensibility comes before speed). So the closed form holds at any number of stocks. On the machine
-of that measurement, a chain of 300 compartments over 24 h takes about 28 s in place of 8 s. The
-time of a dense product depends on the threads of the linear algebra too: on a machine of four
-cores that other processes load, the exponential of 102 stocks took 1.4 ms on one thread of
-OpenBLAS and 218 ms on four, and a chain of 101 compartments over 2 h took about 70 s on four.
+None of the five large models that were timed took the exponential. A model made only of linear
+compartments pays for the deletion. A chain of tanks, each of which drains to the next
+in proportion to its level, on one thread:
+
+| Chain | With the exponential | On Sparse |
+| --- | --- | --- |
+| 10 tanks | 0.14 s | 1.0 s |
+| 40 tanks | 0.59 s | 2.26 s |
+
+The levels of the two builds differ by at most about 5 × 10⁻¹¹ on a total of 1. At 300 stocks the
+exponential was the slower of the two: 28 s for a chain over 24 h, and 8 s on the loop.
+
+**A long horizon.** The exponential gave a segment of any length in one evaluation. Sparse reads its
+rates at least each half hour (the step cap), so its time grows with the horizon. Two tanks that drain
+into each other in proportion to their level took 0.02 s at each horizon with the exponential:
+
+| Horizon | Evaluations on Sparse | Time |
+| --- | --- | --- |
+| 1,000 h | 3,098 | 1 s |
+| 10,000 h | 21,217 | 4.1 s |
+| 100,000 h | 201,231 | 35 s |
+
+At 10¹² h the run stops with a failure of its evaluation budget, at 121,167 h.
 
 ## A stock at its bound
 

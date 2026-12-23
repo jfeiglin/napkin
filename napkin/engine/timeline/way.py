@@ -17,7 +17,7 @@ from ...core.units import rational
 from .. import failures
 from ..allocation import StockFaces
 from ..continuous import dense, integrate, loop, rate_guard
-from ..continuous.scipy_adapter import step_solution
+from ..continuous.scipy_adapter import line_solution, step_solution
 from ..continuous.transfers import ClockLeg, HeldAmounts, certified_amount, clock_primitive, held_elapsed
 from ..failures import UNREAD, InternalFault, budget_spent
 from ..surfaces import case, motion, on_switch
@@ -260,7 +260,7 @@ class Way(ABC):
         instance stays as it was: a reader can ask at any time of a run.
 
         Only a method whose rates are a function of the time and of the state of its stores gives
-        them (the component's and the sparse integrator's). The rates of the other methods hold
+        them (the sparse integrator's). The rates of the other methods hold
         between moments, or a declared solver gives them, and a reader does not ask for them here."""
         raise InternalFault(f'the method {self.method} gives no rates at a state')
 
@@ -488,7 +488,7 @@ class Way(ABC):
 
 
 class MovingTransfers(Way):
-    """The interface of a method whose rates move between moments (the component's, the sparse
+    """The interface of a method whose rates move between moments (the sparse
     integrator's and a declared solver's whose problem moves): its stores move on curves (`motion`),
     and a directed connection's accepted prefix reads the dense output of its next step or segment
     (`pending`). Each such method does the operations below that are abstract. What the methods share
@@ -631,17 +631,13 @@ class MovingTransfers(Way):
         return rows, np.array(list(weights.values()), dtype=float)
 
     def _form_of(self, forms, output, rows, weights):
-        """The motion of the weighted stores `rows` over a piece of one dense output, (start, end) ->
-        `Motion`, made one time for a search: `forms` holds what the search made, by the output."""
+        """The motion of the weighted stores `rows` over a piece of one dense output (the cubic of a step),
+        (start, end) -> `Motion`, made one time for a search: `forms` holds what the search made, by the
+        output."""
         found = forms.get(id(output))
         if found is None or found[0] is not output:
-            found = forms[id(output)] = (output, self._motion_of(output, rows, weights))
+            found = forms[id(output)] = (output, dense.of_step(output, rows, weights))
         return found[1]
-
-    def _motion_of(self, output, rows, weights):
-        """The motion of the weighted stores `rows` of one dense output: the cubic of a step of the
-        solver, which the run reads as it is."""
-        return dense.of_step(output, rows, weights)
 
     # ---- the hooks: what each method that moves gives of its own ---------------------------------
 
@@ -1325,28 +1321,27 @@ class MovingTransfers(Way):
 
     @staticmethod
     def _output_data(output):
-        """The dense output of a step of Radau as plain data (`kept`): its start, its end, the state at
-        its start and the matrix of its polynomial, from which `scipy_adapter.step_solution` makes it
-        again; and the notes of the rate guard on it (`rate_guard.mark`)."""
+        """The dense output of a step as plain data (`kept`): the function of `scipy_adapter` that makes
+        it again from them (`_output_of`), its start, its end, the state at its start and the matrix of
+        its polynomial, or the rates of a step on a line; and the notes of the rate guard on it
+        (`rate_guard.mark`)."""
         notes = getattr(output, 'rate_warnings', None) or {}
         notes = tuple(
             (name, (reason, float(allowance), float(bound), float(total)))
             for name, (reason, allowance, bound, total) in notes.items()
         )
-        parts = (
-            float(output.t_old),
-            float(output.t),
-            tuple(output.y_old.tolist()),
-            tuple(map(tuple, output.Q.tolist())),
-        )
-        return parts, notes
+        span = float(output.t_old), float(output.t), tuple(output.y_old.tolist())
+        if output.rates is not None:
+            return ('line', *span, tuple(output.rates.tolist())), notes
+        return ('cubic', *span, tuple(map(tuple, output.Q.tolist()))), notes
 
     @staticmethod
     def _output_of(parts, notes):
         """The dense output of a step again from its plain data (`_output_data`): at each time, the
         floats of the output that the data came from."""
-        t_old, t, y_old, q = parts
-        output = step_solution(t_old, t, np.array(y_old, dtype=float), np.array(q, dtype=float))
+        kind, t_old, t, y_old, given = parts
+        made = line_solution if kind == 'line' else step_solution
+        output = made(t_old, t, np.array(y_old, dtype=float), np.array(given, dtype=float))
         if notes:
             output.rate_warnings = dict(notes)
         return output

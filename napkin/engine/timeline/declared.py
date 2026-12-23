@@ -29,7 +29,7 @@ A problem that reads what moves (a store of the set through a setting, a relatio
 time, or a rate or a result of another set that moves between moments) runs on `MovingDeclared`: its
 rates follow the state, solved at each trial state of the integration loop (`continuous/loop.py`), in
 a set of any size (change 3). Each evaluation of the rates counts against the budget of evaluations of
-the run (`Numerics.max_evaluations`), as an evaluation of the rates of Component and Sparse does.
+the run (`Numerics.max_evaluations`), as an evaluation of the rates of Sparse does.
 
 The answer is the library's, as it is: each number that a basis or an active set gives is exact
 (`solve.exact`), so at a vertex the answer has the numbers of the vertex, as exact arithmetic gives,

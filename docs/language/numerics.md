@@ -195,7 +195,7 @@ A declared scale is part of the model. It can change three things:
 | What | How |
 | --- | --- |
 | A comparison inside the band | The floor of a comparison is the scale. A smaller scale makes the band narrower, so a comparison can change its result. |
-| The accuracy of integration | The absolute tolerance of a stock is `atol_factor` times its size. The record keeps each step of the Radau method as the step calculated it, whatever the scale. It fits a closed form of Component to the tolerance of the stock. |
+| The accuracy of integration | The absolute tolerance of a stock is `atol_factor` times its size. The record keeps each step of the Radau method as the step calculated it, whatever the scale. |
 | The choice among equally optimal answers of a solver | The final distance step divides each unknown that is no flow by its scale ([flows-and-solvers.md](flows-and-solvers.md#the-selection-order)). |
 
 A scale never changes a hard rule. What moves is conserved, a stock stays inside its range, and two
@@ -554,7 +554,7 @@ The configuration of a run holds its numerical settings. A model sets only the s
 | --- | ---: | --- |
 | `rtol` | 1e-9 | Sets the relative tolerance for integration. It also affects the comparison factor. |
 | `atol_factor` | 1e-10 | Sets the absolute tolerance for a stock as a fraction of its scale. It also affects the comparison factor. |
-| `max_step` | 1 h | The step cap. `resolution` sets it for the default run. On Component, Sparse and MovingDeclared it sets the spacing of checks inside a long step ([methods.md](../engine/methods.md#integration-tolerances)). The solver chooses the length of its steps. |
+| `max_step` | 1 h | The step cap. `resolution` sets it for the default run. On Sparse and MovingDeclared it sets the spacing of checks inside a long step ([methods.md](../engine/methods.md#integration-tolerances)). The solver chooses the length of its steps. |
 | `max_evaluations` | 2,000,000 | The most evaluations of the rates in one run |
 | `crossing` | 1e-8 h | The half width of the window of a moment. The window of a moment at time t holds the times from t − `crossing` to t + `crossing`, both ends included. The first time that the engine tells apart from t is the first float time past t + `crossing`. A time in the window after a moment is due at the moment, and a contact in the window joins it ([Contacts and placement](#contacts-and-placement)). The engine places a change of a trigger's condition or of a keyed read to within it, and a stock's arrival at a bound closer, at its root ([Where a change is placed](#where-a-change-is-placed)). A run whose solver takes 1,000 steps in a row, each shorter than it, stops (`chattering`). |
 

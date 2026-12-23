@@ -40,7 +40,7 @@ from .workloads import ALL
 # - `field`: the rates of the flows: local sharing, the network, the declared solvers and the solve
 #   library;
 # - `solver`: the steps of the integrators and the search for the roots;
-# - `linear_algebra`: factorizations, solves and matrix exponentials, wherever they are called from;
+# - `linear_algebra`: factorizations and solves, wherever they are called from;
 # - `scheduler`: the timeline: the loop of a run, the moments and their rounds, the occurrences, the
 #   triggers and the record;
 # - `reporting`: the report of a record;

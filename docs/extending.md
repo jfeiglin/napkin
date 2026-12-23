@@ -113,16 +113,13 @@ the tests that a new function needs. Do these steps in order:
    - `FUNCTIONS` in `model/language/parse.py`;
    - the types of calls in `model/semantic.py` (`PURE`, for a function of one plain number).
 5. Check the analyses that the engine keeps of its own. The engine reads the rest from the
-   contract: the linear form of a rate of compartments (`engine/continuous/kernels.py`), of a side
+   contract: the linear form of a side
    of a watched comparison (`engine/timeline/triggers.py`) and of a value of a declared solver
-   (`engine/timeline/former.py`) is `core/linear.py`, the sign of a rate that is zero for a segment
-   (`engine/continuous/kernels.py`) is `core/signs.py`, and the corners that a run finds are the
+   (`engine/timeline/former.py`) is `core/linear.py`, and the corners that a run finds are the
    `switches` of the contract (`engine/continuous/integrate.py`, `engine/timeline/record.py`,
-   `engine/surfaces.py`). These three name the functions that they read; any other function stays
+   `engine/surfaces.py`). These two name the functions that they read; any other function stays
    right there, but can be slower (`REMAINING` in `tests/architecture/test_fold.py` holds the
-   second):
-   - `Classifier._safe` in `engine/continuous/kernels.py`: a rate of sign zero has a value through a
-     segment, so that the segment can take a closed form of compartments;
+   first):
    - `_clock_polynomial` in `engine/continuous/transfers.py`: a rate that is a polynomial in the
      clock;
    - `branch_expression` in `engine/continuous/integrate.py`: the piece of `abs`, `min`, `max`,
@@ -199,17 +196,17 @@ A collection operation is a call after a dot on a collection, such as `.where(..
 
 ## A new engine method rule
 
-A method is the engine part that calculates one connected set of stocks: Family, Lines, Component,
+A method is the engine part that calculates one connected set of stocks: Family, Lines,
 Sparse, Declared and MovingDeclared ([docs/engine/README.md](engine/README.md)). A method rule is a
 decision that each method makes for its sets. Examples are when a stock leaves a bound, which branch
 a formula takes inside a segment, and how much a full stock can pass.
 
 | Part | Where it is |
 | --- | --- |
-| The choice of a set's method | `Plan.connect` in `engine/timeline/plan.py` (`FAMILY`, `LINES`, `COMPONENT`, `SPARSE`, `DECLARED`) |
+| The choice of a set's method | `choose` in `engine/timeline/plan.py` (`FAMILY`, `LINES`, `SPARSE`, `DECLARED`, `MOVING_DECLARED`), which `Ways.placed` calls |
 | The instances of the methods of a run, and their rebuild at a moment | `engine/timeline/ways.py` |
 | What every method gives the timeline | `Way` in `engine/timeline/way.py` |
-| The methods | `engine/timeline/family.py`, `lines.py`, `component.py`, `sparse.py` and `declared.py` (`DeclaredWay`, `MovingDeclared`) |
+| The methods | `engine/timeline/family.py`, `lines.py`, `sparse.py` and `declared.py` (`DeclaredWay`, `MovingDeclared`) |
 | Shared owners | `engine/allocation.py`, `engine/surfaces.py`, `engine/continuous/`, `core/comparisons.py` |
 | The state at a stop | `engine/timeline/saved.py` |
 
@@ -231,7 +228,7 @@ Do these steps in order:
 8. When the rule changes a result of a program that compiles today, raise `LANGUAGE_VERSION`, and
    record the decision in [docs/design/decisions.md](design/decisions.md).
 
-To change which method a set takes, change only `Plan.connect`. Each method must give the same
+To change which method a set takes, change only `choose`. Each method must give the same
 answers within the stated tolerances, so the choice of a method changes the speed, not the result.
 
 ## A new CLI flag

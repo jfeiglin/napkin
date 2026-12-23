@@ -7,7 +7,7 @@ moment, stage, record and the others) have the meanings in
 
 | Page | What it tells |
 | --- | --- |
-| [methods.md](methods.md) | The six methods that calculate the stocks between moments, the bounds, the contacts and the level of a stock. |
+| [methods.md](methods.md) | The five methods that calculate the stocks between moments, the bounds, the contacts and the level of a stock. |
 | [solver.md](solver.md) | How a declared solver selects its answer: its ranks, tolerances, scales, budgets and failures. |
 | [verification.md](verification.md) | The reference interpreter, the generated corpus, the test tiers and the speed benchmarks. |
 | [owners.md](owners.md) | The one owner (file and function) of each decision of the engine, its readers and its tests. |
@@ -142,8 +142,7 @@ method. When the forced method cannot hold the set, the run stops with the failu
 | --- | --- |
 | Family | One directed flow with no endpoint settings, whose rates read nothing that moves. All such sets run together on arrays. |
 | Lines | Any other set whose rates read nothing that moves. |
-| Component | A set whose rates move, with directed flows only and no keyed read or dynamic read that moves, at any size. Each segment takes a closed form where one holds, and the integration loop of Sparse runs the others. |
-| Sparse | Any other set whose rates move. |
+| Sparse | Any set whose rates move. |
 | Declared | The set of a declared solver whose problem reads nothing that moves. |
 | MovingDeclared | The set of a declared solver whose problem reads a moving stock or the time. |
 
@@ -246,7 +245,7 @@ steps through it and is asked again, and the predictions of the conditions that 
 are made again (`Triggers.predict`). The event is a moment of its own when another set or a watched
 condition reads what it changed.
 
-**What a moment touches.** A step of the sparse integrator or of the component method ends only at
+**What a moment touches.** A step of the sparse integrator ends only at
 an event of its own set and at the band of the horizon, not at the moments of other sets
 (`Sparse.peek`). The first moment inside such a step books and records it through the moment's time
 and keeps the rest of its span (`Sparse.cut`), with the decision of its segment: at its end the next

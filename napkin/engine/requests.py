@@ -16,7 +16,7 @@ trajectory. A held branch can continue below zero past a switch. The earlier swi
 and the authored setting decides at the next accepted state.
 
 A trial state of a solver (a stage, a probe of its Jacobian) never stops a run. There, a request below
-zero counts as zero, on Component too: `ComponentWay` reads its requests as Sparse does. Local sharing
+zero counts as zero. Local sharing
 has a zero floor on service (`network.Asked` holds no request below zero), so a request below zero
 counts as zero there too.
 

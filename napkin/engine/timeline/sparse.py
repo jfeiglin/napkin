@@ -2,8 +2,7 @@
 several sets that integrate together because the settings of one read the moving rates of another.
 
 A set runs here when a request or a capacity of its flows or endpoints reads a store that moves (or
-the time), and it is no component of the continuous engine (`plan.py`, `Connected.way`): it has a
-route or a flow with legs, or a keyed read that moves. Its state is the vector of its stores; its
+the time). Its state is the vector of its stores; its
 rates at a time and a state are the local sharing of the network (`network.Instant`) of what its
 connections and endpoints ask there. One evaluation touches only the nonzeros: the settings are
 computed by a schedule, made once for the installed branches, that computes each value after the
@@ -22,7 +21,9 @@ which ends where the read selects another, found to within the crossing toleranc
 first key: a rate that reads none has no value, and the run stops at the root of that key
 (`region.key_surfaces`, `Run._evaluated`).
 
-SciPy's Radau integrates it step by step, with the sparse pattern of its Jacobian: the stores that the
+Where every setting holds through the segment, since it reads nothing that moves there, the stores move
+on lines and the step needs no solver (`Vector.hold`, `loop.line_step`). Else SciPy's Radau integrates it
+step by step, with the sparse pattern of its Jacobian: the stores that the
 settings of a flow read, joined across each coupled part. The flags of the bounds hold through a
 segment, and a store held on a bound is read at its bound. A segment ends where a store reaches a
 bound, or where a store held on a bound leaves it; the step is cut at that time, found in the step's
@@ -82,10 +83,10 @@ from ...program.record import Unavailable
 from .. import failures, sharing
 from ..continuous import dense, integrate, loop
 from ..continuous.scipy_adapter import C, end_at
-from ..continuous.transfers import CollocationRates, MovingAmounts, radau_amount
+from ..continuous.transfers import CollocationRates, MovingAmounts, hold_samples, radau_amount
 from ..failures import InternalFault, SimulationError
 from ..locate import ARRIVAL, CROSSING, OUTSIDE, Line, first_change, rule
-from ..numerics import FIT_LEAST_TOLERANCE, SUM_ROUNDOFF, bound_band
+from ..numerics import SUM_ROUNDOFF, bound_band
 from ..surfaces import (
     REPEL,
     REST,
@@ -338,6 +339,11 @@ class Vector:
         moved = int.from_bytes(np.packbits(moving, bitorder='little').tobytes(), 'little') | self._always
         still = tuple(name for name, depends in self._dependencies(names) if not depends & moved)
         return _Steady(still) if still else None
+
+    def hold(self, names, moving):
+        """Whether each of `names` holds while the stores of the mask `moving` move (`steady`)."""
+        found = self.steady(names, moving)
+        return found is not None and set(names) <= set(found.still)
 
     def _dependencies(self, names):
         """The steps of the schedule of `names` (`schedule`), each with the stores that its value depends on
@@ -761,53 +767,6 @@ class _Near:
         return found
 
 
-def identifiable_network(net, requests, plan):
-    """In an acyclic network with a fixed split at each source, every leg is
-    determined by stock increments. In topological order the known gross inflow
-    minus the store's change gives its gross outflow, split in the same fixed
-    proportions. Radau's existing stage integrals therefore inherit stock error
-    control. The caller excludes capacities/rankings and a receiving upper face.
-    """
-    if np.any(net.source < 0) or net.classes:
-        return False
-    interior = net.sink >= 0
-    source, sink = net.source[interior], net.sink[interior]
-    if np.any(source == sink):
-        return False
-    if np.any(source > sink):
-        count = net.counts.shape[1]
-        graph = sp.csr_array((np.ones(len(source)), (source, sink)), shape=(count, count))
-        if (
-            sp.csgraph.connected_components(graph, directed=True, connection='strong', return_labels=False)
-            != count
-        ):
-            return False
-
-    def constant(node):
-        if isinstance(node, nodes.Const):
-            return True
-        return (
-            isinstance(node, nodes.Ref)
-            and node.name in plan.values
-            and plan.values[node.name].kind in ('input', 'parameter')
-        )
-
-    shapes = {}
-    for k in np.flatnonzero(net.counts[OUT, net.source] > 1).tolist():
-        node = plan.values[requests[k]].node
-        if node is None:
-            return False
-        if isinstance(node, nodes.Binary) and node.op == 'mul':
-            if constant(node.left):
-                node = node.right
-            elif constant(node.right):
-                node = node.left
-        source = net.source[k]
-        if shapes.setdefault(source, node) != node:
-            return False
-    return True
-
-
 class Sparse(MovingTransfers):
     """Connected sets on the sparse integrator from the time `t` on (see the module), a way of a run
     (`ways.py`): one set, or the sets of `sets` in the order of their levels (the run's levels of
@@ -852,12 +811,11 @@ class Sparse(MovingTransfers):
         'sets keys set_levels key alive solver step_cap _history_end _history_rows _drift '
         'plan recorder stores place net recorded flows leg_rows capture stepped layout '
         'following vector direct decided decision_cost unpaid cap_turns setting_names settings '
-        'below constant_requests identifiable levels lower upper faces atol '
+        'below constant_requests levels lower upper faces atol '
         'incidence traffic reads timeless key_times through_stores held_levels '
         'lower_flags upper_flags kept_stores kept_flows node_moves region surfaces deciding switching labels '
         'rank_switches lookup_flows sided _sides_of switch_layers armed_faces first contact_clocks '
-        'contacted contacts band_contacts rest noted jumps slopes parts structure last_carried last_rates held_since '
-        'held_slopes '
+        'contacted contacts band_contacts rest noted jumps slopes parts structure last_carried last_rates '
         'sharing_notes kept_limit limits given answered netted cap_reads kink_cut row _rates_read'
     )
 
@@ -933,13 +891,6 @@ class Sparse(MovingTransfers):
             self.amounts.clock_legs(self.net.connections, place, plan, run.env)
         self.constant_requests = self.held_settings(plan, names) or (
             self.amounts.all_clock and all(len(leg.polynomial) == 2 for leg in self.amounts.clocks.values())
-        )
-        self.identifiable = (
-            self.amounts.single is None
-            and self.net.plain
-            and stores
-            and not (limited or self.amounts.all_clock)
-            and identifiable_network(self.net, layout.requests, plan)
         )
         self.levels = []
         if last > 0:
@@ -1276,16 +1227,14 @@ class Sparse(MovingTransfers):
         tuples of them), which a checkpoint saves: the step and its dense output (`_solution_data`), its
         contacts and those that a look ahead found after it, the end of its history in the recorder, and
         the decision of its segment: the flags of the bounds and the levels that they hold, the switches
-        at rest, the lines of the held rates (`_record`), the branches of the field and of the switches,
+        at rest, the branches of the field and of the switches,
         the switches that a keyed read ranks, the switches that the segment reached, and the limit of the
         step cap of the solver that made the step (`loop.Limit`), which the next solver of the decision
         starts from. None where no step waits without its solver."""
         pending = self.pending
         if pending is None or self.solver is not None or not self.stores:
             return None
-        line = ranks = None
-        if self._held_lines:
-            line = float(self.held_since), tuple(self.held_slopes.tolist())
+        ranks = None
         if self.region.lookups:
             ranks = tuple(
                 (switch_texts(pair), tuple(sorted(flows))) for pair, flows in self.rank_switches.items()
@@ -1302,7 +1251,6 @@ class Sparse(MovingTransfers):
             ('flags', (tuple(self.lower_flags.tolist()), tuple(self.upper_flags.tolist()))),
             ('levels', tuple(self.held_levels.tolist())),
             ('rest', None if self.rest is None else tuple(map(switch_texts, self.rest.pairs))),
-            ('line', line),
             (
                 'branches',
                 tuple((switch_texts(pair), int(sign)) for pair, sign in self.vector.branches.items()),
@@ -1331,9 +1279,6 @@ class Sparse(MovingTransfers):
         self.lower_flags, self.upper_flags = np.array(lower, dtype=bool), np.array(upper, dtype=bool)
         self.held_levels = np.array(found['levels'], dtype=float)
         self.armed_faces = self.faces.armed(self.lower_flags, self.upper_flags, releases=self.held_levels)
-        if found['line'] is not None:
-            self.held_since, slopes = found['line']
-            self.held_slopes = np.array(slopes, dtype=float)
         self.vector.forget()
         self.vector.choose({pairs[text]: sign for text, sign in found['branches']})
         rest = found['rest']
@@ -1347,20 +1292,20 @@ class Sparse(MovingTransfers):
         self._history_span()
 
     def _solution_data(self, solution):
-        """The dense output of a step of the solver as plain data (`kept`): the parts from which
-        `scipy_adapter.step_solution` makes it again (`_output_data`), what the network gave at the start
-        and at the nodes of the step (`CollocationRates`: its samples, whose carried rates are the rates
-        of its legs), and the notes of the rate guard (`rate_guard.mark`)."""
+        """The dense output of a step as plain data (`kept`): the parts that make it again
+        (`_output_data`), what the network gave at the start and at the nodes of the step
+        (`CollocationRates`: its samples, whose carried rates are the rates of its legs), and the notes of
+        the rate guard (`rate_guard.mark`)."""
         samples = tuple(
             (tuple(carried.tolist()), tuple(rates.tolist())) for carried, rates, *_ in solution.samples
         )
         parts, notes = self._output_data(solution)
-        return ('radau', *parts, samples, notes)
+        return parts, samples, notes
 
     def _solution_of(self, data):
         """The dense output of a step again from its plain data (`_solution_data`)."""
-        _, t_old, t, y_old, q, samples, notes = data
-        solution = self._output_of((t_old, t, y_old, q), notes)
+        parts, samples, notes = data
+        solution = self._output_of(parts, notes)
         solution.samples = tuple(
             (np.array(carried, dtype=float), np.array(primary, dtype=float), None)
             for carried, primary in samples
@@ -2474,55 +2419,34 @@ class Sparse(MovingTransfers):
         self.armed_faces = self.faces.armed(self.lower_flags, self.upper_flags, releases=self.held_levels)
         if self.constant_requests:
             self.amounts.held_solution(self.last_carried, self.t)
-        if self._held_lines:
-            self.held_since = self.t
-            self.held_slopes = self._net(self.last_carried)
         return notes
 
-    @property
-    def _held_lines(self):
-        """A stockless pipe can hold a transfer clock but never has stock lines to save or resume."""
-        return bool(self.stores) and self.constant_requests
-
-    def _collocated(self, solution):
-        """Whether the dense `solution` of a step gives the recorder one piece of each value for the
-        whole step from what it computed (`_record`): a step of the solver of a set with stores, whose
-        books sampled the network at its start and at its nodes (`CollocationRates.finish` gives each
-        step of the solver its `samples`, None where they did not). A set with no stores has no solver
-        (its step holds its state); `component.ComponentWay` also has closed forms."""
-        return bool(self.stores) and solution.samples is not None
-
     def _record(self, solution, start, end):
-        """Build the incoming history on its original smooth interval using this installation. A
-        solver's step gives one piece of each value from what it computed (`record.collocated`): a
-        store's dense cubic, through its start and its nodes, and a flow's cubic through what the
-        network gave there (`transfers.CollocationRates`), or where the flow jumped at the start, the
-        quadratic through the nodes that the step integrated (`_collocated`). Another step reads what
-        the network gives on the interval (`record.fitted`)."""
-        samples = solution.samples if self._collocated(solution) else None
-        if self._held_lines:
-            if start == self.held_since:
-                for k in self.kept_stores:
-                    yield self.stores[k], [(start, float(self.held_levels[k]), float(self.held_slopes[k]))]
+        """Build the incoming history on its original smooth interval using this installation. A step of
+        a set with stores gives one piece of each value from what it computed (`record.collocated`): a
+        store's line where its rates hold (`_line`), else its dense cubic, through its start and its
+        nodes, and a flow's cubic through what the network gave there (`transfers.CollocationRates`), or
+        where the flow jumped at the start, the quadratic through the nodes that the step integrated. A
+        set with no stores has no solver (its step holds its state): it reads what the network gives on
+        the interval (`record.fitted`)."""
+        if self.kept_stores and solution.rates is not None:
+            for k in self.kept_stores:
+                yield (
+                    self.stores[k],
+                    [(solution.t_old, float(solution.y_old[k]), float(solution.rates[k]))],
+                )
         elif self.kept_stores:
-
-            def states(times):
-                return np.array([solution(at)[self.kept_stores] for at in times])
-
-            if samples is not None:
-                times = solution.t_old + solution.h * np.concatenate(([0.0], C))
-                columns = collocated(solution.t_old, solution.h, states(times))
-            else:
-                tolerance = np.maximum(self.atol[self.kept_stores], FIT_LEAST_TOLERANCE)
-                columns = fitted(states, start, end, tolerance, [self.stores[k] for k in self.kept_stores])
+            times = solution.t_old + solution.h * np.concatenate(([0.0], C))
+            states = np.array([solution(at)[self.kept_stores] for at in times])
+            columns = collocated(solution.t_old, solution.h, states)
             for k, rows in zip(self.kept_stores, columns, strict=True):
                 yield self.stores[k], rows
 
         if self.kept_flows and not self._composed():
             names = [self.recorded[k] for k in self.kept_flows]
             tolerance = np.array([self.recorder.rate_tolerance(name) for name in names])
-            if samples is not None:
-                rows = np.array([sample[1][self.kept_flows] for sample in samples])
+            if self.stores:
+                rows = np.array([sample[1][self.kept_flows] for sample in solution.samples])
                 columns = collocated(solution.t_old, solution.h, rows, jumps=tolerance)
                 for k, pieces in zip(self.kept_flows, columns, strict=True):
                     yield self.recorded[k], pieces
@@ -2599,23 +2523,21 @@ class Sparse(MovingTransfers):
         return True
 
     def _valid_end(self):
-        """Check the settings before fitting a stockless or closed-form step. A sample
+        """Check the settings before fitting the step of a set with no stores. A sample
         of a later dip could otherwise hide an earlier one. The fit can still find a
         failure inside the checked prefix. Within the crossing tolerance of a contact the
         outgoing side takes over, where the program already gives it. Else the next step
         fails at its start."""
         pending = self.pending
-        coverage = pending.solution.coverage if self.stores else loop.Coverage.NONE
-        if self.constant_requests or self.held_rates:
-            coverage = loop.Coverage.CONSTANT
+        constant = self.constant_requests or self.held_rates
         with self._reading_rates():
             end, problem = loop.valued_end(
                 self._check_rate,
                 pending.start,
                 pending.end,
                 cap=self.run.cap,
-                turns=self.setting_turns if coverage is loop.Coverage.NONE else (),
-                coverage=coverage,
+                turns=() if constant else self.setting_turns,
+                coverage=loop.Coverage.CONSTANT if constant else loop.Coverage.NONE,
             )
         near = pending.ended and pending.end - end <= self.plan.numerics.crossing
         if problem is None or (near and self._written(end)):
@@ -2643,7 +2565,7 @@ class Sparse(MovingTransfers):
         the run there (`loop.rate_failure`)."""
         pending = self.pending
         if self._history_rows is None:
-            if self._collocated(pending.solution):
+            if self.stores:
                 rows = tuple(self._record(pending.solution, pending.start, self._history_end))
                 self._history_rows = math.inf, rows, None
             else:
@@ -2667,7 +2589,7 @@ class Sparse(MovingTransfers):
         if pending is None:
             return False
         after = pending.start if self.recorded_through is None else max(pending.start, self.recorded_through)
-        if after > pending.start and self.t <= pending.end and self._collocated(pending.solution):
+        if after > pending.start and self.t <= pending.end and self.stores:
             return False
         return after < min(t, max(pending.end, self.t))
 
@@ -2828,36 +2750,75 @@ class Sparse(MovingTransfers):
         ) = fields
         self.solver, self.capture = None, capture
 
-    def _closed(self, until):
-        """A segment from the present that a closed form gives, with no step of the solver, as a
-        pending step and its contacts: none here (`component.ComponentWay` has closed forms)."""
-        return None
+    def _straight(self, moving):
+        """Whether each switch of the segment changes one time at most while the stores of the mask
+        `moving` go on at their rates: its sides hold, or are affine in the time and in the stores of
+        the set. A line has no guard of the rates (`rate_guard`), and its reads of a curved switch
+        could miss a side that opens and closes between two of them."""
+        steady = self.vector.steady(self.sided, moving) if self.sided else None
+        still = frozenset(() if steady is None else steady.still)
+        triggers, own = self.run.triggers, {'t', *self.stores}
+        for pair in self.signs:
+            if self._unmoved(pair, still):
+                continue
+            moves = triggers.moving_reads(pair[0]) | triggers.moving_reads(pair[1])
+            if not (moves <= own and all(triggers.is_affine(side, moves) for side in pair)):
+                return False
+        return True
 
-    def _new_solver(self, t, y, until, *, test=True, limit=None):
+    def _line(self, change, until):
+        """The step on the line of the rates `change` at the present state, as far as its first event or
+        `until`, and its events (`loop.line_step`), where the rates hold through the segment: each
+        setting of the set reads only what holds while the stores that move go on (`Vector.steady`), so
+        the sharing of the set gives the same rates at each time. None where a setting moves, where a
+        switch can change more than once (`_straight`), and at a rest, whose rates are an average of two
+        sides."""
+        moving = change != 0
+        if self.rest is not None or not self.vector.hold(self.setting_names, moving):
+            return None
+        if not self._straight(moving):
+            return None
+        sample = self.last_rates
+        self.capture = None
+        with self.run.trial(self.t):
+            step, events = loop.line_step(
+                self.t,
+                self.y.copy(),
+                change,
+                until,
+                (self._faces, self._keys, self._releases, self._switches),
+                counter=self,
+                crossing=self.plan.numerics.crossing,
+                failed=self._failed,
+                breaches=self._breaches,
+            )
+        hold_samples(step.solution, sample, sample[0])
+        return step, events
+
+    def _new_solver(self, t, y, until, *, opening=None, limit=None):
         """A new solver of the segment from the state y at time t toward `until` (`loop.solver`), with
         the first step `last_step`, the rates of its steps (`CollocationRates`) and its step cap
-        (`loop.Cap`). It tests what the connections ask at its start (`test`), as a new segment does;
-        a trial past the end of a kept step does not, as the step tested its end (`lookahead`). The
-        solver that goes on from a kept step with its decision starts from the limit of the step cap of
-        the solver that made the step (`limit`, `kept`), as that solver would have gone on."""
-        opening = []
+        (`loop.Cap`). `opening` is what the field gave at its start (the net rates, `last_rates`), where
+        the segment read it: the first evaluation of Radau, before any step, is that one. The solver that
+        goes on from a kept step with its decision starts from the limit of the step cap of the solver
+        that made the step (`limit`, `kept`), as that solver would have gone on."""
+        if opening is None:
+            opening = self.field(t, y), self.last_rates
+        first = [opening[0]]
 
         def field(at, state):
-            change = self.field(at, state)
-            if not opening:  # Radau's first evaluation, at its start, before any step
-                opening.append((at, self.last_rates))
-            return change
+            return first.pop() if first else self.field(at, state)
 
         # Time-keyed rows remain selected until the scheduled key. The incoming trial
         # may extend through its time band to bracket a simultaneous store bound.
         self.kink_cut = None
         self.solver, self.step_cap = self._integrator(
-            field, t, y.copy(), until, self.atol, test=test, timeless=self.timeless
+            field, t, y.copy(), until, self.atol, test=False, timeless=self.timeless
         )
         self.capture = CollocationRates(
             self.solver,
             lambda: self.last_rates,
-            opening[0],
+            (t, opening[1]),
             legs=itemgetter(0),
             again=self._sample,
             missed=self._missed,
@@ -2893,16 +2854,16 @@ class Sparse(MovingTransfers):
             self._pay_decision()
             self.below = False
             limit, self.kept_limit = self.kept_limit, None
-            closed = self._closed(until) if self.rest is None else None
-            if closed is not None:
-                self._test_requests(self.t, self.y)  # the start of the segment, which it evaluated
-                self.pending, self.contacts = closed
+            opening = self.field(self.t, self.y), self.last_rates
+            self._test_requests(self.t, self.y)
+            line = self._line(opening[0], until)
+            if line is not None:
+                self.pending, self.contacts = line
                 self.band_contacts = []
                 self._history_span()
-                self._valid_end()
                 self.next_course()
                 return
-            self._new_solver(self.t, self.y, until, limit=limit)
+            self._new_solver(self.t, self.y, until, opening=opening, limit=limit)
         solver = self.solver
         # The timeline opens its next window: the solver goes on toward its new bound. Radau stops
         # exactly at its bound: where only the window of the run ended there, the accepted state, the
@@ -2920,11 +2881,10 @@ class Sparse(MovingTransfers):
     # the step.
 
     def _faces(self, solution, start, end, y):
-        """The stores that reach or leave a bound on the step (`armed_faces`, by the band rule): on the
-        lines of their held rates where the requests hold through the segment (`constant_requests`: the
-        record and the cut put the stores on them), else on the dense output of the step."""
-        if self._held_lines:
-            return self.armed_faces.on_lines(self.held_since, self.held_levels, self.held_slopes, start, end)
+        """The stores that reach or leave a bound on the step (`armed_faces`, by the band rule): on their
+        lines where their rates hold (`_line`), else on the dense output of the step."""
+        if solution.rates is not None:
+            return self.armed_faces.on_lines(solution.t_old, solution.y_old, solution.rates, start, end)
         return self.armed_faces.crossings(solution, start, end, y)
 
     def _keys(self, solution, start, end, y):
@@ -3063,11 +3023,11 @@ class Sparse(MovingTransfers):
         """Commit the next step: the stores and the rates of the set move through it. The rest of a step
         that a moment kept (`cut`: it booked the start of the step) that ends with no contact (a kink of
         its sharing is none: `_kinks`) goes on with the decision of its segment (`kept`), as a step of a
-        solver that no moment cut goes on with its own, and its stores stay on the lines of their held
-        rates (`_record`). Any other end of a step decides again."""
+        solver that no moment cut goes on with its own, and so does a line (`_line`). Any other end of a
+        step decides again."""
         pending = self.pending
         end, y, ended = pending.end, pending.y, pending.ended
-        kept = self.solver is None and pending.start < self.t
+        kept = self.solver is None and bool(self.stores)
         self.advance(end)
         self.pending, self._history_rows, self._drift = None, None, None
         self.next_course()
@@ -3097,7 +3057,7 @@ class Sparse(MovingTransfers):
         pending = self.pending
         if pending is None or pending.ended or not t <= pending.end < through:
             return
-        kept_step = self.solver is None and self.capture is None and self._collocated(pending.solution)
+        kept_step = self.solver is None and self.capture is None and bool(self.stores)
         if self.solver is None and not kept_step:
             return
         limit = min(through, self.run.limit)
@@ -3106,7 +3066,7 @@ class Sparse(MovingTransfers):
         snapshot = self._snapshot()
         try:
             if kept_step:
-                self._new_solver(pending.end, pending.y, limit, test=False, limit=self.kept_limit)
+                self._new_solver(pending.end, pending.y, limit, limit=self.kept_limit)
                 self.first = pending.start  # the progress rule reads the start of the kept step
             while self.pending.end < limit and not self.pending.ended:
                 self.pending = None
@@ -3231,10 +3191,6 @@ class Sparse(MovingTransfers):
                 self._undecide()
                 self.kept = self.kept  # the numbers that a way made again from the data holds
                 return
-            if self._held_lines:
-                # Its stores move on the lines of their held rates (`_record`): the next step starts
-                # on them, not on the sum of the steps of the solver, which differs by round-off.
-                self.y = self.held_levels + self.held_slopes * (self.t - self.held_since)
             self._history_rows = None
             self.pending = None
             self.next_course()
@@ -3316,6 +3272,14 @@ class Sparse(MovingTransfers):
         with self._reading_rates():
             return float(self._read_values(t, y)[0][self.row[name.rsplit('.', 1)[0]]])
 
+    def linear(self, store):
+        """The line of a store through the next step, where its rates hold (`_line`), else None."""
+        solution = None if self.pending is None else self.pending.solution
+        if solution is None or solution.rates is None:
+            return None
+        k = self.place[store]
+        return float(solution.y_old[k]), float(solution.rates[k]), float(solution.t_old)
+
     def _present_state(self):
         """The state of the stores, as the step stands."""
         return self.y
@@ -3326,7 +3290,7 @@ class Sparse(MovingTransfers):
 
     def motion(self, weights):
         """How the sum of the stores of `weights` ({store: weight}) moves inside the next step, from
-        its dense output (`continuous/dense.py`, `_motion_of`), which the run reads as it is: the
+        its dense output (`continuous/dense.py`), which the run reads as it is: the
         function of a piece (`Way.motion`). Before a step is made the stores hold."""
         rows, w = self._weighted(weights)
         forms = {}

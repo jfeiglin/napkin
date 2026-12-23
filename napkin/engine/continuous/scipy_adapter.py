@@ -18,6 +18,7 @@ part of SciPy. This module holds each of them, behind a function whose text is i
 - `fast_reads` and `step_solution`: the solution of the last step of a solver, and the solution of a step
   of Radau made again from its parts with no solver, each of which gives its value at one time with less
   work than SciPy's, the same floats (`_Solution`);
+- `line_solution`: the solution of a step on a line, which no solver takes;
 - `Sided`: SciPy's Radau, whose difference of the Jacobian takes, where the rates have no value at the
   state that it perturbs, the perturbation of the other sign;
 - `accepted_rates`, `rates_at` and `place`: the rates at the state that a solver accepted, an evaluation
@@ -161,6 +162,13 @@ def step_solution(t_old, t, y_old, q):
     return _Solution(t_old, t, y_old, q)
 
 
+def line_solution(t_old, t, y_old, rates):
+    """The solution of a step on a line from `t_old` to `t`: the state `y_old` at its start, plus the time
+    since then times its `rates`. It reads as the solution of a step of Radau whose polynomial is that
+    line (`Q`), and `rates` tells it from one, which has none (`_Solution`)."""
+    return _Line(t_old, t, y_old, rates)
+
+
 def fast_reads(solution):
     """`solution`, the solution of the last step of a solver (`dense_output()`: the same object until its
     next step, which the engine keeps its notes on, and which the solver reads at the nodes of that
@@ -177,6 +185,8 @@ class _Solution(RadauDenseOutput):
     (`np.cumprod`), each the one before times x, as here, and their product with Q by `np.dot`, as here.
     At an array of times, SciPy's."""
 
+    rates = None  # the rates of a step on a line (`_Line`)
+
     def __call__(self, t):
         if not isinstance(t, float):
             return super().__call__(t)
@@ -184,6 +194,19 @@ class _Solution(RadauDenseOutput):
         found = np.dot(self.Q, np.array((x, x * x, x * x * x)))
         found += self.y_old
         return found
+
+
+class _Line(_Solution):
+    """The solution of a step on a line (`line_solution`)."""
+
+    def __init__(self, t_old, t, y_old, rates):
+        q = np.zeros((len(y_old), len(C)))
+        q[:, 0] = (t - t_old) * rates
+        super().__init__(t_old, t, y_old, q)
+        self.rates = rates
+
+    def __call__(self, t):
+        return self.y_old + self.rates * (t - self.t_old) if isinstance(t, float) else super().__call__(t)
 
 
 class Sided(Radau):
@@ -252,7 +275,7 @@ def rates_at(solver, t, y):
 
 def place(solver, t, y, rates, solution):
     """Put `solver` at the state y at the time t, with the rates `rates` there, after a step from where it
-    stands that it did not take, whose dense solution is `solution` (`step_solution`): the line of
+    stands that it did not take, whose dense solution is `solution` (`line_solution`): the line of
     `loop.accept_step`. Its next step starts there, as after a step that it accepted: Newton's iteration
     starts at `solution`, the control of the step size forgets the error of its last step (as at a first
     step), and the Newton factors go, as each holds 1/h. The Jacobian stays. At the end of its interval

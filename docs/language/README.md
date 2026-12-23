@@ -291,7 +291,7 @@ these meanings, and only these terms for these concepts.
 | **edit** | A change of an input or a value that a run applies at a breakpoint or before the run. |
 | **breakpoint** | A place where a run stops. |
 | **checkpoint** | The saved state of a run at a breakpoint. |
-| **method** | The engine part that calculates one connected set of stocks (a `Way` in the code: Lines, Family, Component, Sparse, Declared, MovingDeclared). |
+| **method** | The engine part that calculates one connected set of stocks (a `Way` in the code: Lines, Family, Sparse, Declared, MovingDeclared). |
 | **study** | A group of runs, for example the samples of a Monte Carlo calculation. |
 
 The keyword `record` also declares evidence (`record survey: assumption "…"`). This reference always

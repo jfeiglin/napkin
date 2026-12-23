@@ -36,6 +36,8 @@ events of a step) and its booking. The loop owns what is the same for every meth
   segment;
 - the progress rule: a segment whose first event is at its start stops the run with the kind
   `no_progress`;
+- the step of a segment whose rates hold (`line_step`): the line of its rates, as far as its first
+  event, by the same rules and with no solver;
 - the shape of a pending step (`Step`).
 """
 
@@ -68,13 +70,13 @@ from .scipy_adapter import (
     accepted_rates,
     end_at,
     fast_reads,
+    line_solution,
     next_step,
     place,
     rates_at,
     restart_newton,
     retry_shorter,
     snapshot,
-    step_solution,
 )
 
 # What an evaluation of the rates raises where it fails: a value that cannot be evaluated, a setting that
@@ -475,9 +477,7 @@ def _line(solver, length, capture):
     end, unvalued = valued_end(read, start, min(start + length, solver.t_bound))
     if unvalued is not None and end == start:
         raise rate_failure(start, unvalued) from None
-    q = np.zeros((len(y), 3))
-    q[:, 0] = (end - start) * rates
-    solution = step_solution(start, end, y, q)
+    solution = line_solution(start, end, y, rates)
     place(solver, end, solution(end), rates if unvalued is not None else there, solution)
     if capture is not None:
         capture.line(solution)
@@ -601,7 +601,6 @@ def accept_step(
         raise SimulationError(failed(start, stall_reason(crossing, counter.brief_from)), kind='chattering')
     if end < solver.t_bound and not taken.line:
         counter.last_step = float(next_step(solver))
-    y = solution(end)
     events = _events(taken, solver.y, watches, breaches)
     cut = min((at for at, _, _ in events), default=end)
     kinks = [event for event in events if event[2] == KINK and event[0] < end]
@@ -610,8 +609,7 @@ def accept_step(
     stops = again and cut < end - crossing and capture is not None and capture.stops(solution, cut)
     if again and (kinks or stops):
         taken = _again(solver, taken.held, cut, solution, guard, crossing, capture)
-        start, end, solution = taken.start, taken.end, taken.solution
-        y = solution(end)
+        end, solution = taken.end, taken.solution
         # The step taken again ends where the solver stands: at the kink or the breach that it was taken
         # to (its solution there can differ from the first by a roundoff, and hide a breach from the
         # watch), short of it, or at an event of another kind that it finds.
@@ -621,16 +619,35 @@ def accept_step(
             events = ends
     if capture is not None:
         capture.finish(solution)
-    ended = any(kind != KINK for _, _, kind in events)
-    if not ended and accepted is not None and taken.unvalued is None:
+    if accepted is not None and taken.unvalued is None and all(kind == KINK for _, _, kind in events):
         accepted(end, solver.y)
-    if events:
-        end = min(at for at, _, _ in events)
-        y = solution(end)
+    return _ended(taken, events, first, failed), events
+
+
+def _ended(taken, events, first, failed):
+    """The pending `Step` of the step `taken` with its `events`, the first of which ends it, by the
+    progress rule."""
+    ended = any(kind != KINK for _, _, kind in events)
+    end = min((at for at, _, _ in events), default=taken.end)
     if ended and end <= first:
         at_start = [event for event in events if event[0] <= end]
         raise SimulationError(failed(end, 'Integration made no progress', at_start), kind='no_progress')
-    return Step(start, end, solution, np.array(y, dtype=float), ended), events
+    y = np.array(taken.solution(end), dtype=float)
+    return Step(taken.start, end, taken.solution, y, ended)
+
+
+def line_step(t, y, rates, until, watches, *, counter, crossing, failed, breaches):
+    """The step of a segment whose `rates` hold from the state `y` at the time `t` as far as its first
+    event, or to `until`, as `accept_step` gives one, with its events. Its stores move on the line of the
+    rates, so there is nothing to integrate, and no solver takes it."""
+    solution = line_solution(t, until, y, rates)
+    solution.coverage = Coverage.CONSTANT
+    taken = Taken(t, until, solution, None, True)
+    events = _events(taken, solution(until), watches, breaches)
+    step = _ended(taken, events, t, failed)
+    if stalled(counter, t, step.end, crossing):
+        raise SimulationError(failed(t, stall_reason(crossing, counter.brief_from)), kind='chattering')
+    return step, events
 
 
 def _again(solver, held, cut, solution, guard, crossing, capture):

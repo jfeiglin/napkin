@@ -1,8 +1,8 @@
 """The books of the stocks: the one level of each stock, and what that level misses
 (docs/design/decisions.md, change 37).
 
-The level of a stock is the float of its method: the state of its integrator, the line of a line
-method, the closed form of Component (`Way.level_at`). An assignment stores a float, and a move takes
+The level of a stock is the float of its method: the state of its integrator, or the line of a line
+method (`Way.level_at`). An assignment stores a float, and a move takes
 one float from its source and gives the same float to its destination (`moment.py`). The amounts of
 the legs make no level: the books read them to test the levels.
 

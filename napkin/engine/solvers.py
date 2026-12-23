@@ -1,6 +1,6 @@
 """The rate of a step of SciPy's Radau, which the numerical methods share.
 
-Each moving method (Sparse, which Component is, and MovingDeclared) drives a `scipy.integrate.Radau`
+Each moving method (Sparse and MovingDeclared) drives a `scipy.integrate.Radau`
 of the integration loop (`continuous/loop.py`) one step at a time. `radau_rate` gives the rate of
 the solution of one step at a time of the step (`tests/engine/test_radau_helpers.py` checks it against
 closed forms). The private parts of SciPy that the loop uses, such as a step taken again from its

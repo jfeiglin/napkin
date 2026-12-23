@@ -10,13 +10,13 @@ pieces of each value of a run:
   pieces of its set while it moves and holds its value after.
 - **A store and the actual rate of a flow** take their pieces from the accepted steps of their set
   (`sparse.py`), as the run makes them. A solver's step gives one piece of each value from what the
-  step computed, and the record reads no rate again (`collocated`). A closed form of Component
-  (`continuous/kernels.py`) and a set with no stores give pieces with a `Curve`
+  step computed, and the record reads no rate again (`collocated`): a line of each store and a
+  constant of each flow where the rates of the set hold (`loop.line_step`). A set with no stores gives
+  pieces with a `Curve`
   (`napkin/program/record.py`): the value follows a Chebyshev series of degree `FIT_DEGREE` over the
   piece, within the tolerance of the value, and a piece is cut in two until it does; a fit that comes
   out a line of a slope other than zero is a series of degree one, since its slope is the fit's over
-  its span (`fitted`). So a closed form of constant rates gives a store one piece, a line, and a flow
-  one constant piece. The state that a step starts from opens its pieces, so a settled bound is a
+  its span (`fitted`). The state that a step starts from opens its pieces, so a settled bound is a
   jump.
 - **The family** (`family.py`) gives exact lines: a piece of each store and of each actual rate at
   each change of its line, and a piece of a request or a capacity that is a formula at each change
@@ -30,7 +30,7 @@ pieces of each value of a run:
   the values that `needed` finds for those rates), as the rate follows its formula; the record
   publishes the rate, not the values that it reads. Such a fit follows the rules below.
 - **A request or a capacity written as a formula** is a rate: its reader gives at each time the value
-  that the step in force there used. A way that moves (`way.MovingTransfers`: Sparse, Component and
+  that the step in force there used. A way that moves (`way.MovingTransfers`: Sparse and
   MovingDeclared) holds the sides of its switches and the entries of its moving keyed reads through a
   segment, also inside the band of a switch (docs/language/numerics.md, "The band rule"). At each
   decision where those that a rate reads change, it notes them in an entry `side` of the trace

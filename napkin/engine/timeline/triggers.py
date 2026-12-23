@@ -77,7 +77,7 @@ incoming trajectory must satisfy the comparison's band at the canonical moment. 
 without a physical crossing can still change the comparison at the edge of its band. The window
 is cut at the ends of the steps of the sets that it reads
 (`breaks`), and each piece is read from the form of their solutions (`motion`,
-`continuous/dense.py`: the cubic of a step of Radau's dense output, the closed form of compartments,
+`continuous/dense.py`: the cubic of a step of Radau's dense output,
 or a line). The form gives the rate of d at the start of the piece, how far that rate can move over
 the piece, and the most that d can move over it (the bound on its rate over the piece, integrated
 over the piece), so:
@@ -1879,8 +1879,8 @@ class Triggers:
                     start = self.path_side(left, now) - self.path_side(right, now)
                     linear = strict and (
                         self._linear(moving)
-                        and self._is_affine(left, moving)
-                        and self._is_affine(right, moving)
+                        and self.is_affine(left, moving)
+                        and self.is_affine(right, moving)
                     )
                     end = self.side(left, until) - self.side(right, until) if linear else None
                 except (TypeError, ValueError):
@@ -2520,7 +2520,7 @@ class Triggers:
             def reached():
                 return self.run.ways.instance_of(name).incoming_level(name, located)
 
-            if self._is_affine(left, moving) and self._is_affine(right, moving):
+            if self.is_affine(left, moving) and self.is_affine(right, moving):
                 slope = self._weights(left, moving, t).get(name, 0.0) - self._weights(right, moving, t).get(
                     name, 0.0
                 )
@@ -2745,7 +2745,7 @@ class Triggers:
         way is asked one time in a search for the motion of its part (`asked`, `_Asked`)."""
         plan, ways = self.plan, self.run.ways
         still = self._still(moving)  # which parts hold, for the forms of the sides (`_form`)
-        if not (self._is_affine(left, moving) and self._is_affine(right, moving)):
+        if not (self.is_affine(left, moving) and self.is_affine(right, moving)):
             raise SimulationError(
                 f'the first contact of {spelled} cannot be certified: a side is no sum of what moves '
                 'between moments with weights that hold between them (it multiplies, divides by or '
@@ -2832,7 +2832,7 @@ class Triggers:
 
         return dict(self._kept(('weights', node, frozenset(moving), t), find))
 
-    def _is_affine(self, node, moving):
+    def is_affine(self, node, moving):
         """Whether a node is affine in the moving names `moving` (`_affine`). Found one time, until
         what it read changes (`kept`): it read what the table of the parts that hold read
         (`_still`), and the members that it consulted itself."""

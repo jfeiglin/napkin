@@ -1,6 +1,6 @@
-# The six methods
+# The five methods
 
-Each connected set runs on one of six methods. A method implements the operations of
+Each connected set runs on one of five methods. A method implements the operations of
 `Way` in `napkin/engine/timeline/way.py`. Every method takes the same constructor arguments
 `(run, sets, values, t, keys, saved)`.
 
@@ -17,8 +17,8 @@ Each connected set runs on one of six methods. A method implements the operation
 `Way.answers_at` names the rows of an allocation. `Ways.publish` gives them and their endpoint
 totals to `Run.share`. A partial update on held lines includes unchanged neighbours in those totals.
 `Recorder.anchors` starts the selected rate histories at accepted allocations. A trial or a read
-cannot publish a rate. For field readers outside simulation (`napkin/engine/field.py`), Sparse and
-Component also give the stock derivatives at a state through `rates(t, y)`. This leaves the instance
+cannot publish a rate. For field readers outside simulation (`napkin/engine/field.py`), Sparse
+also gives the stock derivatives at a state through `rates(t, y)`. This leaves the instance
 as it was and spends no evaluation budget.
 
 ### Installation and recording
@@ -31,7 +31,7 @@ checkpoint. Each schedule determines when a moment receives its rates and histor
 |---|---|---|
 | `HELD` | Family, Lines, Declared | A sharing starts lines. Their rates hold until the next change. |
 | `EAGER` | MovingDeclared | Solve and prepare the incoming history before a stage can change its inputs. |
-| `DEFERRED` | Sparse, Component | Sample the incoming rates and book transfers. Keep the curve until the step ends or its accepted prefix is needed. |
+| `DEFERRED` | Sparse | Sample the incoming rates and book transfers. Keep the curve until the step ends or its accepted prefix is needed. |
 
 `HeldLines` owns line reads, contacts and held transfers. `MovingTransfers` owns the producer
 window, integrator setup and accepted step, including retries and the setting watch. The solver
@@ -57,13 +57,7 @@ reads. The method of a set depends on the other sets that it meets, so `Ways.pla
 2. A pipe with no stock at either end runs on Sparse when its inputs move, else on Lines.
 3. A set whose rates do not move runs on Family when it has one directed flow and no endpoint
    settings. Any other such set runs on Lines.
-4. A set whose rates move runs on Component when all its flows are directed (no route, no flow with
-   legs) and no keyed read or dynamic read that it reads moves, at any size and with any endpoint
-   settings. Each of its segments takes a closed form where one holds, and the integration loop of
-   Sparse runs the others ([Component](#component)). A closed form holds each read as one number
-   through its segment. A dynamic read moves when what its members project moves, for example the
-   actual rates of the flows of an endpoint (`Plan.dynamic_moves`).
-5. Any other set whose rates move runs on Sparse.
+4. A set whose rates move runs on Sparse.
 
 An endpoint setting is a capacity or a request of an `outflow` or an `inflow`, or a stage statement
 that sets one (`Plan.settled`).
@@ -89,7 +83,7 @@ This package has one set of each method. Its `units.json` declares the litre:
 ```
 
 ```scn
-scenario "Six methods"
+scenario "Five methods"
     horizon 10 h
 
 pipe:
@@ -143,7 +137,7 @@ The plan lists each set with its method:
 import napkin
 from napkin.engine.timeline import Plan
 
-model = napkin.load_scenario('six')  # the folder of the package
+model = napkin.load_scenario('five')  # the folder of the package
 for found in Plan.of(model.program, model.configuration).sets:
     print(found.way, found.moves, found.flows)
 ```
@@ -152,7 +146,7 @@ for found in Plan.of(model.program, model.configuration).sets:
 | --- | --- | --- |
 | `pipe` | Family | One directed flow, a constant request, no endpoint settings. |
 | `junction` | Lines | Two flows share an endpoint with a capacity. |
-| `tank` | Component | The request reads the moving stock. |
+| `tank` | Sparse | The request reads the moving stock. |
 | `basin` | Sparse | The request moves, and the flow is a route. |
 | `provider` | Declared | A solver owns the flow, and its problem reads nothing that moves. |
 | `mover` | MovingDeclared | The solver's constraint reads the moving stock. |
@@ -212,72 +206,9 @@ the trace. Where they have none, any rate holds and none is the greatest: the ru
 stocks and the flows (`sharing_undetermined`). A request at an endpoint that a route meets has no
 answer either (`sharing_undefined`).
 
-## Component
-
-`napkin/engine/timeline/component.py` gives one connected set whose rates move and whose flows are
-directed. It is Sparse (below), with one difference: at the start of each segment,
-`kernels.Classifier` reads the structure of the segment, and where it proves one of two closed forms,
-that form gives the segment, with no step of a solver (`ComponentWay._closed`):
-
-1. **Affine.** When every rate, request and capacity stays constant through the segment, those of the
-   endpoints that its flows meet too, each stock is a straight line, exactly. The rates of the line
-   are those that local sharing gives at the start of the segment, so an endpoint capacity that binds
-   there binds through the segment.
-2. **Compartments.** When the moving stocks form a positive linear system of compartments, and no
-   endpoint that the flows meet has a setting, the segment is the matrix exponential of the system
-   (`kernels.MatrixExponential`), exactly. A stock whose rate reads no stock is a line. No size of
-   the system decides it: the closed form holds at any number of stocks, as its mathematics does
-   (its cost: docs/design/measurements.md).
-
-A rate that reads only stocks that stay constant is constant. A stock stays constant where no flow
-that meets it can carry (`Classifier.carriers`). A flow whose rate is proved zero carries nothing,
-unless local sharing raises it: an empty stock passes on what its outflows ask, a full stock what its
-inflows ask, and the request of an endpoint raises the flows that it meets.
-
-A stock on a straight line can drive the rate of another stock. The sign check includes those
-drivers, even when their own rates are constant. A descending driver without a bound at zero can
-make a directed request negative. Where the sign cannot be proved for the segment the integration
-loop checks the request along the trajectory. The proof of a zero lower bound also requires an
-inward or zero rate at zero, whatever the inventory tolerance.
-
-The exponential uses a scaled constant column and the corresponding weight in the initial vector.
-A block with zero initial velocity keeps its initial levels exactly.
-
-A closed form moves no stock that the segment holds on a bound (`kernels._moves_held`). A segment
-holds a stock with a flag, and local sharing reads the flags at each time of the segment: they give
-each rate of the record. A closed form that moved a held stock would have the right levels and a
-flag that holds no more. The loop integrates such a segment, and ends it where the stock leaves the
-band of its bound ([Sparse](#sparse)). The next segment starts with the stock free, and can be a
-closed form. In a chain of linear compartments of which only the first holds something at the
-start, each other stock starts on its lower bound: the loop integrates until the first of them
-leaves the band of its bound, and one closed form gives the rest of the run.
-
-A closed form of compartments takes each flow at its own form, and keeps the shares that local
-sharing gave at its start. At a held stock, local sharing clips the flows, or a pull or a push
-raises one to its capacity, and where a flow there moves with the state, the shares move too: the
-stock keeps its level, but its flows deliver other rates. So no closed form of compartments holds
-where local sharing gives a flow at a group of held stocks another rate than it asks, bit for bit,
-and a flow at that group moves (`kernels._shares_held`). The held stocks that a flow joins are one
-group, as a pull or a push passes through a held stock. The loop integrates such a segment. Where
-each flow at the group carries what it asks, the zero rows of the group balance what its flows ask
-at every state of the segment, and the closed form holds. An affine segment keeps the rates of its
-start, and the flags hold a stock only where its rate is zero there, so it moves no held stock.
-
-A closed form ends at the horizon or where a stock reaches a bound. A moment of the run that does not
-change the set keeps the rest of the closed form, as it keeps the rest of a step of the loop, a later
-moment inside it leaves the set as it stands, and a run resumed from such a moment does the same
-(`Sparse.cut`, `Sparse.stands`, `Sparse.kept`). The next segment starts from the state at the end of
-the closed form, with its decision where no contact ends the closed form there (`Sparse.step`).
-Else the integration loop integrates the segment, as on Sparse: with the field of Sparse, its local
-sharing at the bounds (`network.Instant.settle`), and the rules of the loop (`continuous/loop.py`).
-
-The closed forms read the formulas of a component with one generated program
-(`napkin/expressions.py` `compile_program`). Where a closed form reads a formula that has no value
-there, on a side that a rate does not take, the loop integrates the segment.
-
 ## Sparse
 
-`napkin/engine/timeline/sparse.py`. A set whose rates move runs here when it is no Component, with
+`napkin/engine/timeline/sparse.py`. A set whose rates move runs here, with any flows and
 any number of stocks ([change 3](../design/decisions.md#change-3)). Sets whose settings read the moving rates of
 another set integrate together, level by level.
 
@@ -286,8 +217,21 @@ another set integrate together, level by level.
 - Where rule E gives a part a state with a note, the trace shows the note at the start of the segment,
   with the rates that the segment starts from: an entry `settle` of a flow of the part. A note that
   the trace shows at a time does not show again at that time (`Sparse._noted_sharing`). The steps
-  inside the segment do not show notes. Component does the same.
+  inside the segment do not show notes.
 - SciPy's Radau integrates it, with the sparse pattern of its Jacobian.
+- **A line.** Where no setting of the set reads a value that can change in the segment (a stock that
+  moves, the time, a rate or a result that moves, a keyed or a dynamic read), the rates hold, so each
+  stock is a straight line and there is nothing to integrate. The step is then that line, with no
+  solver (`Sparse._line`, `loop.line_step`). `Vector.hold` finds this from the dependencies of the
+  settings and from the stocks that move at the start of the segment, so it holds for a set of any
+  form. The step goes to its first event (a bound, a switch, a key), or to the end that the run asks
+  for. Its events, its watch of the settings, its books and its record are those of each other step.
+  A line with no event leaves the decision of its segment as it is, and the next step goes on with it.
+  A condition that the settings read can still change on the line. The step is a line only where each
+  such condition compares sides that hold or that are straight in the time and in the stocks of the
+  set, so that it changes one time at most (`Sparse._straight`, with the test of the search ahead,
+  `Triggers.is_affine`). A curved one can be true for a short time between two reads of the step, so
+  the solver takes that segment, and its guard finds a window of the time of any length.
 - The flags of the bounds hold through a segment. A segment ends where a stock reaches a bound, where
   a stock leaves a bound, or where a keyed read selects another member, or none below its first key.
 - A moment or an event inside the band of a switch that the step through its time held on a side
@@ -295,8 +239,8 @@ another set integrate together, level by level.
   switch, also where the moment builds the set again, and the switch changes at its root
   ([Branches](#branches-and-the-comparison-band), `Run.hold_sides`). Where the moment stops or turns
   the motion, the segment starts on the band. A stock that moves toward its bound inside the band of
-  the bound has the same rule ([Bounds inside a step](#bounds-inside-a-step)). Component and
-  MovingDeclared do the same.
+  the bound has the same rule ([Bounds inside a step](#bounds-inside-a-step)).
+  MovingDeclared does the same.
 - A step ends where local sharing changes which limit binds (`Sparse._kinks`): where the rates meet a
   capacity, a request or a floor of a flow, or a capacity or a request of an endpoint that several
   flows meet, after they were away from it by more than its band. The rates are continuous there and
@@ -307,7 +251,7 @@ another set integrate together, level by level.
   that the rates meet at the start of a step makes no event there, and one that they meet for hours
   ends no step ([numerics.md](../language/numerics.md#the-band-rule)). Where a request that is a line
   on the clock meets a hard limit that is a line on the clock, the time is exact
-  (`MovingTransfers.capacity_turns`). Component does the same on the loop.
+  (`MovingTransfers.capacity_turns`).
 - A failure of the solver stops the run, and so do 1,000 accepted steps in a row each shorter than
   the crossing tolerance (`chattering`).
 - A trial state of a step never stops the run (`loop.accept_step`). Where the rates have no value at
@@ -323,8 +267,8 @@ another set integrate together, level by level.
   step, which has no rates at its start, stops the run (`loop.rate_failure`): with the kind of its
   failure, `evaluation` where the failure has none. A difference of the Jacobian next to a state at
   which the rates have a value takes the side of that state that has one
-  (`scipy_adapter.Sided`). Component and MovingDeclared do the same.
-- A step that no solver made (a set with no stocks, a closed form of Component) ends at the first
+  (`scipy_adapter.Sided`). MovingDeclared does the same.
+- A step of a set with no stocks, which no solver makes, ends at the first
   time at which the network gives no rates (`Sparse._valid_end`). The engine reads the rates of such a
   step only for the record. Where the record fits them from samples, the first sample that has no
   value starts the search; one read at the end of every such step does too, as the last node of a
@@ -434,7 +378,7 @@ state of a step, by the solver of the set. The engine does not trace these trial
   (`method_cannot_hold`).
 
 Each evaluation of the rates is a whole solve. The set has no limit of size: each evaluation counts
-against `Numerics.max_evaluations`, as on Component and Sparse, and a run that passes it stops with the
+against `Numerics.max_evaluations`, as on Sparse, and a run that passes it stops with the
 failure kind `evaluation_budget`.
 
 A problem that reads a rate or a result of another set that moves follows that set
@@ -452,7 +396,7 @@ A problem that reads a rate or a result of another set that moves follows that s
 
 | Method | Absolute tolerance of a stock | Relative tolerance |
 | --- | --- | --- |
-| Component, Sparse, MovingDeclared | `atol_factor` times the scale of the stock | `rtol` |
+| Sparse, MovingDeclared | `atol_factor` times the scale of the stock | `rtol` |
 
 The scale of a stock is its declared `scale`, or else 1 in its unit.
 
@@ -460,7 +404,7 @@ The scale of a stock is its declared `scale`, or else 1 in its unit.
 
 | Method | What the step cap does | Where |
 | --- | --- | --- |
-| Component, Sparse, MovingDeclared | The interval at which the engine reads the conditions and the field inside a long step. It does not limit the steps of the solver. | `loop.Cap`, `loop.reads` |
+| Sparse, MovingDeclared | The interval at which the engine reads the conditions and the field inside a long step. It does not limit the steps of the solver. | `loop.Cap`, `loop.reads` |
 
 The control of the error of the solver decides its steps. Inside a step longer than the cap:
 
@@ -469,7 +413,7 @@ The control of the error of the solver decides its steps. Inside a step longer t
    the engine does not use the step, and tries again from its start with a shorter limit. The engine
    reads at each half of the cap on the clock of the run, so a resumed run reads at the same times.
    It compares the stores that no bound holds, and each held store that the field moves off its
-   bound there; on MovingDeclared, also the amount of each leg. On Component and Sparse, where no
+   bound there; on MovingDeclared, also the amount of each leg. On Sparse, where no
    rate of the set reads the time and the solution does not move in the step, the field is the same
    at each half of the cap, so one read stands for all of them. There, a read calculates again only
    the settings that read a value that can move in the step (a store that moves, the time, a rate, a
@@ -499,10 +443,8 @@ rate that holds. `rate_guard.turning_times` binds the selected branch and those 
 and cubic calculations. Higher degrees use exact Bernstein subdivision of the derivative.
 The extrema schedule reads. The settings themselves determine whether the run stops.
 The same schedule covers intervals without solver nodes, including direct flows. The
-engine checks these times in order before fitting the rate history. A closed form with
-no clock inputs already proves the signs throughout its segment, so it needs no grid.
-With clock inputs, Component can still omit the grid if the same classifier proves
-that every raw setting holds its value throughout the segment.
+engine checks these times in order before fitting the rate history. On a line of Sparse no
+setting changes, so a read at each end is enough (`Coverage.CONSTANT`).
 A mixed clock and stock expression has only the regular observation guarantee.
 
 After a fall to the cap, the solver waits before it tries a longer step again. The wait doubles with
@@ -646,7 +588,7 @@ One step never mixes two branches:
 - Only a located switch changes a branch. The trial states of a moving declared solver and the
   problem that it forms read the held branches (`Run.in_region`), never a fresh decision at each time.
 
-Component, Sparse and MovingDeclared supply the same information to these functions. Family, Lines
+Sparse and MovingDeclared supply the same information to these functions. Family, Lines
 and Declared have no moving rate, so their branches change only at moments. No switch of their rates
 moves (a set whose switch moves is not theirs: `method_cannot_hold`), so at a moment each switch of
 their rates is at rest, and inside its band its two sides are equal.
@@ -671,7 +613,7 @@ its two ends:
   the band on the inside, the first arrival at the bound (the band rule of `locate.first_change`). So
   a cubic that turns outward by less than the band, as a cubic fitted at a contact can, is no event. A
   stock held on its bound watches the edge of that band on the inside: past it, the stock is no longer
-  on its bound (`StockFaces.armed`). Sparse, MovingDeclared and the Radau steps of Component use these
+  on its bound (`StockFaces.armed`). Sparse and MovingDeclared use these
   bands.
 - **Toward a bound inside its band.** Where the run arrives at a moment or at the event of a set, before
   anything there changes the state, it keeps each free stock that the step through that time moves
@@ -688,9 +630,9 @@ its two ends:
   changed. A checkpoint saves the kept stocks (`saved.py`). Every method does this.
 - **On a held line** (`napkin/engine/allocation.py`, `StockFaces.contact`). The time of the next
   physically distinct bound, in closed form (`locate.Line`). A residue inside the band, already on its
-  bound, cannot give the same root again. Family, Lines, Declared and Component use it for a stock on
-  a line. Sparse, where the requests of a segment hold, watches its stocks on the lines of their held
-  rates, as its record holds them (`ArmedFaces.on_lines`): a tank at 5 L that drains at 2 L/h reaches
+  bound, cannot give the same root again. Family, Lines and Declared use it for a stock on
+  a line. A step of Sparse that is a line watches its stocks on that line
+  (`ArmedFaces.on_lines`): a tank at 5 L that drains at 2 L/h reaches
   empty at 2.5 h exactly.
 
 ## Release from a bound
@@ -706,7 +648,7 @@ rates. Equality keeps the bound.
   a `settle` entry with a near-tie (`surfaces.record_tie`).
 - Local sharing decides which stocks stay on their bounds by one solve with each stock held
   (`network.Instant.settle`, rule E): a stock whose net rate moves it off its bound is free just
-  after the moment, and the rates stay the same. Sparse and Component (`Sparse._flags`), Declared
+  after the moment, and the rates stay the same. Sparse (`Sparse._flags`), Declared
   (`DeclaredWay._settled`) and MovingDeclared (`MovingDeclared._settle`) use one loop
   (`surfaces.held_flags`): a store whose rates with it held move it off its bound is released, and the
   rates are found again. Where its rates with it free move it back past the bound that it left, no
@@ -843,8 +785,8 @@ placement:
 ## The level of a stock
 
 A stock has one level: the float of its method ([change 37](../design/decisions.md#change-37)). It is
-the state of the integrator (Sparse, MovingDeclared), the line `(t0, level0, rate)` of Family, Lines
-and Declared, or the closed form of Component. Every read of a level passes through `Run.level`: the
+the state of the integrator (Sparse, MovingDeclared) or the line `(t0, level0, rate)` of Family, Lines,
+Declared and a step of Sparse whose rates hold. Every read of a level passes through `Run.level`: the
 write of the round, the level that a contact placed, the trajectory of the method
 (`Way.level_at`), or, outside a set, the value that the stock holds. A level that a contact placed,
 and the level that a stock kept where two of its targets met at one moment
@@ -857,7 +799,7 @@ A method that moves reads its pending step through the dense output of the step.
 state that the output gave, by the output and the time (`MovingTransfers._dense`), and the last
 amounts of its legs, by the output and the two ends (`MovingTransfers._amounts`). The answers that a
 set publishes (`answers_at`) and the state that the books take (`commit_through`) read the state
-there too. Sparse and Component also keep the last answer of the network to a read of the rates
+there too. Sparse also keeps the last answer of the network to a read of the rates
 (`rate_at`, `incoming_rates`, `answers_at`), by the time, the state and the decision of the segment
 (`Sparse._read_values`). So the reads of one time evaluate the step one time, and the network one
 time. A set with no stores that follows the steps of another way evaluates its rates at each read: what
@@ -947,7 +889,7 @@ the stretch at its origin (`_Atom.stretch`), and the search from the moment of e
 up to the band of the next moment, bit for bit.
 
 A moment that touches a set ends its instance and makes a new one. What the constructor of Sparse
-and Component finds of the structure of the instance is kept the same way (`Sparse._structure`,
+finds of the structure of the instance is kept the same way (`Sparse._structure`,
 `Ways.structures`): the stores that the settings of each flow read, the switching surfaces of the
 settings and of their keyed reads, the switches at which a rate steps, the flows that each switch
 decides and the layers of the switches. It is found one time for the sets of the instance, the
@@ -960,8 +902,8 @@ each build, with the values of that state.
 - **The legs' amounts are for the record.** Each method gives the cumulative amount that each leg
   carried from the start of its instance (`Way.transferred`): rate times time (`HeldAmounts`, for
   Family, Lines and Declared), the collocation quadrature of each leg's rate on the accepted steps of
-  the integrator (`transfers.radau_amount`), or the integrals of a closed form
-  (`kernels.MatrixExponential.amounts`). An amount never makes a level.
+  the integrator (`transfers.radau_amount`; on a step that is a line, rate times time). An amount
+  never makes a level.
 - **A step of Sparse books the rates of the state that it accepts.** Newton's iteration samples the
   rates at the stage values before its last correction, and the state takes that correction. The
   books of each accepted step hold its change of each store to the tolerance of Newton's iteration,

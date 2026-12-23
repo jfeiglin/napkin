@@ -376,7 +376,21 @@ def _interval_moments(start, end, width, degree):
     return width * np.array(powers) / np.arange(1, degree + 2)
 
 
+def hold_samples(step, sample, legs):
+    """The samples of a step on the line of its rates (`loop.line_step`), as `CollocationRates.finish`
+    gives those of a step of the solver: `sample`, what its field read at its start, at each node too, and
+    the rates `legs` of its legs."""
+    step.samples, step.leg_rates = (sample,) * 4, (legs,) * 3
+    step.start_rates, step.prior_rates = legs, None
+
+
 def radau_amount(step, end, single, *, start=None):
+    if step.rates is not None:  # a line: its rates times the time
+        elapsed = end - (step.t_old if start is None else start)
+        if single is None:
+            return step.leg_rates[0] * elapsed
+        row, sign = single
+        return sign * step.rates[row] * elapsed
     x = (end - step.t_old) / step.h
     if start is not None and start != step.t_old:
         a = (start - step.t_old) / step.h

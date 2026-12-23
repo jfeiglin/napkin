@@ -158,20 +158,21 @@ print([(entry.t, entry.kind, entry.part) for entry in record.entries('commit')])
 
 ### The method of a run
 
-Between two moments, each connected set of a run runs on one of six methods
+Between two moments, each connected set of a run runs on one of five methods
 ([engine/methods.md](engine/methods.md)). The engine chooses the method of each set. A configuration
 can choose one method for the run (`Configuration.method`, from `napkin.program.config.METHODS`):
 
 | Method | The sets that it runs |
 | --- | --- |
-| `family`, `lines`, `component`, `sparse` | Each set that no declared solver owns |
+| `family`, `lines`, `sparse` | Each set that no declared solver owns |
 | `declared`, `moving_declared` | Each set of a declared solver |
 | None (the default) | No set: the engine chooses the method of each set |
 
 A set that the method does not run keeps the method that the engine chooses. If the method cannot
 hold a set that it runs, the run stops with a failure of the kind `method_cannot_hold` that names the
 set. The run stops at its start, or at the moment that makes the set. No other method runs that set.
-A name that is not a method raises `ConfigurationError`.
+A name that is not a method raises `ConfigurationError`. The older name `component` stays accepted: the
+configuration reads it as `sparse`, which runs each set that `component` ran.
 
 The manifest of the record keeps the method (`record.manifest.method`). A checkpoint keeps it in its
 configuration, so a resumed run uses the same method.
@@ -196,7 +197,7 @@ print(record.failure.detail('message'))
 ```
 
 ```text
-{'reservoir.storm': ('component', 'sparse')}
+{'reservoir.storm': ('sparse',)}
 sparse None
 0.0 method_cannot_hold
 reservoir.storm: the method lines, which the configuration chooses, cannot hold this connected set (docs/engine/methods.md)
@@ -212,7 +213,7 @@ defaults, and a Python caller sets them with `dataclasses.replace`.
 | --- | --- | --- | --- |
 | `Limits` (`max_occurrences`, `max_active`, `max_rounds`) | 1,000,000; 100,000; 1,000 | The starts of one event over the run, the occurrences of one event that are active at once, and the rounds at one time ([language/events.md](language/events.md#limits-of-a-run)) | Stops with `occurrence_limit` or `round_limit`, which names the limit and the event. |
 | `Budgets` (`fair_programs`, `newton_steps`, `qp_iterations`) | 1,000; 500; 100,000 | The work of one solve of a declared solver: the linear programs of its fair sharing, the Newton steps of each distance stage, and the iterations of the exact fallback of a distance stage ([engine/solver.md](engine/solver.md#budgets)) | Stops with `solve_failed`. A distance stage that passes `newton_steps` goes to its fallback. |
-| `Numerics.max_evaluations` | 2,000,000 | The evaluations of the rates of one connected set over the run, on Component, Sparse and MovingDeclared | Stops with `evaluation_budget`. |
+| `Numerics.max_evaluations` | 2,000,000 | The evaluations of the rates of one connected set over the run, on Sparse and MovingDeclared | Stops with `evaluation_budget`. |
 | `Request.pieces` | 10,000,000 | The pieces of the histories that the record keeps | The record ends at the last check whose history fits, with the failure `record_budget`. |
 
 Each is a setting because it stops a runaway run or a costly solve, not because it shapes an answer.

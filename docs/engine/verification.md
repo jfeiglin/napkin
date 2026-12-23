@@ -51,7 +51,7 @@ The nine first transformations:
 | `builder` | Builds the program through the Python builder in place of model text. |
 | `artifact` | Saves the compiled artifact and loads it again. |
 | `checkpoint` | Stops at a breakpoint, saves the checkpoint as text, and resumes it. |
-| `sparse` | Runs the moving set on Sparse in place of Component. |
+| `sparse` | Forces Sparse for each set that no declared solver owns. |
 | `invariants` | Changes nothing: the record of the model must keep the rules of every record (next section). |
 
 The other 35 transformations each check one decision of the engine. Each family has the commit that

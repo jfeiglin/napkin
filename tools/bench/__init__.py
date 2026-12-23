@@ -42,9 +42,8 @@ Three fresh processes measure each workload and run (`measure.py`), and the docu
   cProfile, in groups. A group is a role: `analysis` (what the compiler, the program's checker and its
   proofs find out), `expressions` (the evaluation of expressions, collections and reads), `field` (the
   rates: local sharing, the network, the declared solvers and the solve library), `solver` (the steps
-  of the integrators and the roots), `linear_algebra` (factorizations, solves and matrix
-  exponentials), `scheduler` (the timeline: the loop of a run, the moments, the occurrences, the
-  triggers and the record), `reporting` and `other`. `measure.FILES` says which files have each role
+  of the integrators and the roots), `linear_algebra` (factorizations and solves), `scheduler` (the
+  timeline: the loop of a run, the moments, the occurrences, the triggers and the record), `reporting` and `other`. `measure.FILES` says which files have each role
   in this revision, and the document holds that list (`groups`), so the documents of two revisions
   compare by role when a change moves code between files. A function of C that factorizes or solves
   is `linear_algebra` whatever calls it. `own_seconds` of a group is the own time of its functions.

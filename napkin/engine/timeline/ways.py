@@ -1,8 +1,8 @@
 """The ways of a run: the instances that run its connected sets between moments, and what a moment
 does to them.
 
-A connected set runs on one of five ways (`plan.Connected.way`): the family of one-flow sets on
-arrays (`family.py`), lines (`lines.py`), one component of the continuous engine (`component.py`),
+A connected set runs on one of four ways (`plan.Connected.way`): the family of one-flow sets on
+arrays (`family.py`), lines (`lines.py`),
 the sparse integrator (`sparse.py`), or the way of a declared solver (`declared.py`). `Ways` holds
 the instances of a run, each of one or more sets, and gives every engine of the run the same few
 operations:
@@ -30,7 +30,7 @@ instance. So a connected set gains and loses members at moments, and each way ta
 - **the family** and **lines** hold many sets in one instance: a retired set's rows are dead in
   it (no event, no refresh), and the touched sets of one moment form one new instance of each of
   those ways for each level (below);
-- **a component**, **a sparse set** and **a declared solver's set** are one set each: the instance
+- **a sparse set** and **a declared solver's set** are one set each: the instance
   goes, and a new one starts. A declared solver keeps its `solve.Solver` for the whole run (`kept`),
   with its last problem and answer (`last`), and the references of its stored numbers.
 
@@ -39,7 +39,7 @@ the results of another set settles after it: its level is one more than the leve
 it reads. Instances are made level by level, so a setting reads rates that are settled, and each
 affected solver is solved once, in dependency order. A rate or a result that another set reads
 changes at a moment or at an event of its instance; the sets that read it are touched then. A set
-whose settings read a rate that moves between moments (of a component or of a sparse set, or of a
+whose settings read a rate that moves between moments (of a sparse set, or of a
 set that follows one) integrates with that set (D3): the sets run in one instance of the sparse
 integrator, level by level, each reading the rates that the levels before it give at the same time
 and state, and a moment that builds one of them again builds them all. A set of a declared solver
@@ -50,7 +50,7 @@ by name.
 first and the flows are shared again after, so while the stages of a round run, and its conditions
 once a firing has changed something, every rate and result that the settling decides (of local
 sharing as of a declared solver, a flow from SOURCE to SINK too) is the one of the last settling.
-Each affected set publishes its numeric answers after the sharing. An untouched component or sparse
+Each affected set publishes its numeric answers after the sharing. An untouched sparse
 set publishes the answers of its incoming segment at the moment's time where the run arrives there
 (`opening`), and, in a moment that an event makes, the answers of its next segment after the first
 settling, where it decided (`sample`); a read reads what the set published. A flow that joins
@@ -72,7 +72,6 @@ from ...core.fold import walked
 from ...core.union_find import UnionFind
 from ..failures import InternalFault, SimulationError
 from ..solve import Solver
-from .component import ComponentWay
 from .declared import DeclaredWay, MovingDeclared
 from .family import Family
 from .kept import Kept
@@ -83,7 +82,7 @@ from .sparse import Sparse
 from .way import Lifecycle
 
 # The classes in installation order, keyed by the method name a checkpoint saves (`plan.METHODS`).
-WAYS = {way.method: way for way in (Family, Lines, ComponentWay, Sparse, DeclaredWay, MovingDeclared)}
+WAYS = {way.method: way for way in (Family, Lines, Sparse, DeclaredWay, MovingDeclared)}
 
 
 def moves(connected):

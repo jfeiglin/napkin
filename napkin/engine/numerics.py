@@ -66,7 +66,7 @@ def residue_band(factor, floor, level, traffic=0.0, rate=0.0, t=0.0, mean=0.0, r
     roundoff of a float sum as a part of its gross size, as for the net rate of a stock at its bound
     (`surfaces.released`): each addition rounds by at most half a unit in the last place of its result, so its
     32 units of the epsilon bound 64 additions of the gross size, more than the terms of a step (the
-    twelve stages of an integrator and the level, or the terms of a closed form). The band of the stock
+    twelve stages of an integrator and the level). The band of the stock
     covers the size of the level, and the roundoff that of the amounts.
 
     A step of the books (`Books._close`) compares its two levels with the amounts of the legs of the
@@ -156,10 +156,6 @@ GAUSS_EXACT_DEGREE = 2 * GAUSS_POINTS - 1
 """The degree to which that rule is exact, as n points are to 2n - 1: no higher polynomial is expanded."""
 EXACT_POWER_MOST = 1024
 """The largest whole power that a polynomial on the clock takes exactly (`transfers._clock_polynomial`)."""
-EXPONENT_SERIES = 1e-3
-"""Below this size of their exponent, the integrals of exp over a piece take their series (`dense`)."""
-EXP_FINITE = 709.0
-"""exp of a float below this is finite; from it on, `dense._expm1` gives infinity."""
 
 # The location of a contact (`locate`).
 
@@ -305,8 +301,6 @@ FIT_MOST_CUTS = 4096
 # (`record.fitted`).
 FIT_SAMPLED = 4
 """The spacings of a float time, times the rate of the value, that a check of a fit allows."""
-FIT_LEAST_TOLERANCE = 1e-300
-"""The least tolerance of the fit of a stock: the tolerance of a stock of size zero is zero."""
 FIT_RATE_TOLERANCE = 1e-9
 """The tolerance of the fit of a rate for which the recorder holds none (`Sparse._record`)."""
 SEAM_ROUNDOFF = 1e-12

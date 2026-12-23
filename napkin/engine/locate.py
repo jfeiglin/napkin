@@ -55,8 +55,8 @@ search of the same reads from a later start, in a window that ends no later, can
 change that it gives: an edge has no bound of its own past there, so a caller takes the bound of one
 edge alone only where g cannot come back to that edge past that change. The walk's own model of a
 read is the bound of its pieces: on a piece, each read of g is within `read` of the form of g, whose
-value at the start is the value of the walk there (`read` is twice the margin of what the run reads
-and the roundoff of the terms, `DIFFERENCE_ROUNDOFF`); the rate of the form is within `spread` of its
+value at the start is the value of the walk there (`read` is the roundoff of the terms,
+`DIFFERENCE_ROUNDOFF`); the rate of the form is within `spread` of its
 rate at the start; and an edge moves by at most what it moves between the ends of the piece. In the
 sign of an edge, where a read is past it at a distance of zero or more:
 
@@ -538,12 +538,11 @@ class _Search:
         def first(s, e, edges):
             piece = motion(s, e)
             # The value at s is the form's sum and the parts that hold, which the read at the start
-            # gives: within twice the margin of what the run reads, and the roundoff of each.
+            # gives: within the roundoff of each.
             at = piece.value + offset
             band = max(abs(edge.at(s)) for edge in edges)
-            roundoff = DIFFERENCE_ROUNDOFF * (piece.size + abs(at) + abs(offset) + band)
-            reach = piece.change * (1 + DIFFERENCE_ROUNDOFF) + 2 * piece.margin + roundoff
-            read = 2 * piece.margin + roundoff
+            read = DIFFERENCE_ROUNDOFF * (piece.size + abs(at) + abs(offset) + band)
+            reach = piece.change * (1 + DIFFERENCE_ROUNDOFF) + read
             near = [edge for edge in edges if abs(at - edge.at(s)) <= reach + abs(edge.at(e) - edge.at(s))]
             monotone = piece.spread == 0 or abs(piece.rate) > piece.spread
             settles = early is not None and self.settles
@@ -559,7 +558,7 @@ class _Search:
                 # Its rate keeps its sign (or the piece is within the crossing tolerance): its ends decide.
                 last = self.surface(e)
                 ended = last if monotone else None  # g is monotone between the form at s and this read
-                if self.settles and abs(last) <= roundoff and abs(last) < abs(at):
+                if self.settles and abs(last) <= read and abs(last) < abs(at):
                     # It reaches zero at the end of the piece within its roundoff, whose sign depends on
                     # the platform's arithmetic: a store that empties at a step's end. It crosses there.
                     if early is not None:

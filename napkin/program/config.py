@@ -29,7 +29,7 @@ the run at a breakpoint and edits it (`checkpoint.py`).
   rest of the configuration (`store.key`).
 - **The method** (docs/engine/methods.md) is None, and the engine chooses the method of each
   connected set, or one of `METHODS`, which then runs each set that it applies to: a plain method
-  (`family`, `lines`, `component`, `sparse`) each set of no declared solver, `declared` or
+  (`family`, `lines`, `sparse`) each set of no declared solver, `declared` or
   `moving_declared` each set of a declared solver. A run whose method cannot hold a set that it
   applies to stops, and names the set (`napkin.engine.timeline.plan.choose`). A checkpoint keeps the
   method, so a resumed run keeps it.
@@ -51,7 +51,9 @@ if TYPE_CHECKING:  # record.py imports Numerics: a record's manifest holds the s
 
 SAMPLED, MEDIAN = 'sampled', 'median'
 # The methods that run a connected set (docs/engine/methods.md), which a configuration can choose.
-METHODS = ('family', 'lines', 'component', 'sparse', 'declared', 'moving_declared')
+METHODS = ('family', 'lines', 'sparse', 'declared', 'moving_declared')
+# The older names of methods, each with the method that runs its sets now.
+RENAMED = {'component': 'sparse'}
 
 
 class ConfigurationError(ValueError):
@@ -201,6 +203,7 @@ class Configuration:
     def __post_init__(self):
         if self.mode not in (SAMPLED, MEDIAN):
             raise ConfigurationError(f'the mode is sampled or median, not {self.mode!r}')
+        object.__setattr__(self, 'method', RENAMED.get(self.method, self.method))
         if self.method is not None and self.method not in METHODS:
             raise ConfigurationError(f'the method is one of {", ".join(METHODS)}, not {self.method!r}')
         if self.mode == SAMPLED and (isinstance(self.seed, bool) or not isinstance(self.seed, int)):

@@ -88,7 +88,6 @@ from ...expressions import evaluate
 from ...program.checkpoint import CheckpointError
 from ...program.config import ConfigurationError
 from ...program.record import Entry, Manifest, Record, Unavailable
-from ..continuous.system import step_cap
 from ..failures import InternalFault, NeedsSettlement, Outside, Pending, SimulationError, kind_of
 from .books import Books
 from .chance import Chance
@@ -216,7 +215,7 @@ class Run:
 
     def __init__(self, plan, breakpoints=()):
         self.plan = plan = RunPlan(plan)
-        self.cap = step_cap(plan.numerics)
+        self.cap = float(plan.numerics.max_step)
         self.recorder = Recorder(plan, {}, {})
         self.recorder.run = self
         self.now = 0.0  # the time of the run; a trial of a way reads at its own time (`trial`)

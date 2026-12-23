@@ -14,8 +14,7 @@ Use the original engine to resume a checkpoint from an older build.
 - Changes to formulas reach scheduled rates, assertions and proofs. Deferred delays retain the
   definitions in force at entry. Historical rate and lag reads follow the definitions in force
   at the reported time.
-- Component checks the signs of constant-driven flows and preserves large equilibria. A named
-  Boolean rate condition switches at the same time as its inline expression.
+- A named Boolean rate condition switches at the same time as its inline expression.
 - Allocation handles ties at capacities, and a small fraction of a large request can receive service.
   Each probe counts toward the fair-sharing budget.
 - The Python API rejects nonfinite horizons, converts edits exactly before checking their bounds
@@ -50,6 +49,22 @@ Use the original engine to resume a checkpoint from an older build.
   first time of the breach, where it could stop up to 1e-8 h later before.
 - A short dip of a setting below zero is now found where the time of the dip is a stored value, or
   another value that holds, as where it is a number in the program.
+
+**Four general methods.** The engine has no code for a shape of a model
+([the plan](docs/progress.md#four-general-methods-2026-12-23)).
+
+- The method Component is deleted, with its formulas for chains of compartments and for one form of
+  a repayment. Sparse runs its sets. `Configuration(method='component')` still works, as an older name
+  of `sparse`. A value that a formula gave can change within the accuracy of the solver: the largest
+  relative change in the quick set of `tools.verify` is 8.7e-11.
+- A segment whose rates hold runs on a line, on every set of Sparse: where nothing that the rates
+  read moves, and each condition that they read changes one time at most, no solver steps. The trace
+  can show a contact at the end of such a segment that a step of the solver passed over before.
+- A model made only of tanks that drain in proportion to their level is slower without its formula: 10
+  tanks take 1.0 s in place of 0.14 s. The time now grows with the horizon
+  ([measurements](docs/design/measurements.md#the-cost-of-no-closed-form)).
+- The checkpoint of a set inside a step has a new layout. Resume a checkpoint of an older build with that
+  build.
 
 **The language, version 0.2.4** ([docs/language/README.md](docs/language/README.md)).
 
