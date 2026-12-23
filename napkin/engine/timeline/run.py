@@ -844,6 +844,13 @@ class Run:
             return walked(self._derived(name, t, None, region))
         return self.value(name, t)
 
+    def on_sides(self, name, t, sides):
+        """The value of a rate at time t where its step reads the switches `sides` on these sides, inside
+        their bands ({the texts of a switch: its side}). Each other switch reads its band."""
+        if self._is_derived(name, None):
+            return walked(self._derived(name, t, None, sided=_Sided(sides, False)))
+        return self.value(name, t, at_keys=True)
+
     def _derived(self, name, t, tx, region=None, observations=None, sided=None, at_keys=False):
         """A read of the present, including a stage's writes. A rate on the sides of its
         segment or at its exact keys needs a fresh walk: a formula it reads can have a
@@ -1011,9 +1018,10 @@ class Run:
         (docs/language/events.md, "Edits"; `checkpoints.Breaks.apply`)."""
         plan = self.plan
         found = plan.values.get(name)  # none for a distribution-valued value
+        formula = found is not None and found.kind == FORMULA
         if (
             isinstance(value, Defined)
-            or (found is not None and found.kind == FORMULA)
+            or formula
             # Its first ceiling changes the rate expression even when the write is a number.
             or (found is not None and name not in plan.defined and plan.opened_pipe(name) is not None)
         ):
@@ -1026,7 +1034,8 @@ class Run:
             if changed and name in self.ways.set_of:
                 self.books.jump(name, value - before)  # a write, which no leg moved
         else:
-            changed = self._env.get(name, _MISSING) != value
+            # In place of a formula, the number that the run holds is that of before the formula.
+            changed = formula or self._env.get(name, _MISSING) != value
         if not (changed or edit):
             return  # the value that is there: the write changes nothing, and no set is built again for it
         if name in self.ways.set_of:
@@ -1457,7 +1466,7 @@ class Run:
         time changes, or the horizon. What the watched conditions read is found again here, after the
         rounds of a moment (`Triggers.banded`)."""
         self.triggers.banded(again=True)
-        found = [self.plan.horizon, self.occurrences.next_due(), self.triggers.next_timer()]
+        found = [self.plan.horizon, self.occurrences.next_due(), self.triggers.next_timer(self.now)]
         found += [at for at in self.key_times() if at > self.now]
         return min(at for at in found if at is not None)
 
@@ -1662,19 +1671,22 @@ class Run:
         its `Arrival`."""
         self.clock.separate = moment if moment < proposed else None
         self.arrival_through = through
-        self.arrival_limits = cutoffs
+        # A moment that an event of a set makes takes the contacts due by its own time alone.
+        limits = cutoffs if independent else dict.fromkeys(self.ways.instances, moment)
+        self.arrival_limits = limits
         self.occurrences.carried(self.now, moment)
         self.now = moment
         self.hold_sides(moment)
-        self.contacts, faces = contact_batch(
+        contacts, faces = contact_batch(
             self.bounds,
             (
                 event
                 for way in self.ways.instances
-                if independent
-                for event in way.contacts_at(moment, cutoffs.get(way, through))
+                for event in way.contacts_at(moment, limits.get(way, through))
             ),
         )
+        # The contacts that joined the moment, for the trace: none joined one that an event makes.
+        self.contacts = contacts if independent else ()
         self.ways.opening(moment)
         self.hold_approaches(moment)
         self.bound_at = dict(faces)
@@ -1800,9 +1812,9 @@ class Run:
         self.opening = (None, {})
 
     def _besides(self, before, t, contact):
-        """Whether a moment at time t is due for more than the horizon: a stage, a timer, a key time
-        after `before` or a contact due there, so that a run that goes on has it too."""
-        found = [self.occurrences.next_due(), self.triggers.next_timer(), contact]
+        """Whether a moment at time t is due for more than the horizon: a stage, a timer or a key
+        time after `before`, or a contact due there, so that a run that goes on has it too."""
+        found = [self.occurrences.next_due(), self.triggers.next_timer(before), contact]
         found += [at for at in self.key_times() if at > before]
         return any(at is not None and self.clock.due(at, t) for at in found)
 

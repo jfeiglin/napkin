@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import weakref
+from contextlib import suppress
 
 from ...core import expr as nodes
 from ...core import ops
@@ -314,29 +315,43 @@ def fixed_clock(pair, side, moving):
     return None
 
 
-def clock_sides(surfaces, t, side, moving, consumed=()):
-    """Each fixed clock is evaluated once. An early grouped clock moves the clock probe
-    beyond its located time. A past clock keeps its outgoing sign even inside the amount band."""
-    limits, far, following = {}, None, math.inf
+def fixed_clocks(surfaces, side, moving):
+    """The time of each switch at a fixed time. Each is evaluated once."""
+    limits = {}
     for pair in surfaces:
-        try:
+        with suppress(*UNREAD):
             limit = fixed_clock(pair, side, moving)
-        except UNREAD:
-            continue
-        if limit is None or not math.isfinite(limit):
-            continue
-        limits[pair] = limit
+            if limit is not None and math.isfinite(limit):
+                limits[pair] = limit
+    return limits
+
+
+def _outgoing(pair):
+    """The side of a switch at a fixed time after that time."""
+    return 1 if isinstance(pair[0], nodes.Ref) and pair[0].name == 't' else -1
+
+
+def fixed_sides(surfaces, t, side, moving, consumed):
+    """The side of each switch at a fixed time as a rate reads it at the time t: with no band. A clock that
+    a contact consumed is past."""
+    return {
+        pair: _outgoing(pair) if limit <= t or consumed.get(pair) == limit else -_outgoing(pair)
+        for pair, limit in fixed_clocks(surfaces, side, moving).items()
+    }
+
+
+def clock_sides(surfaces, t, side, moving, consumed=()):
+    """An early grouped clock moves the clock probe beyond its located time. A past clock keeps
+    its outgoing sign even inside the amount band."""
+    limits, far, following = fixed_clocks(surfaces, side, moving), None, math.inf
+    for pair, limit in limits.items():
         if t == limit or (pair in consumed and consumed[pair] == limit and t <= limit):
             beyond = math.nextafter(limit, math.inf)
             far = beyond if far is None else max(far, beyond)
         elif t < limit:
             following = min(following, limit)
     at = t if far is None else far
-    signs = {
-        pair: 1 if isinstance(pair[0], nodes.Ref) and pair[0].name == 't' else -1
-        for pair, limit in limits.items()
-        if 0 <= limit <= at
-    }
+    signs = {pair: _outgoing(pair) for pair, limit in limits.items() if 0 <= limit <= at}
     return None if far is None else (t, far, far), following, signs
 
 

@@ -3338,6 +3338,12 @@ class Plan:
                     names.append(end.actual_rate)
         return names
 
+    def leg_rates(self, flow):
+        """The engine names of the actual rates of the legs of a flow with legs, which are formulas of
+        its served fraction (`Value.leg_allocation`); none of another flow."""
+        found = self.flows[flow]
+        return [f'{leg.name}.actual_rate' for leg in found.connections] if found.kind == LEGS else ()
+
     def _rate_of_store(self, name, stores):
         """Whether a dynamic read is the actual rate of an endpoint of one of `stores`."""
         dynamic = self.collections.get(name)

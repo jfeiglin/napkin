@@ -836,7 +836,8 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
         can have no answer (a limit `<= fmax(0 L/h, x)` held on x, where x falls below zero): the
         program's own branches answer there, as the request that the program writes does past its switch
         (`Former.asked`). So the step goes on past the switch, and the segment ends at the switch, which
-        `_switches` finds on the step."""
+        `_switches` finds on the step. The failure can be a setting below zero before the switch, so the
+        watch of the settings reads the step on the branches that the segment holds (`Former.below`)."""
         try:
             return self._at(t, y)
         except loop.FAILED as problem:
@@ -844,6 +845,7 @@ class MovingDeclared(_DeclaredSolver, MovingTransfers):
             if failures.is_budget(problem) or not (region.signs or region.rows):
                 raise
             held = region.signs, region.rows
+            self.former.below = True
             region.set({}, {})
             try:
                 return self._at(t, y)

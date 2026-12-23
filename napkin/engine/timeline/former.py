@@ -73,6 +73,7 @@ from ...core.comparisons import collapsed_interval
 from ...core.errors import ExpressionError, digits
 from ...core.fold import PARTS
 from ...program.proofs import always
+from ..continuous.integrate import fixed_sides
 from ..failures import UNREAD, InternalFault, SimulationError
 from ..solve import FLOW, OTHER, Problem
 from .collections import none_selected, selected
@@ -98,6 +99,7 @@ from .network import (
 from .plan import DEFINED, FORMULA, LATE, OPENED, RANKED
 from .reads import lazily
 from .region import UNHELD, Region
+from .way import switch_texts
 
 
 class Affine:
@@ -396,6 +398,7 @@ class Sharing:
 # The doors of the reads of the run of a problem (`Former._of_run`).
 COLUMNS, VALUE, REGION, PRESENT, REFERENCE = 'columns', 'value', 'region', 'present', 'reference'
 CLOCK = 'clock'  # the time of the problem, which an expression of the problem reads by the name `t`
+WRITTEN = 'written'  # a setting as the program writes it
 # The tables of the plan that a former reads whole (`kept.reached`): the definitions of the values that
 # its problem reads, the allocations of its endpoints, and the settings of its flows and endpoints.
 WHOLE = frozenset({(DEFINED,), (RANKED,), (OPENED,), (LATE,)})
@@ -820,8 +823,9 @@ class Former(Sharing):
         (`COLUMNS`, `Columns.at`), the value of a name (`VALUE`, `Run.value`), its value on the
         branches of the region (`REGION`, `Run.in_region`), the names of the entries that a reduction
         of resolved entries keeps now (`PRESENT`, `Collection.present`), the reference that the run
-        holds of a result (`REFERENCE`, `Ways.references`, which `_result` gives), and the time itself,
-        which an expression of the problem reads by the name `t` (`CLOCK`, `_reader`). A problem
+        holds of a result (`REFERENCE`, `Ways.references`, which `_result` gives), a setting as the program
+        writes it (`WRITTEN`, `_authored`), and the time itself, which an expression of the problem reads
+        by the name `t` (`CLOCK`, `_reader`). A problem
         reads the state of the run and the time here and nowhere else, and a problem that is being
         formed keeps each read in its order (`problem`), so that `same` can make the reads again."""
         if door == CLOCK:
@@ -832,6 +836,8 @@ class Former(Sharing):
             found = self.run.in_region(what, t, self.region)
         elif door == VALUE:
             found = self.run.value(what, t, at_keys=True)
+        elif door == WRITTEN:
+            found = self.run.on_sides(what, t, self._clocks_at(t))
         elif door == PRESENT:
             found = what.asked(what.present(self.run))
         else:
@@ -870,8 +876,19 @@ class Former(Sharing):
         """The settings that the program writes, by their number in the layout, where the segment holds
         a side of a switch at a state that the way accepts."""
         if self.accepted and self.region is not None and self.region.signs:
-            return lambda k: self._of_run(VALUE, self.layout.names[k], t)
+            return lambda k: self._of_run(WRITTEN, self.layout.names[k], t)
         return None
+
+    def _clocks_at(self, t):
+        """The sides that the program writes at time t: those of the switches at a fixed time, which a rate
+        reads with no band (`integrate.fixed_sides`), as `Sparse._clocks_at` gives them."""
+        run, surfaces = self.run, self.region.surfaces
+
+        def operand(node):
+            return lazily(node, lambda name: run.value(name, t, at_keys=True), self.plan.units, t)
+
+        found = fixed_sides(surfaces, t, operand, run.triggers.moving_reads, run.consumed_in(surfaces, t))
+        return {switch_texts(pair): side for pair, side in found.items()}
 
     def validate(self, t):
         """Test every setting at time t, on the sides that the segment holds."""

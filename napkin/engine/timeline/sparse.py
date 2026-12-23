@@ -1178,28 +1178,44 @@ class Sparse(MovingTransfers):
         state at the end of the step (`_test_requests`) and for the watch of the step (`_breaches`)."""
         authored = None
         if self.vector.nodes:
-            evaluation = None
+            sides = evaluation = None  # found once for the probe
 
             def authored(k):
                 # Continue a held branch past a switch only if the written setting is valid.
-                nonlocal evaluation
-                with self._authored():
+                nonlocal sides, evaluation
+                if sides is None:
+                    sides = self._clocks_at(t, y)
+                with self._authored(sides):
                     if evaluation is None:
                         evaluation = _Evaluation(self.vector, t, y, rates)
                     return evaluation.value(self.setting_names[k])
 
         return self.layout.checked(found, t, trial=None if accepted else self, authored=authored)
 
+    def _clocks_at(self, t, y):
+        """The sides that the program writes at the time t: those of the switches at a fixed time, which a
+        rate reads with no band (`integrate.fixed_sides`). Each other switch reads its band. Nothing is
+        evaluated where no switch has a fixed time."""
+        side = None
+
+        def read(node):
+            nonlocal side
+            if side is None:
+                side = self._side(t, y, eager=False)
+            return side(node)
+
+        return integrate.fixed_sides(self.surfaces, t, read, self.node_moves, self.contact_clocks)
+
     @contextmanager
-    def _authored(self):
-        """The settings as the program writes them, with no branch held, for an evaluation."""
-        vector = self.vector
-        held = vector.nodes, vector._schedules
+    def _authored(self, sides):
+        """The settings as the program writes them, on its sides of the clock (`_clocks_at`), for an
+        evaluation."""
+        vector, held = self.vector, self.vector.branches
         try:
-            vector.nodes, vector._schedules = {}, {}
+            vector.choose(sides)
             yield
         finally:
-            vector.nodes, vector._schedules = held
+            vector.choose(held)
 
     def _validate_requests(self, t, y):
         self.asked(*self._held(t, y), accepted=True)
@@ -1519,9 +1535,9 @@ class Sparse(MovingTransfers):
         self.last_carried, self.last_rates = carried, (carried, primary, self.given)
         return self._net(carried, allocation=allocation, watched=watched)
 
-    def rates(self, t, y):
+    def rates(self, t, y, sides=()):
         """The rates at the time t and the state `y` for a reader of the run (`Way.rates`): the field
-        (`field`) with no branch installed, no rest, no store on a bound, and the entries that the
+        (`field`) with no branch installed, or those of `sides`, no rest, no store on a bound, and the entries that the
         keyed reads select at t and `y` (`select`), then the test of the requests at a state that the
         set accepts (`_test_requests`). The branches, the entries, the flags, the rest and the last
         rates of the instance are as they were after it, and its evaluations count for no budget
@@ -1539,7 +1555,7 @@ class Sparse(MovingTransfers):
             self.last_rates,
         )
         try:
-            self.choose({})
+            self.choose(dict(sides))
             self.rest = self.sharing_notes = None
             self.lower_flags = np.zeros(len(self.stores), dtype=bool)
             self.upper_flags = np.zeros(len(self.stores), dtype=bool)
@@ -1817,8 +1833,10 @@ class Sparse(MovingTransfers):
     def _turns(self, solution, start, end):
         """The changes of the switches on one accepted step: each (time, pair, kind) at which a switch
         leaves the side that the segment holds (`signs`: an open side, 1 or -1, or its band, 0). A
-        switch of a set with no stores has its own search (`Triggers.switching_time`); every other
-        switch is read on the dense solution of the step (`_changes`). A switch at rest ends where its α
+        switch of a set with no stores has its own search (`Triggers.switching_time`), which reads the
+        branches that the segment holds: past the switch of its branch, a side goes on, or has no value,
+        which is a band exit, as in `_changes`. Every other switch is read on the dense solution of the
+        step (`_changes`). A switch at rest ends where its α
         reaches 0 or 1 (`_rest_ends`): its difference moves off zero only by the error of the steps."""
         found, watched = [], {}
         resting = () if self.rest is None else self.rest.pairs
@@ -1827,9 +1845,22 @@ class Sparse(MovingTransfers):
                 continue
             if pair in self.labels:
                 moving, affine, _ = self.labels[pair]
-                at = self.run.triggers.switching_time(*pair, moving, sign, affine)
-                if at is not None and start < at <= end:
-                    found.append((at, pair, 'switch' if sign else 'band exit'))
+
+                def held(at):
+                    return self._side(at, solution(at))
+
+                with self._trial_reads():
+                    at = self.run.triggers.switching_time(*pair, moving, sign, affine, held)
+                    if at is None or not start < at <= end:
+                        continue
+                    kind = 'switch' if sign else 'band exit'
+                    try:
+                        list(map(held(at), pair))
+                    except loop.FAILED as problem:
+                        if failures.is_budget(problem):
+                            raise
+                        kind = 'band exit'
+                found.append((at, pair, kind))
             else:
                 watched[pair] = sign
         if watched:
@@ -2441,11 +2472,12 @@ class Sparse(MovingTransfers):
         self._test_requests(at, state)
 
     def _written(self, at):
-        """Whether the settings that the program writes, with no side held, give the rates at a time of
-        the step: a contact is found to within a tolerance, so the side that the step holds can fail
-        just before the contact, where the program has already left it."""
+        """Whether the settings that the program writes (`_clocks_at`) give the rates at a time of the
+        step: a contact is found to within a tolerance, so the side that the step holds can fail just
+        before the contact, where the program has already left it."""
+        state = self.pending.solution(at)
         try:
-            self.rates(at, self.pending.solution(at))
+            self.rates(at, state, self._clocks_at(at, state))
         except loop.FAILED as problem:
             if failures.is_budget(problem):
                 raise

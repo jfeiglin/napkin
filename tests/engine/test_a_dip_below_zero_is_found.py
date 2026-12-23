@@ -45,10 +45,11 @@ def meter(setting, value, sink='SINK', solver='', body=''):
 @pytest.mark.parametrize('solver', ['', SOLVER], ids=['local', 'solver'])
 @pytest.mark.parametrize('sink', ['SINK', 'this.water'], ids=['pipe', 'stock'])
 @pytest.mark.parametrize('setting', ['request', 'capacity'])
-@pytest.mark.parametrize('gap', ['0.000000005', '0.00000001', '0.0000001'])
+@pytest.mark.parametrize('gap', ['0.0000000015', '0.000000005', '0.00000001', '0.0000001'])
 def test_a_setting_that_is_below_zero_just_before_a_switch_stops_the_run_there(gap, setting, sink, solver):
     """The setting falls at 1 L/h each hour, and is -gap at the switch, which gives it 1 L/h. The gap is
-    less than the tolerance to which a method places a change, or more."""
+    less than the tolerance to which a method places a change, or more. The breach of the first one is
+    shorter than the band of the time, which a rate does not read a switch on the clock with."""
     value = f'formula(({AT} - {gap} - (t / (1 h))) * (1 L/h) if t < {AT} h else 1 L/h)'
     found = stops(meter(setting, value, sink, solver))
     assert len(found) > 1

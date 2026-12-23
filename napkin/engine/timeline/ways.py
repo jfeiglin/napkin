@@ -663,6 +663,14 @@ class Ways:
             for connected in (*gone, *made):
                 changed_names.update(self._given(connected))
             unrecorded = self.openings(t, dict.fromkeys(self.sets[key][1] for key in sorted(affected)))
+            shared = run.published if made else {}
+            legs = {
+                rate: shared[rate]
+                for connected in gone
+                for flow in connected.flows
+                for rate in self.plan.leg_rates(flow)
+                if rate in shared
+            }
             values = self.retire(affected, t)
             mark = self._next, self._recorded_of(gone, made), unrecorded
             values.update(run.bound_at)
@@ -688,20 +696,25 @@ class Ways:
         # installing any outgoing steps, including steps that publish a new rate immediately.
         run.contacts = ()
         run.triggers.invalidate(changed_names)
-        if made:
-            try:
+        try:
+            if made:
                 self.build(made, values, t)
-            except Exception:
-                self._withdraw(*mark)
-                raise
-        else:
-            self.left = {}  # no set that left is made again: their problems go (`left_problem`)
-        if affected or made or left:
-            # A rate that no way that moves reads on its sides now reads its switches with their bands
-            # (`Recorder.close_sides`).
-            run.recorder.close_sides(
-                t, {rate for instance in self.instances for rate, _, _ in instance.rated}
-            )
+            else:
+                self.left = {}  # no set that left is made again: their problems go (`left_problem`)
+        except Exception:
+            self._withdraw(*mark)
+            run.recorder.refused = legs
+            for store, value in values.items():
+                if store in stay:
+                    run.hold(store, value)  # the stages of the moment committed it
+            raise
+        finally:
+            if affected or made or left:
+                # A rate that no way that moves reads on its sides now reads its switches with their
+                # bands (`Recorder.close_sides`).
+                run.recorder.close_sides(
+                    t, {rate for instance in self.instances for rate, _, _ in instance.rated}
+                )
         run.bound_at = {}
         return stay
 

@@ -1076,15 +1076,10 @@ class Triggers:
                     f'{origin}: the assertion does not hold{owner} at t = {digits(t)} h', kind='assertion'
                 )
 
-    def next_timer(self):
-        """The earliest time after now at which a disarmed trigger rearms, or None."""
-        return min((at for at, _ in self.rearms()), default=None)
-
-    def rearms(self):
-        """Timers that may fire their trigger again when they expire."""
-        for index, state in enumerate(self.states):
-            if not state.armed and state.rearm_at is not None and state.rearm_at > self.run.now:
-                yield state.rearm_at, ('when', index)
+    def next_timer(self, after):
+        """The earliest time after the time `after` at which a disarmed trigger rearms, or None."""
+        timers = (state.rearm_at for state in self.states if not state.armed and state.rearm_at is not None)
+        return min((at for at in timers if at > after), default=None)
 
     # ---- watching -------------------------------------------------------------------------------------
 
@@ -2551,8 +2546,9 @@ class Triggers:
                 kind='contact_uncertified',
             )
 
-    def switching_time(self, left, right, moving, outgoing, affine):
-        """A held equality ends when it leaves its band. An open side ends on its physical return."""
+    def switching_time(self, left, right, moving, outgoing, affine, held):
+        """A held equality ends when it leaves its band. An open side ends on its physical return.
+        `held(t)` reads an operand at time t on the branches that the segment holds."""
         now = self.run.now
         until = self._window(moving)
         if until <= now:
@@ -2566,7 +2562,7 @@ class Triggers:
             ways = {self._giver(name) for name in moving if name != 't'}
             breaks = sorted({at for way in ways if way is not None for at in way.breaks(now, until)})
             for s, e in pairwise((now, *breaks, until)):
-                at = switch_time(pair, reader, s, e, units, outgoing)
+                at = switch_time(pair, held, s, e, units, outgoing)
                 if at is not None:
                     return at
             return None

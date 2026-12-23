@@ -701,6 +701,9 @@ class Recorder:
         self._names = Manifest(request.horizon, request.everything, request.keys).names
         self._wanted = None
         self.refresh_needed()
+        # The rate of a leg of a set whose settling failed -> its rate of the last complete sharing
+        # (`Ways.restart_at_moment`): a run that stops there keeps it at its end.
+        self.refused = {}
         # A store that edits changed -> (its start, [(time, amount from outside)]) (`external`).
         self.transfers = {}
         self.fits = Fits()
@@ -1387,6 +1390,10 @@ class Recorder:
                 held.append(ChangeHistory(history.key, pieces, times))
             else:
                 held.append(History(history.key, pieces))
+        for name, value in self.refused.items():
+            # The rate of a leg is a formula of its request, which here is the one that was refused.
+            if self.wanted(name):
+                held.append(History(plan.values[name].key, (Piece(end, value, 0.0),)))
         manifest = Manifest(
             request.horizon,
             request.everything,
@@ -1641,7 +1648,7 @@ class Recorder:
             else:
                 found = [row for row in _window(written, a, b, key=itemgetter(0)) if row[0] >= epoch]
                 if name in self.constants and original and (not found or found[0][0] > a):
-                    found.insert(0, (epoch, self.constants[name], 0.0))
+                    found.insert(0, (epoch, self.constants[name], 0))  # as `_raw_history` gives it
             pieces.extend(row for row in found if row[0] < following)
         return pieces
 
@@ -2779,7 +2786,11 @@ class Reader:
             found = self._derived(name, t, read, ready, exact=rate is not None)
         elif value.kind == CHANGED:
             found = self._changed(name, t, read)
-        elif value.kind != FORMULA or (owner is not None and read(f'{owner}.active') is False):
+        elif (
+            value.kind != FORMULA
+            or (owner is not None and read(f'{owner}.active') is False)
+            or self._refused(value, t)
+        ):
             history = self._stored(value)
             if not history.pieces or t < history.pieces[0].t:
                 # No value yet, which `History.at` would give as a plain LookupError.
@@ -2800,6 +2811,17 @@ class Reader:
             except FAILURES as problem:
                 found = Unavailable(str(problem))
         return found, asked
+
+    def _refused(self, value, t):
+        """Whether the rate of a leg at the time t is the one that a run that stops there keeps in its
+        record: that of the last complete sharing, where the settling refused the request that the leg
+        has now (`Ways.restart_at_moment`)."""
+        if value.leg_allocation is None or self.record.failure is None or t != self.record.end:
+            return False
+        try:
+            return bool(self.record.history(value.key).pieces)
+        except KeyError:
+            return False
 
     def _stored(self, value):
         """The history that the record keeps of a value, or `NoValue`."""

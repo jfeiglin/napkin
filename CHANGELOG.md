@@ -49,6 +49,21 @@ Use the original engine to resume a checkpoint from an older build.
   first time of the breach, where it could stop up to 1e-8 h later before.
 - A short dip of a setting below zero is now found where the time of the dip is a stored value, or
   another value that holds, as where it is a number in the program.
+- Small random programs, run on each method and on the reference interpreter, found more wrong records:
+  - A setting below zero for less than the band of the time before a switch on the clock is now found: a
+    rate reads that switch with no band, so the engine reads a setting there with none too.
+  - A setting that a stage gives a formula, and a later stage its number of before again, now takes that
+    number in the record. The record kept the formula.
+  - Where the settling of a moment fails, the record now has the level that a stage wrote at that moment,
+    the rates that the legs of a flow had in the last complete sharing, and the request that the stage
+    leaves in force. It had the level of before, a rate worked out from the refused request, and the
+    request of the branch of before.
+  - A set that is made at the horizon, where a timer of a trigger ends too, now has its values there.
+  - A stock that meets its bound at the time of a switch of a pipe that reads its set now goes on from that
+    level. The run could stop with an internal error, or give the level of an earlier time.
+  - A request of a pipe that jumps over its capacity at a switch on the clock no longer stops the run
+    with `contact_uncertified`. The pipe switches at the time of the clock, where it could switch up to the
+    band of the time (1e-9 of it) before.
 
 **Four general methods.** The engine has no code for a shape of a model
 ([the plan](docs/progress.md#four-general-methods-2026-12-23)).
