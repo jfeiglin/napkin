@@ -74,6 +74,8 @@ Use the original engine to resume a checkpoint from an older build.
   layout (`loop.Step`).
 - A checkpoint has no placeholders for the fields of older builds. A long step no longer keeps the answer
   of its first read.
+- The recorder fits the values of a step all at once, and Sparse finds what depends on what once for each
+  schedule. The records are the same bit for bit.
 
 **The language, version 0.2.4** ([docs/language/README.md](docs/language/README.md)).
 

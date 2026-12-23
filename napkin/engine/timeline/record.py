@@ -314,8 +314,10 @@ def fitted(values, start, end, tolerance, names=None, rounding=None):
         else:
             first = values(np.array([a]))[0, columns]
             constant = np.all(nodes == first, axis=0)
-        for j, k in enumerate(columns.tolist()):
-            found[k].append(_piece(a, b - a, float(first[j]), coefficients[:, j], allowed[j], constant[j]))
+        for k, piece in zip(
+            columns.tolist(), _pieces(a, b - a, first, coefficients, allowed, constant), strict=True
+        ):
+            found[k].append(piece)
     return [sorted(pieces, key=lambda piece: piece[0]) for pieces in found]
 
 
@@ -343,19 +345,28 @@ def _rounding(rounding, times, columns):
     return np.where(np.isfinite(found), found, 0.0)
 
 
-def _piece(a, length, first, series, allowed, constant):
-    """The piece from `a` of a value that opens at `first` and follows the Chebyshev `series` over
-    `length` hours, within `allowed`: the allowance of a fit (`fitted`), or the roundoff of the values
-    that a solver's step computed (`collocated`). A value held identically is a constant:
-    interpolation roundoff could give it a slope. A series within its allowance of a line is a line:
-    its slope is the first coefficient over the half of the span; a constant is what any fit of it
-    gives, and a line of another slope is the series of degree one (`fitted`)."""
-    if constant:
-        return (a, first, 0.0)
-    if np.all(np.abs(series[2:]) <= allowed / FIT_LINE_PARTS):
-        slope = float(series[1]) * 2.0 / length if length > 0 else 0.0
-        return (a, first, 0.0 if slope == 0 else Curve(length, (float(series[0]), float(series[1]))))
-    return (a, first, Curve(length, tuple(float(c) for c in series)))
+def _pieces(a, length, first, series, allowed, constant):
+    """The piece from `a` of each of k values, a column each: a value opens at its `first` and follows
+    its Chebyshev `series` over `length` hours, within its `allowed`: the allowance of a fit (`fitted`),
+    or the roundoff of the values that a solver's step computed (`collocated`). A value held identically
+    (`constant`) is a constant: interpolation roundoff could give it a slope. A series within its
+    allowance of a line is a line: its slope is the first coefficient over the half of the span; a
+    constant is what any fit of it gives, and a line of another slope is the series of degree one
+    (`fitted`). The arrays become lists at once: an array gives its numbers slowly one by one."""
+    lines = np.all(np.abs(series[2:]) <= allowed / FIT_LINE_PARTS, axis=0)
+    pieces = []
+    for value, held, line, coefficients in zip(
+        first.tolist(), constant.tolist(), lines.tolist(), series.T.tolist(), strict=True
+    ):
+        if held:
+            rate = 0.0
+        elif line:
+            slope = coefficients[1] * 2.0 / length if length > 0 else 0.0
+            rate = 0.0 if slope == 0 else Curve(length, tuple(coefficients[:2]))
+        else:
+            rate = Curve(length, tuple(coefficients))
+        pieces.append((a, value, rate))
+    return pieces
 
 
 # The points of one solver step on [-1, 1] at which it computed its values: its start and Radau's
@@ -375,7 +386,7 @@ def collocated(start, length, rows, jumps=None):
     Each piece is the cubic through the four: a store's dense output exactly, and over the whole step
     a rate's books. The record reads no value again. The cubic is what the step computed, not a fit
     within a tolerance: it is a line only where the four values are on a line to their roundoff
-    (`FIT_RELATIVE` of the largest, `_piece`). A tolerance of the value could hold a curved value as a
+    (`FIT_RELATIVE` of the largest, `_pieces`). A tolerance of the value could hold a curved value as a
     line, off the step by up to an eighth of the tolerance between the step's ends.
 
     With `jumps`, the tolerance of each value (the rates), a value whose start is further from the
@@ -399,10 +410,7 @@ def collocated(start, length, rows, jumps=None):
             first[jumped] = np.where(level, nodes[0], opening)[jumped]
             constant[jumped] = level[jumped]
             roundoff[jumped] = FIT_RELATIVE * np.max(np.abs(nodes), axis=0)[jumped]
-    return [
-        [_piece(start, length, float(first[j]), coefficients[:, j], roundoff[j], constant[j])]
-        for j in range(rows.shape[1])
-    ]
+    return [[piece] for piece in _pieces(start, length, first, coefficients, roundoff, constant)]
 
 
 def _fitted_value(value, start, end, tolerance, rounding=None):
@@ -554,25 +562,22 @@ def _row_from(piece, start):
     return start, value, Curve(length, tuple(float(c) for c in coefficients))
 
 
-def _compact(pieces):
-    """Drop a piece only when its predecessor gives the same value and outgoing rate.
+def _continues(piece, t, value, rate):
+    """Whether a constant or a line from `t` is what the `piece` before it gives there: the same value
+    and outgoing rate. A curve opens a piece of its own.
 
     A small discontinuity can be a committed posting even on a moving stock.
     Its size relative to the opening balance does not identify a continuation.
     """
-    if len(pieces) < 2:
-        return pieces
-    kept = []
-    for t, value, rate in pieces:
-        if kept:
-            t0, v0, r0 = kept[-1]
-            if not isinstance(rate, Curve) and rate == r0:
-                if rate == 0 and value == v0:
-                    continue
-                if rate != 0 and _line_number(v0) and _line_number(value) and v0 + r0 * (t - t0) == value:
-                    continue
-        kept.append((t, value, rate))
-    return kept
+    if isinstance(rate, Curve) or piece.curve is not None or rate != piece.rate:
+        return False
+    if rate == 0:
+        return value == piece.value
+    return (
+        _line_number(piece.value)
+        and _line_number(value)
+        and piece.value + piece.rate * (t - piece.t) == value
+    )
 
 
 class Fits:
@@ -1241,13 +1246,13 @@ class Recorder:
 
     @staticmethod
     def _extend(kept, new, retained=None):
-        """Append native rows after the closed prefix. Compact only across its last seam."""
+        """Append native rows after the closed prefix, except those that continue the piece before them
+        (`_continues`)."""
         if retained is not None:
             del kept[retained:]
-        if kept and new:
-            last = kept.pop()
-            new.insert(0, (last.t, last.value, last.curve if last.curve is not None else last.rate))
-        kept.extend(recorded_piece(*piece) for piece in _compact(new))
+        for row in new:
+            if not (kept and _continues(kept[-1], *row)):
+                kept.append(recorded_piece(*row))
 
     def _interval_history(self, name, value, histories, start, end):
         """Assemble this observation from the definitions and inputs in force on its interval."""
@@ -1406,9 +1411,9 @@ class Recorder:
     def _history(key, pieces):
         """The history of a value from its pieces (t, value, rate), a `Curve` in place of the rate of
         a curved piece."""
-        if len(pieces) == 1 and not isinstance(pieces[0][2], Curve):
-            return History(key, (Piece(*pieces[0]),))
-        return History(key, tuple(recorded_piece(*piece) for piece in _compact(pieces)))
+        kept = []
+        Recorder._extend(kept, pieces)
+        return History(key, tuple(kept))
 
     def _collection(self, name, histories, start, end):
         """The pieces of a read of a collection (`collections.Collection`): of one of members that
@@ -1715,7 +1720,7 @@ def _finished(record):
     made the record, and each piece that starts at the record's end holding its value there, since the
     record holds nothing after its end: a run that ends there and one that goes on differ only in the
     rate there, which no read of the record sees. Such a piece that then continues the one before it
-    is left out, as the recorder leaves it out (`_compact`)."""
+    is left out, as the recorder leaves it out (`_continues`)."""
     end = record.end
     histories = []
     for history in sorted(record.histories, key=_order):

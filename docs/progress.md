@@ -281,7 +281,7 @@ After the plan, two questions choose the method of a connected set, for each mod
 | Sparse and MovingDeclared each drive a step of the solver | S4 | R | `loop.solver` and `loop.accept_step` have one caller each | Done: `MovingTransfers._advance` drives both, and `Segment` is deleted. The layout of a kept step in a checkpoint changes. 40,337 to 40,315 lines |
 | Several places write a rate to the record, and two name the rows of an answer | S5 | R | Past 0 h too, each recorded rate comes from an accepted answer (`tests/engine/test_recorded_rates_are_accepted.py`) | Done: `Way.anchor` writes the rates of a flow, and `Way.outputs` names the rows for `answers_at` and `Ways.publish`. A second writer, or a rate changed by 1e-12 of itself, fails the test. 40,315 to 40,318 lines |
 | Placeholders in the checkpoint, and a kept read of long steps | S6 | R | The names are gone; a restored run is exact; no timed model takes 5% more CPU time | Open: the timing is not done. 40,318 to 40,163 lines |
-| The recorder fits the values of a step one by one | G1 | R | Bit for bit, with less CPU time | Open |
-| Sparse finds what depends on what for each combination of switches | G2 | R | Bit for bit; one table for each schedule | Open |
+| The recorder fits the values of a step one by one | G1 | R | Bit for bit, with less CPU time | Open: the timing is not done. 40,163 to 40,168 lines |
+| Sparse finds what depends on what for each combination of switches | G2 | R | Bit for bit; one table for each schedule | Open: the timing is not done. 40,168 to 40,172 lines |
 | A long step reads its settings one time at a time | G3 | R | Bit for bit, and 5% less CPU time on `juneau` and `heat_wave`; if not, the row closes with the numbers | Open |
 | The documents describe six methods, and four known issues have no row | D1 | Docs | `docs/engine/methods.md`, `docs/design/measurements.md` and `docs/known-issues.md` say what the code does | Open |

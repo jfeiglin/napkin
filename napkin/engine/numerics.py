@@ -285,7 +285,7 @@ ANSWER_CHECK = 1e-6
 FIT_DEGREE = 8
 """The degree of the Chebyshev fit of a piece of a recorded value."""
 FIT_LINE_PARTS = 16
-"""A series each of whose higher terms is within this part of its allowance is a line (`record._piece`)."""
+"""A series each of whose higher terms is within this part of its allowance is a line (`record._pieces`)."""
 LAG_GAUSS_POINTS = FIT_DEGREE // 2 + 1
 """The points of the Gauss rule of the mean of a lag: exact on a piece of a fit, to degree 2n - 1."""
 FIT_SHORTEST = 1e-9

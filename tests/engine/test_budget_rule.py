@@ -652,22 +652,22 @@ def test_repeated_budget_checks_append_only_the_changed_selected_pieces(ticks, m
     key = Key('plant', ('count',))  # the record keeps no history of `double`, a formula
     request = Request(ticks, everything=False, keys=(key,), pieces=ticks + 1)
     visits, materialized = [], []
-    compact, record = recording._compact, recording.Recorder.record
+    continues, record = recording._continues, recording.Recorder.record
 
-    def count_pieces(pieces):
-        visits.append(len(pieces))
-        return compact(pieces)
+    def count_pieces(piece, *row):
+        visits.append(row)
+        return continues(piece, *row)
 
     def count_records(self, end, *args, **kwargs):
         materialized.append(end)
         return record(self, end, *args, **kwargs)
 
-    monkeypatch.setattr(recording, '_compact', count_pieces)
+    monkeypatch.setattr(recording, '_continues', count_pieces)
     monkeypatch.setattr(recording.Recorder, 'record', count_records)
     found = Run(Plan.of(b.finish(), Configuration(request))).run()
     assert found.history(key).at(ticks) == ticks
     assert len(found.history(key).pieces) == ticks + 1
-    assert sum(visits) <= 10 * (ticks + 1)
+    assert len(visits) <= 10 * (ticks + 1)
     assert materialized == [ticks]
 
 
