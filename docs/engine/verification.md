@@ -106,6 +106,8 @@ roundoff:
 | `tests/engine/solve/test_spec_answers.py` | Every solver answer that the language specification works out, against the selection order of the solve library. |
 | `tests/engine/solve/test_random.py` | Seeded random problems against exact references: a rational simplex, brute-force fair sharing and the enumeration of active sets. |
 | `tests/engine/test_random_solvers.py` | Small random programs with a declared solver, against the reference interpreter. |
+| `tests/engine/test_methods_agree.py` | Small random programs of stocks, flows, solvers and events (`random_programs.py`), on each method that holds them, against the reference interpreter where it covers them. No run goes past a setting below zero, and each fourth program is also a checked run (`NAPKIN_VERIFY_FAST_PATHS=1`). |
+| `tests/engine/test_restore_is_live.py` | The same random programs on each method: a run that is saved at a stop, or edited there, and loaded again gives the bytes of the live run. |
 | `tests/engine/test_radau_helpers.py` | The helpers of SciPy's Radau that the methods share (`napkin/engine/solvers.py`) against closed forms. |
 | `tests/engine/test_roundoff_properties.py` | Roundoff at the bounds of stocks under local sharing, against exact fractions and conservation. |
 

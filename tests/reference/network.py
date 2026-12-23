@@ -591,8 +591,9 @@ def _signed(ev, f, request, moving):
     if request < -edge or (gap is not None and gap.c[0] == 0 and gap.sign_after() < 0):
         raise RunFailed(f'{f.label}: a request below zero')
     if moving is not None:
-        zero = moving.first_root() if request < 0 else None
-        ev.shared.stops.extend(at for at in (zero, gap.first_root()) if at is not None)
+        zero, breach = moving.first_root() if request < 0 else None, gap.first_root()
+        ev.shared.stops.extend(at for at in (zero, breach) if at is not None)
+        ev.run.breaches.add(breach)
     return max(request, Fraction(0))
 
 
@@ -1054,6 +1055,7 @@ def _trajectories(run, *, settling):
     for depth in range(len(view.live) + 1):
         changed, stops, contacts, again = [], [], [], {}
         run.sides_read = {}  # the sides of this pass alone (`Ev.kept_side`)
+        run.breaches = set()
         for comp in run.components:
             ev = Ev(run, view, None, mode='germ', unknowns=set(comp.vars))
             problem = assemble(run, comp, ev, again)

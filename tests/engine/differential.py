@@ -54,7 +54,7 @@ from napkin.core.comparisons import band_width
 from napkin.engine import methods_for, run
 from napkin.engine.failures import Outside
 from napkin.engine.timeline import Plan
-from napkin.engine.timeline.plan import SOLVED
+from napkin.engine.timeline.plan import applies
 from napkin.engine.timeline.record import Reader
 from napkin.program.config import METHODS
 from napkin.program.record import Record, Unavailable
@@ -78,13 +78,11 @@ def methods(program, configuration):
         held = methods_for(program, configuration)
     except Outside:
         return (None,)
-    solver = {
-        connected.group.name: connected.group.solver for connected in Plan.of(program, configuration).sets
-    }
+    sets = {connected.name: connected for connected in Plan.of(program, configuration).sets}
     found = [None]
     for method in METHODS:
-        applies = [name for name in held if solver[name] == (method in SOLVED)]
-        if applies and all(method in held[name] for name in applies):
+        names = [name for name in held if applies(method, sets[name])]
+        if names and all(method in held[name] for name in names):
             found.append(method)
     return tuple(found)
 

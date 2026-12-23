@@ -219,6 +219,7 @@ class Run:
         self.cache = {}
         self.components, self.component_of, self.solved_cells, self.settling = [], {}, set(), None
         self.moving, self.stops = [], []
+        self.breaches = set()  # the times after this moment at which a request leaves its band below zero
         self.contacts, self.bound_contacts, self.contact_targets = [], [], {}
         self.departures = {}
         # The side that each ordered comparison of a rate holds into the next moment, and the reads of
@@ -614,6 +615,8 @@ class Run:
                 f'the next moment after t = {t} h is a contact at an irrational time (about {float(first):.6g} h)'
             )
         self.contact_targets = {}
+        if first - t in self.breaches:
+            return first  # the run stops there: a moment just after it does not hide it
         moment = min(known) if known else None
         if moment is None or moment - first > self.config.crossing:
             # An authored clock switch is itself a known instant even without a scheduled stage.
@@ -1722,12 +1725,16 @@ class Run:
 
     # --- what a caller reads -------------------------------------------------------------------------
 
+    def _stopped(self, at):
+        """Whether the run stopped at the time `at`, by a failure or at a breakpoint."""
+        return (self.error is not None or self.paused is not None) and at == self.view.t
+
     def _reading_frame(self, at):
         """The recorded state after the last round at this time, advanced within its piece."""
         at = self.view.t if at is None else number(at)
         frames = [f for f in self.frames if f.t <= at]
-        if (self.error is not None or self.paused is not None) and at == self.view.t:
-            frame = self.view.copy()  # where the run stopped: what its rounds had committed
+        if self._stopped(at):
+            frame = self.view.copy()  # what the rounds of the stop had committed
         elif not frames or at > self.view.t:
             raise RunFailed(f'the run has no record at t = {at} h')
         else:
@@ -1742,8 +1749,12 @@ class Run:
         return frame
 
     def _read(self, expr, frame, owner, unit):
+        """The value of an expression on a frame. A setting of a rate reads the sides that the step of the
+        frame read. At the time of a stop, the record keeps the settings that a stage committed
+        (docs/engine/README.md, "The rates at the time of the stop"), and no step has read them: a
+        comparison there reads the values, and inside its band the side in force (`in_force`)."""
         ev = Ev(self, frame, Scope(self.ents[owner]) if owner else Scope())
-        ev.shared.reading = frame.sides  # a rate reads the sides that the step of the frame read
+        ev.shared.reading = self.in_force() if self._stopped(frame.t) else frame.sides
         v = ev.val(lit(expr))
         size = Fraction(1) if unit is None else scale_of(unit)
         if isinstance(v, Coll):  # a projection: each member's value, read on the same frame
