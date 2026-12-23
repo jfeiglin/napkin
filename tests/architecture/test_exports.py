@@ -1,12 +1,11 @@
-"""One rule of the lazy names of a package: `napkin._exports` (`napkin/__init__.py`).
-
-`napkin`, `napkin.engine` and `napkin.model` give their names on first use: each package file has a
-table of its names and the modules that define them, and gets its module `__getattr__` and `__dir__`
-from `_exports`. The tests here fail when a module of `napkin/` defines a module `__getattr__` or
-`__dir__` of its own, or gets them from another place.
+"""How the names of a package load (docs/python-api.md, "How the names load"): "One function of
+`napkin/__init__.py`, `_exports`, gives the names of the package on first use. It also gives the names of
+`napkin.engine` and `napkin.model` [...] A test fails if a module of the package gives its names in
+another way."
 """
 
-import ast
+import re
+from importlib import import_module
 from pathlib import Path
 
 import pytest
@@ -14,82 +13,24 @@ import pytest
 import napkin
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOKS = ('__getattr__', '__dir__')
-# The packages with lazy names.
-PACKAGES = ('napkin', 'napkin.engine', 'napkin.model')
+PACKAGES = ('napkin', 'napkin.engine', 'napkin.model')  # the packages with names on first use
 
 
-def _modules():
-    """(the path, the tree) of each module of `napkin/`."""
-    for path in sorted((ROOT / 'napkin').rglob('*.py')):
-        yield path.relative_to(ROOT).as_posix(), ast.parse(path.read_text(), filename=str(path))
-
-
-def _hooks(tree):
-    """The statements of a module's top level that define a module hook (`HOOKS`): a function, or an
-    assignment to the name."""
-    found = []
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in HOOKS:
-            found.append(node)
-        elif isinstance(node, ast.Assign):
-            names = [
-                target.id
-                for each in node.targets
-                for target in (each.elts if isinstance(each, ast.Tuple) else (each,))
-                if isinstance(target, ast.Name)
-            ]
-            if set(names) & set(HOOKS):
-                found.append(node)
-    return found
-
-
-def _from_the_helper(node):
-    """Whether a statement is `__getattr__, __dir__ = _exports(globals(), TABLE)`."""
-    return (
-        isinstance(node, ast.Assign)
-        and isinstance(node.value, ast.Call)
-        and isinstance(node.value.func, ast.Name)
-        and node.value.func.id == '_exports'
-        and [ast.unparse(target) for target in node.targets] == ['(__getattr__, __dir__)']
-    )
-
-
-def test_no_module_defines_a_module_hook_of_its_own():
+def test_a_package_gives_its_names_by_the_one_function():
     found = {
-        f'{name}:{node.lineno}'
-        for name, tree in _modules()
-        for node in _hooks(tree)
-        if not _from_the_helper(node)
+        path.relative_to(ROOT).as_posix(): given
+        for path in sorted((ROOT / 'napkin').rglob('*.py'))
+        if (given := re.findall(r'^(?:def )?__(?:getattr|dir)__\b.*', path.read_text(), re.MULTILINE))
     }
-    assert found == set()
-
-
-@pytest.mark.parametrize(
-    ('snippet', 'own'),
-    [
-        ('def __getattr__(name):\n    return import_module(TABLE[name])', 1),
-        ('__dir__ = lambda: sorted(TABLE)', 1),
-        ('__getattr__, __dir__ = _lazy(globals(), TABLE)', 1),
-        ('__getattr__, __dir__ = _exports(globals(), TABLE)', 0),
-    ],
-)
-def test_the_scan_finds_a_module_hook_of_its_own(snippet, own):
-    """A second rule of lazy names: a hook that a module defines, or gets from another helper."""
-    assert len([node for node in _hooks(ast.parse(snippet)) if not _from_the_helper(node)]) == own
-
-
-def test_the_three_packages_and_only_they_take_their_hooks_from_the_helper():
-    found = {name for name, tree in _modules() if any(_from_the_helper(node) for node in _hooks(tree))}
-    assert found == {f'{package.replace(".", "/")}/__init__.py' for package in PACKAGES}
+    assert found == {
+        f'{package.replace(".", "/")}/__init__.py': ['__getattr__, __dir__ = _exports(globals(), _EXPORTS)']
+        for package in PACKAGES
+    }
 
 
 @pytest.mark.parametrize('package', PACKAGES)
-def test_each_package_hook_is_made_by_the_helper(package):
-    module = __import__(package, fromlist=['_EXPORTS'])
-    for hook in HOOKS:
-        function = vars(module)[hook]
-        assert function.__module__ == 'napkin' and function.__qualname__ == f'_exports.<locals>.{hook}'
+def test_a_package_lists_the_names_of_its_table(package):
+    module = import_module(package)
     assert set(module.__all__) == set(module._EXPORTS) and set(module._EXPORTS) <= set(dir(module))
 
 

@@ -76,6 +76,8 @@ Use the original engine to resume a checkpoint from an older build.
   of its first read.
 - The recorder fits the values of a step all at once, and Sparse finds what depends on what once for each
   schedule. The records are the same bit for bit.
+- The tests of `tests/architecture` hold only rules that the documents promise. Those that fixed where code
+  sits are gone, and tests that run models stand in for those that guarded kept answers.
 
 **The language, version 0.2.4** ([docs/language/README.md](docs/language/README.md)).
 

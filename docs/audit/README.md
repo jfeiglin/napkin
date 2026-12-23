@@ -41,23 +41,22 @@ in a narrower form:
   model takes (Z3).
 - A handler of a failure of the model takes no plain `ValueError` or `LookupError` of the engine (G2).
 - An `ArithmeticError` of a defect can still be taken as a failure of the model's evaluation.
-- The probes that give up a proof take plain errors, as `tests/architecture/test_failures.py` lists.
+- The probes that give up a proof take plain errors, as `ALLOWED` of
+  `tests/architecture/test_failures.py` lists.
 
 The notebook of 4.6 reads only public names (Z2) and runs to its end.
 
-The main mechanisms of 5.1 have one implementation each now, and a test in `tests/architecture/` fails
-if a second one appears: local sharing (`test_sharing.py`), the integration loop (`test_loop.py`), the
-search for a crossing (`test_locate.py`), the sides of a switch and the bound of a stock
-(`test_surfaces.py`), the level of a stock (`test_levels.py`), the resolution of a path of a
-program (`test_paths.py`), the walks of an expression (`test_fold.py`), the read of a collection
-(`test_collections.py`), the interface of a method (`test_ways.py`), failures (`test_failures.py`),
-tolerances (`test_numerics.py`), the private parts of SciPy (`test_scipy.py`), the state of a run
-(`test_state.py`), the rules that refuse a program (`test_front_ends.py`), the lazy names of a
-package (`test_exports.py`) and the interfaces that `napkin.dynamics` reads (`test_dynamics.py`);
-`test_hooks.py` fails if a hook for a test comes back (6.4). Two guards name what stays outside
-them, with the reason of each: the analysis of a text keeps its own inference of types and units and
-its own resolution of names, which build the program before the checker can read it
-(`test_front_ends.py`), and two modules keep a walk of an expression of their own (`test_fold.py`).
+The main mechanisms of 5.1 have one implementation each now
+([the table of the modules](../../CONTRIBUTING.md#one-module-for-each-mechanism)): local sharing, the
+integration loop, the search for a crossing, the sides of a switch and the bound of a stock, the level
+of a stock, the resolution of a path of a program, the walks of an expression, the read of a
+collection, the interface of a method, failures, tolerances, the private parts of SciPy, the state of a
+run, the rules that refuse a program, the lazy names of a package and the interfaces that
+`napkin.dynamics` reads. No test fixes where this code sits: the tests run models, also random programs
+against the reference interpreter. `tests/architecture/test_hooks.py` fails if a hook for a test comes
+back (6.4). Two parts stay outside: the analysis of a text keeps its own inference of
+types and units and its own resolution of names, which build the program before the checker can read it,
+and one module keeps a walk of an expression of its own (`continuous/transfers.py`).
 [The progress page](../progress.md#what-the-repair-leaves) says which package merged which copies
 and which parts of the plan the repair leaves, and [the known issues](../known-issues.md) list what a
 model can still meet.

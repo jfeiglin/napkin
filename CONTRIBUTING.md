@@ -92,35 +92,42 @@ a whole. They are never packages. `scenarios/docs/` holds the rules and the guid
 
 ### One module for each mechanism
 
-Each mechanism of napkin has one module, and every other module calls it. A test in
-`tests/architecture/` guards each of these modules. The test reads the source of `napkin/`, and it
-fails when another module does the work of the mechanism itself or reaches around the module.
+Each mechanism of napkin has one module, and every other module calls it.
 
-| Mechanism | Module | Guard |
-| --- | --- | --- |
-| The lazy names of a package (`napkin`, `napkin.engine`, `napkin.model`) | `napkin/__init__.py` (`_exports`) | `test_exports.py` |
-| The walks of an expression, and the table of handlers of each consumer of an expression | `napkin/core/fold.py` | `test_fold.py` |
-| What a path of a program names in each scope | `napkin/program/check.py` | `test_paths.py` |
-| The failures of the engine and their kinds | `napkin/engine/failures.py` | `test_failures.py` |
-| The tolerances and the numerical limits of the engine | `napkin/engine/numerics.py` | `test_numerics.py` |
-| The scales and current values of scalar and array operands | `napkin/core/comparisons.py` | `test_comparisons.py` |
-| Historical definitions and the fitting of formulas | `napkin/engine/timeline/record.py` | `test_history.py` |
-| Ordered union and lookup of connected sets | `napkin/core/union_find.py` | `test_union_find.py` |
-| Local sharing | `napkin/engine/sharing.py` | `test_sharing.py` |
-| A read of a collection: the entries that a `where` keeps, and the entry that a key selects | `napkin/engine/timeline/collections.py` | `test_collections.py` |
-| The methods of the timeline: their interface and their registry | `napkin/engine/timeline/way.py`, `ways.py` | `test_ways.py` |
-| The integration loop of a moving method | `napkin/engine/continuous/loop.py` | `test_loop.py` |
-| The search for a crossing: where a surface changes in a step, and where the change is placed | `napkin/engine/locate.py` | `test_locate.py` |
-| The side of a switch (a crossing, a rest with the α of Filippov, the side rule) and the release of a stock from its bound | `napkin/engine/surfaces.py` | `test_surfaces.py` |
-| The state of a run: a plan that its constructor makes, and the time of a run, which only the run moves | `napkin/engine/timeline/plan.py`, `run.py` | `test_state.py` |
-| The private parts of SciPy (a step taken again, the end of the interval of a solver, the nodes of Radau) | `napkin/engine/continuous/scipy_adapter.py` | `test_scipy.py` |
-| The level of a stock: one float of its method, and the checks of its books | `napkin/engine/timeline/books.py` | `test_levels.py` |
-| The field of a run and the ranges of its values, which the analysis of the dynamics reads | `napkin/engine/field.py` | `test_dynamics.py` |
+| Mechanism | Module |
+| --- | --- |
+| The lazy names of a package (`napkin`, `napkin.engine`, `napkin.model`) | `napkin/__init__.py` (`_exports`) |
+| The walks of an expression, and the table of handlers of each consumer of an expression | `napkin/core/fold.py` |
+| What a path of a program names in each scope | `napkin/program/check.py` |
+| The failures of the engine and their kinds | `napkin/engine/failures.py` |
+| The tolerances and the numerical limits of the engine | `napkin/engine/numerics.py` |
+| The scales and current values of scalar and array operands | `napkin/core/comparisons.py` |
+| Historical definitions and the fitting of formulas | `napkin/engine/timeline/record.py` |
+| Ordered union and lookup of connected sets | `napkin/core/union_find.py` |
+| Local sharing | `napkin/engine/sharing.py` |
+| A read of a collection: the entries that a `where` keeps, and the entry that a key selects | `napkin/engine/timeline/collections.py` |
+| The methods of the timeline: their interface and their registry | `napkin/engine/timeline/way.py`, `ways.py` |
+| The integration loop of a moving method | `napkin/engine/continuous/loop.py` |
+| The search for a crossing: where a surface changes in a step, and where the change is placed | `napkin/engine/locate.py` |
+| The side of a switch (a crossing, a rest with the α of Filippov, the side rule) and the release of a stock from its bound | `napkin/engine/surfaces.py` |
+| The state of a run: a plan that its constructor makes, and the time of a run, which only the run moves | `napkin/engine/timeline/plan.py`, `run.py` |
+| The private parts of SciPy (a step taken again, the end of the interval of a solver, the nodes of Radau) | `napkin/engine/continuous/scipy_adapter.py` |
+| The level of a stock: one float of its method, and the checks of its books | `napkin/engine/timeline/books.py` |
+| The field of a run and the ranges of its values, which the analysis of the dynamics reads | `napkin/engine/field.py` |
 
-When you add a mechanism, give it one module and a guard in `tests/architecture/` that fails on a
-second implementation, and a test that shows the scan of the guard finding one in a snippet. Put the
-module and its tests in `tools/guards.py` too. The engine keeps no hook for a test or a benchmark
-(`test_hooks.py`): a test reads the engine through its interfaces.
+When you add a mechanism, give it one module and tests that run models, and put them in
+`tools/guards.py`. No test fixes where the code sits. The tests in `tests/architecture/` read the source
+of `napkin/` for the rules that no run of a model can show:
+
+| Rule | Test |
+| --- | --- |
+| No file of `napkin/` names a model, a scenario or a case of the checks | `test_general.py` |
+| The numbers that decide an answer are in `napkin/engine/numerics.py`, each with its text | `test_numerics.py` |
+| Each failure has a documented kind, and nothing takes a fault of the engine for an answer | `test_failures.py` |
+| Nothing replays a run | `test_state.py` |
+| The names of a package load in one way | `test_exports.py` |
+| `napkin.dynamics` reads the engine through its public names | `test_dynamics.py` |
+| The engine keeps no hook for a test or a benchmark: a test reads the engine through its interfaces | `test_hooks.py` |
 
 ### Fix the cause, not the case
 
@@ -394,7 +401,7 @@ does each selected test. `-x` stops at the first failure.
 - **The engine** (`tests/engine/`): the mathematics of the engine on small models with closed forms,
   the generated corpus, and the distributions.
 - **The reference interpreter** (`tests/reference/`): its rules, on their own small models.
-- **The architecture** (`tests/architecture/`): one module for each mechanism
+- **The architecture** (`tests/architecture/`): the rules of the source of `napkin/`
   ([the table](#one-module-for-each-mechanism)).
 - **The acceptance tests** (`tests/acceptance/`): one model that writes each construct of the
   language (`test_every_construct.py`), and the rules that every path of napkin keeps

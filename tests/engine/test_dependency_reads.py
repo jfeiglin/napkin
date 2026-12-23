@@ -5,7 +5,7 @@ import pytest
 from napkin.core.fold import walked
 from napkin.engine.failures import InternalFault, Pending, SimulationError
 from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.family import Columns
+from napkin.engine.timeline.former import Columns
 from napkin.engine.timeline.reads import Dependencies
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request

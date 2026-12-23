@@ -578,7 +578,7 @@ class Run:
         """`atol_factor` times the own scale of a quantity: the absolute tolerance of a stock in an
         integrator (`sparse.py`, `declared.py`) and the tolerance of its history in the record
         (`recorder.tolerance`). It is no band: a value at a bound or a target is tested with the band of
-        the value there (`Books.band`, `numerics.on_bound`; tests/architecture/test_numerics.py)."""
+        the value there (`Books.band`, `numerics.on_bound`)."""
         return self.plan.numerics.atol_factor * self.own_scale(name)
 
     def comparison_band(self, name, a, b):
@@ -1057,10 +1057,10 @@ class Run:
     #
     # The tables of the values of the run are its own (`_env`, `_frozen`, `_changes`, `_written`,
     # `_published`), and they change in the doors below, in `write` and in `settled`, and in no other
-    # function (`tests/architecture/test_state.py`). Each door stamps the name that takes a value, or
-    # grows the version of the ways where the published answers change (`share`). A reader gets a view
-    # of each table (`env`, `frozen`, `changes`, `written`, `published`), which no write passes: a
-    # write outside a door raises, whatever name the table has there.
+    # function. Each door stamps the name that takes a value, or grows the version of the ways where the
+    # published answers change (`share`). A reader gets a view of each table (`env`, `frozen`, `changes`,
+    # `written`, `published`), which no write passes: a write outside a door raises, whatever name the
+    # table has there.
 
     def _tables(self, env, frozen, changes, written, published):
         """The tables of the values of the run, whole, and the view of each that a reader gets: where
@@ -1857,9 +1857,7 @@ class _Known(Mapping):
 
 class _Times(Mapping):
     """The times of the commits that changed each stored value of a run (`Run.changes`), to read: the
-    times of a value are a tuple, and no write passes. It names the table as the run does
-    (`_changes`), so the rule of the doors finds a reader that reaches the table through it
-    (`tests/architecture/test_state.py`)."""
+    times of a value are a tuple, and no write passes."""
 
     __slots__ = ('_changes',)
 

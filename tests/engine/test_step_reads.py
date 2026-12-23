@@ -284,8 +284,7 @@ def test_the_state_that_is_kept_is_read_only_and_no_checkpoint_holds_it(method):
         way.rate_at(rates(way)[0], run.now)
         assert not any(found.flags.writeable for found in way._rates_read[2:4])
         kept |= {'_rates_read'}
-    saved, derived = type(way).state()
-    assert kept <= derived and not kept & set(saved)
+    assert not kept & set(type(way).saved)
 
 
 @pytest.mark.parametrize('method', sorted(CASES))

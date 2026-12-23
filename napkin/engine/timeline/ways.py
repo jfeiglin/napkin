@@ -946,9 +946,8 @@ class Ways:
 
     # ---- the registries of a run that is made again, of a projection, and of the solvers -------
     #
-    # Each registry of the sets and of the instances changes in this module, and in no other
-    # (`tests/architecture/test_single_homes.py`): a new set (`build`), one that leaves (`retire`),
-    # and the methods below.
+    # Each registry of the sets and of the instances changes in this module, and in no other: a new set
+    # (`build`), one that leaves (`retire`), and the methods below.
 
     def restore_sets(self, following, grouped, sets):
         """The sets of a checkpoint (`saved.py`), each with its own id and its level, before their

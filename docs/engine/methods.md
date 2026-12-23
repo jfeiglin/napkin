@@ -830,7 +830,7 @@ of them, and the dynamic collections whose members it consulted. A set grows its
 it gives for a time at or after the time of its instance can change, or its next event: a step or a
 segment made, committed or cut, a decision of the start of a segment, a line that starts again, a
 set that leaves. A read, a restore, the rest of a step or a segment that a moment keeps and a trial
-that a way puts back change no course (`tests/architecture/test_courses.py`). One instance can hold
+that a way puts back change no course (`tests/engine/test_instances_of_a_method.py`). One instance can hold
 the lines of several sets (`Way.gathers`): a change of the lines grows the course of the sets whose lines or rates
 it changes (`Lines._reached`), and of no other. The part of a stock that left a bound is solved again at the next event
 of the lines, of any set (`Lines.stale`), and that solve gives it the line that it has: it reaches

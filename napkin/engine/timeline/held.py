@@ -24,9 +24,9 @@ from .way import Allocation, Way
 
 def on_line(value, rate, since, t):
     """The value at time t of a line that has the value `value` at the time `since` and moves at
-    `rate`: of one store, or of each store of arrays. It is the one arithmetic of a line
-    (`tests/architecture/test_ways.py`): its readers (`LineState.value`, `LineState.values`) and a
-    reader of the lines that a way gives (`Triggers._forms`) call it."""
+    `rate`: of one store, or of each store of arrays. It is the one arithmetic of a line: its readers
+    (`LineState.value`, `LineState.values`) and a reader of the lines that a way gives
+    (`Triggers._forms`) call it."""
     return value + rate * (t - since)
 
 

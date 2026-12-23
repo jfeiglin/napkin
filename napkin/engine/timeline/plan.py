@@ -328,8 +328,7 @@ class _DefinitionHistory(list):
 def boolean_formula(name, value, frozen):
     """The node of the boolean formula that the name `name` of a condition reads through, or None: its
     value `value` (None: it has none) is a formula of yes or no, and no edit froze the name (`frozen`),
-    which makes it the value that it has. A condition reads a name through its formula here alone
-    (`tests/architecture/test_single_homes.py`)."""
+    which makes it the value that it has. A condition reads a name through its formula here alone."""
     if value is not None and value.kind == FORMULA and value.boolean and name not in frozen:
         return value.node
     return None

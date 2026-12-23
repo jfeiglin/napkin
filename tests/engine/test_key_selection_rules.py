@@ -1,6 +1,7 @@
 """A lookup is a value read under the settings of the run, including at the edge of a band."""
 
 import math
+import random
 from dataclasses import replace
 
 import pytest
@@ -9,7 +10,7 @@ from napkin.core import expr
 from napkin.core.comparisons import Binding
 from napkin.core.units import UnitSystem
 from napkin.engine import read, run
-from napkin.engine.timeline.collections import Keys, band_entry, key_sides
+from napkin.engine.timeline.collections import Keys, at_or_below, band_entry, greatest, kept, key_sides, where
 from napkin.model.compile import compile_text
 from napkin.program.artifact import Artifact, loads
 from tests.program.examples import UNITS
@@ -211,3 +212,30 @@ assert ({keyed} if take else true)
         assert record.failure.detail('kind') == 'evaluation'
     else:
         assert record.failure is None
+
+
+@pytest.mark.parametrize('seed', range(20))
+def test_the_two_forms_of_the_selection_rule_agree(seed):
+    """`greatest` with numeric comparisons selects what `Keys` and `at_or_below` select: the greatest key at
+    or below x, of equal keys the later; nothing below the first key."""
+    draw = random.Random(seed)
+    keys = [draw.choice([0.0, 1.0, 1.5, 2.0, 2.0, 3.0]) for _ in range(draw.randint(0, 8))]
+    index = Keys(keys)
+    for x in (-1.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0):
+        expected = index.find(x)
+        found = greatest(
+            range(len(keys)),
+            lambda k, x=x: keys[k] <= x,
+            lambda a, b: (keys[a] > keys[b]) - (keys[a] < keys[b]),
+        )
+        assert found == expected
+        order = sorted(range(len(keys)), key=lambda k: keys[k])  # stable: equal keys in their order
+        place = at_or_below([keys[k] for k in order], x)
+        assert (order[place] if place >= 0 else None) == expected
+
+
+def test_a_where_keeps_each_entry_whose_test_holds_and_each_with_none():
+    tests = (None, 'yes', 'no', None, 'yes')
+    assert list(where(enumerate(tests), lambda _, test: test == 'yes')) == [0, 1, 3, 4]
+    holds = {'yes': True, 'no': False}
+    assert kept((), holds.__getitem__, None) == []

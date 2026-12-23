@@ -1,9 +1,12 @@
 """One held flow, a moving solver, and two steps with a consumer and a supplier."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from napkin.engine.timeline import Plan, Run, dumps, loads, saved
 from napkin.engine.timeline.declared import MovingDeclared
+from napkin.engine.timeline.way import MovingTransfers
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.record import Key
@@ -87,3 +90,24 @@ def test_mixed_methods_preserve_the_incoming_prefix_across_a_stop(monkeypatch, f
     assert straight.value(Key('plant', ('water',)), t) == pytest.approx(t + t**2 / 2)
     assert straight.value(Key('plant', ('served',)), t) == pytest.approx(t + t**2 / 4)
     assert straight.value(Key('plant', ('meter', 'actual_rate')), t) == pytest.approx(2 + t)
+
+
+def test_a_follower_prepares_distinct_producers_before_reading_the_earliest_endpoint():
+    seen = []
+
+    class Producer:
+        def __init__(self, end):
+            self.end = end
+
+        def make_next(self):
+            seen.append(self.end)
+
+        def peek(self):
+            assert seen == [4, 2]
+            return self.end
+
+    first = Producer(4)
+    way = SimpleNamespace(following={'a': first, 'b': Producer(2), 'c': first})
+    assert MovingTransfers._followed_until(way, 5) == 2
+    seen.clear()
+    assert MovingTransfers._followed_until(way, 1) == 1

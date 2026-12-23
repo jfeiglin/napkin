@@ -118,8 +118,7 @@ the tests that a new function needs. Do these steps in order:
    (`engine/timeline/former.py`) is `core/linear.py`, and the corners that a run finds are the
    `switches` of the contract (`engine/continuous/integrate.py`, `engine/timeline/record.py`,
    `engine/surfaces.py`). These two name the functions that they read; any other function stays
-   right there, but can be slower (`REMAINING` in `tests/architecture/test_fold.py` holds the
-   first):
+   right there, but can be slower:
    - `_clock_polynomial` in `engine/continuous/transfers.py`: a rate that is a polynomial in the
      clock;
    - `branch_expression` in `engine/continuous/integrate.py`: the piece of `abs`, `min`, `max`,

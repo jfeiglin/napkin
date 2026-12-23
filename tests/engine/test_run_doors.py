@@ -219,6 +219,27 @@ def test_a_projection_writes_no_table_of_the_run(monkeypatch):
     assert projection.published['yard.drain.actual_rate'] == 0.0
 
 
+# Each door that gives a name a value, in the order in which a commit reaches them.
+DOORS = {
+    'a value': ('yard.count', lambda run, name: run.put(name, 3.0)),
+    'a frozen value': ('yard.job#0.twice', lambda run, name: run.freeze(name, 3.0)),
+    'a change': ('yard.count', lambda run, name: run._changed_now(name)),
+    'a commit that fails': ('yard.count', lambda run, name: run.take_back(run.savepoint((name,)))),
+    'a write of a store': ('yard.water', lambda run, name: run.write(name, 3.0)),
+    'a write that settles': ('yard.water', lambda run, name: run.settled()),
+}
+
+
+def test_each_door_stamps_the_name_that_takes_a_value():
+    """What the run found from a value holds while the stamp of its name holds (`Run.stamps`): a door that
+    does not stamp the name leaves an old answer."""
+    run = _stopped()
+    for door, (name, write) in DOORS.items():
+        before = run.stamps.get(name, 0)
+        write(run, name)
+        assert run.stamps[name] > before, door
+
+
 def test_a_flow_that_leaves_grows_the_version_of_the_ways():
     """The zero rate of a flow that leaves is a write of `published` outside `Ways.publish`: its door
     grows the version of the ways, so no kept read of a round gives the rate of before."""

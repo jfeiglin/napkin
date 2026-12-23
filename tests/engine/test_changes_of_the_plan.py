@@ -21,8 +21,9 @@ The programs:
 - `kind(name)`: a store `b` fills at 1 L/h, and the stage of `work` at 2 h changes one thing: a
   definition of a value (`defined`); a capacity of a flow that was there before, which an occurrence
   opens (`opened`); an endpoint that a read declares late, of the tank of an occurrence that starts
-  (`late`); the allocation of an endpoint (`ranked`); a store that starts to move (`moves`); the scales
-  of the values of an occurrence that starts (`scaled`); a value that `elapsed` reads (`changed`); a
+  (`late`); the allocation of an endpoint (`ranked`); a store that starts to move (`moves`); the flows of
+  an endpoint, which the flow of an occurrence joins (`joined`); the scales of the values of an
+  occurrence that starts (`scaled`); a value that `elapsed` reads (`changed`); a
   distribution that a `.mean` reads (`described`); and an input of a declared solver, whose result a
   condition reads (`result`). The last three change a value, not the plan. Two conditions read nothing
   that the change changes (`t >= 1000 h` and `b >= 1000 L`), and one condition reads what it changes.
@@ -212,6 +213,21 @@ site: Site""",
         '',
         {MOVES, MEMBERS},
         "yard.c <= q(1, 'L')",
+    ),
+    'joined': (
+        '',
+        """    c: L = 50 L in [0,]
+    drain = event():
+        flow out: this.c -> SINK
+            request = 1 L/h
+        after 100 h
+    crowd = event():
+        when this.b >= 1000 L * count(this.c.outflow.flows) + 1000 L:
+            this.crowd.start()""",
+        'this.drain.start()',
+        '',
+        {MOVES, MEMBERS},
+        "yard.b >= q(1000, 'L') * yard|count(this.c.outflow.flows) + q(1000, 'L')",
     ),
     'scaled': (
         '',

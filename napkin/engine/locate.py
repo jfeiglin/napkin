@@ -1,6 +1,6 @@
 """Where a surface of a run changes inside a step: one locator, `first_change`, with the rule of the band
 (docs/language/numerics.md, "The band rule" and "Where a change is placed"). Every root search, halving
-and closed-form crossing of the engine is here (tests/architecture/test_locate.py).
+and closed-form crossing of the engine is here.
 
 A surface is a value g(t) whose side a way reads: a stock against its bound or against the level at which
 it is held (`allocation.StockFaces`, `bound_crossings`), the two sides of a switch inside a rate

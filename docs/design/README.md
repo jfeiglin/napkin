@@ -165,8 +165,7 @@ with each argument, and how it is linear in its arguments (`linear`).
 
 Each consumer of an expression has one table from the name of each operation to its handler.
 `ops.handlers` checks each table: a consumer that has no handler for an operation must say so, so no
-operation is half supported without a word. In the core, the program and the engine, a table that
-`ops.handlers` did not check fails a test (`tests/architecture/test_fold.py`).
+operation is half supported without a word.
 
 The core walks an expression with no recursion of Python, because a chain of formulas can be longer
 than the limit of that recursion (`napkin/core/fold.py`):
@@ -187,8 +186,7 @@ The engine reads the linear form of the core for a
 side of a watched comparison (`timeline/triggers.py`) and a value of a declared solver
 (`timeline/former.py`), and the corners of the contracts (`switches`, `kinks`) where a run finds a
 switch (`continuous/integrate.py`, `timeline/record.py`, `surfaces.py`). It keeps one analysis of its
-own, for its reason (`REMAINING` in `tests/architecture/test_fold.py`): a polynomial in the clock
-(`continuous/transfers.py`).
+own: a polynomial in the clock (`continuous/transfers.py`).
 
 ## Archive
 

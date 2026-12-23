@@ -27,8 +27,8 @@ part of SciPy. This module holds each of them, behind a function whose text is i
 
 The project allows `scipy>=1.18,<2`, and a minor release of SciPy can change each of these parts.
 `tests/engine/test_scipy_adapter.py` pins each contract on the installed SciPy, so a release that breaks
-one fails that test. `tests/architecture/test_scipy.py` keeps the private parts of SciPy in this module.
-This module makes no solver and steps none: the loop does, of the class `Sided`.
+one fails that test. No other module of the package uses a private part of SciPy. This module makes no
+solver and steps none: the loop does, of the class `Sided`.
 
 Outside this module, the engine uses the public interface of a solver: `step`, `dense_output`, the
 attributes `t`, `y`, `t_old`, `t_bound` and `status`, and the settings of its constructor `max_step`,
