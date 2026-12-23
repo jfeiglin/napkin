@@ -4,8 +4,7 @@ The function of a node is checked against an interpreter that this file writes: 
 computes each part with Python's own operations, by the rules of the module (each value that a part
 gives is finite and real; a choice, `and` and `or` compute only what they need; a name with no value
 fails when it is reached). The two must give the same value of the same type, bit for bit, or both
-fail. A program with known values must give what the function gives with those values in the
-environment. A consumer's table is whole.
+fail. A consumer's table is whole.
 """
 
 import math
@@ -94,34 +93,8 @@ def test_the_function_of_a_node_gives_what_a_walk_of_the_node_gives():
     assert kinds - {None} == set(ops.OPERATIONS)
 
 
-def test_a_program_with_known_values_gives_what_the_function_gives():
-    rng = random.Random(20261113)
-    seen = {'fails': 0, 'values': 0}
-    for _ in range(2500):
-        formula, node, env = made(rng, 2), made(rng, rng.randrange(1, 5)), environment(rng)
-        first = outcome(lambda: walked(formula, env))
-        if first == ('fails',):
-            continue  # a caller reports a formula that fails before any program runs
-        reference = {**env, 'c.one': walked(formula, env)}
-        reads = expr.binary('add', node, expr.ref('c.one')) if rng.random() < 0.5 else node
-        want = outcome(lambda: walked(reads, reference))
-        seen['fails' if want == ('fails',) else 'values'] += 1
-        known = {name: value for name, value in env.items() if rng.random() < 0.6}
-        program = evaluation.program([('c.one', formula)], [reads], constants=known, units=UNITS)
-        written = dict(env)
-        assert outcome(lambda: program(written, UNITS)[0]) == want, (
-            expr.text(formula),
-            expr.text(reads),
-            known,
-        )
-        assert outcome(lambda: written['c.one']) == first
-        # With no registry a quantity is converted when the program runs: the value is the same.
-        late = evaluation.program([('c.one', formula)], [reads], constants=known)
-        assert outcome(lambda: late(dict(env), UNITS)[0]) == want
-    assert min(seen.values()) > 400, seen
-
-
 def test_only_the_part_that_is_reached_is_computed():
+    """A part that fails, fails the evaluation that reaches it, and no other."""
     read = texts.read
     env = {'ok': True, 'no': False, 'zero': 0, 'x': 2.5}
     for source, want in (
@@ -142,22 +115,14 @@ def test_only_the_part_that_is_reached_is_computed():
         ('(0 - x) ** 0.5', 'non-real'),
         ('x ** 2000', 'Exponent exceeds supported magnitude 1024'),
         ('clip(x, 2, 1)', 'clip lower bound exceeds upper bound'),
+        ('ln(zero)', 'log'),
+        ('sqrt(-x)', 'sqrt'),
+        ('exp(x * 1000)', 'math range error'),
+        ("q(x * 1e307, 'days')", 'Unit conversion overflow'),
     ):
         with pytest.raises(FAILURES, match=message):
             evaluation.value(read(source), env, UNITS)
-
-
-def test_a_known_part_that_fails_stays_code_and_a_known_test_leaves_a_branch_out():
-    read = texts.read
-    known = {'p.zero': 0, 'p.flag': True, 'p.big': 1e308}
-    program = evaluation.program([], [read('x if p.flag else 1 / p.zero')], constants=known)
-    assert program({'x': 2.5}, UNITS) == (2.5,)
-    assert '_power' not in evaluation.program_text([], [read('2 ** 10 + x')], constants=known)
-    assert evaluation.program([], [read('2 ** 10 + x')], constants=known)({'x': 1}, UNITS) == (1025.0,)
-    for source in ('1 / p.zero', 'p.big * 10', 'ln(p.zero)', 'x if not p.flag else p.big * p.big'):
-        failing = evaluation.program([], [read(source)], constants=known)  # making it does not fail
-        with pytest.raises(FAILURES):
-            failing({'x': 1.0}, UNITS)
+        assert evaluation.value(read(f'0 if ok else ({source})'), env, UNITS) == 0
 
 
 def test_the_functions_of_the_last_nodes_are_kept_and_no_more(monkeypatch):
@@ -182,7 +147,7 @@ def test_scalar_code_reuse_keeps_bindings_operands_units_and_lazy_failures_separ
 
     monkeypatch.setattr(evaluation, '_CODE', OrderedDict())
     monkeypatch.setattr(evaluation, '_FUNCTIONS', OrderedDict())
-    monkeypatch.setattr(evaluation, 'PROGRAMS', 2)
+    monkeypatch.setattr(evaluation, 'CODES', 2)
     shape = "(q(2, 'cup') if row.level > 0 else (row.offset + 1e16) - 1e16) if row.on else row.missing"
     cases = []
     for owner, cup, floor, offset in [('north', 2, 1, 0.25), ('south', 3, 1e-5, 0.75)]:
@@ -228,20 +193,12 @@ def test_this_consumer_has_a_handler_for_each_operation():
     assert {'_sum', '_clip', '_within'} <= set(evaluation.RUNTIME)
 
 
-def test_the_text_entry_reads_a_number_as_the_constant_that_it_is():
-    program = expressions.compile_program(
-        [('c.n', -0.0), ('c.m', 3)], [texts.read('c.n'), texts.read('c.m * x'), 2.5, True]
-    )
-    env = {'x': 2}
-    assert [outcome(lambda v=v: v) for v in program(env, UNITS)] == [
-        (float, (-0.0).hex()),
-        (int, 6),
-        (float, (2.5).hex()),
-        (bool, True),
-    ]
+def test_the_entry_of_an_expression_reads_a_number_as_the_constant_that_it_is():
+    for number, wanted in ((-0.0, (float, (-0.0).hex())), (3, (int, 3)), (True, (bool, True))):
+        assert outcome(lambda number=number: expressions.evaluate(number, {}, UNITS)) == wanted
     for bad in (math.inf, math.nan):
         with pytest.raises(ExpressionError, match='Nonfinite literal'):
-            expressions.compile_program([], [bad])
+            expressions.evaluate(bad, {}, UNITS)
     # A source that is no text and no number is an error of an expression, and so is its value.
     with pytest.raises(ExpressionError):
         expressions.evaluate(None, {}, UNITS)
@@ -316,56 +273,6 @@ def test_a_node_that_is_deeper_than_the_code_that_python_reads_gives_what_a_walk
     assert min(seen.values()) > 100, seen
 
 
-@pytest.mark.parametrize('lean', [False, True])
-def test_a_program_with_deep_nodes_gives_what_a_walk_of_them_gives(lean):
-    """A program assigns a deep formula, assigns one of the names that the formula reads again,
-    and gives two deep outputs that read both. Each value is that of the walk in the same order,
-    with the values that the names have at that place: a part of one node is not the part of a
-    later node that reads other values. Some names are known when the program is made.
-
-    With `lean` the program has fewer checks: it gives the same values, and it fails where the
-    walk fails."""
-    rng = random.Random(20261115)
-    seen = {'fails': 0, 'values': 0}
-    for case in range(300):
-        mild = case % 3 != 0
-        env = mild_environment(rng) if mild else environment(rng)
-        formula, second, first_output = (tall(rng, rng.randrange(20, 90), mild) for _ in range(3))
-        shared = tall(rng, rng.randrange(26, 60), mild)  # the same deep part before and after `p.a` changes
-        formula = expr.binary('add', formula, shared)
-        outputs = [
-            expr.binary('sub', first_output, expr.ref('c.one')),
-            expr.binary('add', shared, expr.ref('p.a')),
-        ]
-        assignments = [('c.one', formula), ('p.a', second)]
-
-        def reference():
-            now = dict(env)
-            for name, node in assignments:
-                now[name] = walked(node, now)
-            return tuple(walked(node, now) for node in outputs), now
-
-        def exact(values):
-            return tuple(
-                (type(value), value.hex() if isinstance(value, float) else value) for value in values
-            )
-
-        want = outcome(lambda: exact(reference()[0]))
-        seen['fails' if want == ('fails',) else 'values'] += 1
-        known = {name: value for name, value in env.items() if rng.random() < 0.5}
-        for write in (True, False):
-            program = evaluation.program(
-                assignments, outputs, constants=known, units=UNITS, write=write, lean=lean
-            )
-            written = dict(env)
-            assert outcome(lambda: exact(program(written, UNITS))) == want, (case, write, known)
-            if want != ('fails',) and write:
-                assert exact(written[name] for name in ('c.one', 'p.a')) == exact(
-                    reference()[1][name] for name in ('c.one', 'p.a')
-                )
-    assert min(seen.values()) > 60, seen
-
-
 def depth_of_the_code(node, cut, top):
     """The operations one inside the other in the code of `top`, when each node of `cut` has code
     of its own: the code of a part goes down to a name, a number or such a node."""
@@ -391,7 +298,7 @@ def test_no_code_is_deeper_than_the_limit_whatever_the_form_of_the_tree(first, s
     multiple of the limit leaves code of almost two times the limit here: the chain down to the
     place where the branches meet, and then the branch that is one level short of a cut. The parts
     are cut so that the code of the node, and that of each part, has no more than the limit. `min`
-    has the most brackets of the operations, with every check."""
+    has the most brackets of the operations."""
     left = chain(first, expr.ref('p.a'))
     right = chain(second, expr.ref('x.s'))
     node = chain(above + max(first, second) + 1, expr.binary('add', left, right))
@@ -407,8 +314,6 @@ def test_no_code_is_deeper_than_the_limit_whatever_the_form_of_the_tree(first, s
         )
     env = {'p.a': 3.5, 'p.b': 2.25, 'x.s': -1.5}
     assert evaluation.value(node, env, UNITS) == min(3.5, 2.25) + min(-1.5, 2.25) == walked(node, env)
-    for lean in (False, True):
-        assert evaluation.program([], [node], lean=lean)(env, UNITS) == (0.75,)
 
 
 def towers():
@@ -450,9 +355,8 @@ def test_the_towers_of_this_file_have_each_operation():
 @pytest.mark.parametrize('place', sorted(towers(), key=str), ids=lambda place: f'{place[0]}-{place[1]}')
 def test_a_tower_of_each_operation_is_code_that_python_reads(place):
     """The same operation level on level, with the part at one place: the code of one part is
-    then the limit times the brackets of that operation, with every check and with few. Python
-    reads it, and the value, or the failure, is that of the walk. A new operation needs a tower
-    here (the test above)."""
+    then the limit times the brackets of that operation. Python reads it, and the value, or the
+    failure, is that of the walk. A new operation needs a tower here (the test above)."""
     build = towers()[place]
     split = evaluation.SPLIT
     for height in (split - 1, split, split + 1, 2 * split - 1, 2 * split, 2 * split + 1, 5 * split + 3):
@@ -466,19 +370,13 @@ def test_a_tower_of_each_operation_is_code_that_python_reads(place):
                 node = build(node)
             want = outcome(lambda: walked(node, env))
             assert outcome(lambda: evaluation.value(node, env, UNITS)) == want, height
-            for lean in (False, True):
-                found = outcome(
-                    lambda: evaluation.program([], [node], units=UNITS, lean=lean)(dict(env), UNITS)[0]
-                )
-                assert found == want, (height, lean)
 
 
 @pytest.mark.parametrize('terms', [45, 200, 900, 6000])
 def test_a_long_chain_of_operations_is_the_fold_of_its_terms_from_the_left(terms):
     """A sum that a flat structure writes member by member is a chain: `((a + b) - c) * d ...`. The
     function of the chain gives what the same operations give one after the other, from the left,
-    on the same numbers: bit for bit. 45 terms were past what one function could hold. A program
-    gives the same."""
+    on the same numbers: bit for bit. 45 terms are past what one piece of code can hold."""
     rng = random.Random(terms)
     names = [f'v.{k}' for k in range(terms)]
     env = {name: rng.choice((1 / 3, 0.1, 7 / 10, 2.5, 1e-3, 3.0)) for name in names}
@@ -493,9 +391,6 @@ def test_a_long_chain_of_operations_is_the_fold_of_its_terms_from_the_left(terms
             node, value = expr.binary('mul', node, expr.const(1e-6)), value * 1e-6
     found = evaluation.value(node, env, UNITS)
     assert type(found) is float and found.hex() == value.hex()
-    for lean in (False, True):
-        (again,) = evaluation.program([], [node], lean=lean)(env, UNITS)
-        assert type(again) is float and again.hex() == value.hex()
 
 
 def test_a_part_that_a_choice_leaves_out_is_not_computed_however_deep_it_is():
@@ -512,86 +407,72 @@ def test_a_part_that_a_choice_leaves_out_is_not_computed_however_deep_it_is():
     )
     either = expr.boolean('or', [expr.ref('flag'), expr.compare(['gt'], [failing, expr.const(0)])])
     taken = {'flag': True, 'x': 1.0, 'zero': 0.0}
-    for compute in (
-        lambda node, env: evaluation.value(node, env, UNITS),
-        lambda node, env: evaluation.program([], [node])(dict(env), UNITS)[0],
-        lambda node, env: evaluation.program([], [node], lean=True)(dict(env), UNITS)[0],
-    ):
-        assert compute(choice, taken) == 2.5
-        assert compute(both, taken) is False and compute(either, taken) is True
-        for node in (choice, both, either):
-            with pytest.raises(FAILURES):
-                compute(node, {**taken, 'flag': False})
-        assert compute(choice, {'flag': False, 'x': 1.0, 'zero': 2.0}) == 301 / 2
+    assert evaluation.value(choice, taken, UNITS) == 2.5
+    assert evaluation.value(both, taken, UNITS) is False and evaluation.value(either, taken, UNITS) is True
+    for node in (choice, both, either):
+        with pytest.raises(FAILURES):
+            evaluation.value(node, {**taken, 'flag': False}, UNITS)
+    assert evaluation.value(choice, {'flag': False, 'x': 1.0, 'zero': 2.0}, UNITS) == 301 / 2
+
+
+# Parts that are not finite for x = 1e200 (a product leaves the range of a float, or it is the difference
+# of two such products; the last is code of its own, for its depth), and the readers that could hide such a
+# value: each gives a finite number, or a yes/no, for an infinity.
+BIG = ('x * x', '-(x * x)', 'x * x - x * x', 'abs(x * x)', 'x * x + 1', 'x * x' + ' + x' * evaluation.SPLIT)
+HIDERS = (
+    '1 / ({})',
+    'min({}, 5)',
+    'max({}, 5)',
+    'clip({}, 0, 5)',
+    'clip(1, 0, {})',
+    'exp(-abs({}))',
+    'expm1(-abs({}))',
+    'erf({})',
+    '({}) ** 0',
+    '(1 if {} > 5 else 0)',
+    '(1 if 5 < {} else 0)',
+    '(2 if not ({} > 5) else 3)',
+    '({} > 0 and x > 0)',
+    '({} > 0 or x > 0)',
+    # A number that is read as a yes/no: a value that is not finite reads as yes.
+    '(1 if {} else 0)',
+    '(1 if ({} and x > 0) else 0)',
+    '(1 if ({} or x < -5) else 0)',
+    '(7 if ({} if x > 0 else 1) < 5 else 8)',
+    "q(1, 'h') / q({}, 'h')",
+    '{}',
+)
+
+
+def test_a_value_that_is_not_finite_fails_where_its_reader_could_hide_it():
+    """`min(inf, 5)` is 5: the part fails before its reader has a value. Where the part is finite, and
+    where a branch does not read it, the value is that of the walk."""
+    for hider in HIDERS:
+        for big in BIG:
+            node = texts.read(hider.format(big))
+            assert outcome(lambda: evaluation.value(node, {'x': 1e200}, UNITS)) == ('fails',), hider
+            for env in ({'x': 1e200}, {'x': -1e200}, {'x': 2.0}):
+                want = outcome(lambda: walked(node, env))
+                assert outcome(lambda: evaluation.value(node, env, UNITS)) == want, (hider, big, env)
 
 
 @pytest.mark.parametrize(
-    'levels', [evaluation.SPLIT - 2, evaluation.SPLIT - 1, evaluation.SPLIT, 2 * evaluation.SPLIT - 1]
+    ('source', 'level', 'opened', 'shut'),
+    [
+        ("x * (m.mode == 'open') == 5e-10", 0, True, True),
+        ("x * (m.mode == 'open') == 5e-9", 0, False, False),
+        ("x / (1 + 2 * (m.mode == 'open')) == 5e-10", 0, True, True),
+        ("x / (1 + 2 * (m.mode == 'open')) == 5e-9", 0, False, False),
+        ("(m.mode == 'open') / x >= 0.25", 2, True, False),
+    ],
 )
-def test_a_program_with_few_checks_checks_the_value_of_a_deep_part_where_it_could_be_hidden(levels):
-    """A chain of sums of 1e308 is not finite from its first sum: its value is no value. `min`,
-    a comparison, the test of a choice and `and` over it could hide that: `min(inf, 1)` is 1. The
-    program with few checks leaves the check of a sum to its reader, and the reader of the chain
-    is in other code than the chain here. The program fails, as the walk does."""
-    chain = expr.ref('big')
-    for _ in range(levels):
-        chain = expr.binary('add', chain, expr.ref('big'))
-    env = {'big': 1e308, 'one': 1.0}
-    one = expr.ref('one')
-    for reader in (
-        expr.call('min', [chain, one]),
-        expr.compare(['gt'], [chain, one]),
-        expr.if_else(chain, one, one),
-        expr.boolean('and', [chain, one]),
-        expr.call('clip', [one, one, chain]),
-        expr.binary('div', one, chain),
-    ):
-        node = reader
-        for extra in range(3):
-            # The reader is the node of the program, or it has operations over it.
-            for _ in range(extra * evaluation.SPLIT // 2):
-                node = expr.if_else(one, node, one)
-            assert outcome(lambda: walked(node, env)) == ('fails',)
-            for lean in (True, False):
-                program = evaluation.program([], [node], lean=lean)
-                assert outcome(lambda: program(dict(env), UNITS)[0]) == ('fails',), (
-                    expr.text(node)[-60:],
-                    lean,
-                )
-            assert outcome(lambda: evaluation.value(node, env, UNITS)) == ('fails',)
-    # With a number in range the same programs have the value of the walk.
-    small = {'big': 0.25, 'one': 1.0}
-    node = expr.call('min', [chain, one])
-    assert evaluation.program([], [node], lean=True)(small, UNITS) == (walked(node, small),)
-
-
-def test_a_deep_part_of_known_values_is_computed_when_the_program_is_made():
-    """A part that reads only known values is computed once, when the program is made, however
-    deep it is: the program is the one whose node has the value of the part in its place. The
-    value of an assignment of known values is known to the nodes after it."""
-    known = {'k.a': 0.5, 'k.b': 3}
-    deep = expr.ref('k.a')
-    for step in range(3 * evaluation.SPLIT + 5):
-        deep = (
-            expr.binary('add', deep, expr.ref('k.b'))
-            if step % 2
-            else expr.call('min', [deep, expr.ref('k.b')])
-        )
-    value = walked(deep, known)
-    reader = expr.binary('mul', expr.ref('x'), deep)
-    again = expr.binary('mul', expr.ref('x'), expr.const(value))
-    for lean in (False, True):
-        with_part = evaluation.program_text([], [reader], constants=known, lean=lean)
-        assert with_part == evaluation.program_text([], [again], lean=lean)
-        assigned = evaluation.program_text(
-            [('c.deep', deep)],
-            [expr.binary('mul', expr.ref('x'), expr.ref('c.deep'))],
-            constants=known,
-            write=False,
-            lean=lean,
-        )
-        assert assigned == with_part
-    assert evaluation.program([], [reader], constants=known)({'x': 2.0}, UNITS) == (2.0 * value,)
+def test_a_coefficient_that_the_run_gives_counts_as_one_in_a_floor(source, level, opened, shut):
+    """A test of the mode is a number that the run gives: a floor counts it as one in either mode
+    (docs/language/numerics.md). At zero the first four expressions have the floor 1: 5e-10 lies inside
+    its band, 5e-9 outside it. The value reads the mode at each evaluation."""
+    node = texts.read(source)
+    for mode, expected in (('open', opened), ('shut', shut)):
+        assert evaluation.value(node, {'x': level, 'm.mode': mode}, UNITS) is expected
 
 
 def test_the_height_of_a_chain_is_found_with_no_call_for_each_level():
@@ -602,18 +483,6 @@ def test_the_height_of_a_chain_is_found_with_no_call_for_each_level():
     assert expr.height(node) == 20001 and expr.height(expr.ref('x')) == 1
     assert expr.height(node.left) == 20000
     assert evaluation.value(node, {'x': 0.5}, UNITS) == 20000.5
-
-
-def test_a_name_that_a_program_assigns_again_has_its_last_value():
-    """`a` is assigned, then assigned again from itself, and then two more names are assigned.
-    Each later reader has the value of the assignment before it: (x + 1) * 2 + (x + 10)."""
-    read = texts.read
-    assignments = [('a', read('x + 1')), ('a', read('a * 2')), ('b', read('x + 10')), ('c', read('a + b'))]
-    for write in (True, False):
-        program = evaluation.program(assignments, [read('c'), read('a'), read('b')], write=write)
-        env = {'x': 1.5}
-        assert program(env, UNITS) == (16.5, 5.0, 11.5)
-        assert env == ({'x': 1.5, 'a': 5.0, 'b': 11.5, 'c': 16.5} if write else {'x': 1.5})
 
 
 @pytest.mark.parametrize('guard', ['x > 0', 'not within(x, 0, 0)'])
@@ -640,9 +509,9 @@ def test_a_membership_is_its_closed_interval_and_a_reversed_interval_fails_by_na
     """Spec ("Units, comparisons and layout"): `x in [lo, hi]` holds when lo <= x <= hi, `[x, x]`
     contains exactly x, and reversed bounds are an error, also where only a run knows the ends (the
     audit's row 12). A membership is one operation, `within(x, lo, hi)`. For random values, some ends
-    equal and some reversed: the function of a node, a program whose names are known when it is made
-    or read when it runs (lean or not) and the walk of the node each give the closed interval, or the
-    first three fail with the error that names the reversed interval and the walk fails too."""
+    equal and some reversed: the function of a node and the walk of the node each give the closed
+    interval, or the function fails with the error that names the reversed interval and the walk
+    fails too."""
     rng = random.Random(20261119)
     names = ('m.x', 'm.lo', 'm.hi')
     node = expr.call('within', [expr.ref(name) for name in names])
@@ -653,18 +522,11 @@ def test_a_membership_is_its_closed_interval_and_a_reversed_interval_fails_by_na
         x, low, high = values
         want = None if low > high else low <= x <= high
         seen[want] += 1
-        known = {name: value for name, value in env.items() if rng.random() < 0.5}
-        computed = (
-            lambda: evaluation.value(node, env, UNITS),
-            lambda: evaluation.program([], [node], constants=known, units=UNITS)(dict(env), UNITS)[0],
-            lambda: evaluation.program([], [node], constants=known, lean=True)(dict(env), UNITS)[0],
-        )
-        for compute in computed:
-            if want is None:
-                with pytest.raises(ExpressionError, match=REVERSED):
-                    compute()
-            else:
-                assert compute() is want, (values, known)
+        if want is None:
+            with pytest.raises(ExpressionError, match=REVERSED):
+                evaluation.value(node, env, UNITS)
+        else:
+            assert evaluation.value(node, env, UNITS) is want, values
         assert outcome(lambda: walked(node, env)) == (('fails',) if want is None else (bool, want))
     assert min(seen.values()) > 100, seen
     assert ops.REVERSED == REVERSED
@@ -687,6 +549,5 @@ def test_a_membership_reads_its_value_once_and_only_where_it_is_reached():
     for source in ('within(x, lo, hi)', 'ok and within(x, lo, hi)', 'within(x, lo, hi) if ok else 1'):
         with pytest.raises(ExpressionError, match=REVERSED):
             evaluation.value(read(source), env, UNITS)
-    # The tested value is read once: a program reads each of its names once into the code.
-    text = evaluation.program_text([], [read('within(m.x * 2, lo, hi)')])
-    assert text.count("E['m.x']") == 1
+    # The tested value is read once: the code reads its name at one place.
+    assert evaluation.function_text(read('within(m.x * 2, lo, hi)')).count("E['m.x']") == 1

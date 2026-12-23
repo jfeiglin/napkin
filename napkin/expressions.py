@@ -20,7 +20,6 @@ __all__ = [
     'Unit',
     'UnitRegistry',
     'UnitSystem',
-    'compile_program',
     'evaluate',
     'names_in',
 ]
@@ -38,44 +37,6 @@ def _no_text(source):
 def _number(source):
     """Whether a source is a number or a yes/no, which is the constant that it is."""
     return isinstance(source, (bool, int, float))
-
-
-def _node(source):
-    """The node of a source of a program: a number is the constant that it is."""
-    _no_text(source)
-    if isinstance(source, expr.Node):
-        return source
-    if _number(source):
-        if not isinstance(source, bool) and not math.isfinite(source):
-            raise ExpressionError('Nonfinite literal')
-        return expr.const(source)
-    raise TypeError(f'{TEXT}, not {type(source).__name__}')
-
-
-def compile_program(
-    assignments,
-    outputs,
-    *,
-    constants=None,
-    units=None,
-    read=None,
-    arguments=('E', 'R'),
-    write=True,
-    lean=False,
-):
-    """`evaluation.program` for sources that are nodes or numbers: a straight-line program
-    `program(*arguments)` that assigns each named source of `assignments` in order, then returns the
-    tuple of `outputs`, with the semantics of evaluating each source in turn (`evaluate`)."""
-    return evaluation.program(
-        ((name, _node(source)) for name, source in assignments),
-        (_node(source) for source in outputs),
-        constants=constants,
-        units=units,
-        read=read,
-        arguments=arguments,
-        write=write,
-        lean=lean,
-    )
 
 
 def names_in(source):

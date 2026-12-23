@@ -27,7 +27,6 @@ from napkin.expressions import (
     BOOLEAN,
     ExpressionError,
     UnitSystem,
-    compile_program,
     evaluate,
     names_in,
 )
@@ -84,8 +83,6 @@ def test_each_entry_of_the_expressions_takes_a_node_or_a_number_and_refuses_a_te
     units = UnitSystem(LIBRARY_UNITS)
     node = texts.read('x + 1')
     entries = {
-        'an assignment of compile_program': lambda source: compile_program([('y', source)], [], units=units),
-        'an output of compile_program': lambda source: compile_program([], [source], units=units),
         'evaluate': lambda source: evaluate(source, {'x': 1.0}, units),
         'names_in': names_in,
         'the function of intervals.prover': intervals.prover({'x': (0.0, 1.0)}, units),

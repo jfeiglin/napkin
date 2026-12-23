@@ -50,8 +50,8 @@ EXPRESSIONS = 'napkin/expressions.py'
 # The functions and the classes of `napkin/expressions.py` that are analysis and not evaluation, with
 # what is inside them (`analysis_spans`).
 ANALYSIS = ('names_in',)
-# The file names that the engine gives the programs and expressions that it generates.
-GENERATED = ('<model>', '<string>', '<expression>')
+# The file names of the functions that the engine generates.
+GENERATED = ('<string>', '<expression>')
 FILES = (
     (
         'analysis',
@@ -413,8 +413,8 @@ def profile_stats(profile):
     `{(file, line, name): (primitive calls, calls, own seconds, cumulative seconds, callers)}`, with
     `callers` `{caller: (calls, primitive calls, own seconds, cumulative seconds)}`.
 
-    Functions that share a key are added up. `pstats` keeps one of them only, and the engine's
-    generated programs all share one key (`program`, at line 1 of `<model>`), so `pstats` would lose
+    Functions that share a key are added up. `pstats` keeps one of them only, and the functions that
+    the engine generates share a key (`<lambda>`, at line 2 of `<expression>`), so `pstats` would lose
     the time of all but one."""
     entries = profile.getstats()
     stats, orphans = {}, set()

@@ -74,7 +74,7 @@ UNIT_RULES = {
 }
 
 # The failure of a membership whose interval is reversed (spec: reversed bounds are an error), in every
-# evaluator of the program: the function of a node, a program, the values of many instances.
+# evaluator: the function of a node, the values of many instances.
 REVERSED = 'the interval of a membership test is reversed'
 
 

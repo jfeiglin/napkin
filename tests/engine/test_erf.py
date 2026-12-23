@@ -1,10 +1,9 @@
 """The error function `erf` of the expression language (docs/language/values-and-types.md, "Expressions").
 
-`erf(x)` takes a number without a unit and gives a number without a unit. Its values come from the
-same function in a compiled program and in an evaluation; mpmath, which computes erf with its own
-series, is the independent reference. The domain prover reads that erf rises on the whole line and
-stays between -1 and 1. A tally that fills at `erf(t / tau)` has a closed form, the integral of erf,
-which a program (`napkin/program/build.py`) run on the engine gives.
+`erf(x)` takes a number without a unit and gives a number without a unit. mpmath, which computes erf
+with its own series, is the independent reference of its values. The domain prover reads that erf rises
+on the whole line and stays between -1 and 1. A tally that fills at `erf(t / tau)` has a closed form,
+the integral of erf, which a program (`napkin/program/build.py`) run on the engine gives.
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ from napkin.core import intervals
 from napkin.core.units import unit_of
 from napkin.engine import read as engine_read
 from napkin.engine import run as engine_run
-from napkin.expressions import ExpressionError, UnitSystem, compile_program, evaluate
+from napkin.expressions import ExpressionError, UnitSystem, evaluate
 from napkin.program.build import SOURCE, Builder, call, flow, formula, input_, t, this, value
 from napkin.program.config import Configuration, Request
 from tests.texts import read
@@ -45,16 +44,6 @@ def test_erf_matches_mpmath_within_two_units_in_the_last_place(x):
     assert ulps_apart(value, reference) <= 2
     # The function is odd: the value at -x is the negative of the value at x.
     assert ulps_apart(evaluate(read('erf(-x)'), {'x': x}, REGISTRY), -reference) <= 2
-
-
-def test_a_program_gives_the_evaluated_erf_bit_for_bit_and_folds_a_known_argument():
-    program = compile_program(
-        [], [read('erf(x)'), read('erf(p.a / 2)')], constants={'p.a': 1.5}, units=REGISTRY
-    )
-    for x in ARGUMENTS:
-        values = program({'x': x}, REGISTRY)
-        assert values[0].hex() == evaluate(read('erf(x)'), {'x': x}, REGISTRY).hex()
-        assert values[1].hex() == math.erf(0.75).hex()
 
 
 def test_erf_takes_a_number_without_a_unit():

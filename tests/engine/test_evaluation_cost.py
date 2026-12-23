@@ -213,7 +213,6 @@ def test_a_literal_is_found_by_its_structure_and_fails_where_it_is_computed():
     far = expr.call('q', (expr.const(10**400), expr.const('cup')))
     node = expr.if_else(texts.read('x > 0'), expr.const(1.0), far)
     assert evaluation.checked_value(node, {'x': 1}, units) == 1.0
-    assert evaluation.program([], [node])({'x': 1}, units) == (1.0,)
     for _ in range(2):
         with pytest.raises(ExpressionError) as failure:
             evaluation.checked_value(node, {'x': -1}, units)

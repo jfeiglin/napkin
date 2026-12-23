@@ -224,8 +224,8 @@ PLACES = {
         '/x/napkin/program/proofs.py',
     ],
     'expressions': [
-        '<model>',
         '<string>',
+        '<expression>',
         '/x/napkin/core/evaluation.py',
         '/x/napkin/engine/timeline/reads.py',
     ],
@@ -382,21 +382,20 @@ def test_a_factorization_of_c_is_linear_algebra_whatever_calls_it():
 
 
 def test_the_statistics_of_a_profile_add_up_functions_that_share_a_key():
-    """The engine's generated programs share one file name, line and name. `pstats` keeps one of them."""
-    programs = []
+    """The functions that the engine generates share a file name, a line and a name. `pstats` keeps one
+    of them."""
+    functions = []
     for factor in (2, 3):
-        namespace = {}
-        exec(compile(f'def program(x):\n    return len(x) * {factor}', '<model>', 'exec'), namespace)
-        programs.append(namespace['program'])
+        functions.append(eval(compile(f'\nlambda x: len(x) * {factor}', '<expression>', 'eval')))
 
     def work():
-        return [programs[0]('ab') for _ in range(3)] + [programs[1]('ab') for _ in range(5)]
+        return [functions[0]('ab') for _ in range(3)] + [functions[1]('ab') for _ in range(5)]
 
     profile = cProfile.Profile()
     profile.enable()
     work()
     profile.disable()
-    key = ('<model>', 1, 'program')
+    key = ('<expression>', 2, '<lambda>')
     stats = measure.profile_stats(profile)
     assert stats[key][1] == 8 and stats[key][0] == 8
     (length,) = [function for function in stats if function[0] == '~' and 'len' in function[2]]

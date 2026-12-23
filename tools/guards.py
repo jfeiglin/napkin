@@ -139,7 +139,6 @@ GUARDS = {
     ],
     'napkin/expressions.py': [
         'tests/core/',
-        'tests/model/test_expression_programs.py',
         'tests/model/test_long_expressions.py',
         'tests/model/test_shared_formulas.py',
         'tests/engine/test_radau.py',
@@ -211,7 +210,6 @@ GUARDS = {
         'tests/engine/test_near_ties.py',
         'tests/language/test_folded_comparisons.py',
         'tests/model/test_units.py',
-        'tests/model/test_expression_programs.py',
         *ENGINE,
     ],
     'napkin/core/union_find.py': [

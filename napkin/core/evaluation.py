@@ -1,6 +1,6 @@
-"""The value of an expression: the function of one node, and the programs of the engine.
+"""The value of an expression: the function of one node.
 
-Both are Python code that this module writes from the nodes of `expr`, with one meaning.
+The function is Python code that this module writes from the node (`expr`).
 
 - A part that gives a value is checked when it is computed: a number must be finite and real. A
   comparison and an `and` / `or` give a yes/no, which is not checked.
@@ -8,11 +8,8 @@ Both are Python code that this module writes from the nodes of `expr`, with one 
   decides. A name with no value fails when the code reaches it, and not before.
 - `+x` is `x`. A call with a wrong number of arguments fails when the code reaches it.
 
-`function(node)` is the code of one node: it reads each name from an environment. `program` is the code
-of many expressions in turn. It can know some values before it runs: a part that reads only known
-values is computed once, when the program is made, by the same operations and the same checks, and its
-value is written into the code. A part whose computation fails stays code, so it fails only when a run
-reaches it.
+`function(node)` reads each name from an environment, so one function serves every environment and every
+registry of units.
 
 What this module does with each operation is in `TABLE`, from the name of the operation to its
 handler. `ops.handlers` checks the table when the module is read: an operation of the language with no
@@ -22,7 +19,6 @@ handler here is an error at import, and not a wrong value in a run.
 from __future__ import annotations
 
 import math
-import operator
 from collections import OrderedDict
 from threading import RLock
 
@@ -31,8 +27,6 @@ from .comparisons import ORDER
 from .errors import ExpressionError
 from .units import unit_literal
 
-# The value of code that a program computes when it runs.
-UNKNOWN = object()
 # The number of nodes whose functions `function` keeps.
 LIMIT = 65536
 _FUNCTIONS = OrderedDict()  # node -> its function, the oldest first
@@ -139,22 +133,12 @@ RUNTIME = {
 
 
 def passes(value):
-    """Whether a value passes the check that the code gives every value, and a literal writes it with
-    its exact type and value: a finite float, an int, a bool or a text."""
+    """Whether a value passes the check that the code gives every value: a finite float, an int, a
+    bool or a text."""
     kind = value.__class__
     if kind is float:
         return value - value == 0
     return kind is int or kind is bool or kind is str
-
-
-def _known(compute, *values):
-    """The value of `compute(*values)` when it passes the check, else UNKNOWN: a computation that
-    fails stays code, so it fails when the program reaches it."""
-    try:
-        value = compute(*values)
-    except Exception:  # the program raises the same failure when it runs this code
-        return UNKNOWN
-    return value if passes(value) else UNKNOWN
 
 
 def from_environment(name):
@@ -163,43 +147,19 @@ def from_environment(name):
 
 
 def _environment_read(key):
-    return f'(E[{key}] if {key} in E else _missing({key}))', False
+    return f'(E[{key}] if {key} in E else _missing({key}))'
 
 
 class _Writer:
-    """The code of nodes, for one function or one program.
+    """The code of one node: `code(part)` gives the code of a part, with its checks. `read(name)` gives
+    the code that reads a name, whose value is not checked yet. `operands` gets the nodes that the code
+    gives to the registry when it runs (`_operands[k]`): the sides of a comparison, a sum, a unit
+    literal."""
 
-    `code(node)` gives (the code, the value): the value when every name that the node reads is known,
-    else UNKNOWN. A known value is written as its literal. `read(name)` gives the code that reads a
-    name that is not known, and whether its value is checked already. With `fold` off nothing is
-    known: a constant is code too, as in the function of one node.
-
-    With `lean`, the code checks a value only where a value that is not finite could be hidden. The
-    values of the program are the same, and a program that fails with every check fails with these
-    (it can fail at a later part, with another failure of the arithmetic). The argument:
-
-    - A value that the code reads (a name, a constant) is checked when it is read, so only an
-      operation can make a value that is not finite or of a wrong type.
-    - A sum, a difference, a product, a negation, a quotient by a finite divisor, `abs`, `sqrt`, `ln`
-      and `log1p` of a value that is not finite are not finite, or they raise. So the result of such
-      an operation is not checked where it is made (`result`): the code that reads it checks it, or
-      it goes on to the next such operation.
-    - Each other reader of a value could hide it (a comparison, a membership, a test, `not`, `and`,
-      `or`, `min`, `max`, `clip`, a divisor, a power, `exp`, `expm1`, `erf`, a quantity): it reads the
-      value checked (`sure`). So do an assignment and an output of a program.
-    - `min`, `max` and `clip` give one of their checked values, or `clip` the midpoint of two finite
-      ends inside their band; `exp`, `expm1` and `erf` of a finite value are finite or raise; a
-      comparison, a membership, `not`, `and` and `or` give a yes/no. Their results need no check.
-    """
-
-    def __init__(self, read, constants, units, fold, lean=False, operands=None):
-        self.operands = [] if operands is None else operands
-        self.read, self.constants, self.units, self.fold, self.lean = read, constants, units, fold, lean
-        self.count = 0
-        self.loose = set()  # with `lean`: the code whose value is not checked yet
-        # The parts of a deep node that have code of their own (`split`): node -> (the code that
-        # gives the value of the part, its value when it is known), and the number of such parts.
-        self.parts, self.named = {}, 0
+    def __init__(self, read, operands):
+        self.read, self.operands = read, operands
+        self.count = 0  # the values that have a name in the code
+        self.parts = {}  # the parts of a deep node that have code of their own (`split`): part -> its call
 
     def split(self, node):
         """The lines that come before the code of a node, for a node that is deeper than `SPLIT`.
@@ -210,24 +170,15 @@ class _Writer:
         a line of its own, `_pN = lambda: <its code>`, and `code` then writes the call `_pN()` where
         it would write the code of the part. The part is computed where it was, when it was, and
         only when the code reaches it (a choice, `and` and `or` leave out what they do not need):
-        the values, their order and each failure are those of the code in one piece.
-
-        The lines are for one node: a later node can read other values under the same names (an
-        assignment of a program), so its parts are written again."""
-        self.parts = {}
+        the values, their order and each failure are those of the code in one piece."""
         lines = []
         if expr.height(node) <= SPLIT:
             return lines
         for part in _parts(node):
-            code, known = self.code(part)
-            if known is UNKNOWN:
-                self.named += 1
-                call = f'_p{self.named}()'
-                lines.append(f'_p{self.named} = lambda: {code}')
-                if code in self.loose:
-                    self.loose.add(call)  # the reader of the part checks its value, as it would
-                code = call
-            self.parts[part] = (code, known)
+            code = self.code(part)
+            call = f'_p{len(lines) + 1}'
+            lines.append(f'{call} = lambda: {code}')
+            self.parts[part] = f'{call}()'
         return lines
 
     def checked(self, code):
@@ -238,262 +189,88 @@ class _Writer:
             f' or {c} is _int or {c} is _bool or {c} is _str else _finite({v}))'
         )
 
-    def result(self, code):
-        """The code of the result of an operation that hides no value that is not finite: checked
-        here, or, with `lean`, where it is read."""
-        if not self.lean:
-            return self.checked(code)
-        self.loose.add(code)
-        return code
-
-    def sure(self, code):
-        """The code of a value for a reader that could hide a value that is not finite."""
-        return self.checked(code) if code in self.loose else code
-
-    def given(self, code):
-        """The code of a result that is finite when the values that it reads are checked: a check
-        that `lean` leaves out."""
-        return code if self.lean else self.checked(code)
-
     def code(self, node):
-        if self.parts:
-            found = self.parts.get(node)
-            if found is not None:
-                return found
+        found = self.parts.get(node)
+        if found is not None:
+            return found
         if isinstance(node, expr.Ref):
-            name = node.name
-            if name in self.constants and passes(self.constants[name]):
-                return _literal(self.constants[name])
-            source, ready = self.read(name)
-            return (source if ready else self.checked(source)), UNKNOWN
+            return self.checked(self.read(node.name))
         if isinstance(node, expr.Const):
-            if self.fold and passes(node.value):
-                return _literal(node.value)
-            return self.checked(repr(node.value)), UNKNOWN
+            return self.checked(repr(node.value))
         if isinstance(node, expr.Call):
             handler = TABLE.get(node.function)
             if handler is None:
-                return "_raise('Unsupported function or keyword arguments')", UNKNOWN
+                return "_raise('Unsupported function or keyword arguments')"
             if not ops.arity_holds(ops.OPERATIONS[node.function], len(node.args)):
-                return f'_raise({f"Invalid argument count for {node.function}"!r})', UNKNOWN
+                return f'_raise({f"Invalid argument count for {node.function}"!r})'
             return handler(self, node)
-        code, known = TABLE[ops.operation_of(node)](self, node)
+        code = TABLE[ops.operation_of(node)](self, node)
         if isinstance(node, expr.Binary) and node.op in ('add', 'sub'):
-            if known is not UNKNOWN and self.units is not None:
-                return _literal(self.units.comparisons.literal_sum(node, known))
-            if known is UNKNOWN:
-                index = len(self.operands)
-                self.operands.append(node)
-                rounded = f'R.comparisons.literal_sum(_operands[{index}], {code})'
-                if code in self.loose:
-                    self.loose.add(rounded)
-                return rounded, UNKNOWN
-        return code, known
+            index = len(self.operands)
+            self.operands.append(node)
+            return f'R.comparisons.literal_sum(_operands[{index}], {code})'
+        return code
 
 
-def _literal(value):
-    return repr(value), value
+# ---- the handlers: the code of each operation -----------------------------------------------------------
 
 
-# ---- the handlers: the code and the known value of each operation ---------------------------------------
+def _on(template):
+    """The handler of an operation on one value or on two: `template` with the code of each."""
+    return lambda writer, node: writer.checked(template.format(*map(writer.code, node.children)))
 
 
-# How an operation treats a value that is not finite (`_Writer`, `lean`). CARRIES: its result is then
-# not finite, or it raises. HIDES: it can give a finite result, and its own result needs the check.
-# HIDES_ONE: as HIDES, and its result is finite, or one of its values, when its values are checked.
-CARRIES, HIDES, HIDES_ONE = 'carries', 'hides', 'hides, and its result is checked by its values'
-
-
-def _on_one(template, compute, kind=CARRIES):
-    """The handler of an operation on one value. The code is `template` with the code of the operand."""
-
-    def handler(writer, node):
-        operand, value = writer.code(node.operand)
-        if value is not UNKNOWN:
-            found = _known(compute, value)
-            if found is not UNKNOWN:
-                return _literal(found)
-        if kind is CARRIES:
-            return writer.result(template.format(operand)), UNKNOWN
-        return writer.given(template.format(writer.sure(operand))), UNKNOWN
-
-    return handler
-
-
-def _on_two(template, compute, kind=CARRIES):
-    """The handler of an operation on two values. `kind`: CARRIES, HIDES, or 'divides' for a quotient,
-    which carries its first value and can hide its second."""
-
-    def handler(writer, node):
-        (left, known_left), (right, known_right) = writer.code(node.left), writer.code(node.right)
-        if known_left is not UNKNOWN and known_right is not UNKNOWN:
-            found = _known(compute, known_left, known_right)
-            if found is not UNKNOWN:
-                return _literal(found)
-        if kind is CARRIES:
-            return writer.result(template.format(left, right)), UNKNOWN
-        if kind == 'divides':
-            return writer.result(template.format(left, writer.sure(right))), UNKNOWN
-        return writer.checked(template.format(writer.sure(left), writer.sure(right))), UNKNOWN
-
-    return handler
+def _call(template):
+    """The handler of a function: `template` with the code of its arguments, in their order."""
+    return lambda writer, node: writer.checked(template.format(', '.join(map(writer.code, node.args))))
 
 
 def _chain(writer, node):
     """Short-circuit the comparison chain; its middle operands are each read once."""
-    written = [(writer.sure(source), value) for source, value in map(writer.code, node.operands)]
-    values = [value for _, value in written]
-    if writer.units is not None and all(value is not UNKNOWN for value in values):
-        comparisons = writer.units.comparisons
-        result = _known(
-            lambda: all(
-                comparisons.ordered(op, left, right, a, b)
-                for op, left, right, a, b in zip(
-                    node.ops, node.operands, node.operands[1:], values, values[1:]
-                )
-            )
-        )
-        if result is not UNKNOWN:
-            return _literal(result)
+    left, *others = map(writer.code, node.operands)
     offset = len(writer.operands)
     writer.operands.extend(node.operands)
-    left = written[0][0]
     parts = []
-    for i, (op, (source, _)) in enumerate(zip(node.ops, written[1:])):
+    for i, (op, source) in enumerate(zip(node.ops, others)):
         middle = f'_middle{offset + i + 1}'
         right = f'({middle} := {source})' if i + 1 < len(node.ops) else source
         parts.append(
             f'R.comparisons.ordered({op!r}, _operands[{offset + i}], _operands[{offset + i + 1}], {left}, {right})'
         )
         left = middle
-    return '(' + ' and '.join(parts) + ')', UNKNOWN
+    return '(' + ' and '.join(parts) + ')'
 
 
 def _membership(writer, node):
-    written = [writer.code(part) for part in node.args]
-    values = [value for _, value in written]
-    if writer.units is not None and all(value is not UNKNOWN for value in values):
-        result = _known(
-            _within,
-            writer.units.comparisons,
-            node.args,
-            *values,
-        )
-        if result is not UNKNOWN:
-            return _literal(result)
+    """`within(x, lo, hi)`: a yes/no, which is not checked. Each of its three values is read once."""
+    parts = ', '.join(map(writer.code, node.args))
     offset = len(writer.operands)
     writer.operands.append(node.args)
-    parts = ', '.join(writer.sure(source) for source, _ in written)
-    return f'_within(R.comparisons, _operands[{offset}], {parts})', UNKNOWN
+    return f'_within(R.comparisons, _operands[{offset}], {parts})'
 
 
 def _clipped(writer, node):
     """`clip(x, lo, hi)`: its ends are compared with their band (`_clip`), so it reads the operands of its
-    ends, as a membership does. A known clip whose ends are reversed stays code, so it fails where a
-    run reaches it."""
-    written = [writer.code(part) for part in node.args]
-    values = [value for _, value in written]
-    if writer.units is not None and all(value is not UNKNOWN for value in values):
-        result = _known(_clip, writer.units.comparisons, node.args[1:], *values)
-        if result is not UNKNOWN:
-            return _literal(result)
+    ends, as a membership does."""
+    parts = ', '.join(map(writer.code, node.args))
     offset = len(writer.operands)
     writer.operands.append(node.args[1:])
-    parts = ', '.join(writer.sure(source) for source, _ in written)
-    return writer.given(f'_clip(R.comparisons, _operands[{offset}], {parts})'), UNKNOWN
+    return writer.checked(f'_clip(R.comparisons, _operands[{offset}], {parts})')
 
 
-def _lazy(conjunction):
-    """The handler of `and` (`conjunction`) or of `or`. A known term decides the value only when no
-    term that runs comes before it, because a term that runs can fail."""
+def _lazy(op):
+    """The handler of `and` or of `or` (`op`): Python's own, which stops at the term that decides."""
 
     def handler(writer, node):
-        terms = []
-        for item in node.values:
-            source, value = writer.code(item)
-            if value is not UNKNOWN and not terms:
-                if bool(value) != conjunction:
-                    return _literal(bool(value))  # a false `and` term, or a true `or` term, decides
-                continue  # a true `and` term, or a false `or` term, decides nothing
-            terms.append(f'bool({writer.sure(source)})')
-        if not terms:
-            return _literal(conjunction)
-        return '(' + (' and ' if conjunction else ' or ').join(terms) + ')', UNKNOWN
+        terms = (f'bool({writer.code(term)})' for term in node.values)
+        return '(' + f' {op} '.join(terms) + ')'
 
     return handler
 
 
 def _choice(writer, node):
-    if not writer.fold:
-        # The function of one node numbers the checks of the body before those of the test.
-        body, test, orelse = (writer.code(part)[0] for part in (node.body, node.test, node.orelse))
-        return writer.checked(f'({body} if {test} else {orelse})'), UNKNOWN
-    test, decided = writer.code(node.test)
-    if decided is not UNKNOWN:
-        # The branch that the test takes, checked as it is: its code checks its value.
-        return writer.code(node.body if decided else node.orelse)
-    body, orelse = writer.code(node.body)[0], writer.code(node.orelse)[0]
-    if writer.lean:
-        # The value of the branch that the test takes, as it is: checked when both branches are.
-        chosen = f'({body} if {writer.sure(test)} else {orelse})'
-        if body in writer.loose or orelse in writer.loose:
-            writer.loose.add(chosen)
-        return chosen, UNKNOWN
-    return writer.checked(f'({body} if {test} else {orelse})'), UNKNOWN
-
-
-def _call(code, compute, kind=HIDES):
-    """The handler of a function. `code(args)` is the code of the call from the code of its arguments,
-    and `compute(writer, values)` its value from known arguments (UNKNOWN when it cannot be known).
-    `kind` says how the function treats a value that is not finite (CARRIES, HIDES, HIDES_ONE)."""
-
-    def handler(writer, node):
-        written = [writer.code(arg) for arg in node.args]
-        values = [value for _, value in written]
-        if all(value is not UNKNOWN for value in values):
-            found = compute(writer, values)
-            if found is not UNKNOWN:
-                return _literal(found)
-        sources = [source for source, _ in written]
-        if kind is CARRIES:
-            return writer.result(code(sources)), UNKNOWN
-        sources = [writer.sure(source) for source in sources]
-        if kind is HIDES_ONE:
-            return writer.given(code(sources)), UNKNOWN
-        return writer.checked(code(sources)), UNKNOWN
-
-    return handler
-
-
-# `abs`, `sqrt`, `ln` and `log1p` of a value that is not finite are not finite, or they raise. `exp`
-# and `expm1` of minus infinity and `erf` of an infinity are finite; of a finite value they are finite
-# or they raise (`math.exp` and `math.expm1` raise where they leave the floating-point range).
-OF_ONE = {
-    'abs': CARRIES,
-    'sqrt': CARRIES,
-    'ln': CARRIES,
-    'log1p': CARRIES,
-    'exp': HIDES_ONE,
-    'expm1': HIDES_ONE,
-    'erf': HIDES_ONE,
-}
-
-
-def _of_one(name):
-    return _call(
-        lambda args: f'{name}({args[0]})',
-        lambda writer, values: _known(RUNTIME[name], values[0]),
-        OF_ONE[name],
-    )
-
-
-def _extreme(name):
-    # The least or the greatest of checked values is one of them.
-    return _call(
-        lambda args: f'{name}(({", ".join(args)},))',
-        lambda writer, values: _known(RUNTIME[name], tuple(values)),
-        HIDES_ONE,
-    )
+    body, test, orelse = map(writer.code, (node.body, node.test, node.orelse))
+    return writer.checked(f'({body} if {test} else {orelse})')
 
 
 def _listed(many):
@@ -513,76 +290,60 @@ def _terms(op):
     return lambda writer, node: TABLE[op](writer, expr.boolean(op, node.args))
 
 
-def _converted(writer, values):
-    # A quantity is converted when the program is made only if the program has the registry.
-    return UNKNOWN if writer.units is None else _known(writer.units.normalize, *values)
-
-
-_normalized = _call(lambda args: f'R.normalize({args[0]}, {args[1]})', _converted)
-
-
 def _quantity(writer, node):
-    """The handler of a quantity `q(number, unit)`. Code that has no registry (the function of a
-    node, which every registry can run) cannot convert a unit literal (`units.unit_literal`: `0.1
-    cup`, `-2 L`, or a fraction of a cup, the quotient of two whole numbers) when it is made. It
-    reads the number of the literal from the table of the registry of each evaluation
-    (`UnitRegistry.converted`), by the node of the literal. Where the table does not have it, the
-    code computes the number, with its checks, and the registry converts it and keeps it
-    (`UnitRegistry.literal`): so a registry converts a literal one time. Any other quantity is
-    converted at each evaluation. A number that fails, fails where the code computes it, and the
-    table keeps nothing of it."""
-    if writer.units is None and unit_literal(node):
-        number = writer.sure(writer.code(node.args[0])[0])
-        index = len(writer.operands)
-        writer.operands.append(node)
-        writer.count += 1
-        kept = f'_k{writer.count}'
-        return writer.checked(
-            f'({kept} if ({kept} := R.converted.get(_operands[{index}])) is not None'
-            f' else R.literal(_operands[{index}], {number}))'
-        ), UNKNOWN
-    return _normalized(writer, node)
+    """The handler of a quantity `q(number, unit)`. Every registry can run the function of a node, so
+    the code of a unit literal (`units.unit_literal`: `0.1 cup`, `-2 L`, or a fraction of a cup, the
+    quotient of two whole numbers) does not hold its converted number. It reads the number of the
+    literal from the table of the registry of each evaluation (`UnitRegistry.converted`), by the node
+    of the literal. Where the table does not have it, the code computes the number, with its checks,
+    and the registry converts it and keeps it (`UnitRegistry.literal`): so a registry converts a
+    literal one time. Any other quantity is converted at each evaluation. A number that fails, fails
+    where the code computes it, and the table keeps nothing of it."""
+    if not unit_literal(node):
+        return _call('R.normalize({})')(writer, node)
+    number = writer.code(node.args[0])
+    index = len(writer.operands)
+    writer.operands.append(node)
+    writer.count += 1
+    kept = f'_k{writer.count}'
+    return writer.checked(
+        f'({kept} if ({kept} := R.converted.get(_operands[{index}])) is not None'
+        f' else R.literal(_operands[{index}], {number}))'
+    )
 
+
+# The functions of one number, each with its entry of `RUNTIME`.
+OF_ONE = ('abs', 'sqrt', 'exp', 'expm1', 'ln', 'log1p', 'erf')
 
 TABLE = ops.handlers(
     'the value of an expression',
     {
-        'neg': _on_one('(-{})', operator.neg),
-        'pos': _on_one('{}', lambda value: value),
-        'not': _on_one('(not {})', operator.not_, HIDES_ONE),
-        'and': _lazy(True),
-        'or': _lazy(False),
+        'neg': _on('(-{})'),
+        'pos': _on('{}'),
+        'not': _on('(not {})'),
+        'and': _lazy('and'),
+        'or': _lazy('or'),
         **dict.fromkeys(ORDER, _chain),
         'if': _choice,
-        'add': _on_two('({} + {})', operator.add),
-        'sub': _on_two('({} - {})', operator.sub),
-        'mul': _on_two('({} * {})', operator.mul),
-        'div': _on_two('({} / {})', operator.truediv, 'divides'),
-        'pow': _on_two('_power({}, {})', _power, HIDES),
-        'min': _extreme('min'),
-        'max': _extreme('max'),
-        # `_sum` checks each sum of two itself, so no value of it is hidden and its result is checked.
-        'sum': _listed(
-            _call(
-                lambda args: f'_sum(({", ".join(args)},))',
-                lambda writer, values: _known(_sum, tuple(values)),
-                HIDES_ONE,
-            )
-        ),
+        'add': _on('({} + {})'),
+        'sub': _on('({} - {})'),
+        'mul': _on('({} * {})'),
+        'div': _on('({} / {})'),
+        'pow': _on('_power({}, {})'),
+        'min': _call('min(({},))'),
+        'max': _call('max(({},))'),
+        'sum': _listed(_call('_sum(({},))')),
         'any': _listed(_terms('or')),
         'all': _listed(_terms('and')),
-        # `_clip` gives one of its three checked values, or the midpoint of its two ends.
         'clip': _clipped,
-        # `_within` reads its three checked values once each and gives a yes/no; a reversed interval
-        # that the program knows when it is made stays code, so it fails where a run reaches it.
         'within': _membership,
-        **{name: _of_one(name) for name in OF_ONE},
+        **{name: _call(name + '({})') for name in OF_ONE},
         'q': _quantity,
     },
 )
 
 
-# ---- the function of one node, and a program ------------------------------------------------------------
+# ---- the function of one node ---------------------------------------------------------------------------
 
 
 # The number of operations, one inside the other, in the code of one part (`_Writer.split`). The
@@ -621,12 +382,30 @@ def _parts(node):
 def function_text(node, *, operands=None, read=from_environment):
     """The Python text of `function(node)`: an expression, or, for a node that is deeper than
     `SPLIT`, the definition of the function `_function` (`_Writer.split`)."""
-    writer = _Writer(read, {}, None, fold=False, operands=operands)
+    writer = _Writer(read, [] if operands is None else operands)
     lines = writer.split(node)
-    code = writer.code(node)[0]
+    code = writer.code(node)
     if not lines:
         return f'lambda E, R: {code}'
     return '\n'.join(['def _function(E, R):', *(f'    {line}' for line in lines), f'    return {code}'])
+
+
+# The number of texts whose code is kept. Rows with the same operations write one text: it holds no
+# environment, registry, name of a row or operand of a comparison.
+CODES = 256
+_CODE = OrderedDict()  # text -> its code, the oldest first
+
+
+def _compiled(text):
+    """The code of a text of `function`, which asks for it under the lock."""
+    found = _CODE.get(text)
+    if found is not None:
+        _CODE.move_to_end(text)
+        return found
+    found = _CODE[text] = compile(text, '<expression>', 'exec')
+    while len(_CODE) > CODES:
+        _CODE.popitem(last=False)
+    return found
 
 
 def function(node):
@@ -660,7 +439,7 @@ def function(node):
             body = '\n'.join('    ' + line for line in text.splitlines()) + '\n    return _function'
         text = f'def _bind({parameters}):\n{body}'
         scope = {}
-        exec(_compiled(text, '<expression>'), RUNTIME, scope)
+        exec(_compiled(text), RUNTIME, scope)
         found = scope['_bind'](operands, *names)
         _FUNCTIONS[node] = found
         while len(_FUNCTIONS) > LIMIT:
@@ -705,114 +484,3 @@ def checked_value(node, environment, registry):
         raise
     except ARITHMETIC as exc:
         raise ExpressionError(f'`{expr.notation(node)}`: {failure(exc)}') from exc
-
-
-def program_text(
-    assignments,
-    outputs,
-    *,
-    constants=None,
-    units=None,
-    read=None,
-    arguments=('E', 'R'),
-    write=True,
-    lean=False,
-    operands=None,
-):
-    """The Python text of `program(...)`, which defines the function `program`."""
-    constants = dict(constants or {})
-    read = read or from_environment
-    assigned, made = {}, 0
-
-    def reads(name):
-        if name in assigned:
-            return assigned[name], True  # an assigned value was checked when it was assigned
-        return read(name)
-
-    writer = _Writer(reads, constants, units, fold=True, lean=lean, operands=operands)
-    lines = [f'def program({", ".join(arguments)}):']
-    for name, node in assignments:
-        lines += [f'    {line}' for line in writer.split(node)]
-        code, known = writer.code(node)
-        code = writer.sure(code)  # an assigned value is checked when it is assigned
-        if known is not UNKNOWN:
-            constants[name] = known
-            if write:
-                lines.append(f'    E[{name!r}] = {code}')
-            continue
-        constants.pop(name, None)  # the assignment hides a constant of the same name, as it does in E
-        made += 1  # a name of its own for each assignment: a name can be assigned again
-        local = assigned[name] = f'_a{made - 1}'
-        lines.append(f'    {local} = E[{name!r}] = {code}' if write else f'    {local} = {code}')
-    values = []
-    for node in outputs:
-        lines += [f'    {line}' for line in writer.split(node)]
-        values.append(writer.sure(writer.code(node)[0]))
-    lines.append(f'    return ({"".join(v + ", " for v in values)})')
-    return '\n'.join(lines)
-
-
-# Scalar binding functions and straight-line programs share a bounded cache of compiled text.
-# The code contains no environment, unit registry, row bindings or comparison operands.
-PROGRAMS = 256
-_CODE = OrderedDict()
-
-
-def _compiled(text, filename='<model>'):
-    key = (text, filename)
-    with _LOCK:
-        found = _CODE.get(key)
-        if found is not None:
-            _CODE.move_to_end(key)
-            return found
-    found = compile(text, filename, 'exec')
-    with _LOCK:
-        _CODE[key] = found
-        while len(_CODE) > PROGRAMS:
-            _CODE.popitem(last=False)
-    return found
-
-
-def program(
-    assignments,
-    outputs,
-    *,
-    constants=None,
-    units=None,
-    read=None,
-    arguments=('E', 'R'),
-    write=True,
-    lean=False,
-):
-    """A straight-line program `program(*arguments)`: assign each named node of `assignments`
-    (pairs of a name and a node) in order, then return the tuple of the values of `outputs` (nodes),
-    with the meaning of the value of each node in turn. A caller computes the values one by one again
-    to report a failure.
-
-    - `constants` {name: value}: the names whose values are known before the program runs. A part of
-      an expression that reads only constants and literals is computed once, when the program is
-      made, and so is an assignment that reads only constants: it is a constant too.
-    - `units`: the registry that `q(number, unit)` converts known numbers with.
-    - `read(name)`: the code that reads a name that is not a constant or an assignment, and whether
-      its value is checked already. By default the program reads E.
-    - `write`: each assignment also goes into E.
-    - `lean`: the program checks a value only where a value that is not finite could be hidden
-      (`_Writer`). It gives the same values. Where the program with every check fails, it fails too,
-      but it can fail at a later part and with another failure of the arithmetic: it is for a caller
-      that computes the values one by one again to report a failure.
-    """
-    operands = []
-    text = program_text(
-        assignments,
-        outputs,
-        constants=constants,
-        units=units,
-        read=read,
-        arguments=arguments,
-        write=write,
-        lean=lean,
-        operands=operands,
-    )
-    namespace = dict(RUNTIME, _operands=operands)
-    exec(_compiled(text), namespace)
-    return namespace['program']
