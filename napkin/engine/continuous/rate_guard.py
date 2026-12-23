@@ -252,6 +252,20 @@ def _shorter_step(start, end):
     return max(minimum, (end - start) / 2)
 
 
+def turning_times(run, names, definition):
+    """The interior extrema over the clock of the settings `names`, whose other reads hold through this
+    installation, on the branches that `definition` selects. They schedule reads of the settings: the
+    setting that the program writes, and its band, decide whether a read fails."""
+    turns = set()
+    for name in names:
+        try:
+            polynomial = clock_primitive(_bind(run, name, definition, {}, {}, {}, set()), run.plan)
+        except (*_UNPROVED, SimulationError):
+            continue  # a value that holds can be unavailable, or not finite, on an untaken branch
+        turns.update(clock_turns(polynomial, 0, run.plan.horizon))
+    return tuple(sorted(turns))
+
+
 class RateGuard:
     """Check the rates of a trial step. The guard of the arm that the solver uses can also check the
     authored rates (`authored`, on the branches of `switches`, by `holding`): see `check`."""
@@ -262,25 +276,16 @@ class RateGuard:
         self.crossing = run.plan.numerics.crossing
         self.fixed, aliases, self.operands, self.sides = {}, {}, {}, set()
         self.rates = []
-        turns = set()
         for name, stocks in rates.items():
             rows = tuple(place[stock] for stock in stocks if stock in place)
+            if not rows:
+                continue  # only a stock needs an error budget
             try:
                 node = _bind(run, name, definition, self.fixed, aliases, self.operands, self.sides)
             except (*_UNPROVED, SimulationError):
                 # A fixed input can be unavailable on an untaken time branch.
                 node = None
-            else:
-                # Even stockless rates need observations. Only stocks need an error budget.
-                try:
-                    polynomial = clock_primitive(node, run.plan)
-                except _UNPROVED:
-                    # A nonfinite fixed operand can still be on an untaken arm.
-                    polynomial = None
-                turns.update(clock_turns(polynomial, 0, run.plan.horizon))
-            if rows:
-                self.rates.append((name, node, rows))
-        self.turns = tuple(sorted(turns))
+            self.rates.append((name, node, rows))
         self.prove = intervals.prover(self.fixed, run.plan.units, aliases, outward=True, order=self._order)
         # One memo of derivatives by time for this installation, whose expressions do not change.
         # It lives as long as the installation, so a run's sampled parameters are not kept after it.

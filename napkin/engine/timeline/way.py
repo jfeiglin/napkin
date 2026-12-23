@@ -23,7 +23,7 @@ from ..failures import UNREAD, InternalFault, budget_spent
 from ..surfaces import case, motion, on_switch
 from .network import network_of
 from .plan import FORMULA, flow_sides
-from .rate_scope import clock_rates, rate_node
+from .rate_scope import Selection, clock_rates, clocked_settings, rate_node
 
 
 def flow_endpoints(plan, flow):
@@ -502,6 +502,7 @@ class MovingTransfers(Way):
     moves = True
     recorded_through = None  # end of the history given to the recorder (None: none yet)
     _selected_guard = None  # the guard of the arms that the solver last selected (`guard_for`)
+    _turns_on = None  # the sides of the switches, and the turns of the settings there (`setting_turns`)
     # What a read of the field of the way raises where the state cannot read it (`held_sides`): a
     # formula with no value there. The answer of a declared solver raises its own failure there.
     _unread = UNREAD
@@ -512,7 +513,7 @@ class MovingTransfers(Way):
     # rule (`brief`, `brief_from`) and the held comparisons of its segment.
     saved = 't last_step evaluations brief brief_from held_comparisons'
     derived = (
-        'pending recorded_through _selected_guard _authored_guard '
+        'pending recorded_through _selected_guard _authored_guard _clocked _turns_on '
         '_dense_read _amount_read _moving_allocations'
     )
     _dense_read = None  # (the dense output, the time, the state there) of the last read (`_dense`)
@@ -899,11 +900,21 @@ class MovingTransfers(Way):
             return None
         return rate_guard.RateGuard(self.run, self.clock_rates, self.place, rate_node)
 
+    @cached_property
+    def _clocked(self):
+        return clocked_settings(self.run, self.flows)
+
     @property
     def setting_turns(self):
-        """Clock extrema on the same branch and fixed inputs as the integration guard."""
-        guard = self.guard_for(self.region.signs)
-        return () if guard is None else guard.turns
+        """The interior extrema over the clock of the settings on the branches that the segment holds,
+        where a setting can dip below zero between two reads (`rate_guard.turning_times`)."""
+        if not self._clocked:
+            return ()
+        signs = self.region.signs
+        if self._turns_on is None or self._turns_on[0] != signs:
+            turns = rate_guard.turning_times(self.run, self._clocked, Selection(signs))
+            self._turns_on = dict(signs), turns
+        return self._turns_on[1]
 
     def guard_for(self, signs):
         """Check the smooth arm that the solver uses, and the requested rate where a switch can turn
@@ -914,25 +925,15 @@ class MovingTransfers(Way):
         previous = self._selected_guard
         if previous is not None and previous[0] == signs:
             return previous[1]
-        from ..continuous.integrate import branch_expression
-
         guards = {}
 
         def on_branches(choices):
             """The guard of the rates with these switches on their sides, or the requested one."""
             key = frozenset(choices.items())
             if key not in guards:
-                changed = False
-
-                def selected(run, name):
-                    nonlocal changed
-                    node = rate_node(run, name)
-                    chosen = branch_expression(node, choices) if node is not None else None
-                    changed |= chosen is not node
-                    return chosen
-
+                selected = Selection(choices)
                 active = rate_guard.RateGuard(self.run, self.clock_rates, self.place, selected)
-                guards[key] = active if changed else guard
+                guards[key] = active if selected.changed else guard
             return guards[key]
 
         selected = on_branches(signs)

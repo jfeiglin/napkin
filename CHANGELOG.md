@@ -48,6 +48,8 @@ Use the original engine to resume a checkpoint from an older build.
 - A request or a capacity that goes below zero less than 1e-8 h before a switch on the clock now stops
   the run, on every method and at the same time. A flow with a stock could miss it. The run stops at the
   first time of the breach, where it could stop up to 1e-8 h later before.
+- A short dip of a setting below zero is now found where the time of the dip is a stored value, or
+  another value that holds, as where it is a number in the program.
 
 **The language, version 0.2.4** ([docs/language/README.md](docs/language/README.md)).
 

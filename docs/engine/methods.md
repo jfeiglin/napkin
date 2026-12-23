@@ -491,7 +491,9 @@ capacities and endpoint settings, each against its own band. A negative trial re
 a fresh search on the accepted trajectory. A failed field probe inside a long step triggers
 the same retry as a failed solver evaluation. An earlier switch still takes precedence.
 
-For clock settings, `RateGuard` binds the selected branch and its fixed inputs. Where
+`rate_scope.clocked_settings` gives the settings of which only the clock moves between moments. Each
+other value that they read holds for the installation: a number, a parameter, a stored value or a
+rate that holds. `rate_guard.turning_times` binds the selected branch and those values. Where
 `clock_primitive` can represent the result as a polynomial in time (degree at most 47),
 `locate.clock_turns` supplies its interior extrema. Low degrees use the existing quadratic
 and cubic calculations. Higher degrees use exact Bernstein subdivision of the derivative.

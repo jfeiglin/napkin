@@ -1,6 +1,9 @@
 """A setting that goes below zero stops the run at the first time at which it is so, on every method
 (docs/language/flows-and-solvers.md; docs/engine/README.md, "A negative setting"): also where it is so only
-just before a switch."""
+just before a switch on the clock, and where the time of a short dip is a value that the run holds and
+not a number that the program writes."""
+
+import math
 
 import pytest
 
@@ -72,3 +75,34 @@ def test_a_side_that_a_level_leaves_before_it_fails_stops_nothing(solver):
         value = f'formula({side} if this.water > 9.187655 L else 1 L/h)'
         found = stops(meter('request', value, 'SINK', solver, drain))
         assert set(found.values()) == {None} and (solver or len(found) > 1)
+
+
+HOLD = {
+    'a number that the program writes': ('0.912345 h', ''),
+    'a stored value': ('this.c', '    c: h = 0.912345 h\n'),
+    'a stored value that a stage writes': (
+        'this.c',
+        '    c: h = 9 h\n    turn = event():\n        after 0.5 h:\n            this.c = 0.912345 h\n',
+    ),
+    'a formula of stored values': ('this.d', '    c: h = 0.412345 h\n    d = formula(this.c + 0.5 h)\n'),
+    'a rate that holds': (
+        'this.feed.actual_rate * (1 h * h / L)',
+        '    flow feed: SOURCE -> SINK\n        request = 0.912345 L/h\n',
+    ),
+}
+
+
+@pytest.mark.parametrize('solver', ['', SOLVER], ids=['local', 'solver'])
+@pytest.mark.parametrize('sink', ['SINK', 'this.water'], ids=['pipe', 'stock'])
+@pytest.mark.parametrize('centre', HOLD)
+def test_a_short_dip_is_found_whatever_holds_its_time(centre, sink, solver):
+    """((t - c) / 1 h)² - 1e-6 is below the band of zero from c - sqrt(1e-6 - 1e-9) h, for 2e-3 h."""
+    name, body = HOLD[centre]
+    text = meter(
+        'request', f'formula((((t - {name}) / (1 h)) ** 2) * (1 L/h) - 0.000001 L/h)', sink, solver, body
+    )
+    text += 'plant.turn.start()\n' if 'turn' in body else ''
+    found = stops(text)
+    assert found
+    for at, kind in found.values():
+        assert kind == 'bad_setting' and at == pytest.approx(0.912345 - math.sqrt(1e-6 - 1e-9), abs=1e-14)

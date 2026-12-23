@@ -142,7 +142,8 @@ carry. The actual rate says what it carries.
   and any settings the stage committed.
 - The engine checks the incoming branch up to a switch, including the switch time, however short
   the breach before the switch is. It also checks at the scenario resolution and at the interior
-  turns of [supported clock polynomials](../engine/methods.md#integration-tolerances). Other formulas,
+  turns of [supported clock polynomials](../engine/methods.md#integration-tolerances). Such a
+  polynomial can read values that hold, such as a stored time. Other formulas,
   including polynomials in a stock level, can dip between checks. Choose a resolution
   shorter than the shortest dip that matters.
 - A formula of a request or a capacity that has no value at a time that the run reaches stops the
