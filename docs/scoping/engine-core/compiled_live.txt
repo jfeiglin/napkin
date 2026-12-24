@@ -1,0 +1,607 @@
+# Run (nothing is written):
+#   cd /home/user/napkin; PYTHONDONTWRITEBYTECODE=1 NAPKIN_STORE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=$PWD \
+#     timeout 110 .venv/bin/python -B - time 2 prototype_1y <<'EOF'   ... this text ... EOF
+#   first argument: time N names... | check N names... (check compares each generated read with the present evaluator)
+# This is the text that was measured with its last corrections written in by hand (they were run as text swaps on the
+# '#FINALV1' text). This merged copy itself was not run again.
+import sys,time,re
+from collections import Counter,defaultdict
+from decimal import Decimal
+import numpy as np
+from napkin.engine import run as go
+from tools import verify
+MOD=lambda n: sys.modules['napkin.engine.timeline.'+n]
+SP,RN,RD,CO,TR,MO,PL=map(MOD,('sparse','run','reads','collections','triggers','moment','plan'))
+from napkin.core import expr as X, evaluation as EV
+from napkin.core.comparisons import against, band_width
+from napkin.engine.continuous.integrate import ZERO
+OPS={'eq':'==','ne':'!=','lt':'<','le':'<=','gt':'>','ge':'>='}; BIN={'add':'+','sub':'-','mul':'*','div':'/'}
+class Unsupported(Exception): pass          # the program goes through the present evaluator
+class Slow(Exception): pass                 # this read goes through the present evaluator
+F=RD.Held(Slow('failed'))                   # the value of a slot that failed: any use of it raises
+STAT,CODE,CHECK=Counter(),{},[False]; pc=time.process_time
+FAIL=(Unsupported,SyntaxError,RecursionError,MemoryError)
+def _bad(): raise Slow
+def _pw(a,b):
+    v=EV._power(a,b)
+    if v.__class__ is complex: raise Slow
+    return v
+def _clp(x,lo,hi,ls,us):
+    if lo>hi: raise Slow                    # reversed or inverted ends: the slow path words or places them
+    if ls is None: x=max(x,lo)
+    elif ls<0: x=lo
+    if us is None: return min(x,hi)
+    return hi if us>0 else x
+def _near(N,v): N.append(1); return v
+G={**EV.RUNTIME,'_bad':_bad,'_pw':_pw,'_clp':_clp,'_near':_near,'F':F,'E':Exception,'float':float}
+
+# ---- one emitter: an expression -> Python text ------------------------------------------------------
+def fill(key,signs):
+    """The input that holds a side: of a comparison (None: read the band), abs, clip, or which arguments of min/max stay."""
+    kind=key[0]
+    if kind=='cmp':
+        s=signs.get(key[1])
+        return None if s is None else {'lt':s<0,'le':s<=0,'gt':s>0,'ge':s>=0}[key[2]]
+    if kind=='abs': return signs.get(key[1]) or 0
+    if kind=='clip': return (signs.get(key[1]) or None,signs.get(key[2]) or None)
+    _,fn,args=key; way=1 if fn=='min' else -1; beaten=set()
+    for k,left in enumerate(args):
+        for j in range(k+1,len(args)):
+            s=signs.get((left,args[j]))
+            if s: beaten.add(k if s*way>0 else j)
+    kept=tuple(k not in beaten for k in range(len(args)))
+    if not any(kept): kept=(True,)*len(args)
+    return (*kept,all(kept))
+class Writer:
+    """ref(name): the text of a read; side(key): the text of an input that holds a side, or None; plain(node): a yes/no or
+    text; fixed(test): the truth of a test on constants, or None; near: note each comparison inside its band in N."""
+    def __init__(s,units,ref,side=lambda key:None,plain=lambda n:False,fixed=lambda n:None,floats=True,near=False):
+        s.units,s.comps,s.ref,s.side,s.plain,s.fixed,s.floats,s.near=units,units.comparisons,ref,side,plain,fixed,floats,near
+        s.n=0; s.factor=s.comps.factor
+    def tmp(s): s.n+=1; return f'x{s.n}'
+    def finite(s,n):
+        """Whether the text gives a finite number or raises: the others are tested where an operation could absorb them."""
+        if isinstance(n,(X.Ref,X.Const,X.Compare,X.BoolOp)): return True
+        if isinstance(n,X.Unary): return n.op=='not' or s.finite(n.operand)
+        if isinstance(n,X.IfElse): return s.finite(n.body) and s.finite(n.orelse)
+        return isinstance(n,X.Call) and n.function not in('q','sum') and (n.function!='abs' or s.finite(n.args[0]))
+    def safe(s,n):
+        c=s.code(n)
+        if s.finite(n): return c
+        x=s.tmp(); return f'({x} if ({x}:={c})-{x}==0 else _bad())'
+    def atom(s,n):
+        c=s.safe(n)
+        if c.isidentifier() or isinstance(n,X.Const): return c,c
+        x=s.tmp(); return f'({x}:={c})',x
+    def cmp(s,op,L,R,a,b):
+        (af,a),(bf,b)=a,b
+        if any(isinstance(n,X.Const) and isinstance(n.value,(str,bool)) or s.plain(n) for n in(L,R)): return f'({af}{OPS[op]}{bf})'
+        g=s.comps.literal_gap(L,R)
+        if g is not None:
+            if s.near: raise Unsupported('literal gap')
+            return repr(bool(against(op,*g)))
+        W=band_width(s.factor,s.comps.floor(L,R),0,0)
+        if isinstance(W,Decimal): raise Unsupported('decimal floor')
+        W=float(W); fa=float(s.factor); d=s.tmp(); rel=[]
+        for n,x in((L,a),(R,b)):
+            if isinstance(n,X.Const): W=max(W,fa*abs(n.value))
+            else: rel.append(f'abs({x})')
+        if s.near:
+            w=s.tmp(); r=rel[0] if len(rel)==1 else f'({rel[0]} if {rel[0]}>{rel[1]} else {rel[1]})'
+            out={'lt':f'{d}<0','le':f'{d}<0','gt':f'{d}>0','ge':f'{d}>0','eq':'False','ne':'True'}[op]
+            return f'(({out}) if (({d}:={af}-{bf})>({w}:=max({W!r},{fa!r}*{r})) or {d}<-{w}) else _near(N,{op in("eq","le","ge")}))'
+        rel=[repr(W),*(f'{fa!r}*{x}' for x in rel)]
+        if op in('eq','ne'): c,j,head=('<=',' or ','abs') if op=='eq' else ('>',' and ','abs')
+        else:
+            c,j,head=OPS[op],' and ' if op in('lt','gt') else ' or ',''
+            if op in('lt','ge'): rel=['-'+x for x in rel]
+        return '('+j.join(f'{f"({d}:={head}({af}-{bf}))" if i==0 else d}{c}{x}' for i,x in enumerate(rel))+')'
+    def sided(s,op,L,R,a,b):
+        c=s.cmp(op,L,R,a,b); k=None if op in('eq','ne') else s.side(('cmp',(L,R),op))
+        return c if k is None else f'({c} if {k} is None else {k})'
+    def const(s,v):
+        if isinstance(v,(bool,str)): return repr(v)
+        if isinstance(v,float) and v-v!=0: return '_bad()'
+        v=repr(float(v) if s.floats else v); return f'({v})' if v[0]=='-' else v
+    def code(s,n):
+        t=type(n)
+        if t is X.Ref: return s.ref(n.name)
+        if t is X.Const: return s.const(n.value)
+        if t in(X.Call,X.Binary) and not X.names(n):
+            try: return s.const(EV.function(n)({},s.units))
+            except Exception: return '_bad()'
+        if t is X.Unary: return f'(not {s.safe(n.operand)})' if n.op=='not' else f'(-{s.code(n.operand)})' if n.op=='neg' else s.code(n.operand)
+        if t is X.Binary:
+            if n.op=='pow': return f'_pw({s.safe(n.left)},{s.safe(n.right)})'
+            if n.op in('add','sub') and (r:=s.comps.rounded_literal(n)) is not None: return s.const(r)
+            return f'({s.code(n.left)}{BIN[n.op]}{(s.safe if n.op=="div" else s.code)(n.right)})'
+        if t is X.Compare:
+            at=[s.atom(o) for o in n.operands]; o=n.operands
+            if len(o)==2: return s.sided(n.ops[0],*o,*at)
+            pre=','.join(a[0] for a in at)
+            return f'((({pre},) and '+' and '.join(s.sided(op,o[i],o[i+1],(at[i][1],)*2,(at[i+1][1],)*2) for i,op in enumerate(n.ops))+'))'
+        if t is X.BoolOp: return '('+f' {n.op} '.join(f'bool({s.safe(v)})' for v in n.values)+')'
+        if t is X.IfElse:
+            f=s.fixed(n.test)
+            if f is not None: return s.code(n.body if f else n.orelse)
+            return f'({s.code(n.body)} if {s.safe(n.test)} else {s.code(n.orelse)})'
+        fn,a=n.function,n.args
+        if fn=='abs':
+            k=s.side(('abs',(a[0],ZERO)))
+            if k is None: return f'abs({s.code(a[0])})'
+            x=s.tmp(); return f'(abs({x}) if (({x}:={s.code(a[0])}) is None or not {k}) else -{x} if {k}<0 else {x})'
+        if fn in('min','max'):
+            if len(a)<2: raise Unsupported(fn)
+            k=s.side(('mm',fn,a)); c=[s.safe(x) for x in a]
+            if k is None: return f'{fn}(({",".join(c)}))'
+            if len(a)==2:
+                x,y=s.tmp(),s.tmp()          # a beaten argument is not evaluated
+                return f'({fn}(({x},{y})) if (({x}:={c[0]} if {k}[0] else 0.0) is None or ({y}:={c[1]} if {k}[1] else 0.0) is None or {k}[2]) else {x} if {k}[0] else {y})'
+            x=s.tmp(); return f'{fn}([{x} for {x} in ('+','.join(f'{e} if {k}[{i}] else None' for i,e in enumerate(c))+f') if {x} is not None])'
+        if fn=='clip':
+            k=s.side(('clip',(a[0],a[1]),(a[0],a[2])))
+            return f'_clp({",".join(map(s.safe,a))},{"None,None" if k is None else f"*{k}"})'
+        if fn=='within':
+            x,lo,hi=(s.atom(e) for e in a); pre=','.join(e[0] for e in(x,lo,hi)); x,lo,hi=((e[1],)*2 for e in(x,lo,hi))
+            return f'((({pre},) and ({lo[1]}<={hi[1]} or _bad())) and {s.sided("le",a[1],a[0],lo,x)} and {s.sided("le",a[0],a[2],x,hi)})'
+        if fn in('sum','any','all'):
+            if len(a)==1: return s.code(a[0])
+            if fn=='sum': return '('+'+'.join(map(s.code,a))+')'
+            return '('+(' or ' if fn=='any' else ' and ').join(f'bool({s.safe(v)})' for v in a)+')'
+        if fn=='q': return f'_q({s.safe(a[0])},{a[1].value!r})'
+        return f'{fn}({s.safe(a[0])})'
+def boolean(n):
+    if isinstance(n,X.Const): return isinstance(n.value,bool)
+    if isinstance(n,X.IfElse): return boolean(n.body) or boolean(n.orelse)
+    if isinstance(n,X.Unary): return n.op=='not' or boolean(n.operand)
+    if isinstance(n,X.Call): return n.function in('any','all','within') or n.function in('min','max') and any(map(boolean,n.args))
+    return isinstance(n,(X.Compare,X.BoolOp))
+def tree(v):
+    """The pairwise sum of trees.pairwise_sum, written out."""
+    v=[*v,*['0.0']*((1<<(len(v)-1).bit_length())-len(v))]
+    while len(v)>1: v=[f'({a}+{b})' for a,b in zip(v[::2],v[1::2])]
+    return v[0]
+def coded(text,mode,units):
+    c=CODE.get(text)
+    if c is None: c=CODE[text]=compile(text,'<slots>',mode); STAT['texts compiled']+=1
+    g={**G,'_q':units.normalize}
+    if mode=='eval': return eval(c,g)
+    exec(c,g); return g['make']
+
+# ---- A: the slots of a connected set -----------------------------------------------------------------
+class Program:
+    """The values of names and expressions of a Vector: hold(sides,picks) -> the slots that hold in a segment,
+    move(t,y,sides,picks,held,rates) -> the outputs. A vector of the same structure takes the code of the last (adopt)."""
+    def __init__(p,v,names,exprs=(),parts=()):
+        p.v,p.names=v,names; p.sig=p.S=p.raws=None; p.K=(); p.held={}; p.bitsets={}
+        known=v.run.__dict__.setdefault('_templates',{}); key=(names,exprs,tuple(v.place)); T=known.get(key)
+        if T is None or not p.adopt(T): p.build(exprs,parts); known[key]=p
+        p.hold,p.move=p.make([p.constant(n) if n.__class__ is str else tuple([p.constant(d) for d in n]) for n in p.consts])
+    def constant(p,n):
+        val,why=p.v.constants[n]
+        return F if why is not None or val.__class__ not in(float,bool,str) or (val.__class__ is float and val-val!=0) else val
+    def keyed(p,n,k):
+        v=p.v
+        if k=='stepped': return v.run.stepped_of(n)
+        found=v.resolved.get(n) or (v.plan.collections[n] if k=='lookup' else None)
+        if found is None: raise Unsupported('dynamic')
+        return found
+    def adopt(p,T):
+        v=p.v
+        if T.version!=v.plan._version: return False
+        for n in T.order:
+            k=T.vk[n]
+            if n in T.parts: continue
+            if v._kind(n)!=k: return False
+            if k in('formula','member'):
+                if v.formulas[n].node is not T.raw[n]: return False
+            elif k=='reduction':
+                red=v.plan.collections[n]; kept=v._kept(n)
+                if red.names is None or tuple([red.names[i] for i in kept])!=T.deps[n]: return False
+            elif k=='constant':
+                if (p.constant(n).__class__ in(str,bool))!=T.plain[n]: return False
+        sel={n:p.keyed(n,T.vk[n]) for n in T.sel}
+        if any(tuple(x.names)!=T.deps[n] for n,x in sel.items()) or any(v._fixed(test) is not was for test,was in T.fixed): return False
+        for a in('order','raw','deps','vk','plain','parts','fixed','version','sidekeys','picks','consts','make'): setattr(p,a,getattr(T,a))
+        p.sel=sel; STAT['adopted']+=1; return True
+    def build(p,exprs,parts):
+        v=p.v; plan,units=v.plan,v.plan.units; order,state,raw,deps,sel,vk=[],{},{},{},{},{}
+        roots=[*p.names]
+        for e in exprs: roots+=sorted(v._names_of(e)-{'t'})
+        stack=[(n,0) for n in reversed(roots)]
+        while stack:
+            n,r=stack.pop()
+            if r: order.append(n); state[n]=2; continue
+            if state.get(n)==2: continue
+            if n in state: raise Unsupported('cycle')
+            state[n]=1; stack.append((n,1)); d=()
+            if n in parts: k='formula'; raw[n]=parts[n]; d=sorted(v._names_of(raw[n])-{'t'})
+            else:
+                k=v._kind(n)
+                if k in('formula','member'):
+                    f=v.formulas[n]
+                    if f.leg_allocation is not None: raise Unsupported('leg allocation')
+                    raw[n]=f.node; d=sorted(v._names_of(f.node)-{'t'})
+                elif k=='reduction':
+                    red=plan.collections[n]; d=() if red.names is None else [red.names[i] for i in v._kept(n)]
+                elif k in('stepped','lookup','dynamic'): sel[n]=p.keyed(n,k); d=sel[n].names
+                elif k=='trajectory': raise Unsupported('trajectory')
+            vk[n]=k; deps[n]=tuple(d); stack.extend((x,0) for x in d if state.get(x)!=2)
+        p.order,p.raw,p.deps,p.sel,p.vk,p.version=order,raw,deps,sel,vk,plan._version
+        p.parts=frozenset(n for n in raw if n in parts); p.plain={n:p.constant(n).__class__ in(str,bool) for n in order if vk[n]=='constant'}
+        tests={m.test for r in (*raw.values(),*exprs) for m in X.walk(r) if isinstance(m,X.IfElse)}
+        p.fixed=[(q,v._fixed(q)) for q in tests if all(vk.get(x)=='constant' for x in X.names(q))]
+        p.sidekeys,p.picks,p.consts=[],list(sel),[]; place,pick={},{n:f'k{i}' for i,n in enumerate(p.picks)}
+        cls,var,used,blocks={'t':2},{'t':'t'},set(),([],[],[])   # 0: of constants, 1: of the sides and entries, 2: moves
+        def side(key):
+            if key not in place: place[key]=len(p.sidekeys); p.sidekeys.append(key)
+            used.add(key); return f's{place[key]}'
+        w=Writer(units,var.__getitem__,side,lambda n:isinstance(n,X.Ref) and p.plain.get(n.name,False),v._fixed)
+        slot=' try:\n  {0}={1}\n  if {0}-{0}!=0:{0}=F\n except E:{0}=F'
+        for i,n in enumerate(order):
+            k=vk[n]; m=[var[d] for d in deps[n]]; x=f'v{i}'; c=0
+            if k=='constant': var[n]=f'c{len(p.consts)}'; p.consts.append(n); cls[n]=0; continue
+            if k=='time': var[n]='t'; cls[n]=2; continue
+            var[n]=x
+            if k=='store': blocks[2].append(f' {x}=y[{v.place[n]}]'); cls[n]=2; continue
+            if k=='rate': text,c=f'r[{n!r}]',2
+            elif k=='reduction':
+                op,yes=plan.collections[n].op,[f'bool({a})' for a in m]
+                if plan.collections[n].names is None: text=repr(float(CO.combined(op,[None]*len(v._kept(n)),'')))
+                elif not m: text={'sum':'0.0','any':'0.0','count':'0.0','all':'1.0'}.get(op,'_bad()')
+                elif op=='sum': text=tree(m)
+                elif op in('min','max'): text=f'{op}(({",".join(m)},))'
+                else: text='float('+{'any':' or ','all':' and ','count':'+'}[op].join(yes)+')'
+            elif n in sel:
+                c=1
+                if all(vk[d]=='constant' for d in deps[n]): text=f'c{len(p.consts)}[{pick[n]}]'; p.consts.append(deps[n])
+                else: text=f'({",".join(m)},)[{pick[n]}]'
+            else:
+                used.clear()
+                text=f'max(({w.safe(raw[n])},0.0))' if n not in parts and v.formulas[n].local_rate else w.code(raw[n])
+                c=2 if 't' in v._names_of(raw[n]) else 1 if used else 0
+                if boolean(raw[n]): text=f'float({text})'
+            cls[n]=c=max([c,*(cls[d] for d in deps[n])]); blocks[c].append(slot.format(x,text))
+        outs=[var[n] for n in p.names]
+        for e in exprs: outs.append(f'e{len(outs)}'); blocks[2].append(slot.format(outs[-1],f'float({w.code(e)})'))
+        need=set(re.findall(r'\bv\d+\b','\n'.join(blocks[2])+' '+' '.join(outs)))
+        keep=''.join(var[n]+',' for n in order if cls[n]<2 and var[n] in need)
+        many=lambda pre,m,src: f' ({"".join(f"{pre}{i}," for i in range(m))})={src}\n' if m else ''
+        head=many('s',len(p.sidekeys),'s')+many('k',len(p.picks),'k')
+        inner=lambda q: '\n'.join(' '+l for l in q.split('\n'))
+        text='def make(C):\n'+many('c',len(p.consts),'C')+' def hold(s,k):\n'+inner(head+'\n'.join(blocks[0]+blocks[1])+f'\n return ({keep})')
+        text+='\n def move(t,y,s,k,h,r):\n'+inner(head+(f' ({keep})=h\n' if keep else '')+'\n'.join(blocks[2])+f'\n return [{",".join(outs)}]')+'\n return hold,move'
+        p.make=coded(text,'exec',units); STAT['built']+=1; STAT['slots moving']+=len(blocks[2]); STAT['slots held']+=len(blocks[0]+blocks[1])
+    def inputs(p):
+        v=p.v; b=v.branches
+        if b is not p.sig: p.S=tuple([fill(k,b) for k in p.sidekeys]); p.sig=b
+        if p.picks:
+            h=v.held
+            try: raws=[h[n] for n in p.picks]
+            except KeyError: raise Slow from None
+            if raws!=p.raws: p.K=tuple([p.sel[n].place(x) if p.vk[n]=='stepped' else x for n,x in zip(p.picks,raws)]); p.raws=raws
+        return p.S,p.K
+    def __call__(p,t,y,r=None):
+        S,K=key=p.inputs(); H=p.held.get(key)
+        if H is None: H=p.held[key]=p.hold(S,K)
+        STAT['evaluations']+=1; return p.move(float(t),y.tolist(),S,K,H,r)
+    def bits(p):
+        """{name: the stores that it depends on, and the bit of what can always change} on the present sides."""
+        key=p.inputs(); b=p.bitsets.get(key)
+        if b is None:
+            v=p.v; al=v._always; b=p.bitsets[key]={'t':al}; signs=v.branches
+            for n in p.order:
+                k=p.vk[n]; m=0
+                if k=='store': m=1<<v.place[n]
+                elif n in p.raw:
+                    for d in v._names_of(v._branch(p.raw[n],signs) if signs else p.raw[n]): m|=b[d]
+                elif k=='reduction':
+                    for d in p.deps[n]: m|=b[d]
+                elif k!='constant': m=al
+                b[n]=m
+        return b
+V,S_=SP.Vector,SP.Sparse
+OLD={(o,k):o.__dict__[k] for o,ks in((V,('compiled','steady','hold','choose')),(S_,('_side','_asked','_decision_key','_slope')),(SP._Near,('steady',)),
+    (TR.Triggers,('_truth','side','path_side')),(RN.Run,('truth','_stamp')),(MO.Moment,('test',))) for k in ks}
+def program(v,names,exprs=(),parts=()):
+    d=v.__dict__.setdefault('_programs',{}); k=(names,exprs)
+    if k not in d:
+        a=pc()
+        try: d[k]=Program(v,names,exprs,parts)
+        except FAIL as e: d[k]=None; STAT[f'unsupported {type(e).__name__} {str(e)[:40]}']+=1
+        STAT['build us']+=int(1e6*(pc()-a))
+    return d[k]
+def compiled_(self,names):
+    names=tuple(names); stack=[n for n in names if n not in self._met]; got=[0]
+    while stack:
+        n=stack.pop()
+        if n not in self._met: self._met.add(n); stack.extend(r for r in self._reads(n) if r not in self._met)
+    kind=object if any(self._kind(n)=='constant' and isinstance(self.constants[n][0],bool|str) for n in names) else float
+    if kind is object: got[0]=None
+    def values(t,y,rates=None,steady=None):
+        p=got[0]
+        if p==0: p=got[0]=program(self,names)
+        if p is not None:
+            try: found=np.array(p(t,y,rates),dtype=float)
+            except Exception: STAT['evaluations slow']+=1
+            else:
+                if CHECK[0] and SP._Evaluation(self,t,y,rates).gathered(names,kind).tobytes()!=found.tobytes(): STAT['DIFF settings']+=1
+                return found
+        else: STAT['evaluations old']+=1
+        return SP._Evaluation(self,t,y,rates).gathered(names,kind)
+    return values
+class Still:
+    template=True; kept=()
+    def __init__(s,still=()): s.still=still
+def mask(v,moving): return int.from_bytes(np.packbits(moving,bitorder='little').tobytes(),'little')|v._always
+def hold_(self,names,moving):
+    # this answer decides between a straight line and an integrated curve: it must equal the engine's
+    p=program(self,tuple(names))
+    try: b=p.bits(); m=mask(self,moving)
+    except Exception: s=OLD[V,'steady'](self,names,moving); return s is not None and set(names)<=set(s.still)
+    return bool(names) and not any(b[n]&m for n in p.names)
+def steady_(self,names,moving):
+    if names.__class__ is not list: return None if program(self,tuple(names)) is None else Still()
+    p=program(self,tuple(names))
+    try: b=p.bits(); m=mask(self,moving)
+    except Exception: return OLD[V,'steady'](self,names,moving)
+    still=tuple([n for n,x in b.items() if not x&m]); return Still(still) if still else None
+def choose_(self,signs):                    # the sides are inputs: no expression is rewritten here
+    if signs!=self.branches: self.branches=dict(signs); self._stale=True
+def lazy(name):                             # the slow path installs its rewritten expressions when it reads them
+    def get(self):
+        if self.__dict__.get('_stale'):
+            self._stale=False; b=self.branches; self.branches=None; OLD[V,'choose'](self,b); self.branches=b; STAT['installs']+=1
+        return self.__dict__['_p'+name]
+    def put(self,x): self.__dict__['_p'+name]=x; self._stale=False
+    return property(get,put)
+def same_sides(self): return not self.levels and not self.direct and (self.region.signs is self.vector.branches or self.region.signs==self.vector.branches)
+def side_(self,t,y,steady=None,eager=True):
+    v=self.vector; old=lambda e: OLD[S_,'_side'](self,t,y,None,e)
+    if not self.region.surfaces or not same_sides(self): return old(eager)
+    p=v.__dict__.get('_sideprog',0)
+    if p==0:
+        v._operands=tuple(dict.fromkeys(n for q in self.region.surfaces for n in q if not isinstance(n,X.Const)))
+        p=v._sideprog=program(v,tuple(self.sided),v._operands)
+    if p is None: return old(eager)
+    try: out=p(t,y)
+    except Exception: return old(eager)
+    k=len(self.sided)
+    if eager and RD.Held in map(type,out[:k]): return old(eager)
+    vals=dict(zip(v._operands,out[k:])); slow=None
+    def get(node):
+        nonlocal slow
+        x=vals.get(node,F)
+        if x is F:
+            if isinstance(node,X.Const) and node.value.__class__ in(int,float): return float(node.value)
+            STAT['side nodes slow']+=1; slow=slow or old(False); x=vals[node]=slow(node)
+        elif CHECK[0]:
+            slow=slow or old(False)
+            if slow(node)!=x: STAT['DIFF side']+=1
+        return x
+    return get
+def slope_(self,pair,t,trial,rates,carried,read):
+    s=self.slopes.get(pair)
+    if s is None: s=self.slopes[pair]=self.structure.slope(pair,self.place,self._meaning)
+    if s.nodes is not None and same_sides(self):
+        ex=s.__dict__.get('_exprs')
+        if ex is None: ex=s._exprs=tuple(dict.fromkeys(n for n in(*s.by_rows,s.by_time) if n is not None and not isinstance(n,X.Const)))
+        p=program(self.vector,(),ex,self.structure.parts.nodes) if ex else None
+        if p is not None or not ex:
+            try:
+                out=p(t,trial) if ex else ()
+                if RD.Held not in map(type,out):
+                    found=s.along(dict(zip(ex,out)).__getitem__,rates,self.traffic@np.abs(carried),self.plan.units.comparisons.factor); STAT['slopes']+=1
+                    if CHECK[0] and OLD[S_,'_slope'](self,pair,t,trial,rates,carried,read)!=found: STAT['DIFF slope']+=1
+                    return found
+            except Exception: STAT['slopes slow']+=1
+    return OLD[S_,'_slope'](self,pair,t,trial,rates,carried,read)
+def asked_(self,found,t,y,rates=None,accepted=False):
+    authored=None
+    if self.vector.branches:
+        sides=ev=out=None
+        def authored(k):
+            nonlocal sides,ev,out
+            if sides is None: sides=self._clocks_at(t,y)
+            with self._authored(sides):
+                if out is None:
+                    p=program(self.vector,tuple(self.setting_names))
+                    try: out=p(t,y,rates)
+                    except Exception: out=()
+                if out and out[k].__class__ is float: return out[k]
+                if ev is None: ev=SP._Evaluation(self.vector,t,y,rates)
+                return ev.value(self.setting_names[k])
+    return self.layout.checked(found,t,trial=None if accepted else self,authored=authored)
+def key_(self,t,y):
+    lo,up,rest,rg=self.lower_flags,self.upper_flags,self.rest,self.region
+    return (t,y.tobytes(),lo.tobytes(),up.tobytes(),tuple(self.selection.items()),None if rest is None else rest.alpha.tobytes()),(lo,up,rest,self.vector.branches,rg.signs,rg.rows)
+
+# ---- B: the reads of the run: conditions, stages, sides at a time -------------------------------------
+WAYS,DRAWN,MOV=RD.THE_WAYS,RD.DRAWN,object()
+class Log:
+    """The environment of a read that says what it read, through formulas."""
+    __slots__=('e','n')
+    def __init__(s,e,n): s.e,s.n=e,n
+    def __getitem__(s,k):
+        v=s.e[k]; r=s.e.reads.get(k); s.n.add(k) if r is None else s.n.update(r); return v
+class Path:
+    """The names of a condition on the installed trajectories (Triggers.path_side)."""
+    __slots__=('e','n')
+    def __init__(s,e,n): s.e,s.n=e,n
+    def __getitem__(s,k):
+        e=s.e; run=e.run
+        if e.t==run.now and k in run.ways.set_of and k not in run._written:
+            if s.n is not None: s.n.add(k); s.n.add(WAYS)
+            v=e.paths.get(k)
+            if v is None: v=e.paths[k]=run.ways.value(k,e.t)
+            return v
+        return e[k] if s.n is None else Log(e,s.n)[k]
+class Stage(dict):
+    """The names as a stage reads them: its writes, and what reads them computed again."""
+    def __init__(s,e,tx): s.e,s.w=e,tx.writes
+    def __missing__(s,k):
+        w,e=s.w,s.e
+        if k in w:
+            v=w[k]
+            if v.__class__ not in(float,int,bool,str): raise Slow
+        elif k=='t': v=e[k]
+        else:
+            run=e.run; f=run.plan.values.get(k); formula=f is not None and f.kind==PL.FORMULA
+            try: v=e[k]
+            except Exception:
+                if not formula: raise
+                v=None
+            if v is None or not e.reads[k].isdisjoint(w):
+                if not formula or k in run._frozen or k in run.plan.shared or e.rate(k): raise Slow
+                v=e.fn(f.read_node())(s)
+                if v.__class__ is float and v-v!=0: raise Slow
+        s[k]=v; return v
+class Now(dict):
+    """The values of a run at one time, each computed once from its formula's code, until what it reads takes a value
+    (Run._stamp), the time or the answers of the ways change (at), or a formula takes another definition."""
+    def __init__(s,run):
+        s.run=run; s.fns,s.conds,s.reads,s.rates,s.paths={},{},{},{},{}; s.deps=defaultdict(set); s.moving=[]; s.key=s.t=None; s.pos=s.froz=0; s.busy=False; s.comps=run.plan.units.comparisons
+    def at(s,t):
+        run=s.run; st=run.plan.structure
+        if len(st)!=s.pos or len(run._frozen)!=s.froz:
+            if any(x[0]==PL.DEFINED for x in st[s.pos:]) or len(st)<s.pos:
+                for d in(s.fns,s.conds,s,s.reads,s.deps,s.rates): d.clear()
+            s.pos,s.froz,s.key=len(st),len(run._frozen),None
+        key=(t,run.ways.version,run.now,run.moment.phase)
+        if key!=s.key or run.ways.noting is not None:
+            for x in s.moving: s.pop(x,None)
+            s.moving.clear(); s.paths.clear(); s.t=s['t']=float(t); s.key=key
+        return s
+    def drop(s,name):
+        s.pop(name,None)
+        for x in s.deps.pop(name,()): s.pop(x,None)
+    def rate(s,k):
+        if k not in s.rates: s.rates[k]=bool(s.run.plan.is_rate(k))
+        return s.rates[k]
+    def plain(s,node):
+        if not isinstance(node,X.Ref): return False
+        f=s.run.plan.values.get(node.name)
+        if f is not None and f.boolean: return True
+        try: return isinstance(s[node.name],(bool,str))
+        except Exception: return False
+    def code(s,table,node,head,ref,near):
+        f=table.get(node)
+        if f is None:
+            a=pc(); units=s.run.plan.units; w=Writer(units,None,plain=s.plain,floats=False,near=near); w.ref=ref(w)
+            try: f=coded(f'lambda {head}:{w.code(node)}','eval',units)
+            except FAIL as e: f=False; STAT[f'unsupported {str(e)[:40]}']+=1
+            table[node]=f; STAT['build us']+=int(1e6*(pc()-a)); STAT['functions']+=1
+        if f is False: raise Slow
+        return f
+    def fn(s,node): return s.fns.get(node) or s.code(s.fns,node,'E',lambda w:lambda n:f'E[{n!r}]',False)
+    def cond(s,node):
+        """A condition, through its boolean formulas; the comparisons inside their bands go to N."""
+        def ref(w):
+            path=[]
+            def read(n):
+                b=PL.boolean_formula(n,s.run.plan.values.get(n),s.run._frozen)
+                if b is None: return f'E[{n!r}]'
+                if n in path or len(path)>12: raise Unsupported('deep')
+                path.append(n); c=w.code(b); path.pop(); return f'bool({c})'
+            return read
+        return s.conds.get(node) or s.code(s.conds,node,'E,N',ref,True)
+    def __missing__(s,k):
+        run=s.run; plan=run.plan; f=plan.values.get(k); kind=None if f is None else f.kind; n={k}; mov=False
+        if kind==PL.FORMULA and k in run._frozen: v=run._frozen[k]
+        elif kind==PL.FORMULA and k not in plan.shared and not s.rate(k):
+            v=s.fn(f.read_node())(Log(s,n)); mov='t' in n or WAYS in n or MOV in n
+        elif kind in PL.STARTS and k not in plan.stocks and k not in run._written and k not in run.ways.set_of: v=run._env[k]
+        elif k in plan.draws: raise Slow
+        else:
+            old,run.reading=run.reading,n; STAT['names from the run']+=1
+            try: v=run.value(k,s.t)
+            finally: run.reading=old
+            if DRAWN in n: raise Slow
+            mov=True
+            if k in plan.collections and not plan.collections[k].dynamic and WAYS not in n:
+                x=plan.expansion_of((k,)); mov=x.time or bool(getattr(x,'stepped',False))
+        if v.__class__ not in(float,int,bool,str) or (v.__class__ is float and v-v!=0): raise Slow
+        if mov: n.add(MOV); s.moving.append(k)
+        else:
+            for x in n: s.deps[x].add(k)
+        s.reads[k]=n; s[k]=v; return v
+def fast(name,run,t,what,use,old,tx=None):
+    """One read of the run from generated code; `use(e, env, N)` gives it, any trouble goes to the present path `old`."""
+    e=run.__dict__.get('_now')
+    if e is None or e.run is not run or e.comps is not run.plan.units.comparisons: e=run._now=Now(run)
+    if e.busy: return old()
+    e.busy=True
+    try:
+        fn=e.cond(what) if name in('truth','test') else e.fn(what); e.at(t); n=None if run.reading is None else set(); N=[]
+        if tx is not None:
+            if tx.__class__.__name__=='Delay' or tx.defined or n is not None: raise Slow
+            env=Stage(e,tx) if tx.writes else e
+        elif name=='path': env=Path(e,n)
+        else: env=e if n is None else Log(e,n)
+        v=use(fn,env,N)
+        if v.__class__ is float and v-v!=0: raise Slow
+        if n is not None: n.discard('t'); n.discard(MOV); run.reading.update(n)
+    except Exception: STAT[name+' slow']+=1; e.busy=False; return old()
+    e.busy=False; STAT[name+' fast']+=1
+    if CHECK[0]:
+        try: o=old()
+        except Exception as x: o=x
+        if o!=v or type(o) is not type(v): STAT['DIFF '+name]+=1
+    return v
+def truth_(self,node,t,band,close=None):
+    old=lambda: OLD[TR.Triggers,'_truth'](self,node,t,band,close)
+    if not band: return old()
+    def use(fn,env,N):
+        v=bool(fn(env,N))
+        if N and close is not None: raise Slow  # the present walk says which comparisons are near
+        return v
+    return fast('truth',self.run,t,node,use,lambda: bool(old()))
+plainly=lambda fn,env,N: fn(env)
+def tside_(self,node,t): return fast('side',self.run,t,node,plainly,lambda: OLD[TR.Triggers,'side'](self,node,t))
+def path_(self,node,t): return fast('path',self.run,t,node,plainly,lambda: OLD[TR.Triggers,'path_side'](self,node,t))
+def rtruth_(self,node,tx=None): return fast('stage',self,self.now,node,plainly,lambda: OLD[RN.Run,'truth'](self,node,tx),tx)
+def test_(self,expression,scope,origin,tx):
+    def use(fn,env,N):
+        v=bool(fn(env,N))
+        if N: raise Slow
+        return v
+    return fast('test',self.run,self.run.now,self.plan.bound(expression,scope,origin),use,lambda: OLD[MO.Moment,'test'](self,expression,scope,origin,tx),tx)
+def stamp_(self,name):
+    OLD[RN.Run,'_stamp'](self,name); e=self.__dict__.get('_now')
+    if e is not None and e.run is self: e.drop(name)
+A={(V,'compiled'):compiled_,(V,'steady'):steady_,(V,'hold'):hold_,(V,'choose'):choose_,(S_,'_side'):side_,(S_,'_asked'):asked_,(S_,'_decision_key'):key_,(S_,'_slope'):slope_,(SP._Near,'steady'):lambda s,y:None}
+B={(TR.Triggers,'_truth'):truth_,(TR.Triggers,'side'):tside_,(TR.Triggers,'path_side'):path_,(RN.Run,'truth'):rtruth_,(RN.Run,'_stamp'):stamp_,(MO.Moment,'test'):test_}
+def install(a,b):
+    for (o,k),f in OLD.items(): setattr(o,k,(a and A.get((o,k))) or (b and B.get((o,k))) or f)
+    for k in('nodes','_schedules'):
+        if a: setattr(V,k,lazy(k))
+        elif k in V.__dict__: delattr(V,k)
+def load(n,kind='timing'):
+    c=next(x for x in verify.cases(kind) if x.name==('timing:'+n if kind=='timing' else n)); m=verify._model(c); return m,verify._configuration(m,c,verify._keys(m,c))
+def timed(m,conf,a,b):
+    install(a,b); STAT.clear(); s=pc(); r=go(m.program,conf); s=pc()-s; install(0,0); return round(s,2),r
+same=lambda a,b:(a.histories==b.histories,a.trace==b.trace,a.failure==b.failure)
+def values(r,prog,n=50):
+    """Every named value at n equal times."""
+    rd=MOD('record').Reader.of(r,prog); out={}
+    for k in rd.keys():
+        for t in np.linspace(0,max(e.t for e in r.trace),n):
+            try: out[k,t]=rd.value(k,float(t))
+            except Exception as x: out[k,t]=repr(x)[:60]
+    return out
+if __name__=='__main__' and len(sys.argv)>1:
+    what,n=sys.argv[1],int(sys.argv[2])
+    for name in sys.argv[3:]:
+        m,conf=load(name)
+        if what=='check':
+            CHECK[0]=True; s,b=timed(m,conf,1,1); CHECK[0]=False; print(name,'checked',s,dict(STAT),flush=True)
+            _,a=timed(m,conf,0,0); x,y=values(a,m.program),values(b,m.program)
+            print(' same histories, trace, failure:',same(a,b),'values',len(x),'different',sum(x[k]!=y[k] for k in x),flush=True); continue
+        T=defaultdict(list); ok=[]
+        for i in range(n):
+            for ab in((0,0),(1,0),(1,1)):        # add (0,1) for part B alone
+                s,r=timed(m,conf,*ab); T[ab].append(s)
+                if ab==(0,0): base=r
+                else: ok.append(same(base,r))
+            print(name,dict(T),'same histories, trace, failure:',set(ok),flush=True)
+        print(dict(STAT),flush=True)

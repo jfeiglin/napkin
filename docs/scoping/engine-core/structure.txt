@@ -1,0 +1,1764 @@
+#PART link
+import types
+from itertools import chain
+from napkin.program.refs import Lookup
+from napkin.engine.timeline.chance import described
+CELLMISS = 'no value yet'
+
+def _sums(s, n):   # a long sum is one line, not one nest of parentheses a term
+    if isinstance(n, X.Binary) and n.op in ('add', 'sub') and X.names(n):
+        parts = []
+        while isinstance(n, X.Binary) and n.op in ('add', 'sub'): parts.append(X.SYMBOLS[n.op] + s(n.right)); n = n.left
+        return '(' + s(n) + ''.join(reversed(parts)) + ')'
+    return Emit.plain(s, n)
+if not hasattr(Emit, 'plain'): Emit.plain, Emit.__call__ = Emit.__call__, _sums
+
+class Rated:
+    """A definition as a rate reads it: every order of moving operands is a held choice in S, with its gap."""
+    __slots__ = ('h', 'n', 'gaps', 'bands', 'ge', 'text', 'gaptext', 'pick')
+    def __init__(s, h, n=0, gaps=None, bands=(), ge=(), text=None, gaptext=(), pick=None):
+        s.h, s.n, s.gaps, s.bands, s.ge, s.text, s.gaptext, s.pick = h, n, gaps, bands, ge, text, gaptext, pick
+    def start(s, V, b): return [False] * s.n if s.pick is None else [s.pick.place(V, b)]
+    def sides(s, S, c): return S[c:c + s.n] if s.pick is None else (True, False)
+    def flip(s, S, c, j):
+        if s.pick is None: S[c + j] = not S[c + j]
+        else: s.pick.move(S, c, j)
+
+class Alt:
+    """One definition: an expression compiled once, for every frame `b` of slots that uses it."""
+    def __init__(s, core, node, kind):
+        s.core, s.node, s.at, s.made, s.seen = core, node, {}, {}, {}
+        for n in sorted(X.names(node)):
+            if n not in core.P.draws: s.at[n] = core.place(n, kind)
+        s.fixed = None if any(rel for rel, _ in s.at.values()) else [i for _, i in s.at.values()]
+        s.text = Emit(core, s.name)(node); s.f = compiled(f'f=lambda V,b: {s.text}', 'f', DRAW=core.draw)
+    def name(s, n):
+        if n not in s.at: return f'DRAW({n!r},b)'
+        rel, i = s.at[n]; return f'V[b+{i}]' if rel else f'V[{i}]'
+    def reads(s, b): return s.fixed if s.fixed is not None else [b + i if rel else i for rel, i in s.at.values()]
+    def emit(s, mask, **more):
+        moving = {n for n, m in zip(s.at, mask) if m}
+        return Emit(s.core, s.name, lambda q: not moving.isdisjoint(X.names(q)), **more)
+    def rated(s, mask):
+        found = s.made.get(mask)
+        if found is None:
+            sides = {}; text = s.emit(mask, sides=sides)(s.node)
+            if not sides: found = Rated(None, text=s.text)
+            else:
+                lines = [f'({a}-{b_}){f" if {chr(32).join(" and ".join(path).split(chr(10)))} else None" if path else ""}' for _, path, a, b_, _ in sides.values()]
+                gaps = compiled(f'def f(V,b,S,c):\n  g=[None]*{len(sides)}' + ''.join(f'\n  try: g[{k}]={x}\n  except ERR: pass' for k, x in enumerate(lines)) + '\n  return g', 'f')
+                found = Rated(compiled(f'f=lambda V,b,S,c: {text}', 'f'), len(sides), gaps, [v[4] for v in sides.values()], [k[0] == 'ge' for k in sides], text, lines)
+            s.made[mask] = found
+        return found
+    def atoms(s, mask):
+        """The side of each comparison of moving operands, or None where there is none."""
+        if mask not in s.seen:
+            atoms = {}; s.emit(mask, atoms=atoms)(s.node)
+            s.seen[mask] = compiled(f'def f(V,b):\n  a=[None]*{len(atoms)}' + ''.join(f'\n  try: a[{i}]=sg({a},{c},{w})\n  except ERR: pass' for i, (a, c, w) in enumerate(atoms)) + '\n  return a', 'f') if atoms else None
+        return s.seen[mask]
+
+class Fold:
+    """A read of a collection: a member list, and one rule over it. A member is [slot it projects, tests, base, key slot, key, on, off]."""
+    def __init__(s, core, c, kind=None, b=0):
+        s.core, s.c, s.kind, s.b, s.all, s.live, s.i, s.order = core, c, kind, b, [], [], None, None
+        s.key = None if c.key is None else core.alt(c.key, kind)
+        s.plain = c.keep is None
+        s.w = 0.0
+        if c.source is None:
+            for n, test, key in zip(c.names or [None] * len(c.tests), c.tests, c.keys or [0] * len(c.tests)):
+                a = None if test is None else core.alt(test, kind)
+                if a is not None: s.plain = False
+                s.join([None if n is None else core.place(n, kind)[1], () if a is None else (lambda V, b, m, f=a.f: f(V, b),), 0, core.place(key, kind)[1] if isinstance(key, str) else None, key, 0.0, INF, () if a is None else a.reads(b)])
+        else:
+            q = c.source
+            s.source = ('occ', *q[1:]) if q[0] == 'occurrences' else ('flows', 'outflow inflow'.split().index(q[2]), core.slot_of(q[1], kind, b))
+            core.dyn.setdefault(s.source, []).append(s)
+            for m in core.present(s.source): s.add(m)
+    # ---- the members
+    def add(s, m):
+        c, core = s.c, s.core; tests, reads = [], []
+        keep = c.keep
+        while keep is not None:
+            a = core.member_test(keep, m, s.kind); keep = keep.before
+            if a is not None: tests.append(a.g); reads += a.where(s.b, m.base)
+        if c.op == 'latest': slot = m.base + m.kind.started
+        else: slot = core.project(m, c.steps) if c.steps else None
+        key = core.project(m, (c.by,)) if c.by else m.base + m.kind.started if s.source[0] == 'occ' else None
+        s.join([slot, tuple(reversed(tests)), m.base, key, getattr(m, 'number', 0), core.t, INF, reads], m)
+    def join(s, e, m=None):
+        e.append(tuple(r for r in (e[0], e[3], *e[7]) if r is not None)); s.all.append(e); s.live.append(e); s.order = None
+        if m is not None: m.folds.append((s, e))
+        if s.i is not None:
+            for r in s.member_reads(e): s.core.link(r, s.i)
+            s.core.changed(s.i)
+    def leave(s, e):
+        e[6] = s.core.t; s.live.remove(e); s.order = None
+        if s.i is not None:
+            s.core.changed(s.i)
+            for r in s.member_reads(e): s.core.unlink(r, s.i)
+    def member_reads(s, e): return e[8]
+    def reads(s, b):
+        mine = s.live if not s.core.reading else [e for e in s.all if e[5] <= s.core.V[0] < e[6]]
+        return [*chain.from_iterable([e[8] for e in mine]), *(s.key.reads(b) if s.key else ())]
+    def kept(s, V):
+        t, core = V[0], s.core
+        mine = s.live if not core.reading else [e for e in s.all if e[5] <= t < e[6]]
+        return mine if s.plain else [e for e in mine if all(f(V, s.b, e[2]) for f in e[1])]
+    # ---- the rule
+    def f(s, V, b):
+        op, mine = s.c.op, s.kept(V)
+        if op == 'at': return V[s.pick(V, mine)[0]]
+        if op == 'latest': return V[mine[-1][0]] if mine else 1 / 0
+        if op == 'count' and s.c.steps == () and (not mine or mine[0][0] is None): return len(mine)
+        got = [V[e[0]] for e in mine]
+        if op == 'count': return sum(1 for v in got if v)
+        if op == 'sum': return math.fsum(got)
+        if op == 'any': return any(bool(v) for v in got)
+        if op == 'all': return all(bool(v) for v in got)
+        if not got: raise ValueError('an extremum of nothing')
+        return min(got) if op == 'min' else max(got)
+    def key_of(s, V, e): return V[e[3]] if e[3] is not None else e[4]
+    def pick(s, V, mine):
+        if s.key is None: return mine[-1] if mine else 1 / 0
+        x, best = s.key.f(V, s.b), None
+        for e in mine:
+            k = s.key_of(V, e)
+            if ge(x, k, s.w) and (best is None or ge(k, best[0], s.w)): best = k, e
+        if best is None: raise ValueError('no member at or below the key')
+        return best[1]
+    def rated(s, mask):
+        if any(s.core.moving[r] for e in s.live for r in e[7]): raise NotCovered('a where whose right side moves between moments, over members that come and go')
+        if s.c.op != 'at' or s.key is None or s.c.steps == () and s.c.names is None: return Rated(None)
+        if any(s.core.moving[e[3]] for e in s.live if e[3] is not None): return s.races()
+        def h(V, b, S, c):
+            o = s.sorted(V); k = S[c]
+            if k < 0: raise ValueError('below the first key')
+            return V[o[1][k][0]]
+        def gaps(V, b, S, c):
+            o, k, x = s.sorted(V)[0], S[c], s.key.f(V, b)
+            return [x - o[k] if k >= 0 else None, x - o[k + 1] if k + 1 < len(o) else None]
+        return Rated(h, 2, gaps, [1e-12, 1e-12], [True, True], pick=s)
+    def races(s):
+        """A keyed read whose keys move: the member in force, how far the reader's key is above it, and how far the best other is ahead."""
+        def ahead(V, x, e): return max([(min(x - s.key_of(V, m), INF if e is None else s.key_of(V, m) - s.key_of(V, e)), j) for j, m in enumerate(s.all) if m is not e and s.stands(V, m)], default=(None, -1))
+        def h(V, b, S, c):
+            if S[c] < 0: raise ValueError('below the first key')
+            return V[s.all[S[c]][0]]
+        def gaps(V, b, S, c):
+            x, e = s.key.f(V, b), None if S[c] < 0 else s.all[S[c]]; g, s.next = ahead(V, x, e)
+            s.under = max([(s.key_of(V, m), j) for j, m in enumerate(s.all) if m is not e and s.stands(V, m) and s.key_of(V, m) <= x], default=(0, -1))[1]
+            return [None if e is None else x - s.key_of(V, e), g]
+        def place(V, b): return max([(k, j) for j, m in enumerate(s.all) if s.stands(V, m) for k in [s.key_of(V, m)] if k <= s.key.f(V, b)], default=(0, -1))[1]
+        def move(S, c, j): S[c] = s.under if j == 0 else s.next
+        return Rated(h, 2, gaps, [1e-12, 1e-12], [True, True], pick=types.SimpleNamespace(place=place, move=move, order=None))
+    def stands(s, V, e): return (e[5] <= V[0] < e[6] if s.core.reading else e[6] == INF) and all(f(V, s.b, e[2]) for f in e[1])
+    def move(s, S, c, j): S[c] += -1 if j == 0 else 1
+    def sorted(s, V):
+        if s.order is None or s.core.reading:
+            mine = s.kept(V); keys = [float(s.key_of(V, e)) for e in mine]; o = sorted(range(len(mine)), key=lambda j: (keys[j], j))
+            s.order = [keys[j] for j in o], [mine[j] for j in o]
+        return s.order
+    def place(s, V, b): s.order = None; return bisect_right(s.sorted(V)[0], s.key.f(V, b)) - 1
+    def atoms(s, mask):
+        if s.c.op != 'at' or s.key is None: return None
+        def f(V, b):
+            try: return [id(s.pick(V, s.kept(V)))]
+            except ERR: return [None]
+        return f
+
+class Conn:
+    __slots__ = ('name', 'point', 'kind', 'base', 'src', 'snk', 'req', 'cap', 'role', 'number', 'folds', 'flow')
+class Flow:
+    __slots__ = ('name', 'kind', 'conns', 'primary', 'comp', 'legs')
+class Kind: pass
+class Occ:
+    __slots__ = ('id', 'kind', 'base', 'step', 'number', 'member', 'event', 'folds', 'point', 'flows', 'done', 'gate')
+
+#PART comp
+class FSet:
+    """The flows of one connected set: what each asks, and rule E where a bound or a limit couples them."""
+    def __init__(s, comp, flows):
+        core = s.core = comp.core; s.flows = flows; s.con, s.fl = [], []
+        for f in flows: s.fl.append((f.kind, list(range(len(s.con), len(s.con) + len(f.conns))))); s.con += f.conns
+        at = comp.place; s.src = [at.get(c.src, -1) for c in s.con]; s.snk = [at.get(c.snk, -1) for c in s.con]
+        s.r = [c.req for c in s.con]; s.c = [c.cap for c in s.con]; s.neg = [c.role < 0 for c in s.con]
+        s.count = {}
+        for j, c in enumerate(s.con):
+            for side, e in ((0, c.src), (1, c.snk)):
+                if e is not None: s.count.setdefault((side, e), []).append(j)
+        s.K, s.Q = [], []
+        for (side, e), js in s.count.items():
+            req, cap = core.ends.get((side, e), (None, None))
+            if cap is not None: s.K.append(((side, at[e]), cap, js))
+            if req is not None: s.Q.append(((side, at[e]), req, js))
+        s.allocations = {q: core.ranks[q] for q in s.count if core.ranks.get(q)}
+        s.out = [f.primary for f in flows]; s.classes = {}; s.barred = [i for _, i, js in s.Q if any(s.con[j].flow.kind == 'route' for j in js)]
+    def settings(s): return [i for i in (*s.r, *s.c, *(k for _, k, _ in s.K), *(q for _, q, _ in s.Q)) if i is not None]
+    def rank(s, V):
+        s.classes = {}
+        for (side, e), items in s.allocations.items():
+            js = s.count[side, e]
+            here = {s.con[j].name: j for j in js}; found = []
+            for kind, what in items:
+                if kind == 'one': found.append([here[what]] if what in here else []); continue
+                last = None
+                for k, _, n in sorted((float(V[k]) if isinstance(k, int) else k[0], q, n) for q, (k, n) in enumerate(what)):
+                    if last is None or not ge(last, k, 0.0): found.append([]); last = k
+                    if n in here: found[-1].append(here[n])
+            s.classes[side, s.core.comp_place(e)] = found
+    def rates(s, V, H):
+        r = []
+        for i, neg in zip(s.r, s.neg):
+            v = V[i]
+            if neg: v = -v
+            r.append(v if v > 0 else 0.0)
+        c = [INF if i is None else V[i] for i in s.c]; x = [0.0] * len(r); p = []
+        for kind, js in s.fl:
+            if kind == 'legs':
+                q = 1.0 if any([r[j] > 0 for j in js]) else 0.0
+                for j in js:
+                    if c[j] < r[j] * q: q = c[j] / r[j]
+                for j in js: x[j] = q * r[j]
+                p.append(q)
+            else:
+                for j in js: x[j] = r[j] if r[j] <= c[j] else c[j]
+                p.append(x[js[0]] if kind != 'route' else x[js[0]] - x[js[1]])
+        K, Q = {e: V[i] for e, i, _ in s.K}, {e: V[i] for e, i, _ in s.Q}
+        for i in s.barred:
+            if V[i] > 0: raise SimulationError('a request at an endpoint that a route meets', kind='sharing_undefined')
+        if any(H) or any([sum([x[j] for j in js]) > V[i] for _, i, js in s.K]) or any([V[i] > sum([x[j] for j in js]) for _, i, js in s.Q]):
+            p = s.shared(x, r, c, H, K, Q)
+        for i, v in zip(s.out, p): V[i] = v
+        return x
+    def shared(s, x, r, c, H, K, Q, p=None):
+        core = s.core; core.count['share'] = core.count.get('share', 0) + 1
+        way = [js[0] if kind != 'route' or r[js[0]] >= r[js[1]] else js[1] for kind, js in s.fl]
+        def solve(way):
+            fl = [(kind == 'legs', js if kind == 'legs' else [w]) for (kind, js), w in zip(s.fl, way)]
+            return Share((fl, s.src, s.snk, s.classes), r, c, H, K, Q).solve(core.notes)
+        p = solve(way)
+        # A route that carries nothing can still be drawn the other way by a bound.
+        for k, (kind, js) in enumerate(s.fl):
+            if kind == 'route' and p[k] == 0:
+                other = [*way]; other[k] = js[0] if way[k] == js[1] else js[1]; q = solve(other)
+                if q[k] > 0: way, p = other, q
+        p = list(p)
+        for k, (kind, js) in enumerate(s.fl):
+            if kind == 'legs':
+                for j in js: x[j] = p[k] * r[j]
+            elif kind == 'route':
+                x[js[0]] = x[js[1]] = 0.0; x[way[k]] = p[k]
+                if way[k] == js[1]: p[k] = -p[k]
+            else: x[js[0]] = p[k]
+        return p
+    def write(s, z, L):
+        """The same as `rates`, as the lines of the fused text."""
+        n = len(s.con); L.append(' '.join([]) or 'pass')
+        for j, (i, neg) in enumerate(zip(s.r, s.neg)): L.append(f'r{z}_{j}={"-" if neg else ""}V[{i}]'); L.append(f'if not r{z}_{j}>0: r{z}_{j}=0.0')
+        for j, i in enumerate(s.c): L.append(f'c{z}_{j}={"INF" if i is None else f"V[{i}]"}')
+        names = []
+        for k, (kind, js) in enumerate(s.fl):
+            q = f'p{z}_{k}'; names.append(q)
+            if kind == 'legs':
+                L.append(f'{q}=1.0 if {" or ".join(f"r{z}_{j}>0" for j in js)} else 0.0')
+                L += [f'if c{z}_{j}<r{z}_{j}*{q}: {q}=c{z}_{j}/r{z}_{j}' for j in js if s.c[j] is not None] + [f'x{z}_{j}={q}*r{z}_{j}' for j in js]
+            else:
+                L += [f'x{z}_{j}=r{z}_{j} if r{z}_{j}<=c{z}_{j} else c{z}_{j}' for j in js]
+                L.append(f'{q}=x{z}_{js[0]}' + (f'-x{z}_{js[1]}' if kind == 'route' else ''))
+        total = lambda js: '+'.join(f'x{z}_{j}' for j in js)
+        tests = ['any(H)'] + [f'{total(js)}>V[{i}]' for _, i, js in s.K] + [f'V[{i}]>{total(js)}' for _, i, js in s.Q]
+        xs = ','.join(f'x{z}_{j}' for j in range(n)); row = lambda a: '[' + ','.join(f'{a}{z}_{j}' for j in range(n)) + ']'
+        d = lambda E: '{' + ','.join(f'{e}:V[{i}]' for e, i, _ in E) + '}'
+        L += [f'if {" or ".join(tests)}:', f' X=[{xs}]; {",".join(names)},=SETS[{z}].shared(X,{row("r")},{row("c")},H,{d(s.K)},{d(s.Q)}); {xs},=X']
+        L += [f'V[{i}]={q}' for i, q in zip(s.out, names)]
+        return [f'x{z}_{j}' for j in range(n)]
+
+FUSE = 150
+class Comp:
+    """Sets of flows that integrate together: a list of items (definitions and sets of flows, each after what it reads)."""
+    def __init__(s, core, sets):
+        s.core, V = core, core.V
+        s.flows = [f for q in sets for f in q]
+        s.slots = sorted({e for f in s.flows for c in f.conns for e in (c.src, c.snk) if e is not None})
+        s.place = {i: k for k, i in enumerate(s.slots)}
+        s.lo = [core.bounds[i][0] for i in s.slots]; s.hi = [core.bounds[i][1] for i in s.slots]; s.box = list(zip(s.slots, s.lo, s.hi))
+        s.scale = np.array([core.scale(i) for i in s.slots])
+        s.items, s.reads, s.cells, s.S, s.guards = [], set(), [], [], []
+        done = set(s.slots) | {0}
+        def need(i):
+            todo = [i]
+            while todo:
+                j = todo[-1]
+                if j in done or not core.moving[j]:
+                    if j not in done: s.reads.add(j)
+                    todo.pop(); continue
+                if j not in core.cell: raise NotCovered(f'{core.names[j]} read before it is found')
+                alt, b, reads = core.cell[j]; more = [r for r in reads if r not in done and core.moving[r]]
+                if more:
+                    if len(todo) > 10000: raise SimulationError('a formula that reads itself', kind='reads_itself')
+                    todo += more; continue
+                todo.pop(); done.add(j); s.cells.append(j); q = alt.rated(tuple(core.moving[r] for r in reads))
+                s.reads.update(r for r in reads if not core.moving[r])
+                c = len(s.S); s.S += [None] if q.pick else [False] * q.n
+                s.items.append((j, q.h, alt.f, b, c, q)); s.guards += [(q, b, c, k) for k in range(q.n)] if q.n else []
+        s.sets = []
+        for flows in sets:
+            fs = FSet(s, flows); s.sets.append(fs)
+            for i in fs.settings(): need(i)
+            for (side, e), js in fs.count.items():
+                for kind, what in core.ranks.get((side, e), ()):
+                    for k in ([q for q, _ in what if isinstance(q, int)] if kind != 'one' else ()):
+                        if core.moving[k]: raise NotCovered('a priority by a key that moves between moments')
+                        s.reads.add(k)
+            s.items.append(fs); done.update(fs.out)
+        s.src = [i for q in s.sets for i in q.src]; s.snk = [i for q in s.sets for i in q.snk]
+        s.out = [i for q in s.sets for i in q.out]
+        s.gapped = [q for q in s.items if q.__class__ is tuple and q[5].n]
+        s.band = [q.bands[k] for q, b, c, k in s.guards]; s.kind = [q.ge[k] for q, b, c, k in s.guards]
+        breach = dict.fromkeys(i for q in s.sets for c, i in zip(q.con, q.r) if c.flow.kind != 'route')
+        for q in s.sets: breach |= dict.fromkeys(i for i in (*q.c, *(k for _, k, _ in q.K), *(k for _, k, _ in q.Q)) if i is not None)
+        s.breach = [(i, core.zero_band(i)) for i in breach if core.moving[i]]; s.fixed = [(i, core.zero_band(i)) for i in breach if not core.moving[i]]
+        n = range(len(s.slots))
+        s.edges = [(i, s.lo[i], 1e-15 * s.scale[i], 1) for i in n if s.lo[i] > -INF] + [(i, s.hi[i], 1e-15 * s.scale[i], -1) for i in n if s.hi[i] < INF]
+        s.H, s.rec, s.te, s.ts, s.solver = [0] * len(s.slots), [], core.t, core.t, None
+        s.pending, s.holds, s.rec_open, s.tried, s.runs, s.fused, s.epoch = True, not s.cells, False, 0, 0, None, -1
+    sol = None
+    # ---- the rates at a state
+    def ev(s, t, y, V, S, H):
+        """Every definition and rate at a state, written into V; the rate of each connection."""
+        s.runs += 1
+        if s.fused is not None: return s.fused[0](t, y, V, S, H)
+        if s.runs == FUSE and not s.core.reading: s.fuse()
+        V[0] = t; xs = []
+        for v, (i, lo, hi) in zip(y, s.box): V[i] = lo if v < lo else hi if v > hi else v
+        for q in s.items:
+            if q.__class__ is tuple:
+                try: V[q[0]] = q[2](V, q[3]) if q[1] is None else q[1](V, q[3], S, q[4])
+                except ERR: V[q[0]] = BAD
+            else: xs += q.rates(V, H)
+        return xs
+    def fuse(s):
+        """One function of the same lines, once the component has run long enough to pay for it."""
+        L, xs, calls = ['V[0]=t'], [], []
+        for k, (i, lo, hi) in enumerate(s.box):
+            L.append(f'v=y[{k}]')
+            if lo > -INF: L.append(f'if v<{lo!r}: v={lo!r}')
+            if hi < INF: L.append(f'if v>{hi!r}: v={hi!r}')
+            L.append(f'V[{i}]=v')
+        z = 0
+        for q in s.items:
+            if q.__class__ is tuple:
+                if q[5].text is None:
+                    calls.append(q); m = len(calls) - 1
+                    text = f'F{m}(V,{q[3]})' if q[1] is None else f'F{m}(V,{q[3]},S,{q[4]})'
+                else: text = re.sub(r'\[b\+(\d+)\]', lambda m: f'[{q[3] + int(m[1])}]', re.sub(r'S\[c\+(\d+)\]', lambda m: f'S[{q[4] + int(m[1])}]', q[5].text))
+                L += [f'try: V[{q[0]}]={text}', f'except ERR: V[{q[0]}]=BAD']
+            else: xs += q.write(z, L); z += 1
+        body = 'def f(t,y,V,S,H):\n  ' + '\n  '.join(L); terms = [[] for _ in s.slots]
+        for a, b, x in zip(s.src, s.snk, xs):
+            if a >= 0: terms[a].append('-' + x)
+            if b >= 0: terms[b].append('+' + x)
+        more = {f'F{m}': q[2] if q[1] is None else q[1] for m, q in enumerate(calls)}; d = ','.join(f'0.0 if H[{i}] else {"".join(v) or 0.0}' for i, v in enumerate(terms))
+        s.core.count['fused'] = s.core.count.get('fused', 0) + 1
+        s.fused = compiled(body + f'\n  return [{",".join(xs)}]', 'f', SETS=s.sets, **more), compiled(body + f'\n  return [{d}]', 'f', SETS=s.sets, **more)
+    def net(s, xs):
+        d, gross = [0.0] * len(s.slots), [0.0] * len(s.slots)
+        for a, b, x in zip(s.src, s.snk, xs):
+            if a >= 0: d[a] -= x; gross[a] += x
+            if b >= 0: d[b] += x; gross[b] += x
+        return d, gross
+    def full(s, t, y):
+        """The net and gross rates, the gap of each guard and the settings that must not be below zero."""
+        V = s.core.V; d, gross = s.net(s.ev(t, y, V, s.S, s.H)); g = []
+        for q in s.gapped: g += q[5].gaps(V, q[3], s.S, q[4])
+        return d, gross, g, [V[i] for i, _ in s.breach]
+    def f(s, t, y):
+        try:
+            if s.fused is not None and s.slots: s.runs += 1; return np.array(s.fused[1](t, y.tolist(), s.core.V, s.S, s.H))
+            xs = s.ev(t, y.tolist(), s.core.V, s.S, s.H)
+            if not s.slots: return np.array([math.fsum(xs)])
+            d = s.net(xs)[0]
+            return np.array([0.0 if h else v for h, v in zip(s.H, d)])
+        except ERR: return np.full(len(y), np.nan)
+    def sides(s):
+        found = []
+        for q in s.gapped: found += q[5].sides(s.S, q[4])
+        return found
+    def on_bound(s, i, v):
+        lo, hi, w = s.lo[i], s.hi[i], F * s.scale[i]
+        return (1 if v <= lo + max(w, F * abs(lo)) else 0) | (2 if hi < INF and v >= hi - max(w, F * abs(hi)) else 0)
+    def decide(s, t, y):
+        core = s.core
+        near = [s.on_bound(i, v) for i, v in enumerate(y)]
+        kept = [min(max(v, s.lo[i]), s.hi[i]) for i, v in enumerate(y)]; put = lambda H: [(s.lo[i] if h & 1 else s.hi[i]) if h else v for i, (h, v) in enumerate(zip(H, kept))]
+        y = put(near)
+        s.H = H = list(near); seen = set()
+        for q in s.gapped:
+            if q[5].pick: s.core.V[0] = t; s.S[q[4]] = None
+        try: s.pick_first(t, y)
+        except ERR as e: raise SimulationError(f'a rate has no value at {t}: {e}', kind='evaluation')
+        for turn in range(400):
+            y = put(H)
+            try: d, gross, g, b = s.full(t, y)
+            except ERR as e:   # a read with no value: first the choices that do not hold, which can close its branch
+                g = []
+                for q in s.gapped:
+                    try: g += q[5].gaps(core.V, q[3], s.S, q[4])
+                    except ERR: g += [None] * q[5].n
+                wrong = [k for k, (v, side) in enumerate(zip(g, s.sides())) if v is not None and v == v and v != 0 and (v > 0) != side]
+                key = tuple(H), tuple(s.S), tuple(wrong)
+                if not wrong or key in seen: raise SimulationError(f'a rate has no value at {t}: {e}', kind='evaluation')
+                seen.add(key)
+                for k in wrong: q, _, c, j = s.guards[k]; q.flip(s.S, c, j)
+                continue
+            S = s.sides()
+            out = [i for i, h in enumerate(H) if h and (h == 1 and d[i] > 1e-12 * gross[i] or h == 2 and d[i] < -1e-12 * gross[i])]
+            back = [i for i, h in enumerate(near) if h and not H[i] and (h & 1 and d[i] < -1e-12 * gross[i] or h & 2 and d[i] > 1e-12 * gross[i])]
+            if out or back:
+                for i in out: H[i] = 0
+                for i in back: H[i] = near[i]
+                key = tuple(H), tuple(s.S)
+                if key not in seen: seen.add(key); continue
+            wrong = [k for k, v in enumerate(g) if v is not None and abs(v) > s.band[k] * 2 + 1e-300 and (v > 0) != S[k]]
+            if not wrong:
+                close = [k for k, v in enumerate(g) if v is not None and abs(v) <= s.band[k] * 2 + 1e-300]
+                if not close: break
+                h = 1e-5; z = [v + (0.0 if H[i] else d[i] * h) for i, v in enumerate(y)]
+                try: g2 = s.full(t + h, z)[2]
+                except ERR: g2 = g
+                for k in close:
+                    move = 0.0 if g2[k] is None else g2[k] - g[k]
+                    want = s.kind[k] if abs(move) <= 1e-9 * s.band[k] + 1e-300 else move > 0
+                    if want != S[k]: wrong.append(k)
+                if not wrong: s.full(t, y); break
+            key = tuple(H), tuple(s.S), tuple(wrong)
+            if key in seen:
+                s.core.notes['a switch with no side: rest'] = s.core.notes.get('a switch with no side: rest', 0) + 1
+                if turn > 60: break
+            seen.add(key)
+            for k in wrong: q, _, c, j = s.guards[k]; q.flip(s.S, c, j)
+        V = s.core.V
+        for (i, w), v in [*zip(s.breach, b), *((q, V[q[0]]) for q in s.fixed)]:
+            if v is BAD: raise SimulationError(f'{s.core.names[i]} has no value at {t}', kind='evaluation')
+            if v < -w: s.core.t = t; raise SimulationError(f'{s.core.names[i]} = {v} is below zero at {t}', kind='bad_setting')
+        return y, d
+    def pick_first(s, t, y):
+        """The member that each keyed read starts on, in the order of the items."""
+        picks = [q for q in s.gapped if q[5].pick]
+        if not picks: return
+        for q in picks: s.S[q[4]] = 0; q[5].pick.order = None
+        for _ in picks:
+            s.ev(t, y, s.core.V, s.S, s.H)
+            for q in picks: s.S[q[4]] = q[5].start(s.core.V, q[3])[0]
+    def start(s, t, y):
+        core = s.core; core.count['starts'] = core.count.get('starts', 0) + 1
+        for i in s.reads: core.pull(i)
+        for q in s.sets: q.comp_place = s.place; core.comp_place = s.place.__getitem__; q.rank(core.V)
+        y, d = s.decide(t, y if s.slots else [])
+        d = [0.0 if h else v for h, v in zip(s.H, d)]
+        s.y0, s.pending = y, False
+        if not s.slots: s.y0 = y = [0.0]; s.scale = np.array([1.0])
+        if s.holds: s.solver = None; s.line = Line(t, y, d if s.slots else [0.0]); s.ts = s.te = t; return
+        H = core.horizon
+        first = min([H - t] + [(s.lo[i] - y[i]) / v if v < 0 else (s.hi[i] - y[i]) / v for i, v in enumerate(d) if v])
+        first = min(max(first, 1e-6), H - t) or None
+        s.solver = DOP853(s.f, t, np.array(y, dtype=float), H, rtol=core.rtol, atol=core.atol * s.scale, first_step=first) if H > t else None
+        if s.solver is None: s.line = Line(t, y, d if s.slots else [0.0])
+        s.ts = s.te = t; s.tried = 0
+    stiff = OLD.stiff
+    def next(s):
+        core, H = s.core, s.core.horizon
+        s.close(s.te)
+        if s.pending: s.start(s.te, s.at(s.te) if s.rec else [core.V[i] for i in s.slots])
+        core.count['steps'] = core.count.get('steps', 0) + 1
+        if s.solver is None:
+            line, end = s.line, H
+            for i, v in enumerate(line.d.tolist()):
+                b = s.lo[i] if v < 0 else s.hi[i] if v > 0 else INF
+                if abs(b) < INF: end = min(end, max(line.t + (b - float(line.y[i])) / v, math.nextafter(line.t, INF)))
+            s.ts, s.te, s.sol, s.rec_open = line.t, end, line, True
+            s.pending = end < H; return
+        if len(s.slots) and s.stiff():
+            q = s.solver; core.count['stiff'] = core.count.get('stiff', 0) + 1
+            s.solver = Radau(s.f, q.t, q.y, H, rtol=core.rtol, atol=core.atol * s.scale)
+        m = s.solver.step()
+        if s.solver.status == 'failed': raise SimulationError(f'integration failed at {s.solver.t}: {m}', kind='integration_failed')
+        s.ts, s.te, s.sol, s.rec_open = float(s.solver.t_old), float(s.solver.t), s.solver.dense_output(), True
+        for _ in range(3):   # a step that ends at a change is read again up to it: a guard can dip before
+            a = s.ts; seen = [s.margins(a)]; cut = False
+            for q in (0.25, 0.5, 0.75, 1.0):
+                b = s.ts + q * (s.te - s.ts) if q < 1 else s.te
+                seen.append(s.margins(b))
+                if seen[-1] is None or min(seen[-1]) < 0:
+                    if s.pending and q == 1: break
+                    s.te, s.pending, cut = s.locate(a, b), True, True; break
+                a = b
+            if not cut: break
+        if cut or seen[0] is None or seen[-1] is None: return
+        m = np.array(seen); m[~np.isfinite(m)] = 1.0; g = QUARTIC @ m; u, v, w = g[:-2], g[1:-1], g[2:]
+        bend = u - 2 * v + w + 1e-300; at = (u - w) / (2 * bend)
+        for q in sorted((FINE[1:-1, None] + at / 64)[(v <= u) & (v <= w) & (v - (u - w) ** 2 / (8 * bend) < 0)].tolist()):
+            b = s.ts + q * (s.te - s.ts)
+            if b > s.ts and s.wrong(b): s.te, s.pending = s.locate(s.ts + math.floor(q * 4) / 4 * (s.te - s.ts), b), True; return
+    def margins(s, t):
+        y, H = s.sol(t).tolist(), s.H
+        try: d, gross, g, b = s.full(t, y)
+        except ERR: return None
+        try: return ([INF] + [INF if H[i] else (y[i] - e) * sign + w for i, e, w, sign in s.edges]
+                + [1e-11 * gross[i] + (-d[i] if h == 1 else d[i]) for i, h in enumerate(H) if h in (1, 2)]
+                + [INF if v is None or v != v else (v if side else -v) + 1e-6 * w + 1e-300 for v, side, w in zip(g, s.sides(), s.band)]
+                + [v + w for (n, w), v in zip(s.breach, b)])
+        except ERR: return None
+    wrong, close = OLD.wrong, OLD.close
+    def locate(s, a, b):
+        s.core.count['located'] = s.core.count.get('located', 0) + 1
+        while True:
+            m = 0.5 * (a + b)
+            if m <= a or m >= b or b - a < 1e-13 * b or b - a < 1e-6 * s.core.crossing: return b
+            if s.wrong(m): b = m
+            else: a = m
+    def at(s, t): return s.sol(t).tolist() if s.te > s.ts or s.rec else list(s.y0)
+    def level(s):
+        """The levels and rates at the present moment, once."""
+        core = s.core
+        if s.epoch != core.epoch:
+            s.epoch = core.epoch; s.ev(core.t, s.at(core.t), core.V, s.S, s.H)
+            for i in s.slots: core.stamp[i] = core.epoch
+            for i in s.out: core.stamp[i] = core.epoch
+    def restart(s):
+        core = s.core; t = core.t
+        if s.rec_open or s.rec: s.level()
+        s.close(t); s.start(t, [core.V[i] for i in s.slots]); s.te = s.ts = t; s.sol = Line(t, s.y0, [0.0] * len(s.y0)); s.epoch = -1; s.level()
+
+#PART core
+SIDE = {'outflow': 0, 'inflow': 1}
+class Core:
+    def __init__(s, program, conf):
+        global F
+        s.conf, s.notes, s.count, s.reading = conf, {}, {}, False
+        s.R = R = Run(Plan.of(program, conf)); R.start(); R.check(); s.P = P = R.plan
+        s.units, s.horizon = P.units, P.horizon; F = P.units.comparisons.factor
+        s.rtol, s.atol, s.crossing = P.numerics.rtol, P.numerics.atol_factor, P.numerics.crossing
+        if P.solvers: raise NotCovered('declared solver')
+        P.triggers, P.checks, P.asserts, P.rankings, P.sets
+        s.slot, s.names, s.V, s.bounds, s.scales, s.moving, s.stamp = {}, [], [], [], [], [], []
+        s.cell, s.readers, s.users, s.home, s.hooks, s.alts, s.tests, s.steps_ = {}, {}, {}, {}, {}, {}, {}, {}
+        s.stale, s.dirty, s.poll, s.look, s.touched, s.retry, s.new, s.left = set(), set(), set(), set(), set(), set(), [], []
+        s.dyn, s.ends, s.ranks, s.at_end, s.occs, s.kinds, s.active, s.conn, s.draws_in = {}, {}, {}, {}, {}, {}, {}, {}, {}
+        s.chg, s.changed_of, s.bands0, s.comps, s.past, s.free, s.version, s.watched = {}, {}, {}, {}, [], [], 0, {}
+        s.met = set(); s.t, s.epoch, s.heap, s.number, s.log, s.trace, s.awaiting, s.old = 0.0, 0, [], 0, [], [], [], {}
+        s.failure, s.owner, s.moments, s.rounds, s.starting, s.moves_, s.flow_number = None, '', 0, 0, [], [], 10 ** 6
+        s.add('t', 0.0); s.rate_slots = set()
+        for name in P.values: s.add(name, R.env.get(name, BAD), R.bounds.get(name), s.R.own_scale(name))
+        for name, d in P.distributions.items():
+            if name not in s.slot: s.add(name, d)
+        for tr in P.triggers:
+            for name, _ in tr.captures: s.add(name, BAD)
+        s.sync()
+        for (store, side), items in P.rankings.items(): s.ranks[SIDE[side], s.slot[store]] = s.ranking(items, None, 0, '')
+        s.flows0 = {f.name: s.flow(f, None, 0, f.name) for f in P.flows.values()}
+        for f in s.flows0.values(): s.join(f)
+        s.V0 = None
+        for name in list(P.values): s.declare(name)
+        s.trig = []; s.checks = [c for c in P.checks]
+        for k, tr in enumerate(P.triggers):
+            q = types.SimpleNamespace(tr=tr, armed=True, at=None, n=0, body=None, when=None, test=s.condition(tr.test, None, 0, ('tr', k)))
+            if tr.reset and tr.reset[0] == 'when': q.when = s.condition(tr.reset[1], None, 0, ('tr', k))
+            s.trig.append(q)
+        s.check_at = [s.condition(c[2], None, 0, ('check', k)) for k, c in enumerate(s.checks)]
+    # ---- slots, names and definitions
+    def add(s, name, value, bounds=None, scale=1.0):
+        i = len(s.V); s.names.append(name); s.V.append(value); s.bounds.append(bounds or (-INF, INF)); s.scales.append(scale); s.moving.append(i == 0); s.stamp.append(-1)
+        if name is not None: s.slot[name] = i
+        return i
+    def scale(s, i): return s.scales[i]
+    def zero_band(s, i):
+        n = s.names[i]; n = n if n in s.P.values else re.sub(r'^(.*)#\d+', lambda m: s.template[m[0]], n)
+        if n not in s.bands0:
+            try: s.bands0[n] = F * float(s.units.comparisons.floor(X.ref(n), X.const(0.0)))
+            except Exception: s.bands0[n] = 0.0
+        return s.bands0[n]
+    template = {}
+    def place(s, n, kind):
+        if kind is not None and n in kind.at: return True, kind.at[n]
+        if n not in s.slot: s.late(n)
+        return False, s.slot[n]
+    def slot_of(s, n, kind, b): rel, i = s.place(n, kind); return b + i if rel else i
+    def late(s, n):
+        P = s.P
+        if n in P.values: s.add(n, BAD, None, s.R.own_scale(n)); s.declare(n, True)
+        elif n in P.distributions: s.add(n, P.distributions[n])
+        else: raise NotCovered(f'the name {n}')
+    def sync(s):
+        """The endpoints and the capacities that the plan holds by now, of what is not in a frame."""
+        P = s.P
+        for (store, side), e in P.ends.items():
+            if store in s.slot: s.ends[SIDE[side], s.slot[store]] = s.place(e.request, None)[1], None if e.capacity is None else s.place(e.capacity, None)[1]
+    def alt(s, node, kind):
+        key = id(node), id(kind); found = s.alts.get(key)
+        if found is None: found = s.alts[key] = node, Alt(s, node, kind)
+        return found[1]
+    def definition(s, n, kind, b):
+        """What finds the value `n` whenever it is read, or None for a value that is held."""
+        P = s.P; v, c = P.values.get(n), P.collections.get(n)
+        if c is not None:
+            if c.source is None and c.op != 'at' and c.op not in ('min', 'max') and (len(c.tests) < 8 or any(c.tests)): return s.alt(s.hold(c, c.formula), kind)
+            if c.source is None and c.op in ('min', 'max'):   # of fixed members: an ordinary formula
+                return s.alt(s.hold(c, lambda: c.formula(X.const(1.7e308 if c.op == 'min' else -1.7e308))), kind)
+            return Fold(s, c, kind, b)
+        if v is None: return None
+        if v.kind == 'described':
+            source, which = P.described[n]; i = s.slot_of(source, kind, b)
+            return types.SimpleNamespace(f=lambda V, b: described(V[i], s.units, which), reads=lambda b: [i], rated=lambda m: Rated(None), atoms=lambda m: None)
+        if v.kind == 'formula': return s.alt(s.hold(v, v.read_node), kind)
+    def hold(s, what, make):
+        if id(what) not in s.steps_: s.steps_[id(what)] = what, make()
+        return s.steps_[id(what)][1]
+    def declare(s, n, late=False):
+        v, i = s.P.values[n], s.slot[n]
+        if v.kind == 'changed':
+            j = s.slot[s.P.changed[n]]; s.changed_of[j] = i; s.V[i] = s.chg.get(j, 0.0); s.log.append((s.t, i, s.V[i], None)); return
+        d = s.definition(n, None, 0)
+        if d is not None: s.set(i, d, 0)
+        elif late and v.node is not None and v.kind != 'rate': s.V[i] = s.alt(v.node, None).f(s.V, 0); s.log.append((s.t, i, s.V[i], None))
+    def link(s, r, i): q = s.readers.setdefault(r, {}); q[i] = q.get(i, 0) + 1
+    def unlink(s, r, i):
+        q = s.readers[r]; q[i] -= 1
+        if not q[i]: del q[i]
+    def set(s, i, d, b=0):
+        """Slot i has the definition d in the frame b from now on (None: it holds its value)."""
+        old = s.cell.pop(i, None); s.version += 1
+        if d is None and i not in s.stale: s.mark(i)
+        if old is not None:
+            for r in old[0].reads(old[1]): s.unlink(r, i)
+            if old[0].__class__ is Fold: old[0].i = None
+        if d is not None:
+            if d.__class__ is Fold: d.i = i
+            for r in d.reads(b): s.link(r, i)
+            s.cell[i] = d, b, d.reads(b); s.changed(i)
+        else: s.stale.discard(i)
+        s.touched.add(i); s.log.append((s.t, i, None, s.cell.get(i)))
+    def changed(s, i):
+        """The definition or the members of slot i changed: what reads it is found again, and linked again at the share."""
+        q = s.cell.get(i)
+        if q is not None and q[0].__class__ is Fold: s.cell[i] = q[0], q[1], q[0].reads(q[1])
+        s.touched.add(i); s.version += 1; s.mark_self(i); s.mark(i)
+    def mark_self(s, i):
+        if i not in s.stale:
+            s.stale.add(i)
+            if i in s.hooks: s.look.add(i)
+            if i in s.users:
+                for c in s.users[i]: c.level()
+                s.poll.add(i)
+    def mark(s, i):
+        """What reads slot i is out of date; a component that reads any of it first closes this moment."""
+        todo = [i]
+        while todo:
+            for j in s.readers.get(todo.pop(), ()):
+                if j not in s.stale: s.mark_self(j); todo.append(j)
+    def is_old(s, j):
+        if j in s.cell: return j in s.stale or s.moving[j] and s.stamp[j] != s.epoch
+        return s.moving[j] and s.stamp[j] != s.epoch and j in s.home
+    def pull(s, i):
+        """Bring slot i up to date, with what it reads."""
+        if not s.is_old(i): return
+        V, stack = s.V, [i]
+        while stack:
+            j = stack[-1]
+            if not s.is_old(j): stack.pop(); continue
+            q = s.cell.get(j)
+            if q is None: s.home[j].level(); stack.pop(); continue
+            need = [r for r in q[2] if s.is_old(r)]
+            if need:
+                if len(stack) > 5 * len(V): raise SimulationError(f'{s.names[j]}: a formula that reads itself', kind='reads_itself')
+                stack += need; continue
+            stack.pop(); s.stale.discard(j); s.stamp[j] = s.epoch
+            try: v = q[0].f(V, q[1])
+            except ERR: v = BAD
+            was = V[j]
+            if v is not was and (v is BAD or was is BAD or v.__class__ is not was.__class__ or v != was):
+                V[j] = v
+                if not s.moving[j]: s.dirty.add(j)
+    def write(s, i, v):
+        s.pull(i)
+        for c in s.users.get(i, ()): c.level()
+        s.mark(i); s.old.setdefault(i, s.V[i]); s.V[i] = v; s.dirty.add(i); s.log.append((s.t, i, v, None))
+    def put(s, i, v):
+        lo, hi = s.bounds[i]
+        if v.__class__ in (float, int) and not lo <= v <= hi:
+            e = lo if v < lo else hi
+            if abs(v - e) > F * max(s.scales[i], abs(v), abs(e)): raise SimulationError(f'{s.names[i]} = {v} is outside its range at {s.t}', kind='outside_range')
+            v = float(e)
+        s.write(i, v)
+    # ---- collections
+    def present(s, source): return s.occs.get(source[1:], ()) if source[0] == 'occ' else s.at_end.get(source[1:], ())
+    def project(s, m, steps):
+        key = m.point, steps
+        if key not in s.steps_: s.steps_[key] = s.place(s.P.project(m.point, steps), m.kind)
+        rel, i = s.steps_[key]; return m.base + i if rel else i
+    def member_test(s, keep, m, kind):
+        key = id(keep), m.point, id(kind)
+        if key not in s.tests:
+            node = s.P.member_test(keep, m.point); names = sorted(X.names(node))
+            if not names: ok = bool(fold(node, {}, s.units)); found = None if ok else types.SimpleNamespace(g=lambda V, b, m: False, where=lambda b, m: [])
+            else:
+                at = {n: ('m', m.kind.at[n]) if m.kind is not None and n in m.kind.at else ('b' if q[0] else '', q[1]) for n in names for q in [None if m.kind is not None and n in m.kind.at else s.place(n, kind)]}
+                text = Emit(s, lambda n: f'V[{at[n][0]}{"+" if at[n][0] else ""}{at[n][1]}]')(node)
+                found = types.SimpleNamespace(g=compiled(f'f=lambda V,b,m: {text}', 'f'), where=lambda b, m: [i + {'m': m, 'b': b, '': 0}[z] for z, i in at.values()])
+            s.tests[key] = found, keep
+        return s.tests[key][0]
+    # ---- flows
+    def flow(s, f, kind, b, name):
+        m = Flow(); m.name, m.kind, m.comp, m.conns = name, f.kind, None, []; m.primary = s.slot_of(f.primary, kind, b); s.rate_slots.add(m.primary)
+        for c in f.connections:
+            q = Conn(); q.name, q.point, q.kind, q.base, q.flow, q.folds = name + c.name[len(f.name):], ('flow', c.name), kind, b, m, []
+            q.src, q.snk = (None if e is None else s.slot_of(e, kind, b) for e in (c.source, c.sink))
+            q.req = s.slot_of(c.request, kind, b); q.cap = None if c.capacity is None else s.slot_of(c.capacity, kind, b)
+            q.role = -1 if c.role == 'backward' else 1; q.number = s.P.number(c.name) if kind is None else s.flow_number; s.flow_number += 1
+            m.conns.append(q); s.conn[q.name] = q
+        return m
+    def join(s, f):
+        s.new.append(f); s.touched.add(f.primary); f.comp = 'new'
+        for c in f.conns:
+            for side, e in ((0, c.src), (1, c.snk)):
+                if e is None: continue
+                s.met.add(e); s.at_end.setdefault((side, e), []).append(c); s.touched.add(e)
+                for q in s.dyn.get(('flows', side, e), ()): q.add(c)
+    def leave(s, f):
+        s.left.append(f); s.touched.add(f.primary)
+        for c in f.conns:
+            for side, e in ((0, c.src), (1, c.snk)):
+                if e is not None: s.at_end[side, e].remove(c); s.touched.add(e)
+            for q, e in c.folds: q.leave(e)
+            c.folds = []
+    def ranking(s, items, kind, b, me):
+        """An allocation: its items by the names of their connections and the slots (or numbers) of their keys."""
+        def named(n): return me + n[len(kind.id):] if kind is not None and n.startswith(kind.id + '.') else n
+        return [('one', named(what)) if how == 'one' else ('keyed', [(s.slot_of(k, kind, b) if isinstance(k, str) else (float(k),), named(n)) for k, n in what]) for how, what in items]
+    # ---- one link of what changed
+    def relink(s):
+        """Find again what moves, and the components of the flows that a change of structure reaches."""
+        touched, s.touched, new, s.new, left, s.left = s.touched, set(), s.new, [], s.left, []
+        moving, region = s.moving, {}
+        for f in left:
+            if f.comp not in (None, 'new'): region[f.comp] = 1
+        for f in new: moving[f.primary] = True
+        gone = set(map(id, left)); todo = list(touched)
+        def reach(i):
+            for c in s.users.get(i, ()): region[c] = 1
+        for i in touched: reach(i)
+        for c in region: c.level()
+        for f in left: moving[f.primary] = False; s.home.pop(f.primary, None); s.write(f.primary, 0.0)
+        outs = {f.primary for f in new} - {f.primary for f in left}
+        while todo:
+            i = todo.pop(); q = s.cell.get(i)
+            m = i == 0 or i in outs or i in s.home and i in s.rate_slots or bool(s.at_end.get((0, i)) or s.at_end.get((1, i))) if q is None else any(map(moving.__getitem__, q[2]))
+            if m != moving[i]:
+                moving[i] = m; reach(i); todo += s.readers.get(i, ())
+                if not m: s.mark_self(i) if q is not None else s.home.pop(i, None)
+        flows = {f: 1 for f in new if id(f) not in gone}
+        def drop(c):
+            c.level(); c.close(s.t); c.died = s.t; s.comps.pop(c, None)
+            s.log += [(s.t, i, s.V[i], None) for i in c.slots]
+            for i in (*c.reads, *c.slots, *c.cells, *c.out): s.users.get(i, {}).pop(c, None)
+            for f in c.flows:
+                if id(f) not in gone: flows[f] = 1
+        for c in region: drop(c)
+        if not flows: return []
+        while True:
+            outside = {}; order = sorted(flows, key=lambda f: f.conns[0].number); up = list(range(len(order)))
+            def root(k):
+                while up[k] != k: up[k] = up[up[k]]; k = up[k]
+                return k
+            owner = {}
+            for k, f in enumerate(order):
+                for c in f.conns:
+                    for e in (c.src, c.snk):
+                        if e is not None: up[root(k)] = root(owner.setdefault(e, k))
+            sets = {}
+            for k, f in enumerate(order): sets.setdefault(root(k), []).append(f)
+            for r, q in sets.items():
+                for f in q: owner[f.primary] = r
+            at = {i: root(k) for i, k in owner.items()}; join = {r: r for r in sets}; before = {}
+            def group(k):
+                while join[k] != k: k = join[k]
+                return k
+            for r, q in sets.items():
+                asks, seen = [], set()
+                for f in q:
+                    for c in f.conns:
+                        asks += [c.req, c.cap, *s.ends.get((0, c.src), ()), *s.ends.get((1, c.snk), ())]
+                while asks:
+                    i = asks.pop()
+                    if i is None or i in seen or not moving[i]: continue
+                    seen.add(i)
+                    if i in s.cell: asks += s.cell[i][2]
+                    elif i == 0: pass
+                    elif i not in at: outside[s.home[i]] = 1
+                    elif at[i] != r:
+                        join[group(at[i])] = group(r)
+                        if i in s.rate_slots: before.setdefault(r, set()).add(at[i])
+            if not outside: break
+            for c in outside: drop(c)
+        done, line = {}, []
+        def visit(k):
+            if done.get(k) == 1: raise NotCovered('rates of sets that read each other')
+            if k in done: return
+            done[k] = 1
+            for q in sorted(before.get(k, ())): visit(q)
+            done[k] = 2; line.append(k)
+        for k in sets: visit(k)
+        groups = {}
+        for k in line: groups.setdefault(group(k), []).append(sets[k])
+        made = []
+        for q in groups.values():
+            c = Comp(s, q); c.born, c.died = s.t, INF; made.append(c); s.comps[c] = 1; s.past.append(c)
+            for i in (*c.reads, *c.slots, *c.cells, *c.out): s.users.setdefault(i, {})[c] = 1
+            for i in (*c.slots, *c.out): s.home[i] = c; s.stamp[i] = s.epoch
+            for f in c.flows: f.comp = c
+            c.epoch = s.epoch
+        s.count['built'] = s.count.get('built', 0) + len(made)
+        return made
+    def settle(s, opening=False):
+        hit = {}
+        for _ in range(3):
+            for i in [i for i in s.poll if i in s.users and i in s.cell and not s.moving[i]]: s.pull(i)
+            s.poll = set()
+            if s.touched or s.new or s.left:
+                for c in s.relink(): hit[c] = 1
+            if not (s.touched or s.poll): break
+        if opening:   # a contact or a switch at this very time reaches the rates here
+            for c in s.comps:
+                if c.pending and c.te <= s.t + s.crossing: hit[c] = 1
+        dirty, s.dirty = s.dirty, set()
+        for i in dirty:
+            for c in s.users.get(i, ()): hit[c] = 1
+        for c in hit:
+            if c not in s.comps: continue
+            c.restart()
+            for i in (*c.slots, *c.out): s.mark(i)
+            s.stale.update(c.cells)
+        s.V[0] = s.t; s.dirty = set()
+        waiting, s.awaiting = s.awaiting, []
+        for o in waiting: s.schedule(o)
+    # ---- expressions and statements of an event
+    def fn(s, node, kind):
+        a = s.alt(node, kind)
+        def g(b):
+            for i in a.reads(b): s.pull(i)
+            return a.f(s.V, b)
+        return g
+    def bound(s, e, scope, origin, kind): return s.fn(s.P.bound(e, scope, origin), kind)
+    def draw(s, name, b, eligible=None):
+        d = s.P.draws[name]; owner = s.owner or d.owner
+        dist = d.source if not isinstance(d.source, str) else s.V[s.slot_of(d.source, s.kind_now, b)]
+        v = s.R.chance.value(dist, f'{d.site}|{owner}', eligible, d.site)
+        s.trace.append(('draw', s.t, d.site, owner)); return v
+    kind_now = None
+    def target(s, path, scope, origin, kind):
+        """The slot that a target names, as a function of the frame."""
+        if isinstance(path.start, Lookup):
+            source = s.P.resolved(path.start.source, scope, origin)
+            if source[0] == 'dynamic' and not source[2]:
+                key = path.start.key; timed = isinstance(key.node, X.Ref) and key.read(key.node.name).__class__.__name__ == 'Time' and source[3] is None and source[4] is None
+                c = types.SimpleNamespace(op='at', source=source[1], steps=path.steps, keep=source[3], by=source[4], key=None if timed and source[1][0] == 'occurrences' else s.P.bound(key, scope, origin))
+                made = {}
+                def find(b):
+                    q = made.get(b)
+                    if q is None: q = made[b] = Fold(s, c, kind, b)
+                    for r in q.reads(b): s.pull(r)
+                    e = q.pick(s.V, q.kept(s.V)); o = s.owner_of.get(e[2])
+                    if o is not None and o.done: raise SimulationError(f'{o.id} is finished', kind='frozen')
+                    return e[0]
+                return find
+        q = s.P.resolved(path, scope, origin)
+        if q[0] != 'value': raise NotCovered(f'assignment to {q[0]}')
+        rel, i = s.place(q[1], kind)
+        return (lambda b: b + i) if rel else lambda b: i
+    owner_of = {}
+    def body(s, statements, scope, kind):
+        out = []
+        for q in statements:
+            if isinstance(q, p.Assign):
+                if isinstance(q.value, (p.Priority, p.Proportional)):
+                    if isinstance(q.target.start, Lookup):   # an endpoint of an occurrence that a key selects
+                        side = SIDE[q.target.steps[-2]]; at = s.target(dataclasses.replace(q.target, steps=q.target.steps[:-2]), scope, q.origin, kind)
+                        flows = [(s.target(dataclasses.replace(x, steps=(*x.steps, 'actual_rate')), scope, q.origin, kind) if isinstance(x.start, Lookup) else s.P.resolved(x, scope, q.origin)[1]) for x in getattr(q.value, 'items', ())]
+                        def do(b, at=at, side=side, flows=flows):
+                            i = at(b)
+                            for c in s.users.get(i, ()): c.level()
+                            s.ranks[side, i] = [('one', s.names[f(b)][:-len('.actual_rate')] if callable(f) else f) for f in flows]; s.touched.add(i)
+                        out.append(do); continue
+                    _, store, side = s.P.resolved(q.target, scope, q.origin); rel, e = s.place(store, kind)
+                    items = [] if isinstance(q.value, p.Proportional) else s.P.priority(store, side, [(x, s.P.resolved(x, scope, q.origin)) for x in q.value.items], q.origin)
+                    def do(b, e=e, rel=rel, side=SIDE[side], items=items):
+                        i = b + e if rel else e
+                        for c in s.users.get(i, ()): c.level()
+                        s.ranks[side, i] = s.ranking(items, kind, b, s.owner); s.touched.add(i)
+                    out.append(do); continue
+                at = s.target(q.target, scope, q.origin, kind)
+                if isinstance(q.value, Distribution): do = lambda b, at=at, v=q.value: s.write(at(b), v)
+                elif isinstance(q.value, Formula):
+                    a = s.alt(s.P.bound(q.value.expr, scope, q.origin), kind)
+                    do = lambda b, at=at, a=a: s.set(at(b), a, b)
+                else:
+                    f = s.bound(q.value, scope, q.origin, kind)
+                    def do(b, at=at, f=f, op=q.op):   # after a formula: the number
+                        v = f(b); i = at(b)
+                        if op != '=': s.pull(i); v = s.V[i] + v if op == '+=' else s.V[i] - v
+                        if i in s.cell: s.pull(i); s.set(i, None)
+                        s.put(i, v)
+            elif isinstance(q, p.Move):
+                a, c = s.target(q.source, scope, q.origin, kind), s.target(q.destination, scope, q.origin, kind); f = s.bound(q.amount, scope, q.origin, kind)
+                def do(b, a=a, c=c, f=f, origin=q.origin):
+                    v = float(f(b))
+                    if not 0 <= v < INF: raise SimulationError(f'a move takes a finite amount, not {v}', kind='bad_amount')
+                    s.moves_.append(('move', s.t, origin, s.owner)); i, j = a(b), c(b); s.met |= {i, j}
+                    if i != j and v: s.pull(i); s.pull(j); s.put(i, s.V[i] - v); s.put(j, s.V[j] + v)
+            elif isinstance(q, p.Start):
+                point = s.P.resolved(q.event, scope, q.origin); fs = [s.bound(e, scope, q.origin, kind) for e in q.args]
+                if point[0] == 'many':
+                    en = point[1]; tests = [n and s.fn(n, kind) for n in en.tests]; keys = [s.fn(X.ref(k), kind) if isinstance(k, str) else (lambda b, k=k: k) for k in en.keys]
+                    who = lambda b, en=en, tests=tests, keys=keys: [en.points[k][1:] for _, k in sorted((float(keys[k](b)), k) for k in range(len(en.points)) if tests[k] is None or tests[k](b))]
+                elif point[0] == 'event': who = lambda b, z=(point[1:3],): z
+                else: raise NotCovered(f'a start of {point[0]}')
+                def do(b, who=who, fs=fs):
+                    args = [f(b) for f in fs]; args = [float(a) if a.__class__ is int else a for a in args]
+                    s.starting += [(*w, args) for w in who(b)]
+            elif isinstance(q, p.If):
+                f, a, c = s.bound(q.test, scope, q.origin, kind), s.body(q.then, scope, kind), s.body(q.orelse, scope, kind)
+                def do(b, f=f, a=a, c=c):
+                    for g in a if f(b) else c: g(b)
+            else:
+                cases = [(c.guard and s.bound(c.guard, scope, c.origin, kind), c.member, s.body(c.body, scope, kind)) for c in q.cases]
+                node = s.P.bound(q.selector, scope, q.origin); f = s.fn(node, kind); other = s.body(q.orelse, scope, kind)
+                drawn = node.name if isinstance(node, X.Ref) and node.name in s.P.draws else None
+                def do(b, cases=cases, f=f, other=other, drawn=drawn):
+                    ok = [c for c in cases if c[0] is None or c[0](b)]
+                    if drawn:
+                        d = s.P.draws[drawn].source; d = s.V[s.slot_of(d, kind, b)] if isinstance(d, str) else d
+                        barred = {c[1] for c in cases} - {c[1] for c in ok}; allowed = [m for m in d.outcomes if m not in barred]
+                        v = s.draw(drawn, b, allowed) if allowed else None
+                    else: v = f(b)
+                    for g in next((c[2] for c in ok if c[1] == v), other): g(b)
+            out.append(do)
+        return out
+    def execute(s, body, b, owner, kind=None):
+        s.starting, s.moves_, s.owner, s.old, s.kind_now = [], [], owner, {}, kind; mark = len(s.log)
+        try:
+            for g in body: g(b)
+        except (SimulationError, *ERR): del s.log[mark:]; raise
+    def commit(s):
+        s.trace += s.moves_
+        for i, v in list(s.old.items()):
+            w = s.V[i]
+            if v is BAD or v.__class__ is not w.__class__ or v != w:
+                s.chg[i] = s.t; j = s.changed_of.get(i)
+                if j is not None: s.write(j, s.t)
+        for m, e, args in s.starting: s.register(m, e, args)
+        s.owner = ''
+
+#PART run
+class Engine(Core):
+    def __init__(s, program, conf): s.template, s.owner_of = {}, {}; super().__init__(program, conf)
+    # ---- occurrences
+    def kind_of(s, member, event, args, index):
+        P = s.P; before = len(P.values)
+        def entry(n, scope): i = s.slot[n]; s.pull(i); return s.V[i]
+        made = P.occurrence(member, event, index, args, s.t, read_entry=entry)
+        if made.references: raise NotCovered('a reference to an occurrence')
+        k = Kind(); k.id, k.made, k.event, k.scope, k.at = made.id, made, made.event, made.scope, {}
+        mine = [n for n in islice(P.values, before, None) if n.startswith((made.id + '.', made.id + '|'))]
+        for n in (*mine, *(n for n in P.distributions if n.startswith(made.id + '.') and n not in mine)): k.at[n] = len(k.at)
+        s.sync()
+        for f in s.P.flows.values():   # a capacity that a statement of the event opens
+            if f.name in s.flows0:
+                for c, q in zip(f.connections, s.flows0[f.name].conns):
+                    if c.capacity is not None and q.cap is None: q.cap = s.place(c.capacity, None)[1]; s.touched.add(q.flow.primary)
+        k.cells, k.initial, k.stores = [], [], [k.at[n] for n in made.stores]
+        k.started = k.at[f'{made.id}.started']; first = [n for n in made.initial[:len(made.event.params) + 3]]; k.first = [k.at[n] for n in first]
+        for n in mine:
+            c, v = P.collections.get(n), P.values[n]
+            if c is not None or v.kind in ('formula', 'described'): k.cells.append((k.at[n], n, None if c is not None and (c.dynamic or c.op == 'at') or v.kind == 'described' else s.definition(n, k, 0)))
+            elif v.kind == 'changed': k.initial.append((k.at[n], lambda b: s.t, (None, None), None, None, None))
+        for n in made.initial:
+            v = P.values.get(n); q = v and [x and s.fn(x, k) for x in (v.lower, v.upper)]
+            if v is None: k.initial.append((k.at[n], lambda b, d=P.distributions[n]: d, (None, None), None, None, None))
+            elif v.kind != 'described': k.initial.append((k.at[n], None if n in first else s.fn(v.node, k), q, v.scale and s.fn(v.scale, k), n in made.stores and (s.units.scale(v.unit) if v.unit else 1.0), v.boolean))
+        k.flows = [P.flows[n] for n in made.flows]
+        k.ends = [((SIDE[side], k.at[store]), k.at[e.request], None if e.capacity is None else k.at[e.capacity]) for (store, side), e in P.ends.items() if store in k.at]
+        k.ranks = [((SIDE[side], k.at[store]), items) for (store, side), items in P.rankings.items() if store in k.at]
+        k.changed = [(k.at[P.changed[n]], k.at[n]) for n in mine if P.values[n].kind == 'changed']
+        k.freeze = [k.at[n] for n in dict.fromkeys((*made.formulas, *made.initial)) if n in k.at]
+        k.drop = [i for i, n, _ in k.cells if not n.endswith('actual_rate')]
+        k.steps = [(step, s.fn(P.bound(step.delay, made.scope, step.origin), k), step.guard and s.fn(P.bound(step.guard, made.scope, step.origin), k), s.body(step.body, made.scope, k), s.alt(P.bound(step.delay, made.scope, step.origin), k))
+                   if isinstance(step, p.After) else (step, P.bound(step.test, made.scope, step.origin)) for step in made.event.steps]
+        k.tail = [n[len(made.id):] for n in k.at]
+        return k
+    def register(s, member, event, args):
+        key = member, event; mine = s.occs.setdefault(key, []); entity = tuple(a for a, q in zip(args, s.P.events[key][3].params) if isinstance(q.type, p.EntityType))
+        limit = s.conf.limits
+        if len(mine) >= limit.max_occurrences or s.active.get(key, 0) >= limit.max_active: raise SimulationError(f'{key}: too many occurrences', kind='occurrence_limit')
+        k = s.kinds.get((key, entity))
+        if k is None: k = s.kinds[key, entity] = s.kind_of(member, event, args, len(mine))
+        s.active[key] = s.active.get(key, 0) + 1
+        o = Occ(); o.id, o.kind, o.base, o.number, o.member, o.event, o.folds, o.point, o.done, o.gate = f'{member}.{event}#{len(mine)}', k, len(s.V), s.number, member, event, [], ('occurrence', k.id), False, None
+        s.number += 1; V, t, b, n = s.V, s.t, o.base, len(k.tail); s.template[o.id] = k.id; s.owner_of[b] = o
+        for tail in k.tail: s.add(o.id + tail, BAD)
+        s.owner = o.id; now = s.kind_now; s.kind_now = k
+        for i, v in zip(k.first, [*args, t, False, True]): V[b + i] = v
+        for i, store in k.changed: s.changed_of[b + i] = b + store
+        for (side, e), req, cap in k.ends: s.ends[side, b + e] = b + req, None if cap is None else b + cap
+        for i, name, d in k.cells: s.set(b + i, d if d is not None else s.definition(name, k, b), b)
+        for i, f, (lo, hi), scale, unit, boolean in k.initial:
+            v = V[b + i] if f is None else f(b)
+            if f is not None and not boolean and v.__class__ is int: v = float(v)
+            low, high = lo(b) if lo else -INF, hi(b) if hi else INF
+            s.bounds[b + i] = low, high
+            if scale: s.scales[b + i] = abs(float(scale(b)))
+            elif unit: s.scales[b + i] = max(unit, abs(v), *(abs(x) for x in (low, high) if abs(x) < INF))
+            elif v.__class__ is float: s.scales[b + i] = 1.0
+            if v.__class__ in (int, float) and not low <= v <= high:
+                e = low if v < low else high
+                if abs(v - e) > F * max(s.scales[b + i], abs(v), abs(e)): raise SimulationError(f'{o.id}{k.tail[i]} = {v} is outside its range at {t}', kind='outside_range')
+                v = float(e)
+            s.mark(b + i); V[b + i] = v
+        s.kind_now = now
+        s.log += [(t, b + i, V[b + i], None) for i in range(n) if b + i not in s.cell]
+        for (side, e), items in k.ranks: s.ranks[side, b + e] = s.ranking(items, k, b, o.id)
+        o.flows = [s.flow(f, k, b, o.id + f.name[len(k.id):]) for f in k.flows]
+        for f in o.flows: V[f.primary] = 0.0; s.join(f)
+        mine.append(o); s.trace.append(('start', t, k.event.origin, o.id))
+        for q in s.dyn.get(('occ', *key), ()): q.add(o)
+        s.again = True; s.reach(o, 0)
+    def reach(s, o, step):
+        o.step = step; steps = o.kind.steps
+        if step >= len(steps): return s.finish(o)
+        if len(steps[step]) == 2:
+            o.gate = s.condition(steps[step][1], o.kind, o.base, ('gate', o)); s.again = True; return
+        alt, todo, seen = steps[step][4], [], set(); todo += alt.reads(o.base)
+        while todo:
+            i = todo.pop()
+            if i in s.rate_slots: s.awaiting.append(o); return
+            if i in s.cell and i not in seen: seen.add(i); todo += s.cell[i][2]
+        s.schedule(o)
+    def finish(s, o):
+        k, b, V, t = o.kind, o.base, s.V, s.t
+        for i in k.stores:
+            if b + i not in s.met: continue
+            s.pull(b + i)
+            if abs(V[b + i]) > 2 * F * s.scales[b + i]:
+                raise SimulationError(f'{o.id} cannot finish: its store still holds {V[b + i]}', kind='retirement')
+        for i in k.freeze:
+            if b + i in s.cell: s.pull(b + i)
+        for i in dict.fromkeys((*k.freeze, *k.drop)):
+            if b + i in s.cell:
+                s.pull(b + i); v = V[b + i]; s.set(b + i, None); s.write(b + i, v)
+        for f in o.flows: s.leave(f)
+        o.done = True; s.active[o.member, o.event] -= 1
+        s.write(b + k.first[-2], True); s.write(b + k.first[-1], False)
+        s.trace.append(('finish', t, k.event.origin, o.id)); s.again = True
+    def schedule(s, o):
+        s.owner = o.id; now = s.kind_now; s.kind_now = o.kind; v = o.kind.steps[o.step][1](o.base); s.kind_now = now
+        if not 0 <= v < INF: raise SimulationError(f'the delay of {o.id} is {v}', kind='bad_duration')
+        heapq.heappush(s.heap, (float(rational(s.t) + rational(v)), o.number, o))
+    def stage(s, o):
+        step, _, guard, body, _ = o.kind.steps[o.step]; s.owner = o.id
+        ran = guard is None or guard(o.base)
+        s.execute(body if ran else (), o.base, o.id, o.kind)
+        if ran: s.trace.append(('commit', s.t, step.origin, o.id))
+        s.commit(); s.reach(o, o.step + 1)
+    # ---- a moment
+    def condition(s, node, kind, b, who):
+        i = s.free.pop() if s.free else s.add(None, BAD)
+        s.V[i] = BAD; s.hooks[i] = who; s.look.add(i); s.set(i, s.alt(node, kind), b); return i
+    def forget(s, i): del s.hooks[i]; s.set(i, None); s.free.append(i)
+    def moment(s, setup=False):
+        s.moments += 1; opening, t = True, s.t
+        if setup:
+            s.execute(s.body(s.P.program.setup, None, None), 0, ''); s.commit(); s.touched |= set(range(len(s.V)))
+            s.again = False; s.settle(); s.look |= set(s.hooks); s.conditions()
+        else: s.look.update(i for i in s.hooks if s.moving[i])
+        n = 0
+        while True:
+            queue = []
+            while s.heap and s.heap[0][0] <= (t + s.crossing if opening else t): queue.append(heapq.heappop(s.heap))
+            if not queue and not opening and not s.again: break
+            if not queue and opening and setup and not s.again: break
+            n += 1; s.rounds += 1; first, opening, s.again = opening and not setup, False, False
+            if n > s.conf.limits.max_rounds: raise SimulationError(f'more than {n} rounds at {t}', kind='round_limit')
+            for _, _, o in sorted(queue, key=lambda q: q[1]): s.stage(o)
+            s.settle(first); s.conditions()
+    def value(s, i):
+        s.pull(i); v = s.V[i]
+        if v is BAD: raise SimulationError(f'a condition has no value at {s.t}', kind='evaluation')
+        return v
+    def conditions(s):
+        """Read what a change of this round reaches, then fire, then release."""
+        t, look, s.look = s.t, s.look, set(); due, s.retry = set(s.retry), set(); gates, checks, fires = [], [], []
+        for i in look:
+            what, k = s.hooks.get(i, (None, None))
+            if what == 'tr': due.add(k)
+            elif what == 'gate': gates.append(k)
+            elif what == 'check': checks.append(k)
+        due |= {k for k, q in enumerate(s.trig) if q.at is not None and not q.armed and t >= q.at - s.crossing}
+        for k in sorted(due):
+            q = s.trig[k]
+            if not q.armed:
+                reset = q.tr.reset
+                q.armed = not s.value(q.test) if reset is None else s.value(q.when) if reset[0] == 'when' else t >= q.at - s.crossing
+            if q.armed and s.value(q.test): fires.append(q)
+        ready = [o for o in sorted(gates, key=lambda o: o.number) if s.value(o.gate) is True]
+        for k in sorted(checks):
+            if not s.value(s.check_at[k]): raise SimulationError(f'{s.checks[k][0]} does not hold at {t}', kind='assertion')
+        for q in fires:
+            c = q.tr; q.n += 1; owner = f'{c.key}!{q.n}'; s.owner = owner; s.retry.add(s.trig.index(q))
+            if q.body is None: q.body = s.body(c.body, c.scope, None); q.caps = [(s.slot[n], s.fn(x, None)) for n, x in c.captures]; q.after = c.reset and c.reset[0] == 'after' and s.fn(c.reset[1], None)
+            for i, f in q.caps: s.write(i, f(0))
+            s.execute(q.body, 0, owner); q.armed = False
+            if q.after: q.at = float(rational(t) + rational(q.after(0)))
+            s.trace.append(('fire', t, c.origin, c.member)); s.again = True; s.commit()
+        for o in ready: s.forget(o.gate); o.gate = None; s.trace.append(('release', t, o.kind.event.origin, o.id)); s.reach(o, o.step + 1)
+    def watch(s):
+        """What the next moment waits for between moments: conditions, what they read that moves, its components, its comparisons."""
+        want = [(q.test, True) for q in s.trig if q.armed] + [(q.when, True) if q.when is not None else (q.test, False) for q in s.trig if not q.armed and (q.when is not None or q.tr.reset is None)]
+        want += [(i, False) for i in s.check_at] + [(i, True) for i, (what, _) in s.hooks.items() if what == 'gate']
+        want = tuple(q for q in want if s.moving[q[0]]); key = s.version, want; found = s.watched.get('key') == key
+        if not found:
+            cells, comps, done, atoms = [], {}, set(), []
+            for i, _ in want:
+                todo = [i]
+                while todo:
+                    j = todo[-1]
+                    if j in done or not s.moving[j]: todo.pop(); continue
+                    q = s.cell.get(j)
+                    if q is None:
+                        if j: comps[s.home[j]] = comps.get(s.home[j]) or j in s.rate_slots
+                        done.add(j); todo.pop(); continue
+                    more = [r for r in q[2] if s.moving[r] and r not in done]
+                    if more: todo += more; continue
+                    todo.pop(); done.add(j); cells.append((j, q[0].f, q[1])); a = q[0].atoms(tuple(s.moving[r] for r in q[2]))
+                    if a is not None: atoms.append((a, q[1]))
+            s.watched = dict(key=key, all=(want, cells, comps, atoms))
+        return s.watched['all']
+    def advance(s):
+        known = min([s.horizon] + ([s.heap[0][0]] if s.heap else []) + [q.at for q in s.trig if not q.armed and q.at is not None and q.at > s.t])
+        want, cells, comps, atoms = s.watch(); V = s.V
+        for i, _ in want: s.pull(i)
+        if want:
+            for _, b in atoms: pass
+            for j, _, _ in cells:
+                for r in s.cell[j][2]:
+                    if not s.moving[r]: s.pull(r)
+        found = s.search(known, want, cells, comps, atoms) if want else known
+        for c in s.comps:
+            while c.te < found: c.next()
+        return found
+    def search(s, known, want, cells, comps, atoms):
+        V, at = s.V, s.t
+        def look(t):
+            for c, rates in comps.items():
+                y = c.at(t)
+                if rates: c.ev(t, y, V, c.S, c.H)
+                else:
+                    for i, v in zip(c.slots, y): V[i] = v
+            V[0] = t
+            for i, f, b in cells:
+                try: V[i] = f(V, b)
+                except ERR: V[i] = BAD
+            found = []
+            for a, b in atoms: found += a(V, b)
+            return found
+        def flips(): return any(V[i] is v or V[i] is BAD for i, v in want)
+        def ahead(t):
+            for c in comps:
+                while c.te <= t: c.next()
+        ahead(at); sides = look(at)
+        while True:
+            ahead(at); end = min([c.te for c in comps] + [known]); a = at
+            for q in (0.25, 0.5, 0.75, 1.0):
+                b = at + q * (end - at) if q < 1 else end
+                while True:
+                    now = look(b)
+                    if now == sides: break
+                    lo, hi, new = a, b, now
+                    while True:
+                        m = 0.5 * (lo + hi)
+                        if m <= lo or m >= hi or hi - lo < 1e-13 * hi: break
+                        z = look(m)
+                        if z != sides: hi, new = m, z
+                        else: lo = m
+                    look(hi)
+                    if flips(): return known if hi >= known - s.crossing else hi
+                    a, sides = hi, new
+                    if hi >= b: break
+                a = b
+            if flips(): return end
+            if end >= known: return known
+            at = end
+    def run(s):
+        began = time.process_time()
+        s.V0 = list(s.V); s.cell0 = dict(s.cell); s.log = []; s.n0 = len(s.V)
+        try:
+            s.moment(True)
+            while s.t < s.horizon:
+                s.t = s.advance(); s.V[0] = s.t; s.epoch += 1; s.moment()
+        except (SimulationError, *ERR) as e: s.failure = e
+        for c in s.comps:
+            try:
+                while s.failure is not None and c.te < s.t and c.sol is not None: c.next()
+            except Exception: pass
+            if c.rec_open: c.close(min(s.t, c.te))
+        s.cpu = time.process_time() - began
+        return s
+    def reader(s, names, times):
+        """The values of names at times: the writes and definitions so far, the dense output, then what is asked."""
+        idx = [s.slot[n] for n in names]; kept = s.V, s.cell; V = s.V = [*s.V0, *[BAD] * (len(s.V) - len(s.V0))]; cell = s.cell = dict(s.cell0); s.reading = True
+        k, out, logs = 0, [], s.log; starts = {c: [r[0] for r in c.rec] for c in s.past}; owner = {}
+        for c in s.past:
+            for i in (*c.slots, *c.out): owner.setdefault(i, []).append(c)
+        for t in times:
+            while k < len(logs) and logs[k][0] <= t:
+                _, i, v, q = logs[k]; k += 1
+                if q is not None: cell[i] = q
+                elif v is None: cell.pop(i, None)
+                else: V[i] = v
+            V[0] = t; done = {0}
+            def get(i):
+                if i in done: return
+                done.add(i); q = cell.get(i)
+                if q is not None:
+                    for r in q[0].reads(q[1]): get(r)
+                    try: V[i] = q[0].f(V, q[1])
+                    except ERR: V[i] = BAD
+                    return
+                for c in reversed(owner.get(i, ())):
+                    if c.born <= t < c.died: break
+                else: return
+                if not c.rec: return
+                for r in c.reads: get(r)
+                r = c.rec[max(0, bisect_right(starts[c], t) - 1)]
+                for q in c.sets: s.comp_place = c.place.__getitem__; q.rank(V)
+                for q in c.gapped:
+                    if q[5].pick: q[5].pick.order = None
+                xs = c.ev(t, r[2](t).tolist(), V, r[3], r[4]); done.update((*c.slots, *c.out))
+            for i in idx: get(i)
+            out.append([V[i] for i in idx])
+        s.V, s.cell = kept; s.reading = False; return out
+
+#PART check
+from napkin.engine import run as engine_run
+from napkin.engine.timeline.record import Reader
+from napkin.program.record import Unavailable
+import signal
+class Late(Exception): pass
+def alarm(*a): raise Late()
+signal.signal(signal.SIGALRM, alarm)
+KINDS = ('fire', 'start', 'finish', 'commit')
+def compare(program, conf, times, limit=6, names=None):
+    """(what happened, details): core against the engine on one program."""
+    signal.setitimer(signal.ITIMER_REAL, limit)
+    try: C = Engine(program, conf); C.run()
+    except NotCovered as e: return 'refused', str(e), None, None
+    except Late: return 'late', '', None, None
+    except SimulationError as e: C = None; early = e
+    except Exception as e:
+        import traceback; return 'crash', traceback.format_exc()[-700:], None, None
+    finally: signal.setitimer(signal.ITIMER_REAL, 0)
+    rec = engine_run(program, conf)
+    if C is None: return ('ok' if rec.failure is not None and rec.failure.t == 0 else 'built fails'), str(early), None, rec
+    if isinstance(C.failure, NotCovered): return 'refused', str(C.failure), C, rec
+    a, b = C.failure, rec.failure; bad = []
+    if (a is None) != (b is None): bad.append(('failure', str(a), None if b is None else (float(b.t), b.detail('kind'), str(b)[:120]), C.t))
+    elif a is not None and abs(C.t - float(b.t)) > 5e-8: bad.append(('failure time', C.t, float(b.t), str(a), str(b)[:100]))
+    end = min(C.t, float(rec.end)) - 1e-6 if (a or b) else float(rec.end)
+    mine = [(e[0], e[2], e[3], e[1]) for e in C.trace if e[0] in KINDS and e[1] < end + (0 if (a or b) else 1)]; theirs = [(e.kind, e.part, e.owner, float(e.t)) for e in rec.trace if e.kind in KINDS and e.t < end + (0 if (a or b) else 1)]
+    if [e[:3] for e in mine] != [e[:3] for e in theirs]:
+        k = next((k for k, (x, y) in enumerate(zip(mine, theirs)) if x[:3] != y[:3]), min(len(mine), len(theirs))); bad.append(('events', len(mine), len(theirs), mine[k:k + 2], theirs[k:k + 2]))
+    elif any(abs(x[3] - y[3]) > 5e-8 for x, y in zip(mine, theirs)): bad.append(('event time', next((x, y) for x, y in zip(mine, theirs) if abs(x[3] - y[3]) > 5e-8)))
+    names = names or [n for n, v in C.P.values.items() if '#' not in n and v.key is not None and '|' not in n and n in C.slot]
+    at = [t for t in times if t <= end and all(abs(t - e[3]) > 1e-7 for e in theirs)]
+    try: got = C.reader(names, at)
+    except Exception as e:
+        import traceback; return 'crash', 'reader ' + traceback.format_exc()[-600:], C, rec
+    read = Reader.of(rec, program); worst = []
+    for j, n in enumerate(names):
+        for i, t in enumerate(at):
+            try: v = read.value(C.P.values[n].key, t)
+            except KeyError: break
+            w = got[i][j]
+            if v is None or isinstance(v, Unavailable): continue
+            e = 9e9 if w is BAD else float(w != v) if isinstance(v, (bool, str)) else abs(w - v) / max(C.scale(C.slot[n]), abs(w), abs(v), 1e-300)
+            if e > 1e-7: worst.append((e, n, t, None if w is BAD else w, v))
+    def close(n, t):   # a contact at this very time: both sides of it agree
+        for z in (t - 3e-9, t + 3e-9):
+            if not 0 <= z <= float(rec.end): continue
+            v, w = read.value(C.P.values[n].key, z), C.reader([n], [z])[0][0]
+            if isinstance(v, Unavailable) or w is BAD or abs(float(w) - float(v)) > 1e-7 * max(1, abs(float(v))): return False
+        return True
+    if worst and len(worst) < 60:
+        try: worst = [q for q in worst if not close(q[1], q[2])]
+        except (TypeError, ValueError): pass
+    if worst: worst.sort(reverse=True, key=lambda q: q[0]); bad.append(('values', len(worst), worst[:3]))
+    return ('ok' if not bad else 'differ'), bad, C, rec
+
+#PART batch
+from tests.engine.random_programs import random_program
+from collections import Counter
+def batch(seeds, show=4, limit=95, size=900):
+    seen, shown, t0, marks = Counter(), Counter(), time.time(), {}
+    for seed in seeds:
+        d = random_program(seed); r = compare(d.program, d.configuration, [float(t) for t in d.times])
+        seen[r[0]] += 1; marks.setdefault(r[0], []).append(seed)
+        if r[0] == 'refused': seen['refused ' + r[1][:50]] += 1
+        elif r[0] != 'ok' and shown[r[0]] < show: shown[r[0]] += 1; print(seed, r[0], str(r[1])[-size:])
+        if time.time() - t0 > limit: print('stopped at', seed); break
+    print(seen); print({k: v for k, v in marks.items() if k not in ('ok', 'refused')})
+
+#PART judge
+from tests.reference.from_program import run_of, values_at
+from tests.reference.errors import NotCovered as NoOracle
+def judge(program, conf, times, names, C, rec, limit=20):
+    """Worst relative difference of core and engine from the oracle over names at times."""
+    signal.setitimer(signal.ITIMER_REAL, limit)
+    try:
+        q = run_of(program, conf); o, stop = q if isinstance(q, tuple) else (q, None); ks = [C.P.values[n].key for n in names]; mine = C.reader(names, times); rd = Reader.of(rec, program); out = []
+        got = values_at(o, program, ks, times)
+        for j, n in enumerate(names):
+            for i, t in enumerate(times):
+                try: a, b, c = got[ks[j]][i], mine[i][j], rd.value(ks[j], t)
+                except Exception: continue
+                if not any(isinstance(q, (bool, str, Unavailable)) or q is None or q is BAD for q in (a, b, c)):
+                    a = float(a)
+                    z = max(C.scale(C.slot[n]), abs(a)); out.append((abs(a - b) / z, abs(a - c) / z, n, t, a, b, c))
+        return ('oracle', stop and str(stop)[:80], max(out, key=lambda q: q[0]) if out else None, max(out, key=lambda q: q[1]) if out else None)
+    except NoOracle as e: return 'no oracle', str(e)
+    except Late: return 'oracle late',
+    finally: signal.setitimer(signal.ITIMER_REAL, 0)
+
+#PART own
+from napkin.model.compile import compile_text
+from tests.engine.random_programs import UNITS
+import dataclasses
+def conf_of(h): c = random_program(1).configuration; return dataclasses.replace(c, request=dataclasses.replace(c.request, horizon=float(h)))
+CONF = conf_of(6)
+def built(text): m = compile_text(text, UNITS); return getattr(m, 'program', m)
+OWN = {}
+OWN['jobs'] = """scenario "a"
+    horizon 6 h
+bin:
+    s: L = 0 L in [0 L,]
+depot:
+    water: L = 40 L in [0 L, 60 L]
+        outflow.capacity = 9 L/h
+    n = 0
+    f1 = 0.5 / (1 h)
+    active = formula(count(this.job.occurrences.active))
+    big = formula(count(this.job.occurrences.where(k >= 3)))
+    total = formula(sum(this.job.occurrences.tank))
+    most = formula(max(this.job.occurrences.size) if count(this.job.occurrences) > 0 else 0 L)
+    anyone = formula(any(this.job.occurrences.active))
+    flows_now = formula(count(this.water.outflow.flows))
+    asked = formula(sum(this.water.outflow.flows.request))
+    drawn = formula(sum(this.water.outflow.flows.actual_rate))
+    newest = formula(this.job.occurrences.at(t).size if count(this.job.occurrences) > 0 else 0 L)
+    early = formula(this.job.occurrences.at(t - 1 h).size if t >= 1.5 h else 0 L)
+    by_k = formula(this.job.occurrences.by(k).at(2.5).size if count(this.job.occurrences) > 0 else 0 L)
+    job = event(k: number):
+        size: L = (k + 1) * 1 L
+        readonly rate: L/h = 1.5 L/h + k * 0.25 L/h
+        tank: L = 0 L in [0 L, 20 L]
+        level = formula(tank / size)
+        flow fill: this.water -> tank
+            request = formula(rate * (1 + 0.1 * (t / (1 h))) if level < 0.9 else rate * 0.5)
+        flow drain: tank -> SINK
+            request = formula(tank * this.f1)
+        when t >= 0.25 h:
+            this.job.start(this.n)
+            reset after 0.5 h
+        after 0 h:
+            this.n += 1
+        until level >= 0.7
+        after 0 h:
+            fill.request = 0.5 L/h
+        after 0.5 h:
+            size += 0.5 L
+            fill.request = formula(this.water / (20 h))
+        after 0.25 h:
+            fill.request = 0 L/h
+            drain.request = 0 L/h
+            move tank from tank to bin.s
+"""
+OWN['rows'] = """scenario "a"
+    horizon 5 h
+Place:
+    need: L/h
+    input rank: number = 1
+    w: L = 1 L in [0 L,]
+        inflow.capacity = 2 L/h
+    big = formula(this.w >= 2 L)
+    flow use: this.w -> SINK
+        request = formula(this.need * 0.5)
+    flow get: pool.water -> this.w
+        request = formula(this.need * (1 + 0.2 * (t / (1 h))))
+a: Place
+    need = 1 L/h
+    rank = 1
+b: Place
+    need = 2 L/h
+    rank = 2
+c: Place
+    need = 1.5 L/h
+    rank = 3
+pool:
+    water: L = 12 L in [0 L, 30 L]
+        outflow.capacity = 4 L/h
+        outflow.allocation = priority(Place.instances.by(rank).get)
+    mode = 0
+    level = formula(sum(Place.instances.w))
+    bigs = formula(count(Place.instances.big))
+    anyb = formula(any(Place.instances.big))
+    allb = formula(all(Place.instances.big))
+    least = formula(min(Place.instances.w))
+    most = formula(max(Place.instances.w))
+    ranked = formula(sum(Place.instances.where(rank >= 2).w))
+    mine = formula(count(this.water.outflow.flows.where(sink == b.w)))
+    step = formula(Place.instances.by(rank).at(this.water / (3 L)).need if this.water >= 3 L else 0 L/h)
+    flow refill: SOURCE -> this.water
+        request = formula(this.step * 0.5)
+    watch = event():
+        when t >= 0.7 h:
+            this.watch.start()
+            reset when false
+        after 0.1 h:
+            this.water.outflow.allocation = proportional()
+        after 0.5 h:
+            this.water.outflow.allocation = priority(c.get, a.get, b.get)
+            a.need = 2.5 L/h
+        after 0.5 h:
+            this.water.outflow.capacity = formula(2 L/h + this.water / (6 h))
+            b.get.request = 0.5 L/h
+        after 0.5 h:
+            b.get.request = formula(b.w / (1 h) + 0.1 L/h)
+            c.w.inflow.capacity = 0.5 L/h
+"""
+OWN['keyed'] = """scenario "a"
+    horizon 6 h
+Step:
+    at_level: L
+    rate: L/h
+s0: Step
+    at_level = 0 L
+    rate = 0.5 L/h
+s1: Step
+    at_level = 2 L
+    rate = 1 L/h
+s2: Step
+    at_level = 3 L
+    rate = 2 L/h
+s3: Step
+    at_level = 5 L
+    rate = 4 L/h
+Hour:
+    hour: h
+    f: L/h
+h0: Hour
+    hour = 0 h
+    f = 1 L/h
+h1: Hour
+    hour = 1 h
+    f = 3 L/h
+h2: Hour
+    hour = 2.5 h
+    f = 0.25 L/h
+tank:
+    w: L = 1 L in [0 L, 20 L]
+    out = formula(Step.instances.by(at_level).at(this.w).rate)
+    n = 0
+    flow i: SOURCE -> this.w
+        request = formula(Hour.instances.by(hour).at(t).f + 1 L/h)
+    flow o: this.w -> SINK
+        request = formula(this.out)
+    alarm = event():
+        when Step.instances.by(at_level).at(this.w).rate >= 2 L/h:
+            this.alarm.start()
+        after 0.5 h:
+            this.n += 1
+            s1.rate = 1.5 L/h
+"""
+OWN['route'] = """scenario "a"
+    horizon 6 h
+x:
+    w: L = 8 L in [0 L,]
+y:
+    w: L = 1 L in [0 L, 6 L]
+        inflow.capacity = 1.5 L/h
+link:
+    k = 0.5 / (1 h)
+    n = 0
+    flow r: x.w <-> y.w
+        request = formula((x.w - y.w) * this.k)
+        capacity = 2 L/h
+    flow d:
+        flow p: y.w -> SINK
+            request = 0.5 L/h
+        flow q: SOURCE -> x.w
+            request = formula(0.2 L/h + x.w * 0.1 / (1 h))
+    turn = event():
+        when t >= 2 h:
+            this.turn.start()
+            reset after 2 h
+        after 0 h:
+            this.r.request = formula((y.w - x.w) * this.k)
+        after 1 h:
+            this.r.request = -0.75 L/h
+            this.d.p.capacity = formula(y.w / (4 h))
+"""
+OWN['refer'] = """scenario "a"
+    horizon 6 h
+yard:
+    n = 0
+    seen = 0
+    repair = event():
+        crew = 1
+        when t >= 0.5 h:
+            this.repair.start()
+            reset after 1 h
+        after 0 h:
+            this.n += 1
+            crew = this.n
+            this.check.start()
+        after 0.75 h:
+            this.repair.occurrences.at(t).crew = 7
+    check = event():
+        job = this.repair.occurrences.at(t)
+        after 1.5 h:
+            this.seen = job.crew
+"""
+OWN['drawn'] = """scenario "a"
+    horizon 6 h
+yard:
+    d = uniform(0.5 h, 1.5 h)
+    n = 0
+    x: h = 0 h
+    repair = event():
+        q = uniform(0.1 h, 0.4 h)
+        when t >= 0.5 h:
+            this.repair.start()
+            reset after 1 h
+        after q.draw():
+            this.x = this.d.draw()
+            q = normal(0.3 h, 0.05 h)
+            this.d = uniform(1 h, 2 h)
+        after q.draw():
+            this.n += 1
+"""
+def times_of(p, n=23): h = float(CONF.horizon or p.horizon) if hasattr(CONF, 'horizon') else float(p.horizon); return [h * (k + .37) / n for k in range(n)]
+
+#PART own2
+OWN['races'] = """scenario "a"
+    horizon 8 h
+Cart:
+    v: L/h
+    x0: L
+    rate: L/h
+    x: L = this.x0 in [0 L,]
+    flow go: SOURCE -> this.x
+        request = formula(this.v * (1 + 0.05 * (t / (1 h))))
+a: Cart
+    v = 1 L/h
+    x0 = 0 L
+    rate = 1 L/h
+b: Cart
+    v = 0.5 L/h
+    x0 = 1.3 L
+    rate = 2 L/h
+c: Cart
+    v = 2.2 L/h
+    x0 = 5 L
+    rate = 0.5 L/h
+gate:
+    line: L = 4 L in [0 L,]
+    lead = formula(Cart.instances.by(x).at(this.line).rate)
+    flow i: SOURCE -> this.line
+        request = 0.8 L/h
+    w: L = 0 L in [0 L,]
+    flow o: SOURCE -> this.w
+        request = formula(this.lead)
+"""
+OWN['selfwhere'] = """scenario "a"
+    horizon 6 h
+tank:
+    w: L = 30 L in [0 L,]
+    lots = formula(sum(this.job.occurrences.where(who == b).size))
+    here = formula(count(this.job.occurrences.where(who == a).busy))
+    job = event(who: Place, amount: number):
+        size: L = amount * 1 L
+        busy = formula(size >= 2 L)
+        flow f: this.w -> who.s
+            request = formula(size / (1 h) + who.s / (5 h))
+        after 0.7 h:
+            size += 1 L
+            who.f.request = who.s / (3 h)
+            f.request = formula(size / (2 h) + who.s / (6 h))
+        after 0.6 h when who.s >= 1 L:
+            f.request = 0 L/h
+            this.w.outflow.capacity = 3 L/h
+Place:
+    s: L = 0 L in [0 L, 20 L]
+        inflow.capacity = 2.5 L/h
+    flow f: this.s -> SINK
+        request = 0.1 L/h
+    ask = event():
+        when t >= 0.5 h:
+            this.ask.start()
+            reset after 0.9 h
+        after 0 h:
+            tank.job.start(this, 1)
+            tank.job.start(b, 2)
+a: Place
+b: Place
+"""
+
+#PART corpus
+import ast, glob
+def corpus():
+    """Every program text of the engine's tests that is a plain literal: (file, line, text)."""
+    seen = set()
+    for f in sorted(glob.glob('/home/user/napkin/tests/**/*.py', recursive=True)):
+        for n in ast.walk(ast.parse(open(f).read())):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.lstrip().startswith('scenario "') and '\n' in n.value.strip() and n.value not in seen:
+                seen.add(n.value); yield f[len('/home/user/napkin/tests/'):], n.lineno, n.value
+def survey(items, limit=95, show=8, size=300, each=3):
+    seen, shown, t0, marks = Counter(), Counter(), time.time(), {}
+    for k, (f, line, text) in items:
+        if time.time() - t0 > limit: print('stopped at', k); break
+        try: pr = built(text)
+        except Exception as e: seen['no compile'] += 1; continue
+        h = re.search(r'horizon\s+([\d.]+) h', text); h = min(400.0, float(h[1])) if h else 6.0
+        try: r = compare(pr, conf_of(h), [h * (q + .37) / 13 for q in range(13)], limit=each)
+        except Exception as e: r = 'broken', repr(e)[:300]
+        seen[r[0]] += 1; marks.setdefault(r[0], []).append(k)
+        if r[0] == 'refused': seen['refused ' + r[1][:60]] += 1
+        elif r[0] != 'ok' and shown[r[0]] < show: shown[r[0]] += 1; print(k, f, line, r[0], str(r[1])[-size:])
+    print(seen); print({k: v for k, v in marks.items() if k not in ('ok', 'refused')})
+
+#PART cost
+def flips(n, m):
+    """m changes of definition on one of n cells: a formula, a number, a formula."""
+    return f"""scenario "flips"
+    horizon {m / 100 + 0.005} h
+Cell:
+    w: L = 5 L in [0 L, 50 L]
+    k = 1
+    flow i: SOURCE -> this.w
+        request = 2 L/h
+    flow o: this.w -> SINK
+        request = formula(this.w / (3 h))
+""" + ''.join(f'c{i}: Cell\n' for i in range(n)) + """
+hand:
+    odd = false
+    flip = event():
+        when t >= 0.01 h:
+            this.flip.start()
+            reset after 0.01 h
+        after 0 h:
+            if this.odd:
+                c0.i.request = 2 L/h
+            else:
+                c0.i.request = formula(1 L/h + c0.w / (7 h))
+            this.odd = not this.odd
+"""
+def jobs(m, life, gap=0.01):
+    """m occurrences on one tank, each with a stock and two flows, life/gap of them at once; reads over all of them."""
+    return f"""scenario "jobs"
+    horizon {m * gap + 0.005} h
+depot:
+    water: L = 40 L in [0 L, 900 L]
+    flow feed: SOURCE -> this.water
+        request = formula(3 L/h + this.water / (50 h))
+    busy = formula(count(this.job.occurrences.active))
+    held = formula(sum(this.job.occurrences.tank))
+    n = 0
+    seen: L = 0 L
+    job = event(k: number):
+        tank: L = 0 L in [0 L, 20 L]
+        flow fill: this.water -> tank
+            request = 0.5 L/h
+        flow drain: tank -> SINK
+            request = formula(tank / (0.05 h))
+        when t >= {gap} h:
+            this.job.start(this.n)
+            reset after {gap} h
+        after 0 h:
+            this.n += 1
+        after {life} h:
+            fill.request = 0 L/h
+            move tank from tank to bin.s
+            drain.request = 0 L/h
+    look = event():
+        when t >= {gap * 5} h:
+            this.look.start()
+            reset after {gap * 10} h
+        after 0 h:
+            this.seen = this.held
+bin:
+    s: L = 0 L in [0 L,]
+"""
+def pair(text, h=None, reps=2, show=True):
+    """Seconds of CPU of the engine and of the core (plan and link in both), the least of reps, and what each did."""
+    pr = built(text); h = float(re.search(r'horizon ([\d.]+)', text)[1]) if h is None else h; c = conf_of(h); a = b = 1e9
+    for _ in range(reps):
+        t0 = time.process_time(); rec = engine_run(pr, c); a = min(a, time.process_time() - t0)
+        t0 = time.process_time(); C = Engine(pr, c); link = time.process_time() - t0; C.run(); b = min(b, time.process_time() - t0)
+    e1 = [(e.kind, e.owner) for e in rec.trace if e.kind in KINDS]; e2 = [(e[0], e[3]) for e in C.trace if e[0] in KINDS]
+    n = [k for k, v in C.P.values.items() if '#' not in k and '|' not in k and v.key is not None and k in C.slot][:40]; at = [h * .31, h * .77, h * .999]; got = C.reader(n, at); rd = Reader.of(rec, pr)
+    def off(v, w): return 0.0 if v is None or isinstance(v, (Unavailable, str)) or w is BAD else abs(float(v) - float(w)) / max(1, abs(float(v)))
+    worst = max((off(rd.value(C.P.values[k].key, t), got[i][j]), k) for j, k in enumerate(n) for i, t in enumerate(at))
+    return round(a, 3), round(b, 3), f'x{a / b:.1f}', 'link', round(link, 3), 'moments', C.moments, 'same events', e1 == e2, len(e1), 'worst', worst, str(rec.failure)[:200] if rec.failure else None, C.failure, C.count
+
+#PART cost2
+def rows(n, m, reads=True):
+    """n rows; m moments, each writes one field of one row; a total, a filtered total, a keyed read by a moving level."""
+    return f"""scenario "rows"
+    horizon {m / 100 + 0.005} h
+Row:
+    input rank: number = 0
+    need: L/h = 1 L/h
+    twice = formula(this.need * 2)
+desk:
+    total = formula(sum(Row.instances.twice))
+    upper = formula(sum(Row.instances.where(rank >= 3).need))
+    most = formula(max(Row.instances.need))
+    picked = formula(Row.instances.by(rank).at(this.w / (1 L)).need)
+    w: L = 1 L in [0 L, 5000 L]
+    n = 0
+    flow i: SOURCE -> this.w
+        request = formula(this.picked + this.total / {n})
+    flow o: this.w -> SINK
+        request = formula(this.w / (30 h))
+    edit = event():
+        when t >= 0.01 h:
+            this.edit.start()
+            reset after 0.01 h
+        after 0 h:
+            this.n += 1
+            row3.need = 1 L/h + this.n * (0.001 L/h)
+            row4.twice = formula(row4.need * 2 + this.n * (0.001 L/h))
+            row5.need = 1.5 L/h
+""" + ''.join(f'row{i}: Row\n    rank = {i}\n' for i in range(n))
+
+#PART model
+from tools import verify
+def model(name, engine=True, turns=1):
+    case = next(x for x in verify.cases('timing') if x.name == 'timing:' + name)
+    m = verify._model(case); conf = verify._configuration(m, case, verify._keys(m, case)); pr = m.program
+    for turn in range(turns):
+        t0 = time.process_time(); C = Engine(pr, conf); link = time.process_time() - t0; C.run(); t1 = time.process_time()
+        rec = engine_run(pr, conf) if engine and not turn else rec if engine else None; t2 = time.process_time()
+        print(name, f'core {t1 - t0:.2f} s (link {link:.2f}), engine {t2 - t1:.2f} s, failure {C.failure!r}, end {C.t}, moments {C.moments}, rounds {C.rounds}', C.count, C.notes, flush=True)
+    if rec is None: return C
+    mine = [e for e in C.trace if e[0] in KINDS]; theirs = [(e.kind, float(e.t), e.part, e.owner) for e in rec.trace if e.kind in KINDS]
+    print(' events', len(mine), len(theirs), 'same order', [(e[0], e[2], e[3]) for e in mine] == [(e[0], e[2], e[3]) for e in theirs], 'largest time difference', max((abs(a[1] - b[1]) for a, b in zip(mine, theirs)), default=0), rec.failure and str(rec.failure)[:200])
+    return C
+

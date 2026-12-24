@@ -1,0 +1,875 @@
+import math, heapq, time
+from bisect import bisect_right
+from itertools import islice
+import numpy as np
+from scipy.integrate import DOP853, Radau
+from napkin.core import expr as X
+from napkin.core.evaluation import value as fold
+from napkin.core.units import rational
+from napkin.program import parts as p
+from napkin.program.refs import Distribution, Formula
+from napkin.engine.timeline.plan import Plan
+from napkin.engine.timeline.run import Run
+from napkin.engine import sharing
+from napkin.engine.failures import SimulationError
+
+INF = math.inf
+class NotCovered(Exception): pass
+class Bad:
+    """The value of a formula that has none: any use of it raises."""
+    __slots__ = ('why',)
+    def __init__(s, why): s.why = why
+    def no(s, *a): raise TypeError(s.why)
+    __eq__ = __ne__ = __bool__ = __lt__ = __le__ = __gt__ = __ge__ = no
+    __hash__ = None
+BAD = Bad('no value')
+ERR = (ArithmeticError, TypeError, ValueError)
+F = 1e-9  # the comparison factor of a run (`Core` sets it)
+def ge(a, b, w): d = a - b; return d >= 0 or -d <= w or -d <= F * abs(a) or -d <= F * abs(b)
+def gt(a, b, w): d = a - b; return d > 0 and d > w and d > F * abs(a) and d > F * abs(b)
+def le(a, b, w): return ge(b, a, w)
+def lt(a, b, w): return gt(b, a, w)
+def eq(a, b, w):
+    if a.__class__ is str or a.__class__ is bool: return a == b
+    return abs(a - b) <= max(w, F * abs(a), F * abs(b))
+def ne(a, b, w): return not eq(a, b, w)
+def sg(a, b, w): d = a - b; return 0 if abs(d) <= max(w, F * abs(a), F * abs(b)) else 1 if d > 0 else -1
+def within(x, lo, hi, w0, w1, w2):
+    if gt(lo, hi, w0): raise ValueError('reversed interval')
+    return ge(x, lo, w1) and ge(hi, x, w2)
+def clip(x, lo, hi, w):
+    if lo > hi:
+        if gt(lo, hi, w): raise ValueError('reversed clip')
+        return hi + (lo - hi) / 2
+    return min(max(x, lo), hi)
+NS = dict(ge=ge, gt=gt, le=le, lt=lt, eq=eq, ne=ne, sg=sg, within=within, clip=clip, BAD=BAD, ERR=ERR, INF=INF,
+          exp=math.exp, expm1=math.expm1, ln=math.log, log1p=math.log1p, sqrt=math.sqrt, erf=math.erf)
+
+class Emit:
+    """An expression as Python text. `name(n)` writes a name. With `sides`, each order of moving operands is
+    `S[k]` (the answer of left >= right or left > right that the step holds)."""
+    def __init__(s, core, name, moving=None, sides=None, atoms=None):
+        s.core, s.name, s.moving, s.sides, s.atoms, s.path = core, name, moving, sides, atoms, ()
+    def under(s, code, node):
+        kept, s.path = s.path, (*s.path, code); found = s(node); s.path = kept; return found
+    def width(s, a, b):
+        try: return repr(F * float(s.core.units.comparisons.floor(a, b)))
+        except Exception: return '0.0'
+    def order(s, op, a, b):
+        if s.sides is not None and op not in ('eq', 'ne') and (s.moving(a) or s.moving(b)):
+            kind = op if op in ('ge', 'gt') else {'lt': 'ge', 'le': 'gt'}[op]
+            code = s.side(kind, a, b)
+            return code if op == kind else f'(not {code})'
+        ca, cb, w = s(a), s(b), s.width(a, b)
+        if s.atoms is not None and any(n in s.core.moving or n not in s.core.slot for q in (a, b) for n in X.names(q)): s.atoms.setdefault((ca, cb, w), None)
+        return f'{op}({ca},{cb},{w})'
+    def side(s, kind, a, b):
+        key = kind, a, b
+        if key not in s.sides:
+            ca, cb = s(a), s(b); s.sides[key] = [len(s.sides), s.path, ca, cb, float(s.width(a, b))]
+        elif s.sides[key][1] != s.path: s.sides[key][1] = ()
+        return f'S[{s.sides[key][0]}]'
+    def __call__(s, n):
+        if isinstance(n, X.Ref): return s.name(n.name)
+        if not X.names(n):
+            try: v = fold(n, {}, s.core.units)
+            except Exception: return '(1/0)'
+            return f'({v!r})' if v not in (INF, -INF) or isinstance(v, str) else 'INF' if v > 0 else '(-INF)'
+        if isinstance(n, X.Unary): return {'neg': '(-%s)', 'pos': '%s', 'not': '(not %s)'}[n.op] % s(n.operand)
+        if isinstance(n, X.Binary):
+            if n.op == 'pow': return f'(float({s(n.left)})**{s(n.right)})'
+            return f'({s(n.left)}{X.SYMBOLS[n.op]}{s(n.right)})'
+        if isinstance(n, X.Compare):
+            return '(' + ' and '.join(s.order(o, a, b) for o, a, b in zip(n.ops, n.operands, n.operands[1:])) + ')'
+        if isinstance(n, X.BoolOp): return s.lazy(n.op, n.values)
+        if isinstance(n, X.IfElse):
+            t = s(n.test)
+            return f'({s.under(t, n.body)} if {t} else {s.under(f"(not {t})", n.orelse)})'
+        f, args = n.function, n.args
+        if f in ('any', 'all'): return s.lazy('or' if f == 'any' else 'and', args)
+        if f == 'sum': return '(' + '+'.join(map(s, args)) + ')'
+        if f == 'q': return f'({s(args[0])}*{s.core.units.scale(args[1].value)!r})'
+        moves = s.sides is not None and any(map(s.moving, args))
+        if f in ('min', 'max'):
+            if not moves or len(args) == 1: return s(args[0]) if len(args) == 1 else f'{f}({",".join(map(s, args))})'
+            first = args[0] if len(args) == 2 else X.call(f, args[:-1])
+            if not (s.moving(first) or s.moving(args[-1])): return f'{f}({s(first)},{s(args[-1])})'
+            k = s.side('gt', first, args[-1])
+            a, b = (args[-1], first) if f == 'min' else (first, args[-1])
+            return f'({s.under(k, a)} if {k} else {s.under(f"(not {k})", b)})'
+        if f == 'abs' and moves: return s(X.call('max', [args[0], X.unary('neg', args[0])]))
+        if f == 'clip':
+            if moves: return s(X.call('min', [X.call('max', args[:2]), args[2]]))
+            return f'clip({",".join(map(s, args))},{s.width(args[1], args[2])})'
+        if f == 'within':
+            if moves: return f'({s.order("ge", args[0], args[1])} and {s.order("le", args[0], args[2])})'
+            if s.atoms is not None: s.order('ge', args[0], args[1]); s.order('le', args[0], args[2])
+            return f'within({",".join(map(s, args))},{s.width(args[1], args[2])},{s.width(args[0], args[1])},{s.width(args[0], args[2])})'
+        return f'{f}({",".join(map(s, args))})'
+    def lazy(s, op, values):
+        parts, kept = [], s.path
+        for v in values:
+            parts.append(s(v)); s.path = (*s.path, parts[-1] if op == 'and' else f'(not {parts[-1]})')
+        s.path = kept
+        return '(' + f' {op} '.join(parts) + ')'
+
+def compiled(text, name, **more):
+    space = {**NS, **more}; exec(compile(text, '<core>', 'exec'), space); return space[name]
+def guarded(lines): return ''.join(f'\n  try: {v}={c}\n  except ERR: {v}=BAD' for v, c in lines)
+
+class Share(sharing._Model):
+    """Rule E of a set of flows by the sweeps of the engine (`_Model.run`), from plain lists."""
+    def __init__(s, st, r, c, H, K, Q):
+        flows, src, snk, classes = st
+        ends = {}
+        cap0, want0, sig = [], [], {}
+        for k, (legs, conns) in enumerate(flows):
+            if legs:
+                on = [j for j in conns if r[j] > 0]
+                cap0.append(min([1.0, *(c[j] / r[j] for j in on)]) if on else 0.0); want0.append(None)
+            else: on = conns; cap0.append(c[conns[0]]); want0.append(r[conns[0]])
+            for j in on:
+                sig[j] = r[j] if legs else 1.0
+                for side, e in ((0, src[j]), (1, snk[j])):
+                    if e >= 0: ends.setdefault((side, e), []).append((k, j))
+        closed = {j for e, v in ends.items() if K.get(e, INF) <= 0 for _, j in v} | {j for j in sig if c[j] <= 0}
+        for j in closed:
+            k = next(k for k, (_, v) in enumerate(flows) if j in v); cap0[k] = 0.0
+        ends = {e: [(k, j) for k, j in v if j not in closed] for e, v in ends.items()}
+        def rank(e, j):
+            return next((i for i, mine in enumerate(classes.get(e, ())) if j in mine), len(classes.get(e, ())))
+        points, units = [], []
+        def add(kind, m, amount=None, other=()): points.append((kind, m, amount, other)); return len(points) - 1
+        for e, here in ends.items():
+            if len(here) == 1:
+                k, j = here[0]
+                if e in K: cap0[k] = min(cap0[k], K[e] / sig[j])
+                if Q.get(e, 0) > 0 and want0[k] is not None: want0[k] = max(want0[k], Q[e])
+                continue
+            if not here: continue
+            m = [(k, sig[j], r[j], rank(e, j)) for k, j in here]
+            if e in K and sum(cap0[k] * sig[j] for k, j in here) > K[e]: units.append((add(sharing.CAPACITY, m, K[e]),))
+            if Q.get(e, 0) > 0: units.append((add(sharing.REQUEST, m, Q[e]),))
+        for e, mode in enumerate(H):
+            if not mode: continue
+            net = {}
+            for side, sign in ((0, 1), (1, -1)):
+                for k, j in ends.get((side, e), ()):
+                    at = net.setdefault(k, [0.0, 0.0, {}]); at[0] += sign * sig[j]; at[1] += sign * r[j]; at[2][side] = j
+            outs = [(k, a, w, rank((0, e), f[0])) for k, (a, w, f) in net.items() if a > 0]
+            ins = [(k, -a, -w, rank((1, e), f[1])) for k, (a, w, f) in net.items() if a < 0]
+            oi, oo, both = [m[:2] for m in ins], [m[:2] for m in outs], bool(ins and outs)
+            low, high = mode & 1, mode & 2
+            empty = add(sharing.EMPTY, outs, None, oi) if low and outs else None
+            full = add(sharing.FULL, ins, None, oo) if high and ins else None
+            pull = add(sharing.PULL, ins, None, oo) if low and both else None
+            push = add(sharing.PUSH, outs, None, oi) if high and both else None
+            if empty is not None or full is not None: units.append((empty, full, pull, push))
+        used = sorted({m[0] for _, ms, _, o in points for m in (*ms, *o)}); at = {k: i for i, k in enumerate(used)}
+        s.points = [sharing._Point(kind, [(at[m[0]], *m[1:]) for m in ms], a, [(at[k], g) for k, g in o]) for kind, ms, a, o in points]
+        s.units, s.flows, s.cap, s.want = units, used, [cap0[k] for k in used], [want0[k] for k in used]
+        s.places = [[] for _ in used]
+        for q, pt in enumerate(s.points):
+            for i, k in enumerate(pt.flow): s.places[k].append((q, i))
+        s.values_ = [cap0[k] if want0[k] is None else min(cap0[k], want0[k]) for k in range(len(flows))]
+    def solve(s, notes):
+        if s.points:
+            if not s._forest(): notes['sharing with a cycle: the state of the sweeps is taken'] = notes.get('sharing with a cycle: the state of the sweeps is taken', 0) + 1
+            found = s.run()
+            if found is None: raise ArithmeticError('sharing that the sweeps do not settle')
+            for k, v in zip(s.flows, found): s.values_[k] = v
+        return s.values_
+
+class Line:
+    """The dense output of rates that hold."""
+    def __init__(s, t, y, d): s.t, s.y, s.d = t, np.array(y), np.array(d)
+    def __call__(s, t): return s.y + s.d * (t - s.t)
+
+FINE = np.linspace(0, 1, 65)
+QUARTIC = np.vander(FINE, 5) @ np.linalg.inv(np.vander(np.linspace(0, 1, 5), 5))
+class Comp:
+    """Sets of flows that integrate together: `rhs(t, y, V, S, H)`, `full` (the same with every guard)."""
+    def __init__(s, core, sets):
+        s.core, P = core, core.P
+        s.stocks = [n for k in sets for n in P.sets[k].stores]; s.place = {n: i for i, n in enumerate(s.stocks)}
+        s.slots = [core.slot[n] for n in s.stocks]
+        s.lo = [core.bounds[i][0] for i in s.slots]; s.hi = [core.bounds[i][1] for i in s.slots]
+        s.scale = np.array([core.scale(n) for n in s.stocks]); s.sides = {}
+        em = Emit(core, s.name, core.moves, s.sides)
+        s.done, lines = set(s.stocks), []
+        for i, n in enumerate(s.stocks):
+            v = f'v{s.slots[i]}'; lines.append(f'{v}=y[{i}]')
+            if s.lo[i] > -INF: lines.append(f'if {v}<{s.lo[i]!r}: {v}={s.lo[i]!r}')
+            if s.hi[i] < INF: lines.append(f'if {v}>{s.hi[i]!r}: {v}={s.hi[i]!r}')
+        s.reads, s.primary, s.shares, flowsum, breach = set(), [], [], [[] for _ in s.stocks], {}
+        def need(n):
+            for m in core.cone(n):
+                if m in core.node:
+                    if m in core.moving and m not in s.done:
+                        s.done.add(m); v = f'v{core.slot[m]}'
+                        lines.extend((f'try: {v}={em(core.node[m])}', f'except ERR: {v}=BAD'))
+                elif m not in core.moving: s.reads.add(core.slot[m])
+            return s.name(n)
+        for z, k in enumerate(sets):
+            flows = [P.flows[f] for f in P.sets[k].flows]; con, fl, src, snk = [], [], [], []
+            for f in flows:
+                if f.kind == 'route': raise NotCovered('reversible flow')
+                fl.append((f.kind == 'legs', list(range(len(con), len(con) + len(f.connections))))); con += f.connections
+            count = {}
+            for j, c in enumerate(con):
+                src.append(s.place.get(c.source, -1)); snk.append(s.place.get(c.sink, -1))
+                for side, e in ((0, c.source), (1, c.sink)):
+                    if e is not None: count.setdefault((side, e), []).append(j)
+            for j, c in enumerate(con):
+                lines += [f'r{z}_{j}={need(c.request)}', f'if r{z}_{j}<0: r{z}_{j}=0.0']
+                lines.append(f'c{z}_{j}={need(c.capacity) if c.capacity else "INF"}')
+                breach |= {c.request: 0, **({c.capacity: 0} if c.capacity else {})}
+            K, Q, tests, classes = [], [], [f'any(H)'], {}
+            for (side, e), js in count.items():
+                end, i = P.ends[e, ('outflow', 'inflow')[side]], s.place[e]; total = '+'.join(f'x{z}_{j}' for j in js)
+                breach |= {end.request: 0, **({end.capacity: 0} if end.capacity else {})}
+                if end.capacity: K.append(f'({side},{i}):{need(end.capacity)}'); tests.append(f'{total}>{need(end.capacity)}')
+                Q.append(f'({side},{i}):{need(end.request)}'); tests.append(f'{need(end.request)}>{total}')
+                items = P.rankings.get((e, ('outflow', 'inflow')[side]))
+                if items:
+                    if any(kind != 'one' for kind, _ in items): raise NotCovered('priority by a key')
+                    classes[side, i] = [[j for j in js if con[j].name == item] for _, item in items]
+            for (legs, js), f in zip(fl, flows):
+                q = f'p{z}_{js[0]}' if legs else f'x{z}_{js[0]}'
+                if legs:
+                    lines.append(f'{q}=1.0 if {" or ".join(f"r{z}_{j}>0" for j in js)} else 0.0')
+                    lines += [f'if c{z}_{j}<r{z}_{j}*{q}: {q}=c{z}_{j}/r{z}_{j}' for j in js if con[j].capacity]
+                    lines += [f'x{z}_{j}={q}*r{z}_{j}' for j in js]
+                else: lines.append(f'{q}=r{z}_{js[0]} if r{z}_{js[0]}<=c{z}_{js[0]} else c{z}_{js[0]}')
+                s.primary.append((core.slot[f.primary], q))
+            st = len(s.shares); s.shares.append((fl, src, snk, classes)); n = len(con)
+            names = ','.join(f'p{z}_{js[0]}' if legs else f'x{z}_{js[0]}' for legs, js in fl)
+            lines.append(f'if {" or ".join(tests)}:')
+            lines.append(f' {names},=SHARE({st},[{",".join(f"r{z}_{j}" for j in range(n))}],[{",".join(f"c{z}_{j}" for j in range(n))}],H,{{{",".join(K)}}},{{{",".join(Q)}}})')
+            lines += [f' x{z}_{j}=p{z}_{js[0]}*r{z}_{j}' for legs, js in fl if legs for j in js]
+            for f in flows: v = f'v{core.slot[f.primary]}'; lines.append(f'{v}={dict(s.primary)[core.slot[f.primary]]}'); s.done.add(f.primary)
+            for j in range(n):
+                if src[j] >= 0: flowsum[src[j]].append(f'-x{z}_{j}')
+                if snk[j] >= 0: flowsum[snk[j]].append(f'+x{z}_{j}')
+        body = '\n  '.join(lines)
+        d = ','.join(f'0.0 if H[{i}] else {"".join(v) or 0.0}' for i, v in enumerate(flowsum))
+        gross = ','.join('+'.join(x[1:] for x in v) or '0.0' for v in flowsum)
+        gaps = ''.join(f'\n  try: g[{k}]=({a}-{b}){f" if {chr(32).join(" and ".join(path).split(chr(10)))} else None" if path else ""}\n  except ERR: pass' for k, path, a, b, _ in s.sides.values())
+        moving = [n for n in breach if n in core.moving]
+        head = 'def %s(t,y,V,S,H):\n  ' + body
+        s.rhs = compiled(head % 'f' + f'\n  return [{d}]', 'f', SHARE=s.share)
+        s.full = compiled(head % 'f' + f'\n  g=[None]*{len(s.sides)}{gaps}\n  return [{",".join("".join(v) or "0.0" for v in flowsum)}],[{gross}],[{",".join(q for _, q in s.primary)}],g,[{",".join(map(s.name, moving))}]', 'f', SHARE=s.share)
+        s.breach = [(n, float(em.width(X.ref(n), X.const(0.0)))) for n in moving]
+        s.fixed = [(n, core.slot[n], float(em.width(X.ref(n), X.const(0.0)))) for n in breach if n not in core.moving]
+        s.edges = [(i, s.lo[i], 1e-15 * s.scale[i], 1) for i in range(len(s.stocks)) if s.lo[i] > -INF] + [(i, s.hi[i], 1e-15 * s.scale[i], -1) for i in range(len(s.stocks)) if s.hi[i] < INF]
+        s.band = [v[4] for v in s.sides.values()]; s.kind = [k[0] == 'ge' for k in s.sides]; s.S = [False] * len(s.sides)
+        s.H, s.rec, s.te, s.ts, s.solver, s.evals, s.nsteps, s.starts = [0] * len(s.stocks), [], 0.0, 0.0, None, 0, 0, 0
+        s.pending, s.holds = True, not s.sides and not any(core.moves_name(n) for k in sets for f in P.sets[k].flows for n in core.settings(f))
+        s.prates = [i for i, _ in s.primary]; s.tried = 0
+    def name(s, n):
+        core = s.core
+        if n == 't': return 't'
+        return f'v{core.slot[n]}' if n in core.moving else f'V[{core.slot[n]}]'
+    def share(s, st, r, c, H, K, Q):
+        s.core.count['share'] = s.core.count.get('share', 0) + 1
+        return Share(s.shares[st], r, c, H, K, Q).solve(s.core.notes)
+    def f(s, t, y):
+        s.evals += 1
+        try: return np.array(s.rhs(t, y.tolist(), s.core.V, s.S, s.H))
+        except ERR: return np.full(len(y), np.nan)
+    def on_bound(s, i, v):
+        lo, hi, w = s.lo[i], s.hi[i], F * s.scale[i]
+        return (1 if v <= lo + max(w, F * abs(lo)) else 0) | (2 if hi < INF and v >= hi - max(w, F * abs(hi)) else 0)
+    def decide(s, t, y):
+        """The stocks held on a bound and the side of each switch, just after t."""
+        V, S = s.core.V, s.S
+        near = [s.on_bound(i, v) for i, v in enumerate(y)]
+        y = [(s.lo[i] if h & 1 else s.hi[i]) if h else v for i, (h, v) in enumerate(zip(near, y))]
+        s.H = H = list(near); seen = set()
+        for turn in range(400):
+            try: d, gross, x, g, b = s.full(t, y, V, S, H)
+            except ERR as e: raise SimulationError(f'a rate has no value at {t}: {e}', kind='evaluation')
+            out = [i for i, h in enumerate(H) if h and (h == 1 and d[i] > 1e-12 * gross[i] or h == 2 and d[i] < -1e-12 * gross[i])]
+            back = [i for i, h in enumerate(near) if h and not H[i] and (h & 1 and d[i] < -1e-12 * gross[i] or h & 2 and d[i] > 1e-12 * gross[i])]
+            if out or back:
+                for i in out: H[i] = 0
+                for i in back: H[i] = near[i]
+                key = tuple(H), tuple(S)
+                if key not in seen: seen.add(key); continue
+            wrong = [k for k, v in enumerate(g) if v is not None and abs(v) > s.band[k] * 2 + 1e-300 and (v > 0) != S[k]]
+            if not wrong:
+                close = [k for k, v in enumerate(g) if v is not None and abs(v) <= s.band[k] * 2 + 1e-300]
+                if not close: break
+                h = 1e-5; z = [v + (0.0 if H[i] else d[i] * h) for i, v in enumerate(y)]
+                try: g2 = s.full(t + h, z, V, S, H)[3]
+                except ERR: g2 = g
+                for k in close:
+                    move = 0.0 if g2[k] is None else g2[k] - g[k]
+                    want = s.kind[k] if abs(move) <= 1e-9 * s.band[k] + 1e-300 else move > 0
+                    if want != S[k]: wrong.append(k)
+                if not wrong: break
+            key = tuple(H), tuple(S), tuple(wrong)
+            if key in seen:
+                s.core.notes['a switch with no side: rest'] = s.core.notes.get('a switch with no side: rest', 0) + 1
+                if turn > 60: break
+            seen.add(key)
+            for k in wrong: S[k] = not S[k]
+        for n, w, v in [(n, w, v) for (n, w), v in zip(s.breach, b)] + [(n, w, V[i]) for n, i, w in s.fixed]:
+            if v < -w: s.core.t = t; raise SimulationError(f'{n} = {v} is below zero at {t}', kind='bad_setting')
+        return y, d
+    def start(s, t, y):
+        s.starts += 1
+        y, d = s.decide(t, y)
+        d = [0.0 if h else v for h, v in zip(s.H, d)]
+        s.y0, s.pending = y, False
+        if s.holds: s.solver = None; s.line = Line(t, y, d); s.ts = s.te = t; return
+        atol = s.core.atol * s.scale
+        # The first step tried is the time to the first bound at these rates; the error control cuts it.
+        first = min([s.core.horizon - t] + [(s.lo[i] - y[i]) / v if v < 0 else (s.hi[i] - y[i]) / v for i, v in enumerate(d) if v])
+        first = min(max(first, 1e-6), s.core.horizon - t) or None
+        s.solver = DOP853(s.f, t, np.array(y), s.core.horizon, rtol=s.core.rtol, atol=atol, first_step=first)
+        s.ts = s.te = t; s.tried = 0
+    def stiff(s):
+        """Whether stability holds the step: h times the largest growth of the rates (three power iterations)."""
+        m, s.tried = s.solver, s.tried + 1
+        if s.tried % 20 or not isinstance(m, DOP853): return False
+        v = np.random.default_rng(0).standard_normal(len(m.y))
+        for _ in range(3):
+            v = 1e-7 * v / (np.linalg.norm(v) + 1e-300); w = (s.f(m.t, m.y + v * s.scale) - m.f) / s.scale; rho, v = np.linalg.norm(w) / 1e-7, w
+        return (m.t - m.t_old) * rho > 3
+    def next(s):
+        """The next step, cut at its first event."""
+        core, H = s.core, s.core.horizon
+        s.close(s.te)
+        if s.pending: s.start(s.te, s.at(s.te) if s.rec or s.te else [core.V[i] for i in s.slots])
+        s.nsteps += 1
+        if s.solver is None:
+            line, end = s.line, H
+            for i, v in enumerate(line.d.tolist()):
+                b = s.lo[i] if v < 0 else s.hi[i] if v > 0 else INF
+                if abs(b) < INF: end = min(end, max(line.t + (b - float(line.y[i])) / v, math.nextafter(line.t, INF)))
+            s.ts, s.te, s.sol, s.rec_open = line.t, end, line, True
+            s.pending = end < H; return
+        if s.stiff():
+            q = s.solver; s.core.count['stiff'] = s.core.count.get('stiff', 0) + 1
+            s.solver = Radau(s.f, q.t, q.y, core.horizon, rtol=s.core.rtol, atol=s.core.atol * s.scale)
+        m = s.solver.step()
+        if s.solver.status == 'failed': raise SimulationError(f'integration failed at {s.solver.t}: {m}', kind='integration_failed')
+        s.ts, s.te, s.sol, s.rec_open = float(s.solver.t_old), float(s.solver.t), s.solver.dense_output(), True
+        a = s.ts
+        seen = [s.margins(a)]
+        for q in (0.25, 0.5, 0.75, 1.0):
+            b = s.ts + q * (s.te - s.ts) if q < 1 else s.te
+            seen.append(s.margins(b))
+            if seen[-1] is None or min(seen[-1]) < 0:
+                s.te, s.pending = s.locate(a, b), True; return
+            a = b
+        if seen[0] is None: return
+        # A guard that dips between the samples: the quartic through them shows where to look.
+        m = np.array(seen); m[~np.isfinite(m)] = 1.0; g = QUARTIC @ m; u, v, w = g[:-2], g[1:-1], g[2:]
+        bend = u - 2 * v + w + 1e-300; at = (u - w) / (2 * bend)
+        for q in sorted((FINE[1:-1, None] + at / 64)[(v <= u) & (v <= w) & (v - (u - w) ** 2 / (8 * bend) < 0)].tolist()):
+            b = s.ts + q * (s.te - s.ts)
+            if b > s.ts and s.wrong(b):
+                s.te, s.pending = s.locate(s.ts + math.floor(q * 4) / 4 * (s.te - s.ts), b), True; return
+    def margins(s, t):
+        """How far each guard of the present step is from its change at t (below zero: past it), or None."""
+        y, H = s.sol(t).tolist(), s.H
+        try: d, gross, x, g, b = s.full(t, y, s.core.V, s.S, H)
+        except ERR: return None
+        return ([INF] + [INF if H[i] else (y[i] - e) * sign + w for i, e, w, sign in s.edges]
+                + [1e-11 * gross[i] + (-d[i] if h == 1 else d[i]) for i, h in enumerate(H) if h in (1, 2)]
+                + [INF if v is None or v != v else (v if side else -v) + 1e-6 * w + 1e-300 for v, side, w in zip(g, s.S, s.band)]
+                + [v + w for (n, w), v in zip(s.breach, b)])
+    def wrong(s, t):
+        m = s.margins(t); return m is None or min(m) < 0
+    def locate(s, a, b):
+        s.core.count['located'] = s.core.count.get('located', 0) + 1
+        while True:
+            m = 0.5 * (a + b)
+            if m <= a or m >= b or b - a < 1e-13 * b: return b
+            if s.wrong(m): b = m
+            else: a = m
+    def close(s, t):
+        """Keep the present step up to t in the record."""
+        if s.rec_open and t > s.ts: s.rec.append((s.ts, t, s.sol, list(s.S), list(s.H)))
+        s.rec_open = False
+    rec_open = False
+    def at(s, t): return s.sol(t).tolist() if s.te > s.ts or s.rec else list(s.y0)
+    def rates(s, t, y): return s.full(t, y, s.core.V, s.S, s.H)[2]
+    def restart(s, t):
+        """A moment at t changed what the component reads."""
+        s.close(t); s.start(t, [s.core.V[i] for i in s.slots]); s.te = s.ts = t; s.sol = Line(t, s.y0, [0.0] * len(s.y0))
+
+class Occ:
+    __slots__ = ('id', 'kind', 'base', 'step', 'number', 'member', 'event')
+
+class Core:
+    def __init__(s, program, conf):
+        global F
+        s.conf, s.notes, s.count = conf, {}, {}
+        s.R = R = Run(Plan.of(program, conf)); s.start_env = R.start(); R.check(); s.P = P = R.plan
+        s.units, s.horizon = P.units, P.horizon; F = P.units.comparisons.factor
+        s.rtol, s.atol, s.crossing = P.numerics.rtol, P.numerics.atol_factor, P.numerics.crossing
+        if P.solvers: raise NotCovered('declared solver')
+        P.triggers, P.checks, P.asserts, P.rankings, P.sets  # they bind names, so before the values
+        s.slot, s.names, s.V, s.bounds, s.node, s.dyn, s.dist = {}, [], [], [], {}, {}, dict(P.distributions)
+        s.occs, s.of = {}, {}
+        s.add('t', 0.0)
+        for name, v in P.values.items():
+            i = s.add(name, R.env.get(name, BAD), R.bounds.get(name))
+            c = P.collections.get(name)
+            if c is not None:
+                if c.dynamic: s.members(c, i)
+                elif c.op == 'at': raise NotCovered('keyed read')
+                else: s.node[name] = c.formula()
+            elif v.kind == 'described': s.V[i] = R.chance.described(name)
+            elif v.kind == 'changed': s.V[i] = 0.0
+            elif v.kind == 'formula' or (v.kind == 'rate' and v.node is not None): s.node[name] = v.read_node()
+        s.flowing = {n for k in P.sets for n in k.stores}
+        s.moving = {'t'} | s.flowing | {f.primary for f in P.flows.values()}
+        s.primary = {f.primary: f.name for f in P.flows.values()}
+        s.order, s.kept_cone = [], {}
+        done = set()
+        for name in s.node:
+            stack = [(name, iter(sorted(X.names(s.node[name]))))]
+            if name in done: continue
+            done.add(name)
+            while stack:
+                n, it = stack[-1]
+                for m in it:
+                    if m in s.node and m not in done: done.add(m); stack.append((m, iter(sorted(X.names(s.node[m]))))); break
+                else:
+                    stack.pop(); s.order.append(n)
+                    if not s.moving.isdisjoint(X.names(s.node[n])): s.moving.add(n)
+        s.rank = {n: i for i, n in enumerate(s.order)}; s.readers = {}
+        for n in s.order:
+            for m in X.names(s.node[n]): s.readers.setdefault(m, []).append(n)
+        s.em = Emit(s, s.vname)
+        s.code = {n: s.em(s.node[n]) for n in s.order}
+        s.f = dict(zip((s.slot[n] for n in s.order), compiled('F=[' + ',\n'.join(f'lambda V: {s.code[n]}' for n in s.order) + ']', 'F')))
+        s.everything = s.bulk(s.order); s.refresh = s.bulk([n for n in s.order if n in s.moving])
+        s.down = {}
+        for n in s.order:
+            if n not in s.moving: s.eval(s.slot[n])
+        s.components(); s.all = [(c, True) for c in s.comps]; s.V0 = None
+        s.t, s.heap, s.number, s.log, s.trace, s.kinds, s.gates, s.awaiting = 0.0, [], 0, [], [], {}, [], []
+        s.dirty, s.old, s.failure, s.owner, s.moments, s.rounds = set(), {}, None, '', 0, 0
+        s.changed_of = {s.slot[a]: s.slot[b] for a, b in P.changed_of.items()}
+        s.trig = []
+        for tr in P.triggers:
+            for name, _ in tr.captures: s.add(name, BAD)
+            s.trig.append(dict(tr=tr, armed=True, at=None, n=0, body=None))
+        s.conds = [tr['tr'].test for tr in s.trig]
+        for tr in s.trig:
+            tr['when'] = None
+            if tr['tr'].reset and tr['tr'].reset[0] == 'when': tr['when'] = len(s.conds); s.conds.append(tr['tr'].reset[1])
+        s.first_check = len(s.conds); s.conds += [c[2] for c in P.checks]; s.watchers = {}
+    def add(s, name, value, bounds=None):
+        s.slot[name] = len(s.V); s.names.append(name); s.V.append(value); s.bounds.append(bounds or (-INF, INF)); return len(s.V) - 1
+    def vname(s, n):
+        if n in s.P.draws: return f'DRAW({n!r})'
+        if n not in s.slot: s.late(n)
+        return f'V[{s.slot[n]}]'
+    def late(s, n):
+        c = s.P.collections.get(n)
+        if c is None or not c.dynamic: raise NotCovered(f'a {s.P.values[n].kind} that an event brings' if n in s.P.values else f'the name {n}')
+        s.members(c, s.add(n, BAD))
+    def members(s, c, i):
+        # A reduction of the occurrences of an event: a held number, set when one starts or changes.
+        if c.keep or c.by or c.op == 'at' or len(c.steps) > 1 or c.source[0] != 'occurrences': raise NotCovered(f'read of members that change ({c.op}, {c.source[0]}{", where" if c.keep else ""}{", by" if c.by else ""})')
+        s.dyn.setdefault(c.source[1:], []).append((c, i)); s.V[i] = s.reduced(c)
+    def reduced(s, c):
+        mine = s.occs.get(c.source[1:], ()); op = c.op
+        if op == 'count': return len(mine)
+        if op == 'latest': return s.V[mine[-1].base + len(mine[-1].kind['event'].params)] if mine else BAD
+        got = [s.V[o.base + o.kind['at'][o.kind['prefix'] + c.steps[0]]] for o in mine]
+        if op in ('min', 'max') and not got: return BAD
+        return {'sum': math.fsum, 'min': min, 'max': max, 'any': any, 'all': all}[op](got)
+    def moves(s, node): return not s.moving.isdisjoint(X.names(node))
+    def moves_name(s, n): return any(m in s.moving for m in s.cone(n))
+    def scale(s, name): return s.R.own_scale(name)
+    def cone(s, n):
+        """What a name reads through formulas, each after what it reads, the name last."""
+        found = s.kept_cone.get(n)
+        if found is None:
+            seen, out = set(), []
+            def go(m):
+                if m in seen: return
+                seen.add(m)
+                if m in s.node:
+                    for q in sorted(X.names(s.node[m])): go(q)
+                out.append(m)
+            go(n); found = s.kept_cone[n] = out
+        return found
+    def settings(s, f):
+        P = s.P; found = []
+        for c in P.flows[f].connections:
+            found += [x for x in (c.request, c.capacity) if x]
+            for side, e in (('outflow', c.source), ('inflow', c.sink)):
+                if e is not None: found += [x for x in (P.ends[e, side].request, P.ends[e, side].capacity) if x]
+        return found
+    def bulk(s, names): return compiled('def f(V):\n  pass' + guarded((f'V[{s.slot[n]}]', s.code[n]) for n in names), 'f')
+    def eval(s, i):
+        try: s.V[i] = s.f[i](s.V)
+        except ERR: s.V[i] = BAD
+    def dependents(s, i):
+        found = s.down.get(i)
+        if found is None:
+            seen, todo = set(), [s.names[i]]
+            while todo:
+                for n in s.readers.get(todo.pop(), ()):
+                    if n not in seen: seen.add(n); todo.append(n)
+            found = s.down[i] = [(s.slot[n], s.f[s.slot[n]]) for n in sorted(seen, key=s.rank.__getitem__)]
+        return found
+    def components(s):
+        P = s.P; home = {}
+        for k, c in enumerate(P.sets):
+            for n in c.stores: home[n] = k
+            for f in c.flows: home[P.flows[f].primary] = k
+        up = list(range(len(P.sets)))
+        def root(k):
+            while up[k] != k: k = up[k]
+            return k
+        before = {}
+        for k, c in enumerate(P.sets):
+            for f in c.flows:
+                for n in s.settings(f):
+                    for m in s.cone(n):
+                        if m in home and home[m] != k:
+                            up[root(home[m])] = root(k)
+                            if m not in s.flowing: before.setdefault(k, set()).add(home[m])
+        groups, order, seen = {}, [], {}
+        def visit(k):
+            if seen.get(k) == 1: raise NotCovered('rates of sets that read each other')
+            if k in seen: return
+            seen[k] = 1
+            for q in sorted(before.get(k, ())): visit(q)
+            seen[k] = 2; order.append(k)
+        for k in range(len(P.sets)): visit(k)
+        for k in order: groups.setdefault(root(k), []).append(k)
+        s.comps = [Comp(s, g) for g in groups.values()]
+    # ---- the state
+    def write(s, i, v):
+        V = s.V; s.old.setdefault(i, V[i]); V[i] = v; s.log.append((s.t, i, v)); s.dirty.add(i)
+        for j, f in s.down.get(i) or s.dependents(i):
+            try: V[j] = f(V)
+            except ERR: V[j] = BAD
+        for c, k in s.of.get(i, ()): s.write(k, s.reduced(c))
+    def level(s, t, comps):
+        V = s.V; V[0] = t
+        for c, rates in comps:
+            y = c.at(t)
+            for i, v in zip(c.slots, y): V[i] = v
+            if rates:
+                for i, v in zip(c.prates, c.rates(t, y)): V[i] = v
+    # ---- expressions and statements of an event
+    def fn(s, node, kind=None):
+        def name(n):
+            if kind is not None and n.startswith(kind['prefix']):
+                return f'V[b+{kind["at"][n]}]' if n in kind['at'] else f'({em(kind["formula"][n])})' if n in kind['formula'] else s.vname(n)
+            return s.vname(n)
+        em = Emit(s, name)
+        return compiled(f'f=lambda V,b: {em(node)}', 'f', DRAW=s.draw)
+    def bound(s, e, scope, origin, kind): return s.fn(s.P.bound(e, scope, origin), kind)
+    def draw(s, name, eligible=None):
+        d = s.P.draws[name]; owner = s.owner or d.owner
+        dist = d.source if not isinstance(d.source, str) else s.dist[d.source]
+        v = s.R.chance.value(dist, f'{d.site}|{owner}', eligible, d.site)
+        s.trace.append(('draw', s.t, d.site, owner)); return v
+    def target(s, path, scope, origin, kind):
+        q = s.P.resolved(path, scope, origin)
+        if q[0] != 'value': raise NotCovered(f'assignment to {q[0]}')
+        if kind and q[1] in kind['at']: return None, kind['at'][q[1]], q[1]
+        if q[1] in s.node: raise NotCovered('a number in place of a formula')
+        return s.slot[q[1]], 0, q[1]
+    def put(s, i, name, v):
+        lo, hi = s.bounds[i]
+        if v.__class__ in (float, int) and not lo <= v <= hi:
+            e = lo if v < lo else hi
+            if abs(v - e) > F * max(s.scale(name), abs(v), abs(e)): raise SimulationError(f'{name} = {v} is outside its range at {s.t}', kind='outside_range')
+            v = float(e)
+        s.write(i, v)
+    def body(s, statements, scope, kind):
+        """Statements as closures over the base of their occurrence."""
+        out = []
+        for q in statements:
+            if isinstance(q, p.Assign):
+                if isinstance(q.value, Distribution):
+                    name = s.P.resolved(q.target, scope, q.origin)[1]
+                    def do(b, name=name, v=q.value):
+                        s.dist[name] = v; s.R.put(name, v)
+                        for n in s.P.described_of.get(name, ()): s.write(s.slot[n], s.R.chance.described(n))
+                    out.append(do); continue
+                if isinstance(q.value, Formula): raise NotCovered('a formula that a stage installs')
+                if isinstance(q.value, (p.Priority, p.Proportional)): raise NotCovered('an allocation that a stage sets')
+                i, off, name = s.target(q.target, scope, q.origin, kind); f = s.bound(q.value, scope, q.origin, kind)
+                def do(b, i=i, off=off, name=name, f=f, op=q.op):
+                    v = f(s.V, b); k = b + off if i is None else i
+                    if op != '=': v = s.V[k] + v if op == '+=' else s.V[k] - v
+                    s.put(k, name, v)
+            elif isinstance(q, p.Move):
+                a, b_ = s.target(q.source, scope, q.origin, kind), s.target(q.destination, scope, q.origin, kind); f = s.bound(q.amount, scope, q.origin, kind)
+                def do(b, a=a, c=b_, f=f, origin=q.origin):
+                    v = float(f(s.V, b))
+                    if not 0 <= v < INF: raise SimulationError(f'a move takes a finite amount, not {v}', kind='bad_amount')
+                    s.moves_.append(('move', s.t, origin, s.owner))
+                    i, j = (b + e[1] if e[0] is None else e[0] for e in (a, c))
+                    if i != j and v: s.put(i, a[2], s.V[i] - v); s.put(j, c[2], s.V[j] + v)
+            elif isinstance(q, p.Start):
+                point = s.P.resolved(q.event, scope, q.origin); fs = [s.bound(e, scope, q.origin, kind) for e in q.args]
+                if point[0] == 'many':
+                    en = point[1]
+                    tests = [n and s.fn(n, kind) for n in en.tests]; keys = [s.fn(X.ref(k), kind) if isinstance(k, str) else (lambda V, b, k=k: k) for k in en.keys]
+                    who = lambda b, en=en, tests=tests, keys=keys: [en.points[k][1:] for _, k in sorted((float(keys[k](s.V, b)), k) for k in range(len(en.points)) if tests[k] is None or tests[k](s.V, b))]
+                elif point[0] == 'event': who = lambda b, z=(point[1:3],): z
+                else: raise NotCovered(f'a start of {point[0]}')
+                def do(b, who=who, fs=fs):
+                    args = [f(s.V, b) for f in fs]; args = [float(a) if a.__class__ is int else a for a in args]
+                    s.starting += [(*w, args) for w in who(b)]
+            elif isinstance(q, p.If):
+                f, a, c = s.bound(q.test, scope, q.origin, kind), s.body(q.then, scope, kind), s.body(q.orelse, scope, kind)
+                def do(b, f=f, a=a, c=c):
+                    for g in a if f(s.V, b) else c: g(b)
+            else:
+                cases = [(c.guard and s.bound(c.guard, scope, c.origin, kind), c.member, s.body(c.body, scope, kind)) for c in q.cases]
+                node = s.P.bound(q.selector, scope, q.origin); f = s.fn(node, kind); other = s.body(q.orelse, scope, kind)
+                drawn = node.name if isinstance(node, X.Ref) and node.name in s.P.draws else None
+                def do(b, cases=cases, f=f, other=other, drawn=drawn):
+                    ok = [c for c in cases if c[0] is None or c[0](s.V, b)]
+                    if drawn:
+                        d = s.P.draws[drawn].source; d = s.dist[d] if isinstance(d, str) else d
+                        barred = {c[1] for c in cases} - {c[1] for c in ok}; allowed = [m for m in d.outcomes if m not in barred]
+                        v = s.draw(drawn, allowed) if allowed else None
+                    else: v = f(s.V, b)
+                    for g in next((c[2] for c in ok if c[1] == v), other): g(b)
+            out.append(do)
+        return out
+    def execute(s, body, b, owner):
+        s.starting, s.moves_, s.owner, s.old = [], [], owner, {}
+        for g in body: g(b)
+    def commit(s):
+        s.trace += s.moves_
+        for i, v in list(s.old.items()):
+            j = s.changed_of.get(i)
+            if j is not None and (v.__class__ is not s.V[i].__class__ or v != s.V[i]): s.write(j, s.t)
+        for m, e, args in s.starting: s.register(m, e, args)
+        s.owner = ''
+    # ---- occurrences
+    def kind_of(s, member, event, args, index):
+        P = s.P; before = len(P.values)
+        made = P.occurrence(member, event, index, args, s.t, read_entry=lambda n, scope: s.V[s.slot[n]])
+        if made.flows: raise NotCovered('flows of an event')
+        if made.references: raise NotCovered('a reference to an occurrence')
+        new = [n for n in islice(P.values, before, None) if n.startswith(made.id + '.')]
+        k = dict(prefix=made.id + '.', at={}, formula={}, scope=made.scope, event=made.event, made=made, initial=[], steps=None)
+        for n in new:
+            if P.values[n].kind == 'formula': k['formula'][n] = P.values[n].node
+            else: k['at'][n] = len(k['at'])
+        for n in made.initial[len(made.event.params) + 3:]:
+            if n not in P.values: raise NotCovered('a distribution of an occurrence')
+            v = P.values[n]; k['initial'].append((k['at'][n], s.fn(v.node, k), [q and s.fn(q, k) for q in (v.lower, v.upper)]))
+        k['steps'] = [(step, s.fn(P.bound(step.delay, made.scope, step.origin), k), step.guard and s.fn(P.bound(step.guard, made.scope, step.origin), k),
+                       s.body(step.body, made.scope, k), any(m in s.primary for n in X.names(P.bound(step.delay, made.scope, step.origin)) for m in s.cone(n)))
+                      if isinstance(step, p.After) else (step, P.bound(step.test, made.scope, step.origin)) for step in made.event.steps]
+        k['tail'] = [n[len(made.id):] for n in k['at']]
+        return k
+    def register(s, member, event, args):
+        key = member, event; mine = s.occs.setdefault(key, []); entity = tuple(a for a, q in zip(args, s.P.events[key][3].params) if isinstance(q.type, p.EntityType))
+        limit = s.conf.limits
+        if len(mine) >= limit.max_occurrences: raise SimulationError(f'{key}: max_occurrences', kind='occurrence_limit')
+        k = s.kinds.get((key, entity))
+        if k is None: k = s.kinds[key, entity] = s.kind_of(member, event, args, len(mine))
+        o = Occ(); o.id, o.kind, o.base, o.number, o.member, o.event = f'{member}.{event}#{len(mine)}', k, len(s.V), s.number, member, event
+        s.number += 1; mine.append(o); V, t, b = s.V, s.t, o.base
+        s.names += [o.id + tail for tail in k['tail']]; V.extend([BAD] * len(k['tail'])); s.bounds.extend([(-INF, INF)] * len(k['tail']))
+        for i, v in enumerate([*args, t, False, True]): V[b + i] = v
+        for i, f, (lo, hi) in k['initial']:
+            v = f(V, b); V[b + i] = v
+            if lo or hi: s.bounds[b + i] = (lo(V, b) if lo else -INF, hi(V, b) if hi else INF)
+        s.log += [(t, b + i, V[b + i]) for i in range(len(k['tail']))]
+        s.trace.append(('start', t, k['event'].origin, o.id))
+        for c, i in s.dyn.get(key, ()):
+            s.write(i, s.reduced(c))
+            if c.steps:
+                if c.steps[0] not in [n[1:] for n in k['tail']]: raise NotCovered('a projection of a formula of an occurrence')
+                s.of.setdefault(b + k['tail'].index('.' + c.steps[0]), []).append((c, i))
+        s.again = True; s.reach(o, 0)
+    def reach(s, o, step):
+        o.step = step; steps = o.kind['steps']
+        if step >= len(steps):
+            s.write(o.base + len(o.kind['event'].params) + 1, True); s.write(o.base + len(o.kind['event'].params) + 2, False)
+            s.trace.append(('finish', s.t, o.kind['event'].origin, o.id)); s.again = True; return
+        if len(steps[step]) == 2: s.gates.append(o); s.again = True; return
+        if steps[step][4]: s.awaiting.append(o)
+        else: s.schedule(o)
+    def schedule(s, o):
+        s.owner = o.id; v = o.kind['steps'][o.step][1](s.V, o.base)
+        if not 0 <= v < INF: raise SimulationError(f'the delay of {o.id} is {v}', kind='bad_duration')
+        heapq.heappush(s.heap, (float(rational(s.t) + rational(v)), o.number, o))
+    def stage(s, o):
+        step, _, guard, body, _ = o.kind['steps'][o.step]; s.owner = o.id
+        ran = guard is None or guard(s.V, o.base)
+        s.execute(body if ran else (), o.base, o.id)
+        if ran: s.trace.append(('commit', s.t, step.origin, o.id))
+        s.commit(); s.reach(o, o.step + 1)
+    # ---- a moment
+    def settle(s):
+        dirty, s.dirty = s.dirty, set()
+        hit = [c for c in s.comps if not dirty.isdisjoint(c.reads) or not dirty.isdisjoint(c.slots)]
+        for c in hit: c.restart(s.t)
+        if hit: s.level(s.t, [(c, True) for c in hit]); s.refresh(s.V)
+        waiting, s.awaiting = s.awaiting, []
+        for o in waiting: s.schedule(o)
+    def moment(s, setup=False):
+        s.moments += 1; opening, t = True, s.t
+        if setup:
+            s.execute(s.body(s.P.program.setup, None, None), 0, ''); s.commit(); s.dirty |= set(range(len(s.V)))
+            s.again = False; s.settle(); s.conditions()
+        n = 0
+        while True:
+            queue = []
+            while s.heap and s.heap[0][0] <= (t + s.crossing if opening else t): queue.append(heapq.heappop(s.heap))
+            if not queue and not opening and not s.again: break
+            if not queue and opening and setup and not s.again: break
+            n += 1; s.rounds += 1; opening = s.again = False
+            if n > s.conf.limits.max_rounds: raise SimulationError(f'more than {n} rounds at {t}', kind='round_limit')
+            for _, _, o in sorted(queue, key=lambda q: q[1]): s.stage(o)
+            s.settle(); s.conditions()
+    def watcher(s):
+        """The answers of every watched condition and gate, and the side of each comparison in them."""
+        key = tuple(id(o) for o in s.gates); found = s.watchers.get(key)
+        if found is None:
+            atoms, codes, cone, seen = {}, [], [], set()
+            for node, kind, b in [(n, None, 0) for n in s.conds] + [(o.kind['steps'][o.step][1], o.kind, o.base) for o in s.gates]:
+                def name(n, kind=kind, b=b):
+                    if kind and n in kind['at']: return f'V[{b + kind["at"][n]}]'
+                    return s.vname(n)
+                codes.append(Emit(s, name, atoms=atoms)(node))
+                for n in X.names(node):
+                    for m in s.cone(n):
+                        if m not in seen: seen.add(m); cone.append(m)
+            comps = [(c, any(s.names[i] in seen for i in c.prates)) for c in s.comps]
+            comps = [(c, r) for c, r in comps if r or not seen.isdisjoint(c.stocks)]
+            fresh = s.bulk([n for n in cone if n in s.node and n in s.moving])
+            f = compiled(f'def f(V):\n  a=[None]*{len(codes)}' + guarded((f'a[{i}]', c) for i, c in enumerate(codes)) + '\n  return a', 'f')
+            # A comparison that nothing moves cannot change between moments.
+            g = compiled(f'def f(V):\n  a=[None]*{len(atoms)}' + ''.join(f'\n  try: a[{i}]=sg({a},{b},{w})\n  except ERR: pass' for i, (a, b, w) in enumerate(atoms)) + '\n  return a', 'f')
+            found = f, g, fresh, comps
+            if len(s.watchers) > 50: s.watchers.clear()
+            s.watchers[key] = found
+        return found
+    def conditions(s):
+        ans = s.watcher()[0](s.V); fires, t = [], s.t
+        def value(k):
+            if ans[k] is BAD: raise SimulationError(f'a condition has no value at {t}', kind='evaluation')
+            return ans[k]
+        for k, tr in enumerate(s.trig):
+            if not tr['armed']:
+                reset = tr['tr'].reset
+                tr['armed'] = not value(k) if reset is None else value(tr['when']) if reset[0] == 'when' else t >= tr['at'] - s.crossing
+            if tr['armed'] and value(k): fires.append((k, tr))
+        n = len(s.conds); ready = [o for o, a in zip(s.gates, ans[n:]) if a is True]
+        for k in range(s.first_check, n):
+            if not value(k): raise SimulationError(f'{s.P.checks[k - s.first_check][0]} does not hold at {t}', kind='assertion')
+        for k, tr in fires:
+            c = tr['tr']; tr['n'] += 1; owner = f'{c.key}!{tr["n"]}'; s.owner = owner
+            if tr['body'] is None: tr['body'] = s.body(c.body, c.scope, None); tr['caps'] = [(s.slot[n], s.fn(q)) for n, q in c.captures]; tr['after'] = c.reset and c.reset[0] == 'after' and s.fn(c.reset[1])
+            for i, f in tr['caps']: s.write(i, f(s.V, 0))
+            s.execute(tr['body'], 0, owner); tr['armed'] = False
+            if tr['after']: tr['at'] = float(rational(t) + rational(tr['after'](s.V, 0)))
+            s.trace.append(('fire', t, c.origin, c.member)); s.again = True; s.commit()
+        for o in ready: s.gates.remove(o); s.trace.append(('release', t, o.kind['event'].origin, o.id)); s.reach(o, o.step + 1)
+    def advance(s):
+        """The next moment: the agenda, or the first change of an answer that something waits for."""
+        known = min([s.horizon] + ([s.heap[0][0]] if s.heap else []) + [tr['at'] for tr in s.trig if not tr['armed'] and tr['at'] is not None and tr['at'] > s.t])
+        f, g, fresh, comps = s.watcher(); V, at = s.V, s.t
+        n = len(s.conds)
+        want = {k: True for k, tr in enumerate(s.trig) if tr['armed']} | {tr['when']: True for tr in s.trig if not tr['armed'] and tr['when'] is not None}
+        want |= {k: False for k, tr in enumerate(s.trig) if not tr['armed'] and tr['tr'].reset is None} | {k: False for k in range(s.first_check, n)}
+        want |= {n + i: True for i in range(len(s.gates))}
+        want = [(k, v) for k, v in want.items()]
+        def look(t): s.level(t, comps); fresh(V); return g(V)
+        def flips(): a = f(V); return any(a[k] is v for k, v in want)
+        sides = look(at) if at else g(V)
+        while True:
+            for c in s.comps:
+                while c.te <= at: c.next()
+            end = min(min([c.te for c in s.comps], default=INF), known); a = at
+            for q in (0.25, 0.5, 0.75, 1.0):
+                b = at + q * (end - at) if q < 1 else end
+                while True:
+                    now = look(b); moved = [i for i, (x, y) in enumerate(zip(sides, now)) if x != y]
+                    if not moved: break
+                    lo, hi, new = a, b, now
+                    while True:  # the first change of a side in (a, b]
+                        m = 0.5 * (lo + hi)
+                        if m <= lo or m >= hi or hi - lo < 1e-13 * hi: break
+                        z = look(m)
+                        if z != sides: hi, new = m, z
+                        else: lo = m
+                    look(hi); s.count['sides'] = s.count.get('sides', 0) + 1
+                    if flips(): return known if hi >= known - s.crossing else hi
+                    a, sides = hi, new
+                    if hi >= b: break
+                a = b
+            if flips(): return end
+            if end >= known: return known
+            at = end
+    def run(s):
+        began = time.process_time()
+        try:
+            s.V0 = list(s.V); s.moment(True)
+            while s.t < s.horizon:
+                s.t = s.advance(); s.level(s.t, s.all); s.refresh(s.V); s.moment()
+        except (SimulationError, *ERR) as e: s.failure = e
+        for c in s.comps:
+            if c.rec_open: c.close(min(s.t, c.te))
+        s.cpu = time.process_time() - began
+        return s
+    def reader(s, names, times):
+        """The values of names at times: the writes so far, the dense output, then every formula."""
+        V, k, out, kept = [*s.V0, *[BAD] * (len(s.V) - len(s.V0))], 0, [], s.V
+        s.V = V; idx = [s.slot[n] for n in names]
+        starts = [[r[0] for r in c.rec] for c in s.comps]
+        for t in times:
+            while k < len(s.log) and s.log[k][0] <= t: V[s.log[k][1]] = s.log[k][2]; k += 1
+            V[0] = t; s.everything(V)
+            for c, st in zip(s.comps, starts):
+                if not c.rec: continue
+                r = c.rec[max(0, bisect_right(st, t) - 1)]; y = r[2](t).tolist(); c.S, c.H = r[3], r[4]
+                for i, v in zip(c.slots, y): V[i] = v
+                for i, v in zip(c.prates, c.rates(t, y)): V[i] = v
+            s.everything(V); out.append([V[i] for i in idx])
+        s.V = kept; return out
+
+# ---- harness: one timing model on the core and on the engine
+if __name__ == '__main__':
+    import warnings; warnings.simplefilter('ignore')
+    from tools import verify
+    from napkin.engine import run as engine_run
+    from napkin.engine.timeline.record import Reader
+    from napkin.program.record import Unavailable
+    NAME = 'juneau'
+    case = next(x for x in verify.cases('timing') if x.name == 'timing:' + NAME)
+    model = verify._model(case); conf = verify._configuration(model, case, verify._keys(model, case)); program = model.program
+    for turn in range(2):
+        t0 = time.process_time(); C = Core(program, conf); C.run(); t1 = time.process_time()
+        rec = engine_run(program, conf); t2 = time.process_time()
+        print(f'core {t1 - t0:.2f} s, engine {t2 - t1:.2f} s, failure {C.failure!r}, end {C.t}, moments {C.moments}, rounds {C.rounds}', C.count, C.notes)
+    KINDS = ('fire', 'start', 'finish', 'commit')
+    mine = [e for e in C.trace if e[0] in KINDS]; theirs = [(e.kind, e.t, e.part, e.owner) for e in rec.trace if e.kind in KINDS]
+    print('events', len(mine), len(theirs), 'same order', [(e[0], e[2], e[3]) for e in mine] == [(e[0], e[2], e[3]) for e in theirs],
+          'largest time difference', max((abs(a[1] - b[1]) for a, b in zip(mine, theirs)), default=0))
+    names = [n for n, v in C.P.values.items() if '#' not in n and v.key is not None and '|' not in n]
+    times = [min(C.t, rec.end) * (i + 0.5) / 50 for i in range(50)]
+    got, read, worst = C.reader(names, times), Reader.of(rec, program), []
+    for j, n in enumerate(names):
+        for i, t in enumerate(times):
+            try: b = read.value(C.P.values[n].key, t)
+            except KeyError: break
+            a = got[i][j]
+            if b is None or isinstance(b, Unavailable): continue
+            e = 9e9 if a is BAD else float(a != b) if isinstance(b, (bool, str)) else abs(a - b) / max(C.scale(n), abs(a), abs(b), 1e-300)
+            worst.append((e, n, t))
+    worst.sort(reverse=True); print('values', len(names), 'readings', len(worst), 'names over 1e-8:', len({n for e, n, _ in worst if e > 1e-8})); print(worst[:5])

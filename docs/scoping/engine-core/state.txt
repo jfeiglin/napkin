@@ -1,0 +1,998 @@
+#PART BASE
+import json, time, sys, math, heapq, warnings
+warnings.simplefilter('ignore')
+_c=core_text()
+_c=_c[:_c.index('# ---- harness')]
+import types
+cb=types.ModuleType('cb'); sys.modules['cb']=cb
+exec(compile(_c,'<coreB>','exec'), cb.__dict__)
+import numpy as np
+from napkin.program.canonical import value_bytes, decode
+from napkin.engine.failures import SimulationError
+from napkin.program import parts as p
+BAD, ERR, NotCovered, Line = cb.BAD, cb.ERR, cb.NotCovered, cb.Line
+from scipy.integrate import DOP853, Radau
+from scipy.integrate._ivp.rk import Dop853DenseOutput
+from scipy.integrate._ivp.radau import RadauDenseOutput
+
+class Stop(Exception):
+    def __init__(s, at, owner, hit, next): s.at, s.owner, s.hit, s.next = at, owner, hit, next
+
+def pack_sol(q):
+    if q is None: return None
+    if isinstance(q, Line): return ('line', q.t, q.y, q.d)
+    if isinstance(q, Dop853DenseOutput): return ('dop', q.t_old, q.t, q.y_old, q.F)
+    return ('radau', q.t_old, q.t, q.y_old, q.Q)
+def unpack_sol(d):
+    if d is None: return None
+    if d[0] == 'line': return Line(d[1], d[2], d[3])
+    return (Dop853DenseOutput if d[0] == 'dop' else RadauDenseOutput)(*d[1:])
+DOPK = ('t_old','t','y','f','h_abs','h_previous','y_old','status')
+RADK = ('t_old','t','y','f','h_abs','h_abs_old','error_norm_old','y_old','status','J','jac_factor','current_jac','LU_real','LU_complex','Z')
+def pack_solver(m):
+    if m is None: return None
+    if isinstance(m, DOP853): return ('dop', tuple(getattr(m,k) for k in DOPK), None)
+    return ('radau', tuple(getattr(m,k) for k in RADK), pack_sol(m.sol))
+def unpack_solver(c, d):
+    if d is None: return None
+    kind, vals, sol = d; keys = DOPK if kind=='dop' else RADK
+    v = dict(zip(keys, vals)); core = c.core
+    m = (DOP853 if kind=='dop' else Radau)(c.f, v['t'], v['y'], core.horizon, rtol=core.rtol, atol=core.atol*c.scale, first_step=(core.horizon-v['t']) or None)
+    for k, x in v.items(): setattr(m, k, x)
+    if kind=='radau': m.sol = unpack_sol(sol)
+    return m
+
+class SCore(cb.Core):
+    """Core B with: stages as transactions, breakpoints, edits, a state that is data."""
+    def __init__(s, program, conf, breaks=()):
+        s.breaks, s.tx, s.hits, s.passing, s.start_, s.next = frozenset(breaks), None, 0, 0, 0, ''
+        s.edits, s.done, s.phase, s.begun, s.stopped, s.kind_order, s.ext = [], set(), None, False, None, [], {}
+        super().__init__(program, conf)
+        s.nlink = len(s.V); s.V0 = list(s.V); s.setup_ = None
+    # ---- writes as a transaction
+    def write(s, i, v):
+        V, tx = s.V, s.tx
+        if tx is not None: tx.append((i, V[i]))
+        s.old.setdefault(i, V[i]); V[i] = v; s.log.append((s.t, i, v)); s.dirty.add(i)
+        for j, f in s.down.get(i) or s.dependents(i):
+            if tx is not None: tx.append((j, V[j]))
+            try: V[j] = f(V)
+            except ERR: V[j] = BAD
+        for c, k in s.of.get(i, ()): s.write(k, s.reduced(c))
+    def attempt(s, fn):
+        nlog, ntrace, dirty, dist = len(s.log), len(s.trace), set(s.dirty), dict(s.dist); s.tx = tx = []
+        try: fn()
+        except BaseException as e:
+            if isinstance(e, Stop): e.record = s.record(pause=e)
+            for i, v in reversed(tx): s.V[i] = v
+            draws = [q for q in s.trace[ntrace:] if q[0] == 'draw']
+            del s.log[nlog:]; del s.trace[ntrace:]; s.dirty = dirty
+            if not isinstance(e, Stop): s.trace += draws
+            for n, d in s.dist.items():
+                if dist[n] is not d: s.R.put(n, dist[n])
+            s.dist = dist; raise
+        finally: s.tx = None
+    def late(s, n):
+        super().late(n); i = s.slot[n]; s.log.append((s.t, i, s.V[i])); s.hook(i)
+    def hook(s, i):
+        for key, rows in s.dyn.items():
+            for c, k in rows:
+                if k == i and c.steps:
+                    for o in s.occs.get(key, ()): s.of.setdefault(o.base + o.kind['at'][o.kind['prefix'] + c.steps[0]], []).append((c, i))
+    # ---- breakpoints
+    def hit(s, at, owner, b=None):
+        s.hits += 1
+        if s.hits <= s.passing:
+            for k, (h, name, v) in enumerate(s.edits):
+                if h == s.hits and (b is not None or k not in s.done): s.done.add(k); s.apply_edit(at, owner, name, v)
+            return
+        h, s.hits = s.hits, s.start_
+        raise Stop(at, owner, h, s.next)
+    def apply_edit(s, at, owner, name, v):
+        i = s.slot_of(name); old = s.V[i]; s.trace.append(('edit', s.t, at, owner, name, old, v)); s.put(i, name, v)
+        if name in s.flowing: s.ext[name] = s.ext.get(name, 0.0) + (s.V[i] - old); s.trace.append(('external', s.t, name, s.ext[name]))
+    def slot_of(s, name):
+        i = s.slot.get(name)
+        if i is None:
+            for mine in s.occs.values():
+                for o in mine:
+                    if name.startswith(o.id + '.'): return o.base + o.kind['tail'].index(name[len(o.id):])
+            raise KeyError(name)
+        return i
+    def edit(s, name, v): s.edits.append((s.stopped.hit, name, v))
+    def body(s, statements, scope, kind):
+        out = super().body(statements, scope, kind)
+        if s.breaks and not s.firing:
+            for k, q in enumerate(statements):
+                if q.origin in s.breaks:
+                    def do(b, f=out[k], at=q.origin): s.hit(at, s.owner, b); f(b)
+                    out[k] = do
+        return out
+    firing = False
+    # ---- the moment as a machine whose place is data
+    def stage(s, o):
+        step = o.kind['steps'][o.step][0]; s.start_, s.next = s.hits, step.origin
+        if s.breaks and (step.origin in s.breaks or o.step == 0 and o.kind['event'].origin in s.breaks): s.hit(step.origin, o.id)
+        s.attempt(lambda: super(SCore, s).stage(o))
+    def setup(s):
+        s.execute(s.setup_, 0, ''); s.commit()
+    def moment(s, setup=False):
+        t = s.t; ph = s.phase
+        if ph is None: s.moments += 1; ph = s.phase = dict(setup=setup, opening=True, n=0, queue=[], k=0, at='setup' if setup else 'round')
+        if ph['at'] == 'setup':
+            if s.setup_ is None: s.setup_ = s.body(s.P.program.setup, None, None)
+            s.start_, s.next = s.hits, 'setup'
+            s.attempt(s.setup); s.dirty |= set(range(len(s.V)))
+            s.again = False; s.settle(); s.conditions(); ph['at'] = 'round'
+        while True:
+            if ph['at'] == 'round':
+                queue, opening = [], ph['opening']
+                while s.heap and s.heap[0][0] <= (t + s.crossing if opening else t): queue.append(heapq.heappop(s.heap))
+                if not queue and not opening and not s.again: break
+                if not queue and opening and ph['setup'] and not s.again: break
+                ph['n'] += 1; s.rounds += 1; ph['opening'] = s.again = False
+                if ph['n'] > s.conf.limits.max_rounds: raise SimulationError(f'more than {ph["n"]} rounds at {t}', kind='round_limit')
+                ph['queue'] = [q[2] for q in sorted(queue, key=lambda q: q[1])]; ph['k'] = 0; ph['at'] = 'stages'
+            while ph['k'] < len(ph['queue']): s.stage(ph['queue'][ph['k']]); ph['k'] += 1
+            s.settle(); s.conditions(); ph['at'] = 'round'
+        s.phase = None
+    def conditions(s):
+        s.firing = True
+        try: super().conditions()
+        finally: s.firing = False
+    def register(s, member, event, args):
+        super().register(member, event, args); o = s.occs[member, event][-1]
+        s.args[o.number] = args
+    args = None
+    def kind_of(s, member, event, args, index):
+        s.kind_order.append(index); firing, s.firing = s.firing, False
+        try: return super().kind_of(member, event, args, index)
+        finally: s.firing = firing
+    def run(s):
+        t0 = time.process_time(); s.stopped = None
+        if s.args is None: s.args = {}
+        try:
+            if not s.begun: s.begun = True; s.moment(True)
+            elif s.phase is not None: s.moment()
+            while s.t < s.horizon:
+                s.t = s.advance(); s.level(s.t, s.all); s.refresh(s.V); s.moment()
+        except Stop as e:
+            s.stopped = e; s.passing = e.hit
+            if not hasattr(e, 'record'): e.record = s.record(pause=e)
+            s.cpu = time.process_time() - t0; return s
+        except (SimulationError, *ERR) as e: s.failure = e
+        for c in s.comps:
+            if c.rec_open: c.close(min(s.t, c.te))
+        s.cpu = time.process_time() - t0
+        return s
+    # ---- the record so far as data: writes, steps with their modes, trace
+    def record(s, pause=None):
+        steps = []
+        for c in s.comps:
+            rows = [(a, b, pack_sol(q), tuple(S), tuple(H)) for a, b, q, S, H in c.rec]
+            if c.rec_open and min(s.t, c.te) > c.ts: rows.append((c.ts, min(s.t, c.te), pack_sol(c.sol), tuple(c.S), tuple(c.H)))
+            steps.append(tuple(rows))
+        ext = () if pause is None else (('pause', s.t, pause.at, pause.owner, pause.hit),)
+        f = s.failure
+        return (tuple((t, i, None if v is BAD else v) for t, i, v in s.log), tuple(steps), tuple(map(tuple, s.trace)) + ext, s.t, f and (type(f).__name__, str(f), getattr(f, 'kind', 'evaluation')))
+    # ---- the state as data
+    def state(s):
+        data = lambda x: None if x is BAD else x
+        occs = tuple((o.member, o.event, o.id, o.step, o.base, o.number, tuple(s.args[o.number])) for o in sorted((o for m in s.occs.values() for o in m), key=lambda o: o.number))
+        ph = s.phase and (ph := s.phase) and (ph['setup'], ph['opening'], ph['n'], tuple(o.number for o in ph['queue']), ph['k'], ph['at'])
+        comps = tuple((tuple(c.H), tuple(c.S), c.te, c.ts, tuple(getattr(c, 'y0', ())), c.pending, c.tried, c.rec_open, c.evals, c.nsteps, c.starts,
+                       pack_sol(getattr(c, 'line', None)), pack_sol(getattr(c, 'sol', None)), pack_solver(c.solver),
+                       tuple((a, b, pack_sol(q), tuple(S), tuple(H)) for a, b, q, S, H in c.rec)) for c in s.comps)
+        return dict(
+            t=s.t, V=tuple(map(data, s.V)), names=tuple(s.names[s.nlink:]), bounds=tuple(s.bounds[s.nlink:]), occs=occs, number=s.number,
+            heap=tuple(sorted((t, n) for t, n, _ in s.heap)), gates=tuple(o.number for o in s.gates), awaiting=tuple(o.number for o in s.awaiting),
+            trig=tuple((x['armed'], x['at'], x['n']) for x in s.trig), dist=tuple((n, d) for n, d in s.dist.items() if d is not s.P.distributions.get(n)),
+            dirty=tuple(sorted(s.dirty)), again=s.__dict__.get('again', False), phase=ph, counts=(s.moments, s.rounds, s.hits, s.start_, s.next, s.passing), edits=tuple(s.edits), done=tuple(sorted(s.done)), ext=tuple(s.ext.items()),
+            log=tuple((t, i, data(v)) for t, i, v in s.log), trace=tuple(map(tuple, s.trace)), comps=comps, notes=tuple(s.notes.items()))
+    def save(s): return value_bytes(tuple(s.state().items()))
+    @classmethod
+    def restored(cls, program, conf, data, breaks=(), linked=None):
+        from napkin.engine.timeline.saved import KINDS
+        d = dict(decode(data, KINDS)); s = cls(program, conf, breaks)
+        back = lambda x: BAD if x is None else x
+        n = s.nlink; V = [back(x) for x in d['V']]
+        s.begun, s.args = True, {}
+        s.V[:] = V[:n]; bases = {o[4]: o for o in d['occs']}; names = d['names']; made = {}
+        i = n
+        while i < n + len(names):
+            if i in bases:
+                member, event, id_, step, base, number, args = bases[i]; key = member, event; mine = s.occs.setdefault(key, [])
+                entity = tuple(a for a, q in zip(args, s.P.events[key][3].params) if isinstance(q.type, p.EntityType))
+                k = s.kinds.get((key, entity))
+                if k is None: s.t = V[i + len(args)]; k = s.kinds[key, entity] = s.kind_of(member, event, list(args), len(mine))
+                o = cb.Occ(); o.id, o.kind, o.base, o.number, o.member, o.event, o.step = id_, k, base, number, member, event, step
+                mine.append(o); made[number] = o; s.args[number] = list(args); m = len(k['tail'])
+                s.names += names[i - n:i - n + m]; s.V += V[i:i + m]; s.bounds += d['bounds'][i - n:i - n + m]
+                for c, j in s.dyn.get(key, ()):
+                    if c.steps: s.of.setdefault(base + k['at'][k['prefix'] + c.steps[0]], []).append((c, j))
+                i += m
+            else: cb.Core.late(s, names[i - n]); s.hook(i); s.V[i] = V[i]; i += 1
+        s.V[:] = V
+        s.t, s.number = d['t'], d['number']; s.heap = [(t, k, made[k]) for t, k in d['heap']]; s.gates = [made[k] for k in d['gates']]; s.awaiting = [made[k] for k in d['awaiting']]
+        for x, (a, at, k) in zip(s.trig, d['trig']): x['armed'], x['at'], x['n'] = a, at, k
+        for k, v in d['dist']: s.dist[k] = v; s.R.put(k, v)
+        s.dirty, s.again = set(d['dirty']), d['again']
+        if d['phase']: a = d['phase']; s.phase = dict(setup=a[0], opening=a[1], n=a[2], queue=[made[k] for k in a[3]], k=a[4], at=a[5])
+        s.moments, s.rounds, s.hits, s.start_, s.next, s.passing = d['counts']; s.edits, s.done, s.ext, s.notes = list(d['edits']), set(d['done']), dict(d['ext']), dict(d['notes'])
+        s.log = [(t, i, back(v)) for t, i, v in d['log']]; s.trace = [tuple(e) for e in d['trace']]
+        for c, a in zip(s.comps, d['comps']):
+            (H, S, c.te, c.ts, y0, c.pending, c.tried, c.rec_open, evals, c.nsteps, c.starts, line, sol, solver, rec) = a
+            c.H, c.S, c.y0 = list(H), list(S), list(y0)
+            if line is not None: c.line = unpack_sol(line)
+            if sol is not None: c.sol = unpack_sol(sol)
+            c.solver = unpack_solver(c, solver); c.evals = evals
+            c.rec = [(x, y, unpack_sol(q), list(S), list(H)) for x, y, q, S, H in rec]
+        return s
+
+#PART FIX1
+FIX=[("from scipy.integrate._ivp.radau import RadauDenseOutput","from scipy.integrate._ivp.radau import RadauDenseOutput\nfrom scipy.integrate._ivp.base import ConstantDenseOutput"),
+("    return ('radau', q.t_old, q.t, q.y_old, q.Q)\ndef","    if isinstance(q, ConstantDenseOutput): return ('const', q.t_old, q.t, q.value)\n    return ('radau', q.t_old, q.t, q.y_old, q.Q)\ndef"),
+("return (Dop853DenseOutput if d[0] == 'dop' else RadauDenseOutput)(*d[1:])","return {'dop': Dop853DenseOutput, 'radau': RadauDenseOutput, 'const': ConstantDenseOutput}[d[0]](*d[1:])"),
+]
+
+#PART TEST1
+from tests.engine.random_programs import random_program
+from collections import Counter
+import traceback
+def first(a,b,path=''):
+    if type(a) is type(b) and isinstance(a,(tuple,list)):
+        for i,(x,y) in enumerate(zip(a,b)):
+            if value_bytes(x)!=value_bytes(y): return first(x,y,f'{path}[{i}]')
+        return f'{path} len {len(a)} {len(b)}'
+    return f'{path}: {str(a)[:150]} | {str(b)[:150]}'
+def resume_test(seeds, cpu=90, single=False):
+    count=Counter(); bad=[]; t0=time.process_time(); stops=0
+    for seed in seeds:
+        if time.process_time()-t0>cpu: print('ended before seed',seed); break
+        r=random_program(seed)
+        try: S=SCore(r.program,r.configuration)
+        except NotCovered: count['refused link']+=1; continue
+        except Exception as e: count['link '+type(e).__name__]+=1; bad.append((seed,repr(e)[:200])); continue
+        try: S.run()
+        except NotCovered: count['refused run']+=1; continue
+        want=value_bytes(S.record()); 
+        try:
+            C=SCore(r.program,r.configuration,r.breaks); C.run(); k=0
+            while C.stopped is not None:
+                k+=1; data=C.save(); D=SCore.restored(r.program,r.configuration,data,r.breaks)
+                if D.save()!=data: bad.append((seed,k,'state differs', first(tuple(D.state().values()),tuple(C.state().values())))); count['state']+=1; break
+                if single:
+                    E=SCore.restored(r.program,r.configuration,data); E.run()
+                    if value_bytes(E.record())!=want: bad.append((seed,k,'single', first(E.record(),S.record()))); count['single differs']+=1
+                    C.run(); assert C.stopped is None or C.stopped.hit==k+1
+                else: C=D; C.run()
+            stops+=k; got=value_bytes(C.record())
+            count['same' if got==want else 'differs']+=1; count['fails' if S.failure else 'finishes']+=1
+            if got!=want: bad.append((seed,k,first(C.record(),S.record())))
+        except Exception as e:
+            count['error']+=1; bad.append((seed,traceback.format_exc()[-700:]))
+    print(dict(count),'stops',stops, 'cpu',round(time.process_time()-t0,1))
+    for b in bad[:8]: print(*b)
+
+#PART LOADER
+import json
+def block(name): return part('state', name)
+src=block('BASE'); exec(block('FIX1'))
+for a,b in FIX: assert src.count(a)==1,(a,src.count(a)); src=src.replace(a,b)
+exec(src); exec(block('TEST1'))
+
+#PART LOADER2
+import json
+def block(name): return part('state', name)
+def patched(src, FIX):
+    for a,b in FIX: assert src.count(a)==1,(a,src.count(a)); src=src.replace(a,b)
+    return src
+
+#PART FIX2
+FIX=[("        s.nlink = len(s.V); s.V0 = list(s.V); s.setup_ = None\n",
+"""        for x in s.trig:  # every statement is bound at the link, so that no name appears during the run
+            c = x['tr']; s.firing = True
+            x['body'] = s.body(c.body, c.scope, None); x['caps'] = [(s.slot[n], s.fn(q)) for n, q in c.captures]; x['after'] = c.reset and c.reset[0] == 'after' and s.fn(c.reset[1])
+            s.firing = False
+        s.setup_ = s.body(s.P.program.setup, None, None); s.log.clear()
+        s.nlink = len(s.V); s.V0 = list(s.V)
+"""),
+("            if s.setup_ is None: s.setup_ = s.body(s.P.program.setup, None, None)\n",""),
+("            else: cb.Core.late(s, names[i - n]); s.hook(i); s.V[i] = V[i]; i += 1\n",
+"""            else:  # names that the binding of the next event brings, before its first occurrence
+                j = min(b for b in bases if b > i); member, event, _, _, _, _, args = bases[j]; key = member, event
+                entity = tuple(a for a, q in zip(args, s.P.events[key][3].params) if isinstance(q.type, p.EntityType))
+                s.t = V[j + len(args)]; s.kinds[key, entity] = s.kind_of(member, event, list(args), len(s.occs.get(key, ())))
+                assert len(s.V) == j, (len(s.V), j, names[i - n]); i = j; s.V[n:i] = V[n:i]
+"""),
+("set(d['done']), dict(d['ext']), dict(d['notes'])","set(d['done']), dict(d['ext']), {}"),
+("            c.rec = [(x, y, unpack_sol(q), list(S), list(H)) for x, y, q, S, H in rec]\n","            c.rec = [(x, y, unpack_sol(q), list(S), list(H)) for x, y, q, S, H in rec]\n        s.notes = dict(d['notes'])\n"),
+]
+
+#PART SAFE
+import signal
+class Slow(BaseException): pass
+def al(*a): raise Slow()
+signal.signal(signal.SIGALRM, al)
+
+#PART TEST2
+from tests.engine.random_programs import random_program
+from collections import Counter
+import traceback, inspect
+def first(a,b,path=''):
+    if type(a) is type(b) and isinstance(a,(tuple,list)):
+        for i,(x,y) in enumerate(zip(a,b)):
+            if value_bytes(x)!=value_bytes(y): return first(x,y,f'{path}[{i}]')
+        return f'{path} len {len(a)} {len(b)}'
+    return f'{path}: {str(a)[:150]} | {str(b)[:150]}'
+def timed(f, secs=3):
+    signal.setitimer(signal.ITIMER_REAL, secs)
+    try: return f()
+    finally: signal.setitimer(signal.ITIMER_REAL, 0)
+def resume_test(seeds, cpu=90, single=False, cls=None, show=8):
+    cls=cls or SCore; count=Counter(); bad=[]; t0=time.process_time(); stops=0; why=Counter()
+    for seed in seeds:
+        if time.process_time()-t0>cpu: print('ended before seed',seed); break
+        r=random_program(seed)
+        try: S=timed(lambda: cls(r.program,r.configuration).run())
+        except NotCovered as e: count['refused']+=1; why[str(e).split('(')[0][:44]]+=1; continue
+        except Slow: count['does not end']+=1; print('slow',seed); continue
+        except Exception as e: count['link '+type(e).__name__]+=1; bad.append((seed,traceback.format_exc()[-900:])); continue
+        want=value_bytes(S.record())
+        try:
+            def go():
+                C=cls(r.program,r.configuration,r.breaks); C.run(); k=0
+                while C.stopped is not None:
+                    k+=1; data=C.save(); D=cls.restored(r.program,r.configuration,data,r.breaks)
+                    if D.save()!=data: bad.append((seed,k,'state differs', first(tuple(D.state().values()),tuple(C.state().values())))); count['state']+=1; break
+                    if single:
+                        E=cls.restored(r.program,r.configuration,data); E.run()
+                        if value_bytes(E.record())!=want: bad.append((seed,k,'single', first(E.record(),S.record()))); count['single differs']+=1
+                        C.run(); assert C.stopped is None or C.stopped.hit==k+1
+                    else: C=D; C.run()
+                return C,k
+            C,k=timed(go,12); stops+=k; got=value_bytes(C.record())
+            count['same' if got==want else 'differs']+=1; count['fails' if S.failure else 'finishes']+=1
+            if got!=want: bad.append((seed,k,first(C.record(),S.record())))
+        except Slow: count['slow chain']+=1
+        except Exception as e:
+            count['error']+=1; bad.append((seed,traceback.format_exc()[-700:]))
+    print(dict(count),'stops',stops, 'cpu',round(time.process_time()-t0,1)); print(why.most_common(12))
+    for b in bad[:show]: print(*b)
+
+#PART FIX3
+FIX=[("        try: return super().kind_of(member, event, args, index)\n","""        try:
+            k = super().kind_of(member, event, args, index)
+            for q in k['steps']:  # the names of a gate, bound now and not when the gate is first watched
+                if len(q) == 2:
+                    for n in sorted(cb.X.names(q[1])):
+                        if not n.startswith(k['prefix']): s.vname(n)
+            return k
+""")]
+
+#PART DEFS
+from napkin.program.refs import Formula
+_compiled=cb.compiled
+class DComp(cb.Comp):
+    def __init__(s, core, sets):
+        texts=[]
+        def keep(text,name,**more): texts.append(text); return _compiled(text,name,**more)
+        cb.compiled=keep
+        try: super().__init__(core, sets)
+        finally: cb.compiled=_compiled
+        s.sig = tuple(sets), tuple(texts), tuple(sorted(s.reads)), s.holds
+cb.Comp=DComp
+class DCore(SCore):
+    """SCore with definitions that change: `defs` = {name: index of the statement's formula, or -1 for a number}."""
+    def __init__(s, program, conf, breaks=()):
+        s.table, s.defs, s.relinked, s.past, s.deflog, s.nrelink = [], {}, False, [], [], 0
+        super().__init__(program, conf, breaks)
+        s.deflog.clear()
+    def target(s, path, scope, origin, kind):
+        q = s.P.resolved(path, scope, origin)
+        if q[0] != 'value': raise NotCovered(f'assignment to {q[0]}')
+        if kind and q[1] in kind['at']: return None, kind['at'][q[1]], q[1]
+        return s.slot[q[1]], 0, q[1]
+    def put(s, i, name, v):
+        if name in s.node and i == s.slot.get(name): s.define(name, -1)
+        super().put(i, name, v)
+    def body(s, statements, scope, kind):
+        out = []
+        for q in statements:
+            if isinstance(q, p.Assign) and isinstance(q.value, Formula):
+                name = s.target(q.target, scope, q.origin, kind)[2]; node = s.P.bound(q.value.node, scope, q.origin)
+                if kind and any(n.startswith(kind['prefix']) for n in cb.X.names(node)) or name not in s.slot: raise NotCovered('a formula of an occurrence')
+                for n in sorted(cb.X.names(node)): s.vname(n)
+                s.table.append(node)
+                def do(b, name=name, k=len(s.table)-1):
+                    s.define(name, k); i = s.slot[name]
+                    try: v = s.f[i](s.V)
+                    except ERR: v = BAD
+                    s.write(i, v)
+                if s.breaks and not s.firing and q.origin in s.breaks:
+                    def do(b, f=do, at=q.origin): s.hit(at, s.owner, b); f(b)
+                out.append(do)
+            else: out += super().body([q], scope, kind)
+        return out
+    def define(s, name, k):
+        if s.tx is not None: s.tx.append((None, (name, s.defs.get(name), s.node.get(name))))
+        s.deflog.append((s.t, len(s.log), name, k)); s.defs[name] = k; s.relinked = True
+        if k < 0: s.node.pop(name, None)
+        else: s.node[name] = s.table[k]
+        s.formulas([name])
+    def attempt(s, fn):
+        n, r = len(s.deflog), s.relinked
+        try: super().attempt(fn)
+        except BaseException: del s.deflog[n:]; s.relinked = r; raise
+    def undo(s, name, old, node):
+        if old is None: s.defs.pop(name, None)
+        else: s.defs[name] = old
+        if node is None: s.node.pop(name, None)
+        else: s.node[name] = node
+    def formulas(s, changed):
+        """The order of the formulas, what moves and what reads what, from `node` alone."""
+        s.nrelink += 1; X = cb.X
+        s.moving = {'t'} | s.flowing | set(s.primary); s.order, s.kept_cone, done, on = [], {}, set(), set()
+        for name in sorted(s.node, key=s.slot.__getitem__):
+            if name in done: continue
+            done.add(name); on.add(name); stack = [(name, iter(sorted(X.names(s.node[name]))))]
+            while stack:
+                n, it = stack[-1]
+                for m in it:
+                    if m in on: raise SimulationError(f'{m} reads itself', kind='reads_itself')
+                    if m in s.node and m not in done: done.add(m); on.add(m); stack.append((m, iter(sorted(X.names(s.node[m]))))); break
+                else:
+                    stack.pop(); on.discard(n); s.order.append(n)
+                    if not s.moving.isdisjoint(X.names(s.node[n])): s.moving.add(n)
+        s.rank = {n: i for i, n in enumerate(s.order)}; s.readers = {}
+        for n in s.order:
+            for m in X.names(s.node[n]): s.readers.setdefault(m, []).append(n)
+        for n in changed:
+            if n in s.node: s.code[n] = s.em(s.node[n]); s.f[s.slot[n]] = _compiled(f'f=lambda V: {s.code[n]}', 'f')
+            else: s.f.pop(s.slot[n], None)
+        s.down, s.watchers = {}, {}
+    def ready(s):
+        s.everything = None; s.refresh = s.bulk([n for n in s.order if n in s.moving])
+    def rebuild(s):
+        """The components of the present definitions. One whose program did not change goes on as it is."""
+        old = {c.sig: c for c in s.comps}; s.ready(); s.components(); fresh = []
+        for k, c in enumerate(s.comps):
+            kept = old.pop(c.sig, None)
+            if kept is not None: s.comps[k] = kept
+            else: fresh.append(c)
+        for c in old.values(): c.close(min(s.t, c.te)); s.past += [(c, *row) for row in c.rec]
+        s.all = [(c, True) for c in s.comps]; s.relinked = False
+        return fresh
+    def settle(s):
+        if s.relinked:
+            s.dirty |= {i for c in s.rebuild() for i in c.slots} | {c.prates[0] for c in ()}
+            s.force = [c for c in s.comps if not c.rec and c.starts == 0]
+        dirty = s.dirty
+        for c in s.__dict__.pop('force', ()):
+            if dirty.isdisjoint(c.reads) and dirty.isdisjoint(c.slots): c.restart(s.t); s.level(s.t, [(c, True)]); s.refresh(s.V)
+        super().settle()
+
+#PART FIX4
+FIX=[("            for i, v in reversed(tx): s.V[i] = v\n","""            back = []
+            for i, v in reversed(tx):
+                if i is None: s.undo(*v); back.append(v[0])
+                else: s.V[i] = v
+            if back: s.formulas(back)
+"""),
+("        for c, a in zip(s.comps, d['comps']):\n","        s.redefined(d)\n        for c, a in zip(s.comps, d['comps']):\n"),
+("            log=tuple((t, i, data(v)) for t, i, v in s.log),","            defs=s.definitions(), log=tuple((t, i, data(v)) for t, i, v in s.log),"),
+("    def save(s): return","    def definitions(s): return ()\n    def redefined(s, d): pass\n    def save(s): return"),
+]
+
+#PART DEFS2
+d1=block('DEFS'); a=d1.index('    def ready(s):'); d1=d1[:a]+'''    def ready(s):
+        s.refresh = s.bulk([n for n in s.order if n in s.moving])
+    def rebuild(s):
+        """The components of the present definitions. One whose program did not change goes on as it is."""
+        old = {c.sig: c for c in s.comps}; s.ready(); s.components(); fresh = []
+        for k, c in enumerate(s.comps):
+            kept = old.pop(c.sig, None)
+            if kept is not None: s.comps[k] = kept
+            else: fresh.append(c)
+        for c in old.values():
+            c.close(min(s.t, c.te)); s.past += [(tuple(c.slots), tuple(c.prates), a, b, pack_sol(q), tuple(S), tuple(H)) for a, b, q, S, H in c.rec]
+            s.old_comps.append((c, s.t))
+        s.all = [(c, True) for c in s.comps]; s.relinked = False; s.built = dict(s.defs)
+        return fresh
+    def settle(s):
+        fresh = s.rebuild() if s.relinked else []
+        dirty, s.dirty = s.dirty, set()
+        hit = [c for c in s.comps if c.starts == 0 or any(c is q for q in fresh) or not dirty.isdisjoint(c.reads) or not dirty.isdisjoint(c.slots)]
+        for c in hit: c.restart(s.t)
+        if hit: s.level(s.t, [(c, True) for c in hit]); s.refresh(s.V)
+        waiting, s.awaiting = s.awaiting, []
+        for o in waiting: s.schedule(o)
+    def definitions(s): return (tuple(s.built.items()), tuple(s.defs.items()), tuple(s.deflog), tuple(s.past))
+    def redefined(s, d):
+        built, defs, log, past = d['defs']; s.past = list(past)
+        def apply(new):
+            names = [n for n, _ in new]
+            for n, k in new:
+                if k < 0: s.node.pop(n, None)
+                else: s.node[n] = s.table[k]
+            s.formulas(names); s.defs = dict(new)
+        if built: apply(built); s.ready(); s.components(); s.all = [(c, True) for c in s.comps]
+        s.built = dict(built)
+        if defs != built: apply(defs); s.relinked = True; s.ready()
+        s.deflog = list(log)
+    def record(s, pause=None): return (*super().record(pause), tuple(s.deflog), tuple(s.past))
+'''
+d1=d1.replace("s.deflog.clear()","s.deflog.clear(); s.built, s.old_comps = {}, []")
+exec(d1)
+
+#PART ALL
+exec(block('LOADER2')); src=block('BASE')
+for k in (1,2,3,4): exec(block(f'FIX{k}')); src=patched(src,FIX)
+exec(src); exec(block('SAFE')); exec(block('TEST2'))
+_x=block('DEFS2').replace('exec(d1)','')
+exec(_x); d1=d1.replace('q.value.node, scope','q.value.expr, scope'); exec(d1)
+
+#PART READ
+import copy
+from bisect import bisect_right
+class View:
+    """Every value at a time from the record alone: writes, definitions, steps with their modes."""
+    def __init__(v, s):
+        v.s=s; r=v.r=copy.copy(s); r.node={n:q for n,q in s.node.items()}; r.code,r.f=dict(s.code),dict(s.f)
+        r.node=dict(s.node0); r.formulas(sorted(set(s.defs)|{n for n in s.node0 if n not in s.f0 or True}) if s.deflog else [])
+        v.rows=sorted(((a,b,k,q,S,H,c) for k,c in enumerate([c for c,_ in getattr(s,'old_comps',())]+s.comps) for a,b,q,S,H in c.rec), key=lambda w:(w[0],w[2]))
+        v.defs=list(s.deflog); r.V=[*s.V0,*[BAD]*(len(s.V)-len(s.V0))]; v.k=v.d=v.w=0; v.now={}; v.t=-1; v.bulk={}
+    def at(v, t):
+        s,r=v.s,v.r; assert t>=v.t; v.t=t; V=r.V; changed=[]
+        while v.d<len(v.defs) and v.defs[v.d][0]<=t:
+            _,_,n,k=v.defs[v.d]; v.d+=1; changed.append(n)
+            if k<0: r.node.pop(n,None)
+            else: r.node[n]=s.table[k]
+        if changed: r.formulas(changed); v.every=None
+        if getattr(v,'every',None) is None: v.every=r.bulk(r.order)
+        while v.k<len(s.log) and s.log[v.k][0]<=t: V[s.log[v.k][1]]=s.log[v.k][2]; v.k+=1
+        while v.w<len(v.rows) and v.rows[v.w][0]<=t:
+            w=v.rows[v.w]; v.w+=1; c=w[6]
+            for i in c.slots: v.now[i]=w
+            for i in c.prates: v.now[i]=w
+        V[0]=t; use={id(w):w for w in v.now.values()}.values(); ys=[(w,w[3](t).tolist()) for w in use]
+        for w,y in ys:
+            for i,x in zip(w[6].slots,y):
+                if v.now[i] is w: V[i]=x
+        v.every(V); kept=s.V; s.V=V
+        try:
+            for w,y in ys:
+                c=w[6]; S,H=c.S,c.H; c.S,c.H=w[4],w[5]
+                try:
+                    for i,x in zip(c.prates,c.rates(t,y)):
+                        if v.now[i] is w: V[i]=x
+                except ERR: pass
+                c.S,c.H=S,H
+        finally: s.V=kept
+        v.every(V); return V
+KIND=('fire','start','commit','finish')
+def compare(s, rec, prog, n=24, tolv=1e-7, tolt=5e-8):
+    from napkin.engine.timeline.record import Reader
+    from napkin.program.record import Unavailable
+    out=[]
+    f=rec.failure; g=s.failure
+    if (f is None)!=(g is None): return ['failure %r at %s | engine %s'%(g,s.t,f and (f.t,f.details))]
+    if f is not None:
+        if f.detail('kind')!=getattr(g,'kind','evaluation'): out.append('kind %r | %r'%(g,f.details))
+        if abs(f.t-s.t)>tolt: out.append('failure time %r %r'%(s.t,f.t))
+    a=[(e[0],e[2],e[3],e[1]) for e in s.trace if e[0] in KIND]; b=[(e.kind,e.part,e.owner,e.t) for e in rec.trace if e.kind in KIND]
+    if [x[:3] for x in a]!=[x[:3] for x in b]: out.append('events %d %d first %s'%(len(a),len(b),next((z for z in zip(a,b) if z[0][:3]!=z[1][:3]),None)))
+    elif a and max(abs(x[3]-y[3]) for x,y in zip(a,b))>tolt: out.append('time %g'%max(abs(x[3]-y[3]) for x,y in zip(a,b)))
+    if out: return out
+    reader=Reader(rec,prog); v=View(s); names=[(q.key,m,s.slot[m]) for m,q in s.P.values.items() if q.key is not None and '#' not in m and '|' not in m and m in s.slot]
+    end=min(s.t,rec.end); jumps=[e.t for e in rec.trace]; worst=(0,)
+    for i in range(n):
+        t=end*(i+0.37)/n
+        if min((abs(t-j) for j in jumps),default=1)<1e-6: continue
+        V=v.at(t)
+        for key,m,i_ in names:
+            try: y=reader.value(key,t)
+            except KeyError: continue
+            x=V[i_]
+            if y is None or isinstance(y,Unavailable): continue
+            if x is BAD or x is None: e=9e9
+            elif isinstance(y,(bool,str)): e=float(x!=y)
+            else: e=0 if x==y else abs(x-y)/max(s.scale(m),abs(x),abs(y))
+            if e>worst[0]: worst=(e,m,t,x,y)
+    if worst[0]>tolv: out.append(('value',worst))
+    return out
+def agree(seeds, cpu=80, show=10, cls=None):
+    from napkin.engine import run as erun
+    cls=cls or DCore; count=Counter(); bad=[]; t0=time.process_time(); tc=te=0
+    for seed in seeds:
+        if time.process_time()-t0>cpu: print('ended before',seed); break
+        r=random_program(seed)
+        try:
+            a=time.process_time(); s=timed(lambda: cls(r.program,r.configuration).run()); a=time.process_time()-a
+        except NotCovered as e: count['refused']+=1; continue
+        except Slow: count['slow']+=1; bad.append((seed,'slow')); continue
+        except Exception as e: count['link '+type(e).__name__]+=1; continue
+        b=time.process_time(); rec=erun(r.program,r.configuration); b=time.process_time()-b; tc+=a; te+=b
+        try: d=compare(s,rec,r.program)
+        except Exception: d=[traceback.format_exc()[-500:]]
+        count['agree' if not d else 'differ']+=1
+        if s.nrelink: count['with definitions']+=1; count['with definitions agree']+=not d
+        if d: bad.append((seed,s.nrelink,d))
+    print(dict(count),'core cpu',round(tc,1),'engine',round(te,1))
+    for b in bad[:show]: print(*b)
+
+#PART ALL2
+exec(block('LOADER2')); src=block('BASE')
+for k in (1,2,3,4): exec(block(f'FIX{k}')); src=patched(src,FIX)
+exec(src); exec(block('SAFE')); exec(block('TEST2'))
+_x=block('DEFS2').replace('exec(d1)','')
+exec(_x); d1=d1.replace('q.value.node, scope','q.value.expr, scope').replace("s.deflog.clear(); s.built","s.deflog.clear(); s.node0, s.f0 = dict(s.node), dict(s.f); s.built"); exec(d1)
+exec(block('READ'))
+
+#PART BIG
+from tools import verify
+def big(name):
+    case=next(x for x in verify.cases('timing') if x.name=='timing:'+name); m=verify._model(case); return m.program, verify._configuration(m,case,verify._keys(m,case))
+def stages(program):
+    return [st.origin for t in program.templates for e in t.events for st in e.steps if isinstance(st,p.After)]
+CPU=time.process_time
+def clock(f):
+    t=CPU(); x=f(); return x, CPU()-t
+
+#PART ALL3
+exec(block('LOADER2')); src=block('BASE')
+for k in (1,2,3,4): exec(block(f'FIX{k}')); src=patched(src,FIX)
+exec(src); exec(block('SAFE')); exec(block('TEST2'))
+_x=block('DEFS2').replace('exec(d1)','')
+exec(_x); d1=d1.replace('q.value.node, scope','q.value.expr, scope').replace("s.deflog.clear(); s.built","s.deflog.clear(); s.node0, s.f0 = dict(s.node), dict(s.f); s.built")
+d1=d1.replace("tuple(sorted(s.reads)), s.holds\n","tuple(sorted(s.reads)), s.holds, tuple(sorted((n, core.defs[n]) for k in sets for f in core.P.sets[k].flows for q in core.settings(f) for n in core.cone(q) if n in core.defs))\n")
+d1=d1.replace("    def define(s, name, k):","""    def dependents(s, i):
+        # What a write reaches at once: not through a rate, which a stage reads as the last sharing gave it.
+        found = s.down.get(i)
+        if found is None:
+            seen, todo = set(), [s.names[i]]
+            while todo:
+                for n in s.readers.get(todo.pop(), ()):
+                    if n not in seen and n not in s.primary: seen.add(n); todo.append(n)
+            found = s.down[i] = [(s.slot[n], s.f[s.slot[n]]) for n in sorted(seen, key=s.rank.__getitem__)]
+        return found
+    def define(s, name, k):""",1)
+exec(d1); exec(block('READ'))
+
+#PART EDITS
+from napkin.engine.timeline import Plan, Run
+from napkin.program.checkpoint import Breakpoint, Checkpoint, CheckpointError
+def edits_test(seeds, cpu=50, show=8):
+    count=Counter(); bad=[]; t0=CPU_()
+    for seed in seeds:
+        if CPU_()-t0>cpu: print('ended before',seed); break
+        r=random_program(seed)
+        try: C=timed(lambda: DCore(r.program,r.configuration,r.breaks).run())
+        except (NotCovered,Slow,SimulationError): continue
+        R=Run(Plan.of(r.program,r.configuration),tuple(Breakpoint(b) for b in r.breaks)); c=R.run(); j=seed%7; k=0
+        while k<j and isinstance(c,Checkpoint) and C.stopped is not None:
+            c=R.resume(); C.run(); k+=1
+        if not isinstance(c,Checkpoint) or C.stopped is None: count['no such stop']+=1; continue
+        if (c.stop.at,c.stop.owner,c.stop.hit,c.stop.next)!=(C.stopped.at,C.stopped.owner,C.stopped.hit,C.stopped.next) or abs(c.stop.t-C.t)>1e-7:
+            count['stop differs']+=1; bad.append((seed,'stop',c.stop,C.stopped.__dict__.keys(),C.stopped.at,C.stopped.hit,C.t)); continue
+        # the logical state at the stop
+        st=dict(c.state.values); ds=[(n,v,C.V[C.slot_of(n)]) for n,v in st.items() if '|' not in n and (n in C.slot or '#' in n) and isinstance(v,(int,float)) and not isinstance(v,bool)]
+        off=[(n,a,b) for n,a,b in ds if b is BAD or abs(a-b)>1e-7*max(1,abs(a))]
+        count['state same' if not off else 'state differs']+=1
+        if off: bad.append((seed,'state',off[:3]))
+        path,v=r.edits[(seed//7)%len(r.edits)]
+        try: c=R.edit(path,v)
+        except CheckpointError as e: count['engine refuses']+=1; continue
+        if seed%2: C=DCore.restored(r.program,r.configuration,C.save(),r.breaks); C.stopped=type('Q',(),{'hit':k+1})()
+        C.edit(path,float(v) if not isinstance(v,bool) else v)
+        while isinstance(c,Checkpoint): c=R.resume()
+        try:
+            C.run()
+            while C.stopped is not None: C.run()
+        except NotCovered: count['refused later']+=1; continue
+        d=compare(C,c,r.program); a=[(q[1],q[4],q[5],q[6]) for q in C.trace if q[0]=='edit']; b=[(e.t,e.detail('target'),e.detail('old'),e.detail('new')) for e in c.trace if e.kind=='edit']
+        if not d and (len(a)!=len(b) or any(x[1]!=y[1] or abs(x[2]-y[2])>1e-7*max(1,abs(x[2])) or x[3]!=y[3] for x,y in zip(a,b))): d=['edits',a,b]
+        ext={h.key:h.pieces for h in c.histories if h.key.steps[-1]=='external'}; mine={q[2]:q[3] for q in C.trace if q[0]=='external'}
+        if not d and {str(k)[:-9]:round(v[-1].value,6) for k,v in ext.items()}!={k:round(v,6) for k,v in mine.items()}: d=['ledger',{str(k):v for k,v in ext.items()},mine]
+        count['agree' if not d else 'differ']+=1
+        if d: bad.append((seed,path,v,d))
+    print(dict(count),'cpu',round(CPU_()-t0,1))
+    for b in bad[:show]: print(*b)
+CPU_=time.process_time
+
+#PART WORDS
+from napkin.engine.timeline.reads import lazily
+from napkin.core.errors import ExpressionError, digits
+class WCore(DCore):
+    """Words of a failure: the fast code says only that a value is missing; the slow evaluator says why."""
+    def why(s, node, read):
+        """The failure of a node: of the first formula that it reads and that has none, or its own."""
+        def value(n):
+            v = read(n)
+            if v is BAD and n in s.node: raise s.why(s.node[n], s.value_of)
+            return v
+        try: v = lazily(node, value, s.units, s.t)
+        except (ExpressionError, ArithmeticError) as e: return SimulationError(str(e), kind='evaluation')
+        except SimulationError as e: return e
+        return SimulationError(f'no failure found again: {v}', kind='internal')
+    def value_of(s, n): return s.V[s.slot[n]]
+    def fn(s, node, kind=None):
+        f = super().fn(node, kind)
+        def g(V, b):
+            try: v = f(V, b)
+            except ERR: v = BAD
+            if v is BAD:
+                e = s.why(node, lambda n: V[b + kind['at'][n]] if kind and n in kind['at'] else s.value_of(n))
+                raise SimulationError(f'{e}{s.where()}', kind=e.kind)
+            return v
+        return g
+    def where(s):
+        for m in s.occs.values():
+            for o in m:
+                if o.id == s.owner: return f' [stage {o.step + 1} of {o.id}, t = {digits(s.t)} h]'
+        return ''
+
+#PART PUBLIC
+from numpy.polynomial import chebyshev as CH
+from napkin.program.record import Record,Manifest,History,ChangeHistory,Piece,Curve,Entry,Key,Unavailable
+from napkin.engine.timeline.record import stored, Reader
+class PCore(WCore):
+    """Core with what the public record needs besides values: rounds, arguments, definitions with their statement."""
+    def __init__(s,*a,**k): s.at_, s.origins, s.info = '', [], {}; super().__init__(*a,**k); s.origins=[]
+    def body(s, statements, scope, kind):
+        out=super().body(statements,scope,kind)
+        for k,q in enumerate(statements):
+            if isinstance(q,p.Assign):
+                def do(b,f=out[k],o=q.origin): s.at_=o; f(b)
+                out[k]=do
+        return out
+    def define(s,name,k): s.origins.append((name,s.at_)); super().define(name,k)
+    def execute(s,body,b,owner): s.origins=[]; super().execute(body,b,owner)
+    def commit(s): s.kept_origins=tuple(dict(s.origins).items()); super().commit()
+    def stage(s,o):
+        n=len(s.trace); super().stage(o)
+        for i in range(n,len(s.trace)):
+            if s.trace[i][0]=='commit' and s.kept_origins: s.info[i]=(('defines',s.kept_origins),)
+    def register(s,member,event,args):
+        super().register(member,event,args); s.info[len(s.trace)-1 if s.trace[-1][0]=='start' else max(i for i,e in enumerate(s.trace) if e[0]=='start')]=(('args',tuple(args)),)
+N=8; NODE=np.cos(np.pi*(np.arange(N)+0.5)/N)[::-1]; FIT=np.linalg.inv(CH.chebvander(NODE,N-1))
+def public(s):
+    """The present Record from the raw store of a run."""
+    P=s.P; H={}
+    add=lambda name,piece: H.setdefault(name,[]).append(piece)
+    flows=set(s.flowing); prim=set(s.primary); names=s.names
+    for i,v in enumerate(s.V0):
+        if v is not BAD and names[i] in P.values and names[i] not in prim: add(names[i],Piece(0.0,v))
+    for t,i,v in s.log:
+        if v is BAD: continue
+        h=H.setdefault(names[i],[])
+        if h and h[-1].t==t: h[-1]=Piece(t,v)
+        elif not h or h[-1].value!=v or names[i] in flows: h.append(Piece(t,v))
+    rows=sorted(((a,b,k,q,S,Hd,c) for k,c in enumerate([c for c,_ in s.old_comps]+s.comps) for a,b,q,S,Hd in c.rec),key=lambda w:(w[0],w[2]))
+    v=View(s)
+    for a,b,_,q,S,Hd,c in rows:
+        v.at(a); V=v.r.V; L=getattr(q,'h',b-a) if not isinstance(q,Line) else b-a; t=a+(NODE+1)/2*L; Y=np.array([q(x) for x in t])
+        kept=c.S,c.H,s.V; c.S,c.H,s.V=S,Hd,V
+        try: R=np.array([c.rates(x,y.tolist()) for x,y in zip(t,Y)]).reshape(N,-1)
+        except ERR: R=np.full((N,len(c.prates)),np.nan)
+        finally: c.S,c.H,s.V=kept
+        for M,slots in ((Y,c.slots),(R,c.prates)):
+            if not slots: continue
+            K=FIT@M; at0=CH.chebval(-1.0,K)
+            for j,i in enumerate(slots):
+                if not np.isfinite(at0[j]): continue
+                flat=np.ptp(M[:,j])<=1e-15*max(1e-300,abs(M[0,j]))
+                pc=Piece(a,float(M[0,j])) if flat else Piece(a,float(at0[j]),0,Curve(L,tuple(K[:,j].tolist())))
+                h=H.setdefault(names[i],[])
+                while h and h[-1].t>=a: h.pop()
+                if not(flat and h and h[-1].curve is None and h[-1].value==pc.value): h.append(pc)
+    out=[]; changed={}
+    for x,y in P.changed_of.items(): changed[x]=y
+    elapsed={s.slot[y]:x for x,y in P.changed_of.items()}
+    changes={x:[0.0] for x in changed}
+    for t,i,vv in s.log:
+        if i in elapsed and changes[elapsed[i]][-1]!=t or i in elapsed: changes[elapsed[i]].append(t)
+    for name,ps in H.items():
+        val=P.values.get(name)
+        key=val.key if val is not None else None
+        if key is None:
+            owner=next((o.id for m in s.occs.values() for o in m if name.startswith(o.id+'.')),None)
+            if owner is None: continue
+            key=Key(owner,tuple(name[len(owner)+1:].split('.')))
+        elif not stored(P,name) and name not in s.defs: continue
+        out.append(ChangeHistory(key,tuple(ps),tuple(changes[name])) if name in changes else History(key,tuple(ps)))
+    out.sort(key=lambda h:(h.key.owner,h.key.steps)); trace=[]
+    D={'draw':('value',),'move':('amount','source','destination'),'edit':('target','old','new')}
+    for i,e in enumerate(s.trace):
+        if e[0]=='external': continue
+        trace.append(Entry(e[1],1,e[0],e[2],e[3],s.info.get(i,()) if len(e)==4 else tuple(zip(D[e[0]],e[4:]))))
+    f=s.failure; fail=None
+    if f is not None: fail=Entry(s.t,1,'failure','','',(('message',str(f)),('kind',getattr(f,'kind','evaluation')))); trace.append(fail)
+    m=Manifest(s.horizon,True,(),tuple(sorted(P.comparison_scales.items())),(),(0.0,),None,s.conf.numerics)
+    return Record(m,tuple(out),tuple(trace),fail)
+
+#PART PUBTEST
+def pubtest(prog,conf,s,rec,n=9,tol=1e-7,trails=True,tr_paths=6):
+    mine=public(s); a,b=Reader(mine,prog),Reader(rec,prog); ka,kb=a.keys(),b.keys(); out={}
+    out['keys']=(len(ka),len(kb),len(set(ka)^set(kb)),[str(k) for k in sorted(set(ka)^set(kb),key=str)][:4])
+    end=min(mine.end,rec.end); jumps=[e.t for e in rec.trace]; bad=[]; cnt=0
+    for i in range(n):
+        t=end*(i+0.37)/n
+        if min((abs(t-j) for j in jumps),default=1)<1e-6: continue
+        for k in kb:
+            if '#' in k.owner and False: continue
+            try: x,y=a.value(k,t),b.value(k,t)
+            except KeyError as e: bad.append((str(k),t,'KeyError')); continue
+            cnt+=1
+            if isinstance(y,Unavailable) or isinstance(x,Unavailable):
+                if type(x)!=type(y) or x!=y: bad.append((str(k),t,x,y))
+            elif isinstance(y,(bool,str)): 
+                if x!=y: bad.append((str(k),t,x,y))
+            else:
+                nm=name_of(k); sc=s.scale(nm) if nm in s.P.values else 1.0
+                if abs(x-y)>tol*max(sc,abs(x),abs(y)): bad.append((str(k),t,x,y))
+    out['values']=(cnt,len(bad),bad[:3])
+    if trails:
+        paths=[str(k) for k in kb if '#' not in k.owner][:tr_paths]; ts=[end*0.37,end*0.93]
+        ra=report(mine,prog,conf,paths,ts); rb=report(rec,prog,conf,paths,ts)
+        dif=[x.path for x,y in zip(ra.values,rb.values) if x.trail!=y.trail]
+        out['trails']=(len(paths),len(dif),dif[:3]); out['_r']=(ra,rb)
+    return out
+
+#PART PUBLOOP
+def publoop(seeds,cpu=85,show=10):
+    tot=Counter(); t0=time.process_time(); bads=[]
+    for seed in seeds:
+        if time.process_time()-t0>cpu: print('ended',seed); break
+        r=random_program(seed)
+        try: s=timed(lambda: PCore(r.program,r.configuration).run())
+        except (NotCovered,Slow,SimulationError): continue
+        rec=erun(r.program,r.configuration)
+        if compare(s,rec,r.program): tot['skipped: runs differ']+=1; continue
+        try: o=pubtest(r.program,r.configuration,s,rec)
+        except Exception: tot['error']+=1; bads.append((seed,traceback.format_exc()[-600:])); continue
+        tot['programs']+=1; tot['keys differ']+=o['keys'][2]>0; tot['readings']+=o['values'][0]; tot['readings differ']+=o['values'][1]; tot['programs with a reading that differs']+=o['values'][1]>0; tot['trails']+=o['trails'][0]; tot['trails differ']+=o['trails'][1]
+        if o['keys'][2] or o['values'][1] or o['trails'][1]: bads.append((seed,o['keys'],o['values'],o['trails']))
+    print(dict(tot))
+    for b in bads[:show]: print(*b)
+
+#PART LINKT
+class Timer:
+    def __init__(s): s.t=Counter(); s.stack=[]
+    def wrap(s,obj,name,label,prop=False):
+        f=getattr(obj,name) if not prop else None
+        def g(*a,**k):
+            t=CPU(); s.stack.append(0.0)
+            try: return f(*a,**k)
+            finally:
+                d=CPU()-t; inner=s.stack.pop(); s.t[label]+=d-inner
+                if s.stack: s.stack[-1]+=d
+        g.__wrapped__=f; return g
+def linkprofile(make):
+    """CPU of each part of the link (each apart from the parts inside it)."""
+    T_=Timer(); PL,RU=cb.Plan,cb.Run
+    keep=[]
+    def put(o,n,l):
+        old=o.__dict__[n]; keep.append((o,n,old))
+        if isinstance(old,(classmethod,)):
+            f=T_.wrap(o,n,l); setattr(o,n,staticmethod(f))
+        else: setattr(o,n,T_.wrap(o,n,l))
+    put(cb.Plan,'of','plan'); put(cb.Run,'__init__','run init'); put(cb.Run,'start','start values'); put(cb.Run,'check','checks')
+    put(cb.Emit,'__call__','emit') if 0 else None
+    put(cb,'compiled','python compile'); put(DCore,'components','components'); put(DCore,'body','statements')
+    c0=globals()['_compiled']; globals()['_compiled']=cb.compiled
+    try: _,t=clock(make)
+    finally:
+        for o,n,old in keep: setattr(o,n,old)
+        globals()['_compiled']=c0
+    T_.t['rest (names, order, emit)']=t-sum(T_.t.values()); return t,{k:round(v,3) for k,v in T_.t.most_common()}
+
+#PART SYN
+from napkin.model.compile import compile_text
+U2={'h':{'time':1},'L':{'volume':1}}
+def synth(n, joined, hours=10):
+    """n members of 10 values each; `joined` makes each drain into the next (one set of n stocks)."""
+    a='''scenario "s"
+    horizon %d h
+Tank:
+    index = 0
+    input rate: 1/h = 0.1 1/h in [0 1/h, 5 1/h]
+    water: L = 5 L in [0 L, 100 L]
+    level = formula(this.water / (100 L))
+    want: formula(L/h) = formula(this.rate * this.water * (1 + this.level))
+    n = 0
+    flow fill: SOURCE -> this.water
+        request = formula(1 L/h + 0.1 L/h * this.level)
+''' % hours
+    if joined: a=a.replace('    index = 0\n','    index = 0\n    next: Tank\n')+'    flow drain: this.water -> this.next.water\n        request = formula(this.want)\n'
+    else: a+='    flow drain: this.water -> SINK\n        request = formula(this.want)\n'
+    a+='''    tick = event():
+        when this.water >= 8 L:
+            this.tick.start()
+        after 1 h:
+            this.n += 1
+'''
+    for i in range(n):
+        a+='t%d: Tank\n    index = %d\n'%(i,i)+('    next = t%d\n'%((i+1)%n) if joined else '')
+    return a
+
+#PART SYN2
+exec(block('SYN').replace('    input rate: 1/h = 0.1 1/h in [0 1/h, 5 1/h]\n','    input tau: h = 10 h in [0.1 h, 100 h]\n').replace('this.rate * this.water','this.water / this.tau'))
+
+#PART SHARE
+from dataclasses import replace
+class Shared:
+    """One link, many runs: what a run changes is put back to its state after the link."""
+    KEEP={'kinds'}
+    def __init__(s,prog,conf):
+        s.c=c=DCore(prog,conf); s.objs=[c,*c.comps]; s.snap=[(o,{k:s.cp(v) for k,v in o.__dict__.items()}) for o in s.objs]; s.first=True
+    @staticmethod
+    def cp(v):
+        if type(v) is list: return [dict(x) if type(x) is dict else x for x in v]
+        if type(v) in (dict,set,Counter): return type(v)(v)
+        return v
+    def run(s,conf):
+        from napkin.engine.timeline.chance import Chance
+        for o,d in s.snap:
+            for k in list(o.__dict__):
+                if k not in d: del o.__dict__[k]
+            for k,v in d.items():
+                cur=o.__dict__.get(k)
+                if type(v) is list and type(cur) is list:
+                    if v and type(v[0]) is dict and len(cur)==len(v):
+                        for a,b in zip(cur,v): a.clear(); a.update(b)
+                    else: cur[:]=v
+                elif type(v) in (dict,set,Counter) and type(cur) is type(v): cur.clear(); cur.update(v)
+                else: o.__dict__[k]=v
+        c=s.c; c.conf=conf; c.R=copy.copy(c.R); c.R.chance=s.chance(conf); c.run(); return c
+    def chance(s,conf):
+        a=copy.copy(s.c.R.chance); 
+        for k in a.__dict__:
+            if k in('seed','_seed'): a.__dict__[k]=conf.seed
+            if k in('mode','_mode'): a.__dict__[k]=conf.mode
+        return a
+
+#PART SHARE2
+exec(block('SHARE'))
+from napkin.program.config import SAMPLED
+def _run(s,conf):
+    c=s.c
+    if not hasattr(s,'env0'): s.R0,s.env0=c.R,dict(c.R.env)
+    for o,d in s.snap:
+        for k in list(o.__dict__):
+            if k not in d: del o.__dict__[k]
+        for k,v in d.items():
+            cur=o.__dict__.get(k)
+            if type(v) is list and type(cur) is list:
+                if v and type(v[0]) is dict and len(cur)==len(v):
+                    for a,b in zip(cur,v): a.clear(); a.update(b)
+                else: cur[:]=v
+            elif type(v) in (dict,set,Counter) and type(cur) is type(v): cur.clear(); cur.update(v)
+            else: o.__dict__[k]=v
+    c.conf=conf; R=c.R=copy.copy(s.R0); R.__dict__['env']=dict(s.env0); h=copy.copy(s.R0.chance); h.run=R; h.mode,h.seed,h.firing,h.kept,h.made=conf.mode,conf.seed,{},set(),[]; R.__dict__['chance']=h
+    c.run(); return c
+Shared.run=_run
+
+#PART NEAR
+from napkin.engine.timeline.moment import near_ties
+from napkin.core.compare import signed_gap
+class NCore(WCore):
+    """Near-ties of the firings, found by the one slow walk of a condition, only where one fires."""
+    def __init__(s,*a,**k): s.near=[]; s.near_cpu=0.0; super().__init__(*a,**k)
+    def side(s,node): return lazily(node,s.value_of,s.units,s.t)
+    def ties(s,node,origin):
+        def later(l,r):
+            t0,kept=s.t,list(s.V)
+            try:
+                s.t=t0+2.1*s.crossing; s.level(s.t,s.all); s.V[0]=s.t; s.refresh(s.V); a,b=s.side(l),s.side(r)
+            except Exception: return 0.0
+            finally: s.t=t0; s.V[:]=kept
+            return signed_gap(a,b)
+        return near_ties(node,origin,s.P,s.R.frozen,s.side,later)
+    def conditions(s):
+        ans=s.watcher()[0](s.V); q=time.process_time()
+        for k,tr in enumerate(s.trig):
+            c=tr['tr']
+            if ans[k] is True and (tr['armed'] or c.reset and c.reset[0]=='after' and s.t>=tr['at']-s.crossing): s.near.append((s.t,c.origin,c.member,s.ties(c.test,c.origin)))
+        s.near_cpu+=time.process_time()-q; super().conditions()
+

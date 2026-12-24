@@ -1,0 +1,1204 @@
+#PART load
+import json,sys,types,time,warnings,math; warnings.simplefilter('ignore')
+import numpy as np
+def core_module(name='coreb'):
+    code=core_text().split('# ---- harness')[0]
+    m=types.ModuleType(name); m.__dict__['__name__']=name; exec(compile(code,name,'exec'),m.__dict__); return m
+from tools import verify
+from napkin.engine import run as engine_run
+from napkin.engine.timeline.record import Reader
+from napkin.program.record import Unavailable
+KINDS=('fire','start','finish','commit','release')
+def the_case(kind,name):
+    case=next(x for x in verify.cases(kind) if x.name==name)
+    model=verify._model(case); return model.program, verify._configuration(model,case,verify._keys(model,case))
+
+#PART jets
+import math, numpy as np
+from math import comb
+INF=math.inf; ALLR=(-INF,INF)
+def im(a,b,c,d):
+    p,q,r,s=a*c,a*d,b*c,b*d
+    if p!=p: p=0.0
+    if q!=q: q=0.0
+    if r!=r: r=0.0
+    if s!=s: s=0.0
+    return (p if p<q else q) if (p if p<q else q)<(r if r<s else s) else (r if r<s else s), max(p,q,r,s)
+def nn(x,y): return x if x==x else y
+# a jet: (v lo, v hi, v' lo, v' hi, v'' lo, v'' hi) over a piece of time; None: may have no value
+def ADD(x,y): return None if x is None or y is None else (x[0]+y[0],x[1]+y[1],nn(x[2]+y[2],-INF),nn(x[3]+y[3],INF),nn(x[4]+y[4],-INF),nn(x[5]+y[5],INF))
+def NEG(x): return None if x is None else (-x[1],-x[0],-x[3],-x[2],-x[5],-x[4])
+def SUB(x,y): return None if x is None or y is None else ADD(x,NEG(y))
+def MUL(x,y):
+    if x is None or y is None: return None
+    a,b=im(x[0],x[1],y[0],y[1]); p,q=im(x[2],x[3],y[0],y[1]); r,s=im(x[0],x[1],y[2],y[3])
+    e,f=im(x[4],x[5],y[0],y[1]); g,h=im(x[2],x[3],y[2],y[3]); i,j=im(x[0],x[1],y[4],y[5])
+    return a,b,nn(p+r,-INF),nn(q+s,INF),nn(e+2*g+i,-INF),nn(f+2*h+j,INF)
+def sq(a,b): return (0.0 if a<=0<=b else min(a*a,b*b)),max(a*a,b*b)
+def CHAIN(x,v,f1,f2):
+    """f(x) from the intervals of f, f' and f'' over the range of x."""
+    p,q=im(*f1,x[2],x[3]); s=sq(x[2],x[3]); e,f=im(*f2,*s); g,h=im(*f1,x[4],x[5])
+    return v[0],v[1],p,q,nn(e+g,-INF),nn(f+h,INF)
+def INV(x):
+    if x is None or x[0]<=0<=x[1]: return None
+    a,b=1/x[1],1/x[0]; s=sq(a,b); c=(a*a*a,b*b*b)
+    return CHAIN(x,(a,b),(-s[1],-s[0]),(2*c[0],2*c[1]))
+def DIV(x,y): return MUL(x,INV(y))
+def xp(v): return math.exp(v) if v<709 else INF
+def EXP(x):
+    if x is None: return None
+    v=(xp(x[0]),xp(x[1])); return CHAIN(x,v,v,v)
+def EXPM1(x):
+    if x is None: return None
+    v=(xp(x[0]),xp(x[1])); return CHAIN(x,(math.expm1(x[0]) if x[0]<709 else INF,math.expm1(x[1]) if x[1]<709 else INF),v,v)
+def LN(x):
+    if x is None or x[0]<=0: return None
+    i=(1/x[1],1/x[0]); return CHAIN(x,(math.log(x[0]),math.log(x[1])),i,(-i[1]**2,-i[0]**2))
+def LOG1P(x):
+    if x is None or x[0]<=-1: return None
+    i=(1/(1+x[1]),1/(1+x[0])); return CHAIN(x,(math.log1p(x[0]),math.log1p(x[1])),i,(-i[1]**2,-i[0]**2))
+def ERF(x):
+    if x is None: return None
+    a,b=x[0],x[1]; k=2/math.sqrt(math.pi); s=sq(a,b); d=(k*math.exp(-s[1]) if s[1]<700 else 0.0,k*math.exp(-s[0]) if s[0]<700 else 0.0)
+    return CHAIN(x,(math.erf(a),math.erf(b)),d,im(-2*b,-2*a,*d))
+def SQRT(x):
+    if x is None or x[0]<0: return None
+    r=(math.sqrt(x[0]),math.sqrt(x[1]))
+    if x[0]==0: return (0.0,r[1],-INF,INF,-INF,INF) if x[1]>0 or x[2]!=0 or x[3]!=0 else (0.0,)*6
+    return CHAIN(x,r,(0.5/r[1],0.5/r[0]),(-0.25/r[0]**3,-0.25/r[1]**3))
+def pw(a,n):
+    try: return float(a)**n
+    except (OverflowError,ZeroDivisionError): return INF
+def POW(x,n):
+    if x is None: return None
+    if n==0: return (1.0,1.0,0.0,0.0,0.0,0.0)
+    if n==1: return x
+    whole=float(n).is_integer()
+    if x[0]<0 and not whole or x[0]<=0<=x[1] and n<0: return None
+    def rng(m,k):   # k*x**m over the range
+        if x[0]==0 and m<0: return ALLR if k else (0.0,0.0)
+        p,q=pw(x[0],m)*k,pw(x[1],m)*k
+        if x[0]<0<x[1] and m%2==0 and m>0: return min(0.0,p,q),max(0.0,p,q)
+        return min(p,q),max(p,q)
+    return CHAIN(x,rng(n,1.0),rng(n-1,n),rng(n-2,n*(n-1)))
+def MAX(x,y):
+    if x is None or y is None: return None
+    if x[0]>=y[1]: return x
+    if y[0]>=x[1]: return y
+    return max(x[0],y[0]),max(x[1],y[1]),min(x[2],y[2]),max(x[3],y[3]),-INF,INF
+def MIN(x,y): return None if x is None or y is None else NEG(MAX(NEG(x),NEG(y)))
+def ABS(x): return None if x is None else MAX(x,NEG(x))
+def HULL(x,y): return None if x is None or y is None else (min(x[0],y[0]),max(x[1],y[1]),-INF,INF,-INF,INF)
+def IF(t,x,y): return x if t is True else y if t is False else x if x==y else HULL(x,y)
+def bandof(a,b,w,F):
+    m=lambda j:(0.0 if j[0]<=0<=j[1] else min(abs(j[0]),abs(j[1])),max(abs(j[0]),abs(j[1])))
+    p,q=m(a),m(b); return max(w,F*p[0],F*q[0]),max(w,F*p[1],F*q[1])
+def ORD(op,a,b,g,w,F):
+    if g is None: return None
+    if op in('lt','le'): op,g=('gt' if op=='lt' else 'ge'),NEG(g)
+    lo,hi=bandof(a,b,w,F)
+    if op=='ge': return True if g[0]>=-lo else False if g[1]<-hi else None
+    if op=='gt': return True if g[0]>hi else False if g[1]<=lo else None
+    r=True if g[0]>=-lo and g[1]<=lo else False if g[0]>hi or g[1]<-hi else None
+    return r if op=='eq' or r is None else not r
+def AND3(*v): return False if any(x is False for x in v) else None if any(x is None for x in v) else True
+def OR3(*v): return True if any(x is True for x in v) else None if any(x is None for x in v) else False
+def NOT3(v): return None if v is None else not v
+DEG=7
+def rng(c,h):
+    k=DEG/h; d=[(b-a)*k for a,b in zip(c,c[1:])]; k=(DEG-1)/h; e=[(b-a)*k for a,b in zip(d,d[1:])]
+    return min(c),max(c),min(d),max(d),min(e),max(e)
+def split(c):
+    l,r,p=[c[0]],[c[-1]],c
+    for _ in range(DEG):
+        p=[0.5*(a+b) for a,b in zip(p,p[1:])]; l.append(p[0]); r.append(p[-1])
+    r.reverse(); return l,r
+def val(c,x):
+    y=1.0-x; p=c
+    while len(p)>1: p=[y*a+x*b for a,b in zip(p,p[1:])]
+    return p[0]
+class Uncertified(Exception): pass
+STAT={'pieces':0,'walks':0,'reads':0,'halved':0}
+def first(ev,P,s,e,low,high,strict,tol):
+    """The first time in (s,e] at which g passes an edge: g below low*band or above high*band (None: no such
+    edge). ev(leaf jets) -> (jet of g, least band, largest band, most rate of the band) or None (no value)."""
+    STAT['walks']+=1; T0,H=s,e-s; n=0
+    def rd(Q,x):
+        STAT['reads']+=1; r=ev([(v,v,0.0,0.0,0.0,0.0) for v in ((c[0] if x==0 else c[-1] if x==1 else val(c,x)) for c in Q)])
+        return None if r is None else (r[0][0],r[1])
+    def past(q,side):
+        k=low if side<0 else high
+        if k is None: return False
+        d=(q[0]-k*q[1])*side   # above zero: past the edge
+        return d>0 or d==0 and not strict
+    stack=[(P,s,e,None,None)]
+    while stack:
+        Q,s,e,gs,ge=stack.pop(); h=e-s; STAT['pieces']+=1
+        r=ev([rng(c,h) for c in Q]); clear=False
+        if r is not None:
+            g,w0,w1,bd=r; pad=1e-15*max(abs(g[0]),abs(g[1])) if g[1]<INF and g[0]>-INF else 0.0
+            a=low is None or g[0]-pad>max(low*w0,low*w1); b=high is None or g[1]+pad<min(high*w0,high*w1)
+            if a and b: continue
+        if ge is None: ge=rd(Q,1)
+        if gs is None: gs=rd(Q,0)
+        if r is not None and gs is not None and ge is not None:
+            c2=h*h/8
+            if not a:
+                a=(g[2]>=bd and not past(gs,-1)) or (g[3]<=-bd and not past(ge,-1)) or min(gs[0],ge[0])-max(0.0,g[5])*c2-pad>max(low*w0,low*w1)
+            if not b:
+                b=(g[3]<=-bd and not past(gs,1)) or (g[2]>=bd and not past(ge,1)) or max(gs[0],ge[0])+max(0.0,-g[4])*c2+pad<min(high*w0,high*w1)
+            if a and b: continue
+            side=-1 if not a else 1
+            if (a or b) and past(ge,side) and (g[3]<=-bd if side<0 else g[2]>=bd):
+                k=low if side<0 else high; lo,hi=0.0,1.0; f0,f1=(gs[0]-k*gs[1])*side,(ge[0]-k*ge[1])*side
+                it=0; which=0
+                while (hi-lo)*h>tol and it<200:
+                    it+=1; x=lo-f0*(hi-lo)/(f1-f0) if f1!=f0 and it%5 else 0.5*(lo+hi)
+                    m=0.4*tol/h; x=min(max(x,lo+m),hi-m)
+                    if not lo<x<hi: break
+                    q=rd(Q,x)
+                    if q is None: hi=x; break
+                    f=(q[0]-k*q[1])*side
+                    if past(q,side):
+                        hi,f1=x,f; f0=f0/2 if which==1 else f0; which=1
+                    else: lo,f0=x,f; f1=f1/2 if which==-1 else f1; which=-1
+                return min(s+hi*h,e),side
+        if h<=tol:
+            if ge is None or past(ge,-1) or past(ge,1): return e,(0 if ge is None else -1 if past(ge,-1) else 1)
+            continue
+        n+=1; STAT['halved']+=1
+        if n>4096: raise Uncertified(s)
+        m=s+0.5*h; two=[split(c) for c in Q]; R=[c[1] for c in two]; mid=rd(R,0)
+        stack.append((R,m,e,mid,ge)); stack.append(([c[0] for c in two],s,m,gs,mid))
+    return None
+# ---- Bernstein form (degree 7) of the dense steps
+def _bern(i,j): return [comb(7-i-j,k-i)/comb(7,k) if 0<=k-i<=7-i-j else 0.0 for k in range(8)]
+DOPB=np.array([[1.0]*8]+[_bern(i,j) for i,j in ((1,0),(1,1),(2,1),(2,2),(3,2),(3,3),(4,3))]).T   # 8 x (y_old, F0..F6)
+RADB=np.array([[1.0]*8,_bern(1,0),_bern(2,0),_bern(3,0)]).T
+FITB=np.array([_bern(i,0) for i in range(5)]).T@np.linalg.inv(np.vander(np.linspace(0,1,5),5,increasing=True))  # reads at 5 even times
+FITB[0]=[1,0,0,0,0]; FITB[7]=[0,0,0,0,1]
+RAMP=np.arange(8)/7.0
+def bern(sol,n):
+    k=type(sol).__name__
+    if k=='Dop853DenseOutput': return DOPB@np.vstack((sol.y_old,sol.F))
+    if k=='RadauDenseOutput': return RADB@np.vstack((sol.y_old,sol.Q.T))
+    raise TypeError(k)
+def segment(C,u,v):
+    """The coefficients on [u,v] of the step (u, v in its units)."""
+    if u==0 and v==1: return C
+    def cut(x): return np.array([[comb(i,j)*x**j*(1-x)**(i-j) if j<=i else 0.0 for j in range(8)] for i in range(8)])
+    if v!=1: C=cut(v)@C; u=u/v
+    if u!=0: C=cut(1-u)[::-1,::-1]@C
+    return C
+
+#PART jetemit
+def make_forms(m):
+    X=m.X
+    class Unseen(Exception): pass
+    FN={'exp':'EXP','expm1':'EXPM1','ln':'LN','log1p':'LOG1P','erf':'ERF','sqrt':'SQRT'}
+    class Forms:
+        """Expressions as jets of leaves. A leaf is a largest affine part in what moves: its weights are Python
+        text over what holds. held: a dict of sides (`Emit.sides`) for a rate, None for a condition."""
+        def __init__(s,core,em,held=None,kind=None,seen=None):
+            s.core,s.em,s.held,s.kind,s.seen=core,em,held,kind,seen   # seen: rates that may be read as variables
+            s.rows,s.rowat,s.wl,s.jl,s.memo,s.tmemo,s.vars=[],{},[],[],{},{},set()
+        def node(s,n):
+            if s.kind and n in s.kind['formula']: return s.kind['formula'][n]
+            return s.core.node.get(n)
+        def mv(s,n):
+            if s.kind and n in s.kind['formula']: return s.moving(s.kind['formula'][n])
+            return n in s.core.moving
+        def moving(s,q): return any(s.mv(n) for n in X.names(q))
+        def held_(s,code):
+            if len(code)<14: return code
+            v=f'k{len(s.wl)}'; s.wl.append(f'try: {v}={code}\n  except ERR: {v}=NAN'); return v
+        def form(s,q):
+            found=s.memo.get(q)
+            if found is None: found=s.memo[q]=s._form(q)
+            return found
+        def lin(s,x,y,sign='+'):
+            d=dict(x[0])
+            for v,c in y[0].items(): d[v]=f'({d[v]}{sign}{c})' if v in d else c if sign=='+' else f'(-{c})'
+            return d,f'({x[1]}{sign}{y[1]})'
+        def scale(s,x,k,div=False):
+            k=s.held_(k); o='/' if div else '*'
+            return {v:f'({c}{o}{k})' for v,c in x[0].items()},f'({x[1]}{o}{k})'
+        def jet(s,x):
+            if x[0]=='j': return x[1]
+            key=(tuple(sorted(x[0].items())),x[1]); r=s.rowat.get(key)
+            if r is None: r=s.rowat[key]=len(s.rows); s.rows.append(x); s.vars|=set(x[0])
+            return f'L[{r}]'
+        def new(s,code):
+            v=f'j{len(s.jl)}'; s.jl.append(f'{v}={code}'); return 'j',v
+        def _form(s,q):
+            if not s.moving(q): return {},s.held_(s.em(q))
+            aff=lambda *x:all(z[0]!='j' for z in x)
+            if isinstance(q,X.Ref):
+                n=q.name; b=s.node(n)
+                if b is not None and not (n in s.core.flowing): return s.form(b)
+                if n=='t' or n in s.core.flowing: return {n:'1.0'},'0.0'
+                if n in s.core.primary and s.seen is not None: s.seen.add(n); return {n:'1.0'},'0.0'
+                raise Unseen(n)
+            if isinstance(q,X.Unary):
+                if q.op=='not': raise Unseen('yes/no')
+                x=s.form(q.operand)
+                if q.op=='pos': return x
+                return ({v:f'(-{c})' for v,c in x[0].items()},f'(-{x[1]})') if aff(x) else s.new(f'NEG({x[1]})')
+            if isinstance(q,X.Binary):
+                if q.op=='pow':
+                    if s.moving(q.right): return s.new(f'EXP(MUL({s.jet(s.form(q.right))},LN({s.jet(s.form(q.left))})))')
+                    return s.new(f'POW({s.jet(s.form(q.left))},{s.jet(s.form(q.right))}[0])')
+                x,y=s.form(q.left),s.form(q.right)
+                if q.op in('add','sub'):
+                    if aff(x,y): return s.lin(x,y,'+' if q.op=='add' else '-')
+                    return s.new(f'{q.op.upper()}({s.jet(x)},{s.jet(y)})')
+                if q.op=='div' and not y[0]: 
+                    if aff(x): return s.scale(x,y[1],True)
+                if q.op=='mul' and aff(x,y) and not (x[0] and y[0]): return s.scale(y,x[1]) if not x[0] else s.scale(x,y[1])
+                return s.new(f'{q.op.upper()}({s.jet(x)},{s.jet(y)})')
+            if isinstance(q,X.IfElse):
+                if not s.moving(q.test) or s.held is not None:
+                    t=s.held_(s.code(q.test)); x,y=s.form(q.body),s.form(q.orelse); return s.pick(t,x,y)
+                return s.new(f'IF({s.test(q.test)},{s.jet(s.form(q.body))},{s.jet(s.form(q.orelse))})')
+            if isinstance(q,X.Call):
+                f,a=q.function,q.args
+                if f=='q': return s.scale(s.form(a[0]),repr(s.core.units.scale(a[1].value)))
+                if f=='sum':
+                    x=s.form(a[0])
+                    for z in a[1:]:
+                        y=s.form(z); x=s.lin(x,y) if aff(x,y) else s.new(f'ADD({s.jet(x)},{s.jet(y)})')
+                    return x
+                if f in('min','max'):
+                    if len(a)==1: return s.form(a[0])
+                    if s.held is None:
+                        x=s.form(a[0])
+                        for z in a[1:]: x=s.new(f'{f.upper()}({s.jet(x)},{s.jet(s.form(z))})')
+                        return x
+                    head=a[0] if len(a)==2 else X.call(f,a[:-1])
+                    x,y=(a[-1],head) if f=='min' else (head,a[-1])
+                    return s.pick(f'S[{s.key("gt",head,a[-1])}]',s.form(x),s.form(y))
+                if f=='abs':
+                    if s.held is not None: return s.form(X.call('max',[a[0],X.unary('neg',a[0])]))
+                    return s.new(f'ABS({s.jet(s.form(a[0]))})')
+                if f=='clip': return s.form(X.call('min',[X.call('max',a[:2]),a[2]]))
+                if f in FN: return s.new(f'{FN[f]}({s.jet(s.form(a[0]))})')
+            raise Unseen(str(q)[:40])
+        def key(s,kind,a,b):
+            if (kind,a,b) not in s.held: raise Unseen('a switch that the rates do not hold')
+            return s.held[kind,a,b][0]
+        def pick(s,t,x,y):
+            if x==y: return x
+            if x[0]!='j' and y[0]!='j':
+                return {v:f'({x[0].get(v,0.0)} if {t} else {y[0].get(v,0.0)})' for v in {**x[0],**y[0]}},f'({x[1]} if {t} else {y[1]})'
+            c=s.jet(({},f'(1.0 if {t} else 0.0)')); return s.new(f'({s.jet(x)} if {c}[0]>0.5 else {s.jet(y)})')
+        def code(s,q):
+            """A test of a rate on the sides that the step holds."""
+            kept=s.em.path; out=s.em(q); s.em.path=kept; return out
+        def test(s,q):
+            """A test of a condition over a piece: True, False or None (both, or not known)."""
+            if not s.moving(q): return f'({s.jet(({},s.held_(s.boolean(q))))}[0]>0.5)'
+            if isinstance(q,X.Ref):
+                b=s.node(q.name)
+                if b is None: raise Unseen(q.name)
+                return s.test(b)
+            if isinstance(q,X.Unary): return f'NOT3({s.test(q.operand)})'
+            if isinstance(q,X.BoolOp): return f'{q.op.upper()}3({",".join(map(s.test,q.values))})'
+            if isinstance(q,X.IfElse):
+                t,a,b=map(s.test,(q.test,q.body,q.orelse)); return f'({a} if {t} is True else {b} if {t} is False else None)'
+            if isinstance(q,X.Call) and q.function in('any','all'): return f'{"OR3" if q.function=="any" else "AND3"}({",".join(map(s.test,q.args))})'
+            if isinstance(q,X.Call) and q.function=='within': return f'AND3({s.order("ge",q.args[0],q.args[1])},{s.order("le",q.args[0],q.args[2])})'
+            if isinstance(q,X.Compare): return f'AND3({",".join(s.order(o,a,b) for o,a,b in zip(q.ops,q.operands,q.operands[1:]))})'
+            raise Unseen('yes/no')
+        def boolean(s,q): return f'(1.0 if {s.em(q)} else 0.0)'
+        def order(s,op,a,b):
+            if textual(s,a) or textual(s,b): return 'None' if s.moving(a) or s.moving(b) else f'({s.jet(({},s.boolean(X.compare([op],[a,b]))))}[0]>0.5)'
+            g=s.gap(a,b); return f'ORD({op!r},{g[0]},{g[1]},{g[2]},{s.em.width(a,b)},FAC)'
+        def gap(s,a,b):
+            x,y=s.form(a),s.form(b); g=s.jet(s.lin(x,y,'-')) if x[0]!='j' and y[0]!='j' else s.new(f'SUB({s.jet(x)},{s.jet(y)})')[1]
+            return s.jet(x),s.jet(y),g
+        def compiled(s,outs,F,args='V,S,b'):
+            """(weights(V,S,b) -> [(weights in the order of `cols`, constant)], jets(L) -> outs)."""
+            s.cols=sorted(s.vars); tr=lambda c:c
+            body=''.join('\n  '+l for l in s.wl)
+            rows=''.join(f'\n  try: w[{i}]=([{",".join(x[0].get(v,"0.0") for v in s.cols)}],{x[1]})\n  except ERR: pass' for i,x in enumerate(s.rows))
+            W=m.compiled(f'def f({args}):{body}\n  w=[None]*{len(s.rows)}{rows}\n  return w','f',NAN=math.nan)
+            space={**globals_of_jets(),'FAC':F}
+            exec('def f(L):'+''.join('\n  '+l for l in s.jl)+f'\n  return [{",".join(outs)}]',space)
+            return W,space['f']
+    def textual(s,q):
+        if isinstance(q,X.Const): return isinstance(q.value,(str,bool))
+        if isinstance(q,X.Ref):
+            b=s.node(q.name)
+            if b is not None: return textual(s,b)
+            i=s.core.slot.get(q.name); return i is not None and isinstance(s.core.V[i],(str,bool))
+        if isinstance(q,X.IfElse): return textual(s,q.body)
+        return isinstance(q,(X.Compare,X.BoolOp)) or isinstance(q,X.Unary) and q.op=='not' or isinstance(q,X.Call) and q.function in('any','all','within')
+    def globals_of_jets(): return {k:JETS[k] for k in ('ADD','NEG','SUB','MUL','DIV','EXP','EXPM1','LN','LOG1P','ERF','SQRT','POW','MAX','MIN','ABS','HULL','IF','ORD','AND3','OR3','NOT3')}
+    def atoms_of(s,q,out,seen):
+        """Each comparison whose change can change a condition: (op, left, right)."""
+        if not s.moving(q): return
+        if isinstance(q,X.Ref):
+            b=s.node(q.name)
+            if b is not None and q.name not in seen: seen.add(q.name); atoms_of(s,b,out,seen)
+            return
+        pairs=[]
+        if isinstance(q,X.Compare): pairs=list(zip(q.ops,q.operands,q.operands[1:]))
+        elif isinstance(q,X.Call) and q.function=='within': pairs=[('ge',q.args[0],q.args[1]),('le',q.args[0],q.args[2])]
+        if pairs:
+            for o,a,b in pairs:
+                if textual(s,a) or textual(s,b): atoms_of(s,a,out,seen); atoms_of(s,b,out,seen)
+                elif (o,a,b) not in out and (s.moving(a) or s.moving(b)): out.append((o,a,b))
+            return
+        for c in q.children: atoms_of(s,c,out,seen)
+    return Forms,Unseen,atoms_of,textual
+JETS=globals()
+
+#PART boot
+def load(*which): return '\n'.join(part('certified', w) for w in which)
+
+#PART comp
+VAL={}   # the same operations on ranges alone: a cheap first look
+def _val():
+    two=lambda f:(lambda x,y:None if x is None or y is None else f(x,y))
+    def one(g): return lambda x:None if x is None else (lambda r:None if r is None else (r[0],r[1]))(g((x[0],x[1],0.0,0.0,0.0,0.0)))
+    VAL.update(ADD=two(lambda x,y:(x[0]+y[0],x[1]+y[1])),SUB=two(lambda x,y:(x[0]-y[1],x[1]-y[0])),MUL=two(lambda x,y:im(x[0],x[1],y[0],y[1])),
+      NEG=lambda x:None if x is None else (-x[1],-x[0]),
+      DIV=two(lambda x,y:None if y[0]<=0<=y[1] else im(x[0],x[1],1/y[1],1/y[0])),MAX=two(lambda x,y:(max(x[0],y[0]),max(x[1],y[1]))),MIN=two(lambda x,y:(min(x[0],y[0]),min(x[1],y[1]))),
+      HULL=two(lambda x,y:(min(x[0],y[0]),max(x[1],y[1]))),ABS=lambda x:None if x is None else ((0.0 if x[0]<=0<=x[1] else min(abs(x[0]),abs(x[1]))),max(abs(x[0]),abs(x[1]))),
+      POW=lambda x,n:None if x is None else (lambda r:None if r is None else r[:2])(POW((x[0],x[1],0.,0.,0.,0.),n)),
+      **{k:one(JETS[k]) for k in ('EXP','EXPM1','LN','LOG1P','ERF','SQRT')},ORD=lambda op,a,b,g,w,F:ORD(op,a,b,g,w,F) if a and b else None,AND3=AND3,OR3=OR3,NOT3=NOT3)
+    VAL['IF']=lambda t,x,y:x if t is True else y if t is False else VAL['HULL'](x,y)
+_val()
+IDENT=lambda L:(L[0],1.0,1.0,0.0)
+def patch(m,forms):
+    Forms,Unseen,atoms_of,textual=forms; X,Emit,ERR,Line=m.X,m.Emit,m.ERR,m.Line; Fail=m.SimulationError
+    order0=Emit.order
+    def order(s,op,a,b):   # an equality in a rate is a side that the step holds, as each order is
+        if s.sides is not None and op in('eq','ne') and (s.moving(a) or s.moving(b)) and not textual(Forms(s.core,s),a) and not textual(Forms(s.core,s),b):
+            c=s.side('eq',a,b); return c if op=='eq' else f'(not {c})'
+        return order0(s,op,a,b)
+    Emit.order=order
+    class Comp(m.Comp):
+        def __init__(s,core,sets):
+            super().__init__(core,sets); s.i=0; s.core=core; s.kinds=[k[0] for k in s.sides]; s.ver=0; s.insts=set(); s.lev=s.lrt=None
+            em=Emit(core,s.name,core.moves,s.sides); f=s.forms=Forms(core,em,held=s.sides,seen=set()); g=[]   # (what, index, jet, width)
+            s.seen=False
+            for k,(key,(i,path,_,_,w)) in enumerate(list(s.sides.items())): g.append(('side',k,f.gap(key[1],key[2])[2],w,path))
+            for k,(n,w) in enumerate(s.breach): g.append(('breach',k,f.jet(f.form(X.ref(n))),w,()))
+            s.guards=[(a,b,int(j[2:-1]) if j[0]=='L' else -1,w) for a,b,j,w,_ in g]; s.jets=[i for i,q in enumerate(s.guards) if q[2]<0]
+            outs=[g[i][2] for i in s.jets]; paths=''.join(f'\n  try: p[{i}]={" and ".join(q[4])}\n  except ERR: pass' for i,q in enumerate(g) if q[4])
+            s.W,_=f.compiled(outs,m.F); s.open=m.compiled(f'def f(V,S,b):\n  p=[True]*{len(g)}{paths}\n  return p','f')
+            space=dict(VAL,FAC=m.F); exec('def f(L):'+''.join('\n  '+l for l in f.jl)+f'\n  return [{",".join(outs)}]',space); s.J=space['f']
+            s.cols=f.cols; n=len(s.stocks); s.x=[c for c in s.cols if c in core.primary]
+            at={**s.place,'t':n,**{c:n+1+i for i,c in enumerate(s.x)}}; s.at_col=[at[c] for c in s.cols]
+            s.jrows=sorted({int(z) for i in s.jets for z in re.findall(r'L\[(\d+)\]',' '.join(f.jl)+' '.join(outs))}) if s.jets else []
+            s.one={}; s.landed,s.turned,s.C=(),(),None
+            s.xp=[s.prates.index(core.slot[c]) for c in s.x]
+        def on_bound(s,i,v):
+            lo,hi,w=s.lo[i],s.hi[i],m.F*s.scale[i]
+            return (1 if v<=lo+max(w,m.F*abs(lo)) else 0)|(2 if hi<INF and v>=hi-max(w,m.F*abs(hi)) else 0)
+        def decide(s,t,y,cont=False):
+            """The stocks held on a bound and the side of each switch, just after t. A stock keeps its level in the band
+            (change 46), but where it reached its bound (`landed`)."""
+            V,S=s.core.V,s.S; near=[s.on_bound(i,v) for i,v in enumerate(y)]; was=s.H; keep=set()
+            y=[(s.lo[i] if h&1 else s.hi[i]) if h and (i in s.landed or not s.lo[i]<=v<=s.hi[i]) else v for i,(h,v) in enumerate(zip(near,y))]
+            if cont and any(near):   # change 47: a motion that goes on meets the bound at its root
+                keep={i for i,h in enumerate(near) if h and not was[i] and i not in s.landed}
+            for go in range(2):
+                H=[0 if i in keep else h for i,h in enumerate(near)]; s.H=H; seen=set()
+                for turn in range(400):
+                    try: d,gross,x,g,b=s.full(t,y,V,S,H)
+                    except ERR as e: raise Fail(f'a rate has no value at {t}: {e}',kind='evaluation')
+                    out=[i for i,h in enumerate(H) if h and (h==1 and d[i]>1e-12*gross[i] or h==2 and d[i]<-1e-12*gross[i])]
+                    back=[i for i,h in enumerate(near) if h and not H[i] and i not in keep and (h&1 and d[i]<-1e-12*gross[i] or h&2 and d[i]>1e-12*gross[i])]
+                    if out or back:
+                        for i in out: H[i]=0
+                        for i in back: H[i]=near[i]
+                        key=tuple(H),tuple(S)
+                        if key not in seen: seen.add(key); continue
+                    band=[max(w,0.0)*2+1e-300 for w in s.band]
+                    wrong=[k for k,v in enumerate(g) if v is not None and s.kinds[k]!='eq' and abs(v)>band[k] and (v>0)!=S[k]]
+                    wrong+=[k for k,v in enumerate(g) if v is not None and s.kinds[k]=='eq' and (abs(v)<=band[k])!=S[k]]
+                    if not wrong:
+                        close=[k for k,v in enumerate(g) if v is not None and abs(v)<=band[k] and s.kinds[k]!='eq' and not (cont and k not in s.turned and v!=0 and (v>0)==S[k])]
+                        if not close: break
+                        h=1e-5; z=[v+(0.0 if H[i] else d[i]*h) for i,v in enumerate(y)]
+                        try: g2=s.full(t+h,z,V,S,H)[3]
+                        except ERR: g2=g
+                        for k in close:
+                            move=0.0 if g2[k] is None else g2[k]-g[k]
+                            want=s.kinds[k]=='ge' if abs(move)<=1e-9*s.band[k]+1e-300 else move>0
+                            if want!=S[k]: wrong.append(k)
+                        if not wrong: break
+                    key=tuple(H),tuple(S),tuple(wrong)
+                    if key in seen:
+                        s.core.notes['a switch with no side: rest']=s.core.notes.get('a switch with no side: rest',0)+1
+                        if turn>60: break
+                    seen.add(key)
+                    for k in wrong: S[k]=not S[k]
+                rest={i for i in keep if (d[i]>=-1e-9*max(s.scale[i],abs(s.lo[i])) if near[i]&1 else d[i]<=1e-9*max(s.scale[i],abs(s.hi[i])))}
+                if not rest: break
+                keep-=rest
+            for n,w,v in [(n,w,v) for (n,w),v in zip(s.breach,b)]+[(n,w,V[i]) for n,i,w in s.fixed]:
+                if v<-w: s.core.t=t; raise Fail(f'{n} = {v} is below zero at {t}',kind='bad_setting')
+            s.landed=s.turned=(); s.edges_at(t,y,near,g,b)
+            return y,d
+        def edges_at(s,t,y,near,g,b):
+            """What each guard watches in the steps from here: a row of weights and its two edges (the band rule)."""
+            rows=s.W(s.core.V,s.S,0); k=len(s.cols); M=np.zeros((len(s.stocks)+1+len(s.x),len(rows))); c=np.zeros(len(rows)); bad=set()
+            for r,q in enumerate(rows):
+                if q is None or q[1]!=q[1] or any(z!=z for z in q[0]): bad.add(r); continue
+                for i,z in zip(s.at_col,q[0]): M[i,r]=z
+                c[r]=q[1]
+            s.M,s.c,s.bad=M,c,bad; s.rowval=rows
+            on=s.open(s.core.V,s.S,0); R,s.watch=[],[]   # rows: (row or stock, low, high, rearm side, what, index)
+            for i in range(len(s.stocks)):
+                if s.H[i]: continue
+                for e,sign in ((s.lo[i],1),(s.hi[i],-1)):
+                    if abs(e)==INF: continue
+                    q=(y[i]-e)*sign; w=max(m.F*s.scale[i],m.F*abs(e))
+                    if q>0: lo,hi=(e,INF) if sign>0 else (-INF,e)
+                    else: q=max(w,w-q); lo,hi=(e-q,e+w) if sign>0 else (e-w,e+q)
+                    R.append((('y',i),lo,hi,sign if q<=0 or lo!=e and hi!=e else 0,'bound',i))
+            for j,(what,k,r,w) in enumerate(s.guards):
+                if not on[j]: continue
+                if what=='breach':
+                    v=b[k]; lo,hi,re=(-w,INF,0)
+                    if v!=v: continue
+                else:
+                    v=g[k]
+                    if v is None: continue
+                    w=max(w,1e-300); S=s.S[k]
+                    if s.kinds[k]=='eq':
+                        if S: lo,hi,re=-w,w,0
+                        else: lo,hi,re=(0.0,INF,0) if v>0 else (-INF,0.0,0)
+                    elif (v>0)==S and v!=0: lo,hi,re=(0.0,INF,0) if S else (-INF,0.0,0)
+                    else:
+                        q=max(w,w+abs(v)); lo,hi,re=(-q,w,1) if S else (-w,q,-1)
+                R.append(((('r',r) if r>=0 else ('j',j)),lo,hi,re,what,k))
+            s.rows=[q for q in R if q[0][0]!='j']; s.jw=[q for q in R if q[0][0]=='j']
+            s.ycols=np.array([q[0][1] for q in s.rows if q[0][0]=='y'],int); s.rcols=np.array([q[0][1] for q in s.rows if q[0][0]=='r'],int)
+            s.low=np.array([q[1] for q in s.rows]); s.high=np.array([q[2] for q in s.rows])
+            s.held=[i for i,h in enumerate(s.H) if h in(1,2)]; s.sample=bool(s.held) or bool(s.x)
+        def start(s,t,y,cont=False):
+            s.starts+=1; y,d=s.decide(t,y,cont); d=[0.0 if h else v for h,v in zip(s.H,d)]; s.y0,s.pending=y,False; s.net0=d
+            if s.holds: s.solver=None; s.line=Line(t,y,d); s.ts=s.te=t; return
+            atol=s.core.atol*s.scale; hz=s.core.horizon
+            first_=min([hz-t]+[(s.lo[i]-y[i])/v if v<0 else (s.hi[i]-y[i])/v for i,v in enumerate(d) if v]); first_=min(max(first_,1e-6),hz-t) or None
+            s.solver=m.DOP853(s.f,t,np.array(y),hz,rtol=s.core.rtol,atol=atol,first_step=first_); s.ts=s.te=t; s.tried=0
+        def next(s):
+            core,H=s.core,s.core.horizon; s.close(s.te)
+            if s.pending: s.start(s.te,s.at(s.te) if s.rec or s.te else [core.V[i] for i in s.slots],bool(s.rec))
+            s.nsteps+=1; s.ver+=1; s.C=None; s.cut={}
+            if s.solver is None:
+                line,end=s.line,H; hits=[]
+                for i,v in enumerate(line.d.tolist()):
+                    b=s.lo[i] if v<0 else s.hi[i] if v>0 else INF
+                    if abs(b)<INF: hits.append((max(line.t+(b-float(line.y[i]))/v,math.nextafter(line.t,INF)),i))
+                if hits: end=min(end,min(hits)[0]); s.landed=tuple(i for q,i in hits if q<=end+4e-16*(1+end))
+                s.ts,s.te,s.sol,s.rec_open=line.t,end,line,True; s.t1=end; s.pending=end<H; return
+            if s.stiff():
+                q=s.solver; core.count['stiff']=core.count.get('stiff',0)+1
+                s.solver=m.Radau(s.f,q.t,q.y,H,rtol=core.rtol,atol=core.atol*s.scale)
+            msg=s.solver.step()
+            if s.solver.status=='failed': raise Fail(f'integration failed at {s.solver.t}: {msg}',kind='integration_failed')
+            s.ts,s.te,s.sol,s.rec_open=float(s.solver.t_old),float(s.solver.t),s.solver.dense_output(),True; s.t1=s.te
+            hit=s.certify()
+            if hit: s.te,s.pending=hit,True
+        def coefs(s):
+            """The Bernstein coefficients (8 x (stocks, t, rates read as variables)) of the present step."""
+            if s.C is None:
+                h=s.t1-s.ts; n=len(s.stocks)
+                Y=s.sol.y+np.outer(RAMP*h,s.sol.d)+(s.ts-s.sol.t)*s.sol.d if isinstance(s.sol,Line) else bern(s.sol,n)
+                s.C=np.hstack((Y,(s.ts+RAMP*h)[:,None]))
+            return s.C
+        def reads(s):
+            """The reads of the step for what the sharing gives (rates, nets of held stocks): five even times."""
+            out=[]
+            for q in (0,.25,.5,.75,1):
+                t=s.ts+q*(s.te-s.ts); s.core.count['reads']=s.core.count.get('reads',0)+1
+                try: d,gross,x,_,_=s.full(t,s.sol(t).tolist(),s.core.V,s.S,s.H)
+                except ERR: return q,None
+                out.append([x[i] for i in s.xp]+[(d[i] if s.H[i]==1 else -d[i])-1e-11*gross[i] for i in s.held])
+            return 1,FITB@np.array(out)
+        def certify(s):
+            """The first change of a guard in the step, or None."""
+            a,b=s.ts,s.te; h=b-a; C=s.coefs(); n=len(s.stocks); hits=[]; core=s.core
+            if s.sample:
+                q,E=s.reads()
+                if E is None: return s.locate(a,a+q*h)
+                X_=E[:,:len(s.x)]; N=E[:,len(s.x):]; C=np.hstack((C,X_)) if s.x else C
+                for j in np.nonzero(N.max(0)>0)[0].tolist():   # a held stock that leaves its bound: from the reads
+                    r=first(IDENT,[N[:,j].tolist()],a,b,None,0.0,True,1e-9*h) if N[0,j]<=0 else (a,1)
+                    if r: hits.append((s.refine(r[0],lambda d,gross,x,g,b_,i=s.held[j]:(d[i] if s.H[i]==1 else -d[i])>1e-11*gross[i]),'free',s.held[j]))
+            G=C@s.M+s.c if s.M.shape[1] else np.zeros((8,0)); A=np.hstack((C[:,s.ycols],G[:,s.rcols]))
+            pad=1e-15*np.abs(A).max(0,initial=0) if A.shape[1] else 0.0
+            open_=np.nonzero((A.min(0)-pad<=s.low)|(A.max(0)+pad>=s.high))[0].tolist() if A.shape[1] else []
+            tol=4*2.2e-16*(1+b)
+            for j in open_:
+                q=s.rows[j]
+                if q[0][0]=='r' and q[0][1] in s.bad: continue
+                core.count['open rows']=core.count.get('open rows',0)+1
+                r=s.scan(IDENT,[A[:,j].tolist()],a,b,q,tol)
+                if r: hits.append((r,q[4],q[5]))
+            if s.jw:
+                Z=G; lo=Z.min(0).tolist(); hi=Z.max(0).tolist(); L=list(zip(lo,hi)); 
+                for r in s.bad: L[r]=None
+                got=s.J(L); at={j:i for i,j in enumerate(s.jets)}
+                for q in s.jw:
+                    v=got[at[q[0][1]]]
+                    if v is not None and v[0]>q[1] and v[1]<q[2]: continue
+                    core.count['open jets']=core.count.get('open jets',0)+1
+                    ev,P=s.single(q[0][1],C); r=s.scan(ev,P,a,b,q,tol)
+                    if r: hits.append((r,q[4],q[5]))
+            if not hits: return None
+            t=min(hits)[0]; lim=t+4e-16*(1+t); s.landed=tuple(i for u,w,i in hits if w=='bound' and u<=lim); s.turned=tuple(i for u,w,i in hits if w=='side' and u<=lim)
+            core.count['located']=core.count.get('located',0)+1
+            return t
+        def scan(s,ev,P,a,b,q,tol):
+            _,lo,hi,re,what,k=q
+            if re==0: 
+                r=first(ev,P,a,b,lo if lo>-INF else None,hi if hi<INF else None,what=='breach' or s.kinds and what=='side' and s.kinds[k]=='eq' and s.S[k],tol); return r and r[0]
+            r=first(ev,P,a,b,lo,hi,True,tol)   # on the band at the start: the exit past the surface, or the way back to its own side
+            if r is None or r[1]!=re: return r and r[0]
+            e=0.0 if what!='bound' else (s.lo[k] if re>0 else s.hi[k]); u=(r[0]-a)/(b-a)
+            if u>=1: return None
+            P=[segment(np.array(c)[:,None],u,1.0)[:,0].tolist() for c in P]
+            r=first(ev,P,r[0],b,e if re>0 else None,e if re<0 else None,False,tol); return r and r[0]
+        def single(s,j,C):
+            """The jet of one guard, made when it is first needed."""
+            f=s.one.get(j)
+            if f is None:
+                what,k,_,_=s.guards[j]; F_=Forms(s.core,s.forms.em,held=s.sides,seen=set())
+                key=list(s.sides)[k] if what=='side' else None
+                x=F_.gap(key[1],key[2])[2] if key else F_.jet(F_.form(X.ref(s.breach[k][0])))
+                W,J=F_.compiled([x],m.F); at={**s.place,'t':len(s.stocks),**{c:len(s.stocks)+1+i for i,c in enumerate(s.x)}}
+                f=s.one[j]=(W,J,[at[c] for c in F_.cols])
+            W,J,cols=f; P=[]
+            for row in W(s.core.V,s.S,0):
+                if row is None: P.append([math.nan]*8); continue
+                P.append((C[:,cols]@np.array(row[0],float)+row[1]).tolist() if cols else [float(row[1])]*8)
+            def ev(L):
+                g=J([None if l[0]!=l[0] else l for l in L])[0]; return None if g is None else (g,1.0,1.0,0.0)
+            return ev,P
+        def refine(s,t,past):
+            """The first time near t at which the real reads are past an edge that the fit of the reads shows."""
+            def is_(t):
+                try: return past(*s.full(t,s.sol(t).tolist(),s.core.V,s.S,s.H))
+                except ERR: return True
+            d=1e-12*(1+t); hi=t
+            while not is_(hi) and hi<s.te: hi=min(hi+d,s.te); d*=4
+            lo,d=hi,1e-12*(1+t)
+            while lo>s.ts and is_(lo): hi=lo; lo=max(lo-d,s.ts); d*=4
+            while hi-lo>1e-13*(1+hi):
+                q=0.5*(lo+hi)
+                if q<=lo or q>=hi: break
+                if is_(q): hi=q
+                else: lo=q
+            return max(hi,math.nextafter(s.ts,INF))
+        def restart(s,t):
+            V=s.core.V; y=[V[i] for i in s.slots]; cont=bool(s.rec or s.te>s.ts) and s.lev==t and s.kept==y
+            s.close(t); s.start(t,y,cont); s.te=s.ts=t; s.sol=Line(t,s.y0,[0.0]*len(s.y0)); s.ver+=1; s.C=None; s.cut={}; s.t1=t; s.lrt=None
+            for i,v in zip(s.slots,s.y0): V[i]=v
+        # ---- the step as polynomials for a condition
+        def part(s,var,a,b):
+            """The coefficients of a stock, or of a rate that the sharing gives (from reads), on [a,b]."""
+            k=s.cut.get((a,b))
+            if k is None: 
+                h=s.t1-s.ts; C=segment(s.coefs()[:,:len(s.stocks)],(a-s.ts)/h,1.0 if b==s.t1 else (b-s.ts)/h); k=s.cut[a,b]=(C,C.min(0).tolist(),C.max(0).tolist())
+            i=s.place.get(var)
+            if i is None:
+                key=(a,b,var); r=s.cut.get(key)
+                if r is None:
+                    p=s.prates.index(s.core.slot[var]); at=[a] if s.holds else [a+q*(b-a) for q in (0,.25,.5,.75,1)]; z=[s.rates(t,s.sol(t).tolist())[p] for t in at]
+                    c=[z[0]]*8 if s.holds else (FITB@np.array(z)).tolist(); r=s.cut[key]=(c,min(c),max(c))
+                return r
+            return k[0][:,i].tolist(),k[1][i],k[2][i]
+    return Comp
+
+#PART fix1
+def fixed(*w):
+    t=load(*w)
+    for a,b in (('def reads(s):','def readings(s):'),('q,E=s.reads()','q,E=s.readings()'),("s.lev=s.lrt=None\n","s.lev=s.lrt=s.kept=None\n")):
+        assert a in t or 'comp' not in w,a; t=t.replace(a,b)
+    return t
+
+#PART corep
+import heapq
+def patch_core(m,forms):
+    Forms,Unseen,atoms_of,textual=forms; X,Emit,ERR,BAD,p=m.X,m.Emit,m.ERR,m.BAD,m.p; Fail=m.SimulationError; Base=m.Core
+    rational=m.rational
+    class Atom:
+        """One comparison of a condition: what it needs to find where its answer can change."""
+        def __init__(s,core,kind,op,a,b):
+            em=Emit(core,lambda n:name_of(core,kind,n)); f=Forms(core,em,kind=kind,seen=set()); g=f.gap(a,b); s.w=em.width(a,b); s.op=op
+            s.W,s.J=f.compiled(g,m.F); s.cols=f.cols; s.seen=f.seen; s.clock=f.cols==['t'] or not f.cols
+            s.affine=all(z[0]=='L' for z in g); s.g=int(g[2][2:-1]) if s.affine else None
+            s.ends=(int(g[0][2:-1]),int(g[1][2:-1])) if s.affine else None; F,w=m.F,float(s.w)
+            def ev(L,J=s.J):
+                x,y,g=J([None if l[0]!=l[0] else l for l in L])
+                if g is None: return None
+                lo,hi=bandof(x,y,w,F); return g,lo,hi,F*max(abs(x[2]),abs(x[3]),abs(y[2]),abs(y[3]))
+            s.ev=ev; s.sg=m.compiled(f'f=lambda V,b: sg({em(a)},{em(b)},{s.w})','f')
+    def name_of(core,kind,n):
+        if kind is not None and n.startswith(kind['prefix']):
+            if n in kind['at']: return f'V[b+{kind["at"][n]}]'
+            if n in kind['formula']: return '('+Emit(core,lambda q:name_of(core,kind,q))(kind['formula'][n])+')'
+        return core.vname(n)
+    class Cond:
+        def __init__(s,core,node,kind):
+            s.need,s.held=core.needs([node],kind); s.f=m.compiled(f'f=lambda V,b: {Emit(core,lambda n:name_of(core,kind,n))(node)}','f')
+            s.atoms=[]; found=[]
+            if s.need: 
+                f=Forms(core,Emit(core,lambda n:name_of(core,kind,n)),kind=kind,seen=set()); atoms_of(f,node,found,set())
+            for o,a,b in found: s.atoms.append(Atom(core,kind,o,a,b))
+            s.comps=s.need[0] if s.need else ()
+    class Inst:
+        __slots__=('c','b','what','k','ans','rows','side','clear','hit','ver','seq','slots','polys')
+        def __repr__(s): return f'{s.what}{s.k if s.what!="gate" else s.k.id}'
+    class Core(Base):
+        def needs(s,nodes,kind):
+            """((comps, whether their rates are read), the refresh of the moving formulas) and the held slots that the nodes read."""
+            seen,held=set(),set(); order=[]
+            def go(n):
+                if n in seen: return
+                seen.add(n)
+                if kind and n in kind['formula']:
+                    for q in X.names(kind['formula'][n]): go(q)
+                    return
+                if kind and n in kind['at']: held.add(('b',kind['at'][n])); return
+                if n in s.P.draws: return
+                if n in s.node:
+                    for q in sorted(X.names(s.node[n])): go(q)
+                    if n in s.moving: order.append(n)
+                    else: held.add(('v',s.slot[n]))
+                    return
+                if n not in s.moving:
+                    if n not in s.slot: s.late(n)
+                    held.add(('v',s.slot[n]))
+            for q in nodes:
+                for n in sorted(X.names(q)): go(n)
+            stocks=seen&s.flowing; rates={n for n in seen if n in s.primary}
+            comps=[(c,bool(rates&c.rnames)) for c in s.comps if stocks&c.snames or rates&c.rnames]
+            if not comps and not order and 't' not in seen: return None,held
+            return (tuple(comps),s.bulk(order) if order else None),held
+        def __init__(s,program,conf):
+            super().__init__(program,conf); s.home={}
+            for c in s.comps:
+                c.snames=set(c.stocks); c.rnames={s.names[i] for i in c.prates}
+                for i in c.slots: s.home[i]=c
+            s.by_read={}
+            for i,c in enumerate(s.comps):
+                c.i=i
+                for k in c.reads: s.by_read.setdefault(k,[]).append(c)
+            s.tmpl={}; s.insts=[]; s.byslot={}; s.hits=[]; s.todo=set(); s.stale=set(); s.timers=[]; s.steps=[]; s.seq=0; s.fired=[]; s.targets=None
+            s.trig_inst={}; s.when_inst={}
+        def touch(s,c,rates=False):
+            t=s.t; V=s.V
+            if c.lev!=t:
+                y=c.at(t); c.lev=t; c.kept=y
+                for i,v in zip(c.slots,y): V[i]=v
+            if rates and c.lrt!=t:
+                c.lrt=t
+                for i,v in zip(c.prates,c.rates(t,[V[i] for i in c.slots])): V[i]=v
+        def fresh(s,need):
+            for c,r in need[0]: s.touch(c,r)
+            if need[1]: need[1](s.V)
+        def fn(s,node,kind=None):
+            f=Base.fn(s,node,kind); need,_=s.needs([node],kind)
+            if need is None or not need[0] and not need[1]: return f
+            def g(V,b,f=f,need=need): s.fresh(need); return f(V,b)
+            return g
+        def write(s,i,v):
+            c=s.home.get(i)
+            if c is not None: s.touch(c)
+            Base.write(s,i,v)
+        def target(s,path,scope,origin,kind):
+            q=Base.target(s,path,scope,origin,kind)
+            if q[0] is not None and q[0] in s.home and s.targets is not None: s.targets.add(s.home[q[0]])
+            return q
+        def body(s,statements,scope,kind):
+            kept,s.targets=s.targets,set(); out=Base.body(s,statements,scope,kind); mine,s.targets=s.targets,kept
+            if kept is not None: kept|=mine
+            if mine:
+                def go(b,mine=tuple(mine)):
+                    for c in mine: s.touch(c)
+                out.insert(0,go)
+            return out
+        # ---- watched conditions
+        def watch(s,node,kind,b,what,k):
+            key=(id(node),id(kind)); c=s.tmpl.get(key)
+            if c is None: c=s.tmpl[key]=Cond(s,node,kind); c.keep=node
+            x=Inst(); x.c,x.b,x.what,x.k,x.ans,x.hit,x.ver,x.seq,x.rows=c,b,what,k,None,None,0,s.seq,None; s.seq+=1; x.side=[None]*len(c.atoms); x.clear=s.t
+            x.slots=[b+q if h=='b' else q for h,q in c.held]
+            for i in x.slots: s.byslot.setdefault(i,set()).add(x)
+            for q,_ in c.comps: q.insts.add(x)
+            s.stale.add(x); return x
+        def unwatch(s,x):
+            for i in x.slots: s.byslot[i].discard(x)
+            for q,_ in x.c.comps: q.insts.discard(x)
+            x.ver=-1; s.stale.discard(x); s.todo.discard(x)
+        def answer(s,x):
+            if x.c.need: s.fresh(x.c.need)
+            try: return x.c.f(s.V,x.b)
+            except ERR: return BAD
+        def reach(s,o,step):
+            steps=o.kind['steps']
+            if step<len(steps) and len(steps[step])==2: o.step=step; s.gates.append(s.watch(steps[step][1],o.kind,o.base,'gate',o)); s.again=True; return
+            Base.reach(s,o,step)
+        def settle(s):
+            dirty,s.dirty=s.dirty,set(); hit=set()
+            for i in dirty:
+                for c in s.by_read.get(i,()): hit.add(c)
+                if i in s.home: hit.add(s.home[i])
+                for x in s.byslot.get(i,()): x.rows=None; s.stale.add(x)
+                for j,_ in s.dependents(i):
+                    for x in s.byslot.get(j,()): x.rows=None; s.stale.add(x)
+                    for c in s.by_read.get(j,()): hit.add(c)
+            for c in sorted(hit,key=lambda c:c.i):
+                s.touch(c); c.restart(s.t); s.stale|=c.insts; heapq.heappush(s.steps,(c.te,c.i,c.ver))
+            waiting,s.awaiting=s.awaiting,[]
+            for o in waiting: s.schedule(o)
+        def conditions(s):
+            t=s.t; news=sorted(s.stale,key=lambda x:x.seq); s.stale=set(); cand=set(s.fired); s.fired=[]; ready=[]
+            while s.timers and s.timers[0][0]<=t+s.crossing: cand.add(heapq.heappop(s.timers)[1])
+            for x in news:
+                x.ans=s.answer(x); s.todo.add(x); x.clear=t; x.hit=None; x.ver+=1
+                if x.what in('trig','when'): cand.add(x.k)
+                elif x.what=='gate':
+                    if x.ans is BAD: raise Fail(f'a condition has no value at {t}',kind='evaluation')
+                    if x.ans is True: ready.append(x)
+            def value(x):
+                if x.ans is BAD: raise Fail(f'a condition has no value at {t}',kind='evaluation')
+                return x.ans
+            fires=[]
+            for k in sorted(cand):
+                tr=s.trig[k]; x=s.trig_inst[k]
+                if not tr['armed']:
+                    reset=tr['tr'].reset
+                    tr['armed']=not value(x) if reset is None else value(s.when_inst[k]) if reset[0]=='when' else t>=tr['at']-s.crossing
+                if tr['armed'] and value(x): fires.append((k,tr))
+            for x in news:
+                if x.what=='check' and not value(x): raise Fail(f'{s.P.checks[x.k][0]} does not hold at {t}',kind='assertion')
+            for k,tr in fires:
+                c=tr['tr']; tr['n']+=1; owner=f'{c.key}!{tr["n"]}'; s.owner=owner
+                if tr['body'] is None: tr['body']=s.body(c.body,c.scope,None); tr['caps']=[(s.slot[n],s.fn(q)) for n,q in c.captures]; tr['after']=c.reset and c.reset[0]=='after' and s.fn(c.reset[1])
+                for i,f in tr['caps']: s.write(i,f(s.V,0))
+                s.execute(tr['body'],0,owner); tr['armed']=False; s.fired.append(k)
+                if tr['after']: tr['at']=float(rational(t)+rational(tr['after'](s.V,0))); heapq.heappush(s.timers,(tr['at'],k))
+                s.trace.append(('fire',t,c.origin,c.member)); s.again=True; s.commit()
+            for x in ready:
+                o=x.k; s.unwatch(x); s.gates.remove(x); s.trace.append(('release',t,o.kind['event'].origin,o.id)); s.reach(o,o.step+1)
+        # ---- the next moment
+        def pieces(s,x,q,b):
+            """The leaves of an atom on [x.clear, b] as coefficients, or None where their ranges clear it."""
+            A=x.c.atoms[q]; a=x.clear
+            if x.rows is None: x.rows=[None]*len(x.c.atoms)
+            rows=x.rows[q]
+            if rows is None: rows=x.rows[q]=A.W(s.V,None,x.b)
+            cols=[]
+            for v in A.cols:
+                if v=='t': cols.append(([a+(b-a)*z for z in (0,1/7,2/7,3/7,4/7,5/7,6/7,1)],a,b)); continue
+                c=s.owner_of[v]; cols.append(c.part(v,a,b))
+            return A,rows,cols
+        def search(s,x,limit):
+            """Move x.clear to limit, or set x.hit to the first change of the side of an atom before it."""
+            best=None; a=x.clear; h=limit-a
+            for q in range(len(x.c.atoms)):
+                A,rows,cols=s.pieces(x,q,limit); side=x.side[q]
+                if A.affine and side:   # ranges first
+                    r=rows[A.g]
+                    if r is not None:
+                        lo=hi=r[1]; mag=0.0
+                        for w,(c,u,v) in zip(r[0],cols):
+                            if w>=0: lo+=w*u; hi+=w*v
+                            else: lo+=w*v; hi+=w*u
+                        if (lo if side>0 else -hi)>0:
+                            for e in A.ends:
+                                z=rows[e]
+                                if z is None: break
+                                m0=abs(z[1])
+                                for w,(c,u,v) in zip(z[0],cols): m0+=abs(w)*max(abs(u),abs(v))
+                                mag=max(mag,m0)
+                            else:
+                                if (lo if side>0 else -hi)>max(float(A.w),m.F*mag)*1.0001: continue
+                s.count['atoms walked']=s.count.get('atoms walked',0)+1
+                P=[]
+                for r in rows:
+                    if r is None: P.append([math.nan]*8); continue
+                    c=[r[1]]*8
+                    for w,(z,_,_) in zip(r[0],cols):
+                        if w: c=[i+w*j for i,j in zip(c,z)]
+                    P.append(c)
+                r=A.ev([(v,v,0.,0.,0.,0.) for v in (c[0] for c in P)])
+                now=None if r is None else 0 if abs(r[0][0])<=r[1] else 1 if r[0][0]>0 else -1
+                if side is None and now is not None: x.side[q]=side=now
+                elif now!=side:   # what the condition reads jumped where the step begins
+                    if now is None or a>s.t: best=(a,q,now); break
+                    x.side[q]=side=now
+                tol=4*2.2e-16*(1+limit); e=limit if best is None else best[0]
+                f=first(A.ev,P,a,limit,-1 if side<=0 and side!=-1 else 1 if side>0 else None,1 if side==0 else -1 if side<0 else None,side==0,tol)
+                if f is None: continue
+                t=f[0]; new=0 if side else (1 if f[1]>0 else -1)
+                if side:   # an entry into the band: the root instead, where it is within the crossing tolerance
+                    far=min((t+s.crossing-a)/h,1.0) if h else 1.0; at=lambda u:A.ev([(v,v,0.,0.,0.,0.) for v in (val(c,u) for c in P)])
+                    z=at(far)
+                    if z is not None and z[0][0]*side<=0:
+                        lo,hi=(t-a)/h,far
+                        while (hi-lo)*h>tol:
+                            u=0.5*(lo+hi); z=at(u)
+                            if u<=lo or u>=hi: break
+                            if z is None or z[0][0]*side<=0: hi=u
+                            else: lo=u
+                        t=a+hi*h; s.count['at a root']=s.count.get('at a root',0)+1
+                if best is None or t<best[0]: best=(t,q,new)
+            if best is None: x.clear=limit; x.hit=None; return
+            x.hit=best; heapq.heappush(s.hits,(best[0],x.seq,x.ver,x))
+        def relevant(s,x,ans):
+            if ans is BAD: return True
+            if x.what=='gate': return ans is True
+            if x.what=='check': return not ans
+            tr=s.trig[x.k]
+            if x.what=='when': return not tr['armed'] and ans is True
+            return ans is True if tr['armed'] else tr['tr'].reset is None and not ans
+        def advance(s):
+            now=s.t; hz=s.horizon; s.wake()
+            known=min([hz]+([s.heap[0][0]] if s.heap else [])+([max(s.timers[0][0],now)] if s.timers else []))
+            while True:
+                while s.steps and s.steps[0][2]!=s.comps[s.steps[0][1]].ver: heapq.heappop(s.steps)
+                while s.hits and (s.hits[0][2]!=s.hits[0][3].ver): heapq.heappop(s.hits)
+                te=s.steps[0][0] if s.steps else INF
+                if te<=now:
+                    c=s.comps[heapq.heappop(s.steps)[1]]; c.next(); s.todo|=c.insts
+                    if c.te<hz: heapq.heappush(s.steps,(c.te,c.i,c.ver))
+                    continue
+                if s.todo:
+                    todo=sorted(s.todo,key=lambda x:x.seq); s.todo=set()
+                    for x in todo:
+                        if x.hit is None and x.c.atoms:
+                            lim=min([hz]+[c.te for c,_ in x.c.comps])
+                            if lim>x.clear: s.search(x,lim)
+                    continue
+                th=s.hits[0][0] if s.hits else INF
+                if te<min(th,known):
+                    c=s.comps[heapq.heappop(s.steps)[1]]; c.next(); s.todo|=c.insts
+                    if c.te<hz: heapq.heappush(s.steps,(c.te,c.i,c.ver))
+                    continue
+                if th>known: return known
+                x=s.hits[0][3]; t,q,new=x.hit; A=x.c.atoms[q]; s.count['hits']=s.count.get('hits',0)+1
+                # the real read there: within a rounding of the polynomial
+                s.t=t; s.V[0]=t; d=4e-16*(1+t); ans=s.answer(x)
+                try:
+                    while new is not None and A.sg(s.V,x.b)!=new and s.t-t<s.crossing: s.t=min(t+d,hz); s.V[0]=s.t; d*=4; ans=s.answer(x); s.count['nudged']=s.count.get('nudged',0)+1
+                except ERR: pass
+                t=s.t; s.t=now; s.V[0]=now
+                rel=s.relevant(x,ans)
+                if rel and t<=now+s.crossing: t=max(t,math.nextafter(now+s.crossing,INF))
+                if rel and known-s.crossing<=t:   # it joins the moment where its sides are within their band there
+                    if t>=known: return known
+                    s.t=known; s.V[0]=known; a2=s.answer(x); s.t=now; s.V[0]=now
+                    if a2 is ans or a2==ans: return known
+                if rel: return t
+                heapq.heappop(s.hits); x.ans=ans; x.side[q]=new; x.clear=t; x.hit=None; x.ver+=1; s.todo.add(x)
+        def wake(s): pass
+        def moment(s,setup=False):
+            t=s.t
+            if setup:
+                s.owner_of={n:c for c in s.comps for n in (*c.snames,*c.rnames)}
+                for k,tr in enumerate(s.trig):
+                    s.trig_inst[k]=s.watch(tr['tr'].test,None,0,'trig',k)
+                    if tr['when'] is not None: s.when_inst[k]=s.watch(tr['tr'].reset[1],None,0,'when',k)
+                for k,c in enumerate(s.P.checks): s.watch(c[2],None,0,'check',k)
+            for h in s.hits:   # what was found by now, or in the window of this moment, is read again here
+                if h[2]==h[3].ver and h[0]<=t+s.crossing: s.stale.add(h[3])
+            Base.moment(s,setup)
+        def run(s):
+            began=time.process_time()
+            try:
+                s.V0=list(s.V); s.moment(True)
+                while s.t<s.horizon:
+                    s.t=s.advance(); s.V[0]=s.t; s.moment()
+            except (Fail,Uncertified,*ERR) as e: s.failure=e
+            for c in s.comps:
+                if c.rec_open: c.close(min(s.t,c.te))
+            s.cpu=time.process_time()-began; return s
+    return Core
+def build(guards=True):
+    m=core_module()
+    if guards:
+        fm=make_forms(m); m.Comp=patch(m,fm); m.Core=patch_core(m,fm)
+    return m
+def compare(C,rec,prog,show=5,pts=50):
+    K=('fire','start','finish','commit')
+    a=[e for e in C.trace if e[0] in K]; b=[(e.kind,e.t,e.part,e.owner) for e in rec.trace if e.kind in K]
+    same=[(e[0],e[2],e[3]) for e in a]==[(e[0],e[2],e[3]) for e in b]
+    print('failure',repr(C.failure)[:120],C.t,'| engine',rec.failure and (rec.failure.detail('kind'),rec.failure.t),rec.end)
+    print('events',len(a),len(b),'same order',same,'largest time gap',max((abs(x[1]-y[1]) for x,y in zip(a,b)),default=0))
+    if not same or show>5:
+        n=0
+        for x,y in zip(a,b):
+            if (x[0],x[2],x[3])!=(y[0],y[2],y[3]) or abs(x[1]-y[1])>1e-8:
+                print('  ',x,y); n+=1
+                if n>4: break
+    names=[n for n,v in C.P.values.items() if '#' not in n and v.key is not None and '|' not in n]
+    end=min(C.t,rec.end); times=[end*(i+0.5)/pts for i in range(pts)]
+    got,read,worst=C.reader(names,times),Reader.of(rec,prog),[]
+    for j,n in enumerate(names):
+        for i,t in enumerate(times):
+            try: b=read.value(C.P.values[n].key,t)
+            except KeyError: break
+            a=got[i][j]
+            if b is None or isinstance(b,Unavailable): continue
+            e=9e9 if a.__class__.__name__=='Bad' else float(a!=b) if isinstance(b,(bool,str)) else abs(a-b)/max(C.scale(n),abs(a),abs(b),1e-300)
+            worst.append((e,n,t,a,b))
+    worst.sort(key=lambda z:-z[0]); print('values',len(names),'over 1e-8:',len({w[1] for w in worst if w[0]>1e-8}),worst[:show])
+
+#PART go
+def blk(n): return part('certified', n)
+FIX=[('def reads(s):','def readings(s):'),('q,E=s.reads()','q,E=s.readings()'),("s.lev=s.lrt=None\n","s.lev=s.lrt=s.kept=None\n"),
+     ("y=c.at(t); c.lev=t","y=c.at(t) if c.starts else [V[i] for i in c.slots]; c.lev=t")]
+def source(extra=()):
+    t=blk('boot')+blk('load')+blk('jets')+blk('jetemit')+blk('comp')+blk('corep')
+    for a,b in [*FIX,*extra]:
+        assert a in t,a; t=t.replace(a,b)
+    return t
+
+#PART trial
+def trial(m,kind,n,engine=True,show=3):
+    prog,conf=the_case(kind,n) 
+    for k in STAT: STAT[k]=0
+    t0=time.process_time(); C=m.Core(prog,conf); t1=time.process_time(); C.run(); t2=time.process_time()
+    print('==',n,'link %.2f run %.2f'%(t1-t0,t2-t1),C.count,C.notes,STAT,'moments',C.moments,'steps',sum(c.nsteps for c in C.comps),'starts',sum(c.starts for c in C.comps),'evals',sum(c.evals for c in C.comps),flush=True)
+    if engine:
+        t2=time.process_time(); rec=engine_run(prog,conf); print('engine %.2f'%(time.process_time()-t2)); compare(C,rec,prog,show)
+    return C
+
+#PART fix2
+FIX+=[("                tol=4*2.2e-16*(1+limit); e=limit if best is None else best[0]\n","                if side is None: s.count['atoms with no value']=s.count.get('atoms with no value',0)+1; continue\n                tol=4*2.2e-16*(1+limit); e=limit if best is None else best[0]\n"),
+      ("if now is None or a>s.t: best=(a,q,now); break","if a>s.t: best=(a,q,now); break")]
+
+#PART rnd
+import signal,time
+from collections import Counter
+from tests.engine.random_programs import random_program,UNITS
+from napkin.engine.timeline.record import key_of
+class Late(BaseException): pass
+def alarm(*a): raise Late()
+signal.signal(signal.SIGALRM,alarm)
+def judge(C,rec,prog,horizon,vtol=1e-7,ttol=1.01e-8):
+    """What differs between a core and an engine record: failure, events, values off the jumps."""
+    K=('fire','start','finish','commit','release'); out=[]
+    ef=rec.failure and (rec.failure.detail('kind'),float(rec.failure.t)); cf=C.failure and (getattr(C.failure,'kind',type(C.failure).__name__),C.t)
+    if bool(ef)!=bool(cf): out.append(f'failure core {cf} {str(C.failure)[:90]} engine {ef}')
+    elif ef and (ef[0]!=cf[0] or abs(ef[1]-cf[1])>ttol): out.append(f'failure core {cf} {str(C.failure)[:60]} engine {ef}')
+    end=min(C.t,rec.end); lim=end-1e-7 if ef or cf else end+1
+    a=sorted((e[0],e[2].split('.step')[0],e[3],e[1]) for e in C.trace if e[0] in K and e[0]!='release' and e[1]<lim); b=sorted((e.kind,e.part.split('.step')[0],e.owner,float(e.t)) for e in rec.trace if e.kind in K and e.kind!='release' and e.t<lim)
+    if [x[:3] for x in a]!=[x[:3] for x in b]: out.append(f'events differ {len(a)} {len(b)} '+str(sorted(set(a)^set(b),key=lambda e:e[3])[:3]))
+    else:
+        w=max(((abs(x[3]-y[3]),x[0],x[1],x[3],y[3]) for x,y in zip(a,b)),default=(0,))
+        if w[0]>ttol: out.append(f'event time {w}')
+    jumps=sorted({float(e.t) for e in rec.trace}|{e[1] for e in C.trace}|{r[0] for c in C.comps for r in c.rec})
+    names=[n for n,v in C.P.values.items() if '#' not in n and v.key is not None and '|' not in n]
+    times=[t for t in (end*(i+0.5)/40 for i in range(40)) if all(abs(t-j)>1e-6 for j in jumps)]
+    if times and end>0:
+        got,read,worst=C.reader(names,times),Reader.of(rec,prog),(0,)
+        for j,n in enumerate(names):
+            for i,t in enumerate(times):
+                try: v=read.value(C.P.values[n].key,t)
+                except KeyError: break
+                u=got[i][j]
+                if v is None or isinstance(v,Unavailable) or u.__class__.__name__=='Bad': continue
+                e=float(u!=v) if isinstance(v,(bool,str)) else abs(u-v)/max(C.scale(n),abs(u),abs(v),1e-300)
+                if e>worst[0]: worst=(e,n,t,u,v)
+        if worst[0]>vtol: out.append(f'value {worst}')
+    return out
+def randoms(m,seeds,limit=60,verbose=True,wall=3):
+    tally=Counter(); cpu=[0,0]; t_end=time.time()+limit; bad=[]
+    for s in seeds:
+        if time.time()>t_end: print('stopped before seed',s); break
+        d=random_program(s); C=None
+        try:
+            signal.alarm(wall); t0=time.process_time(); C=m.Core(d.program,d.configuration); C.run(); t1=time.process_time(); signal.alarm(0)
+        except m.NotCovered as e: signal.alarm(0); tally['not covered']+=1; continue
+        except Late: tally['late']+=1; bad.append((s,'does not end in 3 s')); continue
+        except m.SimulationError as e: signal.alarm(0); tally['stopped while built']+=1; bad.append((s,'built: '+str(e)[:100])); continue
+        except Exception as e: signal.alarm(0); tally['crash']+=1; bad.append((s,f'crash {type(e).__name__} {e}'[:200])); continue
+        t2=time.process_time(); rec=engine_run(d.program,d.configuration); cpu[0]+=t1-t0; cpu[1]+=time.process_time()-t2
+        w=judge(C,rec,d.program,rec.end)
+        if w: tally['differs']+=1; bad.append((s,*w))
+        else: tally['agrees']+=1
+        if rec.failure: tally['of these the engine stops']+=1
+    print(dict(tally),'cpu core %.1f engine %.1f'%tuple(cpu))
+    if verbose:
+        for b in bad: print(*b,sep='\n   ')
+    return bad
+
+#PART fix3
+FIX+=[("    k=type(sol).__name__\n","    k=type(sol).__name__\n    if n==0: return np.zeros((8,0))\n")]
+
+#PART fix4
+FIX+=[("if b is not None and not (n in s.core.flowing): return s.form(b)","if b is not None and not (n in s.core.flowing or n in s.core.primary): return s.form(b)")]
+
+#PART fix5
+FIX+=[("            Base.moment(s,setup)\n","""            if not setup:
+                for te,i,ver in s.steps:   # an event of a component in the window of the moment joins it
+                    c=s.comps[i]
+                    if ver==c.ver and c.pending and te<=t+s.crossing: s.join.append(c)
+            Base.moment(s,setup)
+"""),("            dirty,s.dirty=s.dirty,set(); hit=set()\n","            dirty,s.dirty=s.dirty,set(); hit=set(s.join); s.join=[]\n"),
+("            s.trig_inst={}; s.when_inst={}\n","            s.trig_inst={}; s.when_inst={}; s.join=[]\n"),
+]
+
+#PART fix6
+FIX+=[("""                for j in np.nonzero(N.max(0)>0)[0].tolist():   # a held stock that leaves its bound: from the reads
+                    r=first(IDENT,[N[:,j].tolist()],a,b,None,0.0,True,1e-9*h) if N[0,j]<=0 else (a,1)
+                    if r: hits.append((s.refine(r[0],lambda d,gross,x,g,b_,i=s.held[j]:(d[i] if s.H[i]==1 else -d[i])>1e-11*gross[i]),'free',s.held[j]))
+""","""                near=[]   # a held stock that leaves its bound: from the reads, and the first of them from the real rates
+                for j in np.nonzero(N.max(0)>0)[0].tolist():
+                    r=first(IDENT,[N[:,j].tolist()],a,b,None,0.0,True,1e-9*h) if N[0,j]<=0 else (a,1)
+                    if r: near.append((r[0],s.held[j]))
+                if near:
+                    t0=min(near)[0]; mine=[i for q,i in near if q<=t0+1e-6*h]
+                    hits.append((s.refine(t0,lambda d,gross,x,g,b_:any((d[i] if s.H[i]==1 else -d[i])>1e-11*gross[i] for i in mine)),'free',mine[0]))
+""")]
+
+#PART fix7
+FIX+=[("""            space=dict(VAL,FAC=m.F); exec('def f(L):'+''.join('\\n  '+l for l in f.jl)+f'\\n  return [{",".join(outs)}]',space); s.J=space['f']
+""","""            code=compile('def f(L):'+''.join('\\n  '+l for l in f.jl)+f'\\n  return [{",".join(outs)}]','<jets>','exec')
+            space=dict(VAL,FAC=m.F); exec(code,space); s.J=space['f']
+            space=dict({k:JETS[k] for k in VAL},FAC=m.F); exec(code,space); s.J3=space['f']
+"""),
+("""                for q in s.jw:
+                    v=got[at[q[0][1]]]
+                    if v is not None and v[0]>q[1] and v[1]<q[2]: continue
+""","""                todo=[q for q in s.jw if not ((v:=got[at[q[0][1]]]) is not None and v[0]>q[1] and v[1]<q[2])]
+                if todo:   # second look: slopes and curvatures over the step, and the values at its two ends
+                    k=7.0/h; D1=np.diff(Z,axis=0)*k; D2=np.diff(D1,axis=0)*(6.0/h)
+                    L6=list(zip(lo,hi,D1.min(0).tolist(),D1.max(0).tolist(),D2.min(0).tolist(),D2.max(0).tolist())); LA=[(x,x) for x in Z[0].tolist()]; LB=[(x,x) for x in Z[7].tolist()]
+                    for r in s.bad: L6[r]=LA[r]=LB[r]=None
+                    G6,GA,GB=s.J3(L6),s.J(LA),s.J(LB)
+                    def clear(q):
+                        i=at[q[0][1]]; g,x,y=G6[i],GA[i],GB[i]
+                        if g is None or x is None or y is None: return False
+                        x,y=x[0],y[0]; z=1e-15*max(abs(g[0]),abs(g[1])); c=h*h/8
+                        return (q[1]==-INF or g[0]-z>q[1] or min(x,y)>q[1] and (g[2]>=0 or g[3]<=0 or min(x,y)-max(0.0,g[5])*c-z>q[1])) and (q[2]==INF or g[1]+z<q[2] or max(x,y)<q[2] and (g[2]>=0 or g[3]<=0 or max(x,y)+max(0.0,-g[4])*c+z<q[2]))
+                    todo=[q for q in todo if not clear(q)]
+                for q in todo:
+""")]
+
+#PART all
+for f in ('fix2','fix3','fix4','fix5','fix6','fix7'): exec(blk(f))
+
+#PART parts
+from napkin.model.compile import compile_text
+def parts(n,hours=60,curve=True):
+    T=f'''scenario "c"
+    horizon {hours} h
+Tank:
+    x: L = 8 L in [0 L, 20 L]
+    pace: 1 = 1
+    n = 0
+    flow out: this.x -> SINK
+        request = formula({"0.8 L/h * sqrt(this.x / (1 L)) * this.pace" if curve else "2 L/h * this.pace"})
+    refill = event():
+        when this.x <= 3 L:
+            this.refill.start()
+            reset when this.x >= 5 L
+        after 0 h:
+            this.x += 4 L
+            this.n += 1
+'''
+    for i in range(n): T+=f't{i}: Tank\n    pace = {1+0.37*i/n:.6f}\n    x = {8+5*((i*7)%n)/n:.6f} L\n'
+    p=compile_text(T,UNITS); return p.program,p.configuration
+
+#PART hard
+def hard(cond=None,req=None):
+    T='''scenario "c"
+    horizon 5 h
+plant:
+    a: L = 0 L in [0 L,]
+    b: L = 5 L in [0 L,]
+    c: L = 1 L in [0 L,]
+    n = 0
+    flow fa: SOURCE -> this.a
+        request = 1 L/h
+    flow fb: this.b -> SINK
+        request = 1 L/h
+    flow fc: this.c -> SINK
+        request = formula(this.c / (1 h))
+'''
+    if req: T+=f'    flow g: SOURCE -> SINK\n        request = formula({req})\n'
+    if cond: T+=f'    w = event():\n        when {cond}:\n            this.w.start()\n        after 0 h:\n            this.n += 1\n'
+    p=compile_text(T,UNITS); return p.program,p.configuration
+def tell(C=None,rec=None):
+    if C is not None:
+        f=C.failure and (getattr(C.failure,'kind',type(C.failure).__name__),C.t); e=[x[1] for x in C.trace if x[0]=='fire']
+    else: f=rec.failure and (rec.failure.detail('kind'),rec.failure.t); e=[float(x.t) for x in rec.trace if x.kind=='fire']
+    return f'{e if e else ""}{f or ""}' or 'nothing'
+r=math.sqrt
+CONDS=[('this.a * this.b >= 6.25 L * L',2.5-r(6.25e-9)),('this.a * this.b >= 6.250000005 L * L',2.5-r(1.25e-9)),('this.a * this.b >= 6.250000007 L * L',None),
+ ('this.a / this.b >= 1',2.5),('abs(this.a - this.b) <= 0 L',2.5),('this.a == 2 L',2.0),('max(this.a, this.b) <= 2.5 L',2.5-2.5e-9),('min(this.a, this.b) >= 2.5 L',2.5-2.5e-9),
+ ('min(this.a, this.b) >= 2.500000003 L',None),('clip(this.a, 1 L, 2 L) >= 2 L',2.0),('(this.a if this.b >= 2 L else 0 L) >= 4 L',None),('(10 L if this.b <= 2 L else 0 L) >= 5 L',3-2e-9),
+ ('exp(-(t / (1 h))) <= 0.5',math.log(2)),('exp(-(this.a / (1 L))) <= 0.5',math.log(2)),('this.c <= 0.5 L',math.log(2)),('erf(this.a / (1 L)) >= 0.5',0.4769362762044699),
+ ('exp(-(((t - 3.2 h) / (0.0001 h)) ** 2)) >= 0.5',3.2-1e-4*r(math.log(2))),('this.a * this.c >= 0.367879441 L * L',1-r(2*math.e*(1.17144e-9))),('this.a * this.c >= 0.3678794425 L * L',None),
+ ('this.a ** 2 + this.b ** 2 <= 12.5 L * L',2.5-r(6.25e-9)),('ln(this.b / (1 L)) <= 0',4.0),('sqrt(this.b / (1 L)) <= 1',4.0),('this.b / (this.a - 3 L) >= 1',3.0),('t * this.b >= 6 h * L',2.0),
+ ('this.a > 2 L','strict'),('this.a - this.a >= 1 L',None),('this.a * this.b - this.b * this.a >= 0.5 L * L',None)]
+REQS=[('(((t - 2.5 h) / (1 h)) ** 2 - 0.000001) * (1 L/h)',2.5-r(1e-6-1e-9)),('(((t - 2.5 h) / (1 h)) ** 2 - 0.0000000010001) * (1 L/h)',2.5-r(1e-13)),('(((t - 2.5 h) / (1 h)) ** 2 - 0.0000000009) * (1 L/h)',None),
+ ('6.249999998 L/h - this.a * this.b / (1 L * h)',2.5-r(1e-9)),('6.250000002 L/h - this.a * this.b / (1 L * h)',None),('1 L/h * sqrt((this.b - 1 L) / (1 L))',4.0),('1 L/h * (this.a / (1 L) - 1) * (this.a / (1 L) - 1.00001) + 0.000000000024 L/h',None),
+ ('1 L/h * abs(this.a / (1 L) - 2) - 0.0000001 L/h',2-9.9e-8),('min(1 L/h, (this.c / (1 L) - 0.1) * (1 L/h))',-math.log(0.1-1e-9))]
+
+#PART fix8
+FIX+=[("                if best is None or t<best[0]: best=(t,q,new)\n","""                z=A.ev([(v,v,0.,0.,0.,0.) for v in (val(c,min((t-a)/h,1.0)) for c in P)])   # the side there: a jump can pass the band
+                new=None if z is None else 0 if abs(z[0][0])<=z[1] else 1 if z[0][0]>0 else -1
+                if best is None or t<best[0]: best=(t,q,new)
+"""),
+("            s.stale.add(x); return x\n","""            if any(A.op in('gt','lt') and A.cols for A in c.atoms) and what in('trig','when','gate'): raise Fail(f'{node}: a strict threshold has no first instant',kind='strict_threshold')
+            s.stale.add(x); return x
+""")]
+
+#PART fix9
+FIX+=[("            if s.solver.status=='failed': raise Fail(f'integration failed at {s.solver.t}: {msg}',kind='integration_failed')\n",
+"""            if s.solver.status=='failed':   # the run stops there when it gets there: the rates have no value just past, or the solver has no step
+                t=float(s.solver.t); none=not np.isfinite(s.f(t+1e-13*(1+t),s.solver.y+1e-13*(1+t)*s.solver.f)).all()
+                s.dead=Fail(f'a rate has no value past {t}' if none else f'integration failed at {t}: {msg}',kind='evaluation' if none else 'integration_failed')
+                s.ts=s.te=s.t1=t; s.y0=s.solver.y.tolist(); s.sol=Line(t,s.y0,[0.0]*len(s.y0)); s.rec_open=False; return
+"""),
+("            core,H=s.core,s.core.horizon; s.close(s.te)\n","            core,H=s.core,s.core.horizon; s.close(s.te)\n            if s.dead: core.t=s.te; raise s.dead\n"),
+("            s.landed,s.turned,s.C=(),(),None\n","            s.landed,s.turned,s.C=(),(),None; s.dead=None\n")]
+
+#PART fix10
+FIX[-1]=("s.landed,s.turned,s.C=(),(),None\n","s.landed,s.turned,s.C=(),(),None; s.dead=None\n")
+
+#PART smooth
+SMOOTH=1
+class CompRow(dict): pass
+_cm=None
+def smooth_core(level=1):
+    """The core with rates that stay smooth past a limit inside a trial step: no clip of a request at zero (1), nor of a level (2)."""
+    code=core_text().split('# ---- harness')[0]
+    a="s.rhs = compiled(head % 'f' +"; assert a in code
+    code=code.replace(a,"import re as _re\n        smooth=_re.sub(r'\\n  if r\\d+_\\d+<0: r\\d+_\\d+=0\\.0','',head)\n"+("        smooth=_re.sub(r'\\n  if v\\d+[<>][^\\n]*: v\\d+=[^\\n]*','',smooth)\n" if level>1 else '')+"        s.rhs = compiled(smooth % 'f' +")
+    m=types.ModuleType('coreb'); m.__dict__['__name__']='coreb'; exec(compile(code,'coreb','exec'),m.__dict__); return m
+def build2(level):
+    m=smooth_core(level); fm=make_forms(m); m.Comp=patch(m,fm); m.Core=patch_core(m,fm); return m
+
+#PART fix11
+FIX+=[("            c=s.home.get(i)\n            if c is not None: s.touch(c)\n","""            c=s.home.get(i)
+            if c is not None: s.touch(c,c.rate_read)
+            for c in s.by_read.get(i,()):   # a stage reads the actual rates of the last sharing (change 27): taken before the write
+                if c.rate_read and c.lrt!=s.t: s.touch(c,True)
+"""),
+("            comps=[(c,bool(rates&c.rnames)) for c in s.comps if stocks&c.snames or rates&c.rnames]\n","            comps=[(c,bool(rates&c.rnames)) for c in s.comps if stocks&c.snames or rates&c.rnames]\n            for c,r in comps: c.rate_read=c.rate_read or r\n"),
+("; s.dead=None\n","; s.dead=None; s.rate_read=False\n")]
+
+#PART every
+exec(blk('go')); exec(blk('all')); exec(blk('fix8')); exec(blk('fix9')); exec(blk('fix10')); exec(blk('fix11'))
+exec(source()); exec(blk('smooth')); exec(blk('trial')); exec(blk('rnd')); exec(blk('parts')); exec(blk('hard').replace("    n = 0\n","    n = 0\n    d: L = 0 L in [0 L,]\n",1).replace("flow g: SOURCE -> SINK","flow g: SOURCE -> this.d"))
+_sc=smooth_core
+def smooth_core(level=1):
+    import builtins; real=builtins.exec
+    code=core_text().split('# ---- harness')[0]
+    a="s.rhs = compiled(head % 'f' +"; b="        s.order, s.kept_cone = [], {}\n"; assert a in code and b in code
+    code=code.replace(a,"import re as _re\n        smooth=_re.sub(r'\\n  if r\\d+_\\d+<0: r\\d+_\\d+=0\\.0','',head)\n        s.rhs = compiled(smooth % 'f' +").replace(b,"        for q in s.primary: s.node.pop(q, None)\n"+b)
+    m=types.ModuleType('coreb'); m.__dict__['__name__']='coreb'; exec(compile(code,'coreb','exec'),m.__dict__); return m
+

@@ -1,0 +1,475 @@
+#PART programs
+import json,time,sys,os,signal,warnings,collections,math; warnings.simplefilter('ignore')
+from dataclasses import replace
+from napkin.model.compile import compile_text
+U={'h':{'time':1},'n':{'item':1},'usd':{'money':1},'K':{'temperature':1}}
+R='record r: assumption "Synthetic."\n'
+def S(h,extra=''): return f'scenario "m"\n    horizon {h} h\n{extra}'
+def prey(h=2000):
+    return S(h)+'''eco:
+    prey: n = 40 n in [0 n,] scale 100 n
+    pred: n = 9 n in [0 n,] scale 100 n
+    flow birth: SOURCE -> this.prey
+        request = formula(0.1 * this.prey / (1 h))
+    flow eaten: this.prey -> SINK
+        request = formula(0.02 * this.prey * (this.pred / (1 n)) / (1 h))
+    flow grow: SOURCE -> this.pred
+        request = formula(0.01 * this.prey * (this.pred / (1 n)) / (1 h))
+    flow die: this.pred -> SINK
+        request = formula(0.3 * this.pred / (1 h))
+'''
+def epidemic(k=12,h=4000):
+    t=S(h)+'''Region:
+    input seed: n = 0 n in [0 n,]
+    s: n = 1000 n in [0 n,] scale 1000 n
+    e: n = 0 n in [0 n,] scale 1000 n
+    i: n = this.seed in [0 n,] scale 1000 n
+    r: n = 0 n in [0 n,] scale 1000 n
+    cases: n = 0 n in [0 n,] scale 1000 n
+    locked: bool = false
+    beta = formula(0.004 if this.locked else 0.02)
+    force = formula(this.beta * (0.8 * this.i + 0.2 * sum(Region.instances.i) / count(Region.instances)) / (1000 n))
+    flow infect: this.s -> this.e
+        request = formula(this.s * this.force / (1 h))
+    flow count_case: SOURCE -> this.cases
+        request = formula(this.e / (72 h))
+    flow onset: this.e -> this.i
+        request = formula(this.e / (72 h))
+    flow recover: this.i -> this.r
+        request = formula(this.i / (120 h))
+    flow wane: this.r -> this.s
+        request = formula(this.r / (1000 h))
+    lock = event():
+        when this.i >= 60 n:
+            this.lock.start()
+            reset when this.i <= 20 n
+        after 24 h:
+            this.locked = true
+        until this.i <= 20 n
+        after 0 h:
+            this.locked = false
+'''
+    for j in range(k): t+=f'r{j}: Region\n    seed = {5 if j==0 else round(0.1*j,3)} n\n'
+    return t
+def robertson(h):
+    return S(h)+'''pot:
+    a: n = 1 n in [0 n,]
+    b: n = 0 n in [0 n,] scale 0.0001 n
+    c: n = 0 n in [0 n,]
+    flow k1: this.a -> this.b
+        request = formula(0.04 * this.a / (1 h))
+    flow k2: this.b -> this.a
+        request = formula(10000 * this.b * (this.c / (1 n)) / (1 h))
+    flow k3: this.b -> this.c
+        request = formula(30000000 * this.b * (this.b / (1 n)) / (1 h))
+'''
+def queue(n=2000):
+    return S(n*0.1)+f'''shop:
+    input servers = 3
+    issued = 0
+    finished = 0
+    waited: h = 0 h
+    arrive = event():
+        when t >= 0.1 h:
+            this.arrive.start()
+            reset after 0.1 h
+        after exponential_gap.gaps.draw():
+            this.job.start()
+    job = event():
+        ticket = 0
+        came: h = t
+        after 0 h:
+            ticket = this.issued
+            this.issued += 1
+        until ticket < this.finished + this.servers
+        after 0 h:
+            this.waited += t - came
+        after exponential_gap.work.draw():
+            this.finished += 1
+    waiting = formula(count(this.job.occurrences) - this.finished)
+exponential_gap:
+    input gaps: distribution(h) = uniform(0 h, 0.3 h)
+    input work: distribution(h) = lognormal(0.25 h, 1.6)
+'''
+def inventory(k=40,h=2000):
+    t=S(h)+'''Item:
+    input daily: n/h = 1 n/h in [0 n/h,]
+    demand: n/h = this.daily
+    stock: n = 100 * this.daily * (1 h) in [0 n,] scale 100 n
+    on_order: n = 0 n
+    lost: n = 0 n in [0 n,] scale 100 n
+    flow sell: this.stock -> SINK
+        request = formula(this.demand)
+    flow lose: SOURCE -> this.lost
+        request = formula(max(0 n/h, this.demand - this.sell.actual_rate))
+    order = event():
+        size: n = 90 h * this.daily
+        when this.stock + this.on_order <= 60 h * this.daily:
+            this.order.start()
+        after 0 h:
+            this.on_order += size
+        after uniform(20 h, 70 h).draw():
+            this.stock += size
+            this.on_order -= size
+    vary = event():
+        when t >= 24 h:
+            this.vary.start()
+            reset after 24 h
+        after 0 h:
+            this.demand = this.daily * uniform(0.3, 1.9).draw()
+'''
+    for j in range(k): t+=f'i{j}: Item\n    daily = {round(1+0.13*j,3)} n/h\n'
+    return t
+def supply(m=5,h=500):
+    t=S(h)+'''Hub:
+    input make: n/h = 0 n/h in [0 n/h,]
+    input use: n/h = 1 n/h in [0 n/h,]
+    good: n = 10 n in [0 n, 30 n] scale 30 n
+        outflow.allocation = priority(this.vip)
+    flow produce: SOURCE -> this.good
+        request = formula(this.make * (1 + 0.8 * (1 - 2 * abs((t - Day.instances.by(at).at(t).at) / (24 h) - 0.5))))
+    flow vip: this.good -> SINK
+        request = formula(this.use)
+    flow rest: this.good -> SINK
+        request = formula(this.use * 2)
+Day:
+    input at: h = 0 h
+Road:
+    a: Hub
+    b: Hub
+    flow link: this.a.good <-> this.b.good
+        request = formula((this.a.good - this.b.good) / (4 h))
+        capacity = 3 n/h
+'''
+    for d in range(int(h//24)+1): t+=f'd{d}: Day\n    at = {24*d} h\n'
+    for i in range(m):
+        for j in range(m): t+=f'h{i}_{j}: Hub\n    make = {9 if (i*m+j)%4==0 else 0} n/h\n    use = {round(0.4+0.1*((i+j)%5),2)} n/h\n'
+    for i in range(m):
+        for j in range(m):
+            if i+1<m: t+=f'v{i}_{j}: Road\n    a = h{i}_{j}\n    b = h{i+1}_{j}\n'
+            if j+1<m: t+=f'w{i}_{j}: Road\n    a = h{i}_{j}\n    b = h{i}_{j+1}\n'
+    return t
+def planning(k=12,h=300,moving=False):
+    t=S(h)+f'''Product:
+    input hours_a = 1
+    input hours_b = 1
+    want: n/h = 1 n/h
+    made: n = 0 n in [0 n, 50 n] scale 50 n
+    flow make: SOURCE -> this.made
+        request = formula({"max(0 n/h, (50 n - this.made) / (10 h))" if moving else "this.want"})
+        capacity = 3 n/h
+    flow sell: this.made -> SINK
+        request = formula(this.want)
+    load_a = formula(this.hours_a * this.make.actual_rate)
+    load_b = formula(this.hours_b * this.make.actual_rate)
+    short = formula(max(0 n/h, this.make.request - this.make.actual_rate))
+    change = event():
+        when t >= 1 h:
+            this.change.start()
+            reset after {6 if moving else 1} h
+        after 0 h:
+            this.want = uniform(0.2 n/h, 2 n/h).draw()
+plant:
+    plan = solver:
+        inputs:
+            p = Product.instances
+        solve_for:
+            p.make.actual_rate
+        constraints:
+            sum(p.load_a) <= {round(k*0.6,2)} n/h
+            sum(p.load_b) <= {round(k*0.5,2)} n/h
+        objective:
+            minimize(sum(p.short))
+'''
+    for j in range(k): t+=f'p{j}: Product\n    hours_a = {round(0.5+(j*3)%4*0.4,2)}\n    hours_b = {0.4+(j*5)%3*0.5}\n'
+    return t
+def sliding(h): return S(h)+f'''room:
+    warm: n = 0 n in [0 n,] scale 20 n
+    flow heat: SOURCE -> this.warm
+        request = formula(5 n/h if this.warm < (10 n + 3 n * (1 - 2 * abs(t / ({h} h) - 0.5))) else 0 n/h)
+    flow leak: this.warm -> SINK
+        request = formula(this.warm / (10 h))
+'''
+def relay(k=8,h=300):
+    t=S(h)+'''Room:
+    input out: n/h = 1 n/h
+    on: bool = false
+    warm: n = 19.5 n in [0 n,] scale 20 n
+    flow heat: SOURCE -> this.warm
+        request = formula(12 n/h if this.on else 0 n/h)
+    flow leak: this.warm -> SINK
+        request = formula(this.out * (this.warm / (20 n)) ** 2)
+    switch_on = event():
+        when this.warm <= 19 n:
+            this.switch_on.start()
+        after 0 h:
+            this.on = true
+    switch_off = event():
+        when this.warm >= 20 n:
+            this.switch_off.start()
+        after 0 h:
+            this.on = false
+'''
+    for j in range(k): t+=f'q{j}: Room\n    out = {round(2+0.37*j%5,3)} n/h\n'
+    return t
+def rod(k=60,h=200,g=3):
+    t=S(h)+f'''Cell:
+    q: n = 0 n in [0 n,] scale 10 n
+    flow loss: this.q -> SINK
+        request = formula(this.q / (50 h))
+Bond:
+    a: Cell
+    b: Cell
+    flow go: this.a.q <-> this.b.q
+        request = formula({g} * (this.a.q - this.b.q) / (1 h))
+source:
+    flow push: SOURCE -> c0.q
+        request = formula(5 n/h * (1 if t < 50 h else 0.2))
+'''
+    for j in range(k): t+=f'c{j}: Cell\n'
+    for j in range(k-1): t+=f'b{j}: Bond\n    a = c{j}\n    b = c{j+1}\n'
+    return t
+def money(k=60,h=26280):
+    t=S(h)+'''bank:
+    rate = 0.05
+    review = event():
+        when t >= 730 h:
+            this.review.start()
+            reset after 730 h
+        after 0 h:
+            this.rate = uniform(0.01, 0.1).draw()
+            Loan.instances.set.start(this.rate)
+Loan:
+    input size: usd = 1000 usd in [0 usd,]
+    owed: usd = this.size in [0 usd,] scale 1000 usd
+    paid: usd = 0 usd in [0 usd,] scale 1000 usd
+    flow interest: SOURCE -> this.owed
+        request = formula(this.owed * 0.05 / (8760 h))
+    flow pay: this.owed -> this.paid
+        request = formula(this.size / (20000 h))
+    set = event(rate: number):
+        after 0 h:
+            this.interest.request = formula(this.owed * bank.rate / (8760 h))
+            if this.owed > 0.5 * this.size:
+                this.pay.request = formula(this.size / (20000 h) + this.owed * bank.rate / (8760 h))
+            else:
+                this.pay.request = formula(min(this.size, this.owed) / (3000 h))
+'''
+    for j in range(k): t+=f'l{j}: Loan\n    size = {500+37*j} usd\n'
+    return t
+def market(k=600):
+    return S(k*0.5)+'''bazaar:
+    input price: distribution(usd) = uniform(1 usd, 100 usd)
+    trades = 0
+    turnover: usd = 0 usd
+    best = formula(min(this.offer.occurrences.ask) if count(this.offer.occurrences) > 0 else 0 usd)
+    open_offers = formula(count(this.offer.occurrences.active))
+    asked = formula(sum(this.offer.occurrences.live_ask))
+    offer = event():
+        ask: usd = this.price.draw()
+        sold: bool = false
+        live_ask = formula(0 usd if sold else ask)
+        when t >= 0.5 h:
+            this.offer.start()
+            reset after 0.5 h
+        until sold
+    buyer = event():
+        limit: usd = this.price.draw()
+        when t >= 0.7 h:
+            this.buyer.start()
+            reset after 0.9 h
+        after 0 h when count(this.offer.occurrences) > 0 and min(this.offer.occurrences.ask) <= limit:
+            if this.offer.occurrences.by(ask).at(limit).active:
+                this.turnover += this.offer.occurrences.by(ask).at(limit).ask
+                this.offer.occurrences.by(ask).at(limit).sold = true
+                this.trades += 1
+'''
+def game(k=30,turns=80):
+    t=S(turns)+'''Actor:
+    input skill = 0.5
+    foe: Actor
+    pal: Actor
+    hp: n = 100 n in [0 n, 100 n]
+    gold: n = 10 n in [0 n,]
+    mood: enum[FIGHT, TRADE, REST] = REST
+    alive = formula(this.hp > 0 n)
+    turn = event():
+        plan: enum[FIGHT, TRADE, REST] = REST
+        when t >= 1 h:
+            this.turn.start()
+            reset after 1 h
+        after uniform(0 h, 0.9 h).draw():
+            plan = categorical(FIGHT: 0.4, TRADE: 0.3, REST: 0.3).draw()
+            this.mood = plan
+            switch plan:
+                FIGHT when this.alive:
+                    this.foe.hit.start(uniform(0 n, 20 n).draw() * this.skill)
+                TRADE when this.gold >= 1 n:
+                    move 1 n from this.gold to this.pal.gold
+                REST:
+                    this.hp = min(100 n, this.hp + 3 n)
+                else:
+                    this.gold += 0.1 n
+    hit = event(force: n):
+        after 0.05 h:
+            this.hp = max(0 n, this.hp - force)
+crowd:
+    standing = formula(count(Actor.instances.alive))
+    wealth = formula(sum(Actor.instances.gold))
+    end = event():
+        when count(Actor.instances.alive) <= 2:
+            this.end.start()
+            reset when false
+        after 0 h
+'''
+    for j in range(k): t+=f'a{j}: Actor\n    skill = {round(0.3+0.02*j,3)}\n    foe = a{(j*7+3)%k}\n    pal = a{(j+1)%k}\n'
+    return t
+def idle(h=200000):
+    return S(h)+'''vault:
+    charge: n = 10 n in [0 n,] scale 10 n
+    lost: n = 0 n in [0 n,] scale 10 n
+    flow leak: this.charge -> this.lost
+        request = formula(this.charge * (1 + 0.3 * this.charge / (10 n)) / (500 h))
+    top = event():
+        when t >= 50000 h:
+            this.top.start()
+            reset after 50000 h
+        after 0 h:
+            this.charge += 5 n
+'''
+def parts(k=60,h=300):
+    t=S(h)+'''Unit:
+    input size = 1
+    a: n = 10 n in [0 n,] scale 10 n
+    b: n = 0 n in [0 n,] scale 10 n
+    alarms = 0
+    flow feed: SOURCE -> this.a
+        request = formula(this.size * (1 n/h) * (1 + 0.5 * exp(-(t / (100 h)))))
+    flow go: this.a -> this.b
+        request = formula(0.1 * this.a * (this.a / (10 n)) / (1 h))
+    flow out: this.b -> SINK
+        request = formula(this.b / (5 h + this.a * (0.2 h / (1 n))))
+    note = event():
+        when this.b >= 4 n * this.size:
+            this.note.start()
+        after 0 h:
+            this.alarms += 1
+'''
+    for j in range(k): t+=f'u{j}: Unit\n    size = {round(0.5+0.03*j,3)}\n'
+    return t
+def dense(k=14,h=100):
+    t=S(h)+'''Node:
+    input rank = 0
+    x: n = 1 n + this.rank * (0.3 n) in [0 n,] scale 10 n
+    pull = formula(sum(Pair.instances.where(goal == this).pull))
+    flow gain: SOURCE -> this.x
+        request = formula(max(0 n/h, this.pull))
+    flow drop: this.x -> SINK
+        request = formula(max(0 n/h, -this.pull) + 0.02 * this.x / (1 h))
+Pair:
+    goal: Node
+    root: Node
+    input w = 0
+    pull = formula(this.w * (this.root.x - this.goal.x) / (1 h) / (1 + this.root.x / (5 n)))
+'''
+    for j in range(k): t+=f'n{j}: Node\n    rank = {(j*5)%k}\n'
+    for i in range(k):
+        for j in range(k):
+            if i!=j: t+=f'p{i}_{j}: Pair\n    goal = n{i}\n    root = n{j}\n    w = {round(((i*3+j*5)%7-1)*0.01,3)}\n'
+    return t
+def jobs(k=300):
+    return S(k*0.5+20)+'''depot:
+    water: n = 100 n in [0 n, 200 n] scale 200 n
+        outflow.capacity = 12 n/h
+    done: n = 0 n in [0 n,] scale 1000 n
+    flow fill: SOURCE -> this.water
+        request = 10 n/h
+    trucks = formula(count(this.trip.occurrences.active))
+    trip = event():
+        size: n = uniform(2 n, 8 n).draw()
+        left: n = size in [0 n,]
+        flow load: depot.water -> SINK
+            request = 1.5 n/h
+        flow pour: left -> depot.done
+            request = 2 n/h
+        when t >= 0.5 h:
+            this.trip.start()
+            reset after 0.5 h
+        after 1 h
+        until left <= 0 n
+'''
+def cascade(k=25,h=200):
+    t=S(h)+'Buffer:\n    b: n = 0 n in [0 n, 2 n] scale 2 n\n'
+    for j in range(k): t+=f'b{j}: Buffer\n'
+    t+='''line:
+    on: bool = true
+    flip = event():
+        when t >= 6 h:
+            this.flip.start()
+            reset after 12 h
+        after 0 h:
+            this.on = false
+        after 6 h:
+            this.on = true
+    flow start: SOURCE -> b0.b
+        request = formula(3 n/h if this.on else 0 n/h)
+'''
+    for j in range(k-1): t+=f'    flow s{j}: b{j}.b -> b{j+1}.b\n        request = {round(1+((j*7)%5)*0.3,2)} n/h\n'
+    return t+f'    flow last: b{k-1}.b -> SINK\n        request = 1.4 n/h\n'
+def forest(k=400,h=100):
+    t=S(h)+'''Tank:
+    input q: n/h = 1 n/h in [0 n/h,]
+    w: n = 10 n in [0 n, 20 n] scale 20 n
+    flow use: this.w -> SINK
+        request = formula(this.q)
+    flow main: common.w -> this.w
+        request = formula(max(0 n, 20 n - this.w) / (5 h))
+common:
+    w: n = 1000 n in [0 n,] scale 1000 n
+        outflow.capacity = %s n/h
+    flow refill: SOURCE -> this.w
+        request = 100 n/h
+'''%round(0.4*k,2)
+    for j in range(k): t+=f't{j}: Tank\n    q = {round(0.1+0.002*j,4)} n/h\n'
+    return t
+def legs(k=12,h=300):
+    t=S(h)+'''pool:
+    done: n = 0 n in [0 n,] scale 1000 n
+    crew: n = 0 n in [0 n, 0 n]
+    flow shift: SOURCE -> this.crew
+        request = 0 n/h
+        capacity = formula((%s n/h) * (0.6 + 0.4 * exp(-(t / (80 h)))))
+Site:
+    input size: n = 40 n
+    todo: n = this.size in [0 n,] scale 100 n
+    flow fix:
+        flow labor: pool.crew -> SINK
+            request = formula(this.size / (20 h) * (this.todo / (this.todo + 5 n)))
+        flow work: this.todo -> pool.done
+            request = formula(this.size / (10 h) * (this.todo / (this.todo + 5 n)))
+    again = event():
+        when t >= 48 h:
+            this.again.start()
+            reset after 48 h
+        after 0 h:
+            this.todo += this.size
+'''%round(0.8*k,2)
+    for j in range(k): t+=f's{j}: Site\n    size = {30+5*j} n\n'
+    return t
+L=dict(prey=[(500,),(3000,),(15000,)],epidemic=[(3,),(12,),(30,)],robertson=[(10,),(1000,),(100000,)],queue=[(300,),(1500,),(6000,)],
+ inventory=[(5,1000),(20,1500),(60,1500)],supply=[(3,100),(5,200),(8,200)],planning=[(6,50),(12,200),(40,300)],planning_moving=[(3,10,True),(6,40,True)],
+ sliding=[(200,),(2000,)],relay=[(1,300),(4,300),(12,300)],rod=[(20,),(60,),(150,)],rod_stiff=[(20,200,300),(60,200,300)],money=[(5,),(20,),(80,)],
+ market=[(50,),(200,),(800,)],game=[(6,60),(20,60),(60,100)],idle=[(20000,),(200000,),(1000000,)],parts=[(5,),(20,),(60,)],dense=[(5,),(12,),(24,)],
+ jobs=[(40,),(200,),(800,)],cascade=[(6,),(15,),(40,)],forest=[(20,),(80,),(300,)],legs=[(4,),(12,),(40,)])
+FN=dict(planning_moving='planning',rod_stiff='rod')
+#PART edge_fix
+a="near = [s.on_bound(i, v) for i, v in enumerate(y)]"; assert a in c3
+c3=c3.replace(a,a+"""
+        if s.own:
+            try: d0 = s.full(t, [min(max(v,l),h) for v,l,h in zip(y,s.lo,s.hi)], V, S, s.H)[0]
+            except ERR: d0 = None
+            if d0 is not None: near = [0 if h and not s.H[i] and (h == 1 and d0[i] > 0 or h == 2 and d0[i] < 0) else h for i, h in enumerate(near)]""")
+a="        if s.pending: s.start(s.te, s.at(s.te) if s.rec or s.te else [core.V[i] for i in s.slots])"; assert a in c3
+c3=c3.replace(a,"        if s.pending:\n            s.own = bool(s.te)\n            s.start(s.te, s.at(s.te) if s.rec or s.te else [core.V[i] for i in s.slots]); s.own = False")
+c3=c3.replace("    rec_open = False\n    def at(","    rec_open = False; own = False\n    def at(")
+

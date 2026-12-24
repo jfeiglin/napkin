@@ -288,3 +288,21 @@ After the plan, two questions choose the method of a connected set, for each mod
 | Sparse finds what depends on what for each combination of switches | G2 | R | Bit for bit; one table for each schedule | Done: `juneau` 0.844, `heat_wave` 0.996, `prototype_1y` 0.981, as for S6. 40,179 to 40,183 lines |
 | A long step reads its settings one time at a time | G3 | R | Bit for bit, and 5% less CPU time on `juneau` and `heat_wave`; if not, the row closes with the numbers | Done: the reads of a long step after the first ask their settings together, with one check of them all (`Sparse._asked_at`), and a value whose reads hold keeps its value (`_Evaluation.moved`). 0 of 28 quick cases change, also in the checked mode. Instructions of the run, against the engine before: `juneau` 0.932, `heat_wave` 0.880, `prototype_1y` 1.014. On `heat_wave` 380,636 of 452,772 values are kept, and each has the bits of a new evaluation. 40,294 to 40,357 lines |
 | The documents describe six methods, and four known issues have no row | D1 | Docs | `docs/engine/methods.md`, `docs/design/measurements.md` and `docs/known-issues.md` say what the code does | Done: three issues have a row. The fourth is gone: Sparse gave a drain that reads a meter its old rate at the time when its tank is empty, and the line of S1 gives 0 there, as the reference does |
+
+## A new engine core, 2026-12-24
+
+One new core replaces the timeline of the engine, for the whole language. The plan, the design and the
+prototypes are in [scoping/engine-core](scoping/engine-core/README.md). A row closes only when its exit
+check passes and is pushed. No exit check rests on the models of this repository alone. Until stage 7 the
+present engine gets only repairs of wrong answers.
+
+| Stage | Exit check | State |
+| --- | --- | --- |
+| 0. Save the prototypes | Each one runs from its file | Done: `docs/scoping/engine-core/load.py` runs all of them, and samples of random programs agree with the engine |
+| 1. Judges before code | A generator draws each construct and each main pair of constructs, and each has an independent answer. The faults that this finds in the engine are listed. The speed gate has a baseline at two sizes for each kind of work | Open |
+| 2. The joined trial | No kind of work is slower than on the engine, the mean gain is 5 times or more, the time grows about linearly with independent parts, and no answer is silently wrong. The owner reads the numbers before stage 3 | Open |
+| 3. The spine | Every generated program without a solver, a route or a moving order agrees with its judge. A run resumes bit for bit at each stop, in a new process too | Open |
+| 4. Solvers and sharing | The solver programs agree with their judge, 3,000 places are no slower than on the engine, and the speed gate holds | Open |
+| 5. The rest of the language | The list of what the core refuses is empty | Open |
+| 6. Around a run | Every test that uses public names passes on the core | Open |
+| 7. Switch and delete | No way leads back to the old engine. Each deleted test names the public test that holds the same behaviour, or says why none is needed. The full and the deep suites and the speed gate pass | Open |

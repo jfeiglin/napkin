@@ -1,0 +1,704 @@
+# Run: cd /home/user/napkin; PYTHONDONTWRITEBYTECODE=1 NAPKIN_STORE=off OPENBLAS_NUM_THREADS=1 PYTHONPATH=$PWD timeout 110 .venv/bin/python -B - <<'EOF' ... EOF
+import collections, math, sys, time
+import numpy as np
+from napkin.engine import read, run as engine_run
+import napkin.engine.timeline.run
+from napkin.core import expr as nodes
+from napkin.core.errors import digits
+from napkin.core.fold import walked
+from napkin.engine.continuous.integrate import switch_time
+from napkin.engine.failures import SimulationError
+from napkin.engine.timeline.kept import EVERY, consulted, reached
+from napkin.engine.timeline.plan import RATE, RESULT
+from napkin.engine.timeline.reads import DRAWN
+from napkin.engine.timeline.triggers import _CLOSED, _EDGES, _SPELLING, Triggers
+
+run_module = sys.modules['napkin.engine.timeline.run']  # the package exports a function of this name
+Run = run_module.Run
+ROUND = 64 * 2.0 ** -52
+ORDER = {'when': 0, 'reset': 0, 'gate': 1, 'assert': 2}
+COUNT = collections.Counter()
+
+
+class Cond:
+    """A watched condition: its last banded answer (`known`, `close`), its rows, what it reads, its next contact."""
+    __slots__ = ('key', 'node', 'strict', 'known', 'answer', 'close', 'rows', 'held', 'facts',
+                 'reads', 'ways', 'every', 'at', 'pairs', 'moving', 'hot')
+
+    def __init__(self, key, node):
+        self.key, self.node, self.strict = key, node, key[0] != 'assert'
+        self.known = self.answer = self.ways = self.every = self.hot = False
+        self.close, self.rows, self.held = (), (), None
+        self.facts = self.reads = frozenset()
+        self.at, self.pairs, self.moving = math.inf, (), ()
+
+
+class Table:
+    """The rows of all conditions as arrays, and the cubic of each column (a moving name)."""
+
+
+class Guards(Triggers):
+    gates = False
+
+    def __init__(self, run):
+        super().__init__(run)
+        self.fresh = set()
+        self.place = {id(state): i for i, state in enumerate(self.states)}
+        self.blank()
+
+    def blank(self):
+        self.conds, self.index, self.by_name = {}, {}, {}
+        self.position, self.registry = len(self.run.plan.structure), None
+        self.wake, self.timers, self.stale = set(), {}, {}
+        self.version_read, self.anyway, self.always = -1, set(), set()
+        self.hot, self.dirty_rows, self.table = [], True, None
+        self.steps_of, self.contact, self.witnesses = None, math.inf, {}
+        for i, state in enumerate(self.states):
+            self.enrol(('when', i), state.plan.test)
+            if not state.armed:
+                self.disarmed(i, state)
+        for i, (_, _, node) in enumerate(self.plan.checks):
+            self.enrol(('assert', i), node)
+
+    # ---- the index: what each condition reads ------------------------------------------------------
+    def enrol(self, key, node):
+        cond = self.conds[key] = Cond(key, node)
+        self.register(cond)
+        self.stale[key] = cond
+        self.wake.add(key)
+        self.steps_of = None
+
+    def drop(self, key):
+        cond = self.conds.pop(key, None)
+        if cond is not None:
+            self.unregister(cond)
+            self.stale.pop(key, None)
+            self.wake.discard(key)
+            self.steps_of = None
+            self.dirty_rows = self.dirty_rows or bool(cond.rows)
+            if cond.hot:
+                self.hot.remove(cond)
+
+    def unregister(self, cond):
+        for fact in cond.facts:
+            self.index[fact].discard(cond)
+        for name in cond.reads:
+            self.by_name[name].discard(cond)
+        self.anyway.discard(cond)
+        self.always.discard(cond)
+
+    def register(self, cond):
+        plan, sources = self.plan, set()
+        with plan.consulting(sources):
+            now = plan.reads_now(plan.expansion(cond.node))
+            found = plan.field_inputs(now)
+        names = {*found.leaves, *found.formulas, *found.stepped, *now.leaves, *now.formulas}
+        for name in list(names):
+            if name in plan.changed:
+                names.add(plan.changed[name])
+                owner = plan.occurrence_of(plan.changed[name])
+                if owner is not None:
+                    names.add(f'{owner}.started')
+            if name in plan.described:
+                names.add(plan.described[name][0])
+        cond.facts = consulted(sources, names)
+        cond.reads = frozenset(now.leaves | now.formulas)
+        values = plan.values
+        cond.ways = any(
+            (v := values.get(n)) is not None and (v.kind in (RATE, RESULT) or plan.is_rate(n)) for n in names)
+        cond.every = bool(now.stepped)
+        for fact in cond.facts:
+            self.index.setdefault(fact, set()).add(cond)
+        for name in cond.reads:
+            self.by_name.setdefault(name, set()).add(cond)
+        if cond.ways:
+            self.anyway.add(cond)
+        if cond.every:
+            self.always.add(cond)
+
+    def touch(self, conds, rows=True):
+        for cond in conds:
+            cond.known = False
+            self.wake.add(cond.key)
+            if rows:
+                self.stale[cond.key] = cond
+
+    def absorb(self):
+        """What the run wrote since the last look wakes the conditions that read it."""
+        structure = self.plan.structure
+        if self.position != len(structure):
+            again = set()
+            for k in range(self.position, len(structure)):
+                facts = reached(*structure[k])
+                if facts is EVERY:
+                    again.update(self.conds.values())
+                    break
+                for fact in facts:
+                    again.update(self.index.get(fact, ()))
+            self.position = len(structure)
+            for cond in again:
+                self.unregister(cond)
+                self.register(cond)
+            if again:
+                self.steps_of = None
+            self.touch(again)
+        if self.fresh:
+            fresh, self.fresh = self.fresh, set()
+            for name in fresh:
+                self.touch(self.index.get(name, ()))
+        version = self.run.ways.version
+        if version != self.version_read:
+            self.version_read = version
+            self.touch(self.anyway)
+            self.touch([cond for cond in self.hot if cond.close], rows=False)
+
+    # ---- a round -----------------------------------------------------------------------------------
+    def begin(self):
+        run = self.run
+        self.fresh.update(run.bound_at)
+        self.fresh.update(run.opening[1])
+        reach = run.clock.reach(run.now)
+        for cond in self.hot:
+            if cond.at <= reach:
+                self.touch((cond,))
+            elif cond.strict:
+                self.touch((cond,), rows=False)
+        self.touch(self.always)
+
+    def truth(self, cond, t):
+        if not cond.known:
+            close, names, run = [], set(), self.run
+            reading, run.reading = run.reading, names
+            try:
+                cond.answer = bool(self._walk(cond.node, t, True, close))
+            finally:
+                run.reading = reading
+            cond.close, cond.known = tuple(close), DRAWN not in names
+            COUNT['truth reads'] += 1
+        return cond.answer
+
+    def _read_round(self, t):
+        run, conds = self.run, self.conds
+        COUNT['rounds'] += 1
+        self.absorb()
+        waiting = {('gate', live.id): live for live in run.occurrences.waiting()}
+        if self.gates:
+            for key in [key for key in conds if key[0] == 'gate' and key not in waiting]:
+                self.drop(key)
+        for key, live in waiting.items():
+            if key not in conds:
+                step = live.plan.event.steps[live.step]
+                self.enrol(key, run.plan.bound(step.test, live.plan.scope, step.origin))
+        self.gates = bool(waiting)
+        wake, self.wake = self.wake, set()
+        first = run.moment.round == 1
+        turn = {key[1] for key in wake if key[0] in ('when', 'reset')}
+        turn.update(i for i, at in self.timers.items() if run.clock.due(at, t, first))
+        fires, releases = [], []
+        for i in sorted(turn):
+            state = self.states[i]
+            trigger, cond = state.plan, conds['when', i]
+            if not state.armed:
+                reset = trigger.reset
+                if reset is None:
+                    state.armed = not self.truth(cond, t)
+                elif reset[0] == 'when':
+                    state.armed = self.truth(conds['reset', i], t)
+                    if state.armed:
+                        self.drop(('reset', i))
+                elif i in self.timers and run.clock.due(self.timers[i], t, first):
+                    state.armed = True
+                    del self.timers[i]
+            if state.armed:
+                if self.truth(cond, t):
+                    near = self._near(trigger.test, trigger.origin, t, None)
+                    entry = self._near(trigger.test, trigger.origin, t, trigger.key) if cond.close else ()
+                    fires.append((state, near, entry))
+                elif cond.close:
+                    self.miss(trigger)
+        for key, live in waiting.items():
+            if self.truth(conds[key], t):
+                step = live.plan.event.steps[live.step]
+                releases.append((live, step.origin, self._near(conds[key].node, step.origin, t, None)))
+        for i in sorted(key[1] for key in wake if key[0] == 'assert'):
+            if not self.truth(conds['assert', i], t):
+                origin, member, _ = self.plan.checks[i]
+                owner = f' for {member}' if member else ''
+                raise SimulationError(
+                    f'{origin}: the assertion does not hold{owner} at t = {digits(t)} h', kind='assertion')
+        return fires, releases
+
+    def conditions(self):
+        run, t = self.run, self.run.now
+        fires, releases = self._read_round(t)
+        for state, near, entry in fires:
+            self.fire(state, near, entry)
+            i = self.place[id(state)]
+            self.disarmed(i, state)
+            self.wake.add(('when', i))
+        for live, origin, near in releases:
+            if live.waiting:
+                if near:
+                    run.recorder.entry(t, 'release', origin, live.id, near=near)
+                run.occurrences.reach(live, live.step + 1)
+
+    def disarmed(self, i, state):
+        reset = state.plan.reset
+        if reset is not None and reset[0] == 'when':
+            if ('reset', i) not in self.conds:
+                self.enrol(('reset', i), reset[1])
+        elif state.rearm_at is not None:
+            self.timers[i] = state.rearm_at
+
+    # ---- the other doors that the run calls ----------------------------------------------------------
+    def next_timer(self, after):
+        return min((at for at in self.timers.values() if at > after), default=None)
+
+    def banded(self, again=False):
+        if self.steps_of is None:
+            self.steps_of = frozenset().union(
+                *(self._watched_keys((cond.node,)).steps for cond in self.conds.values()))
+        return self.steps_of
+
+    def reads_any(self, names):
+        return any(self.by_name.get(name) for name in names)
+
+    def invalidate(self, names):
+        return set()
+
+    def next_contact(self):
+        return self.contact
+
+    def saved(self):
+        return ()
+
+    def load(self, found):
+        self.fresh = set()
+        self.blank()
+
+    def predict_all(self):
+        self.look(True)
+
+    def predict(self, names):
+        self.look(False)
+
+    # ---- the rows --------------------------------------------------------------------------------------
+    def sides(self, left, right, spelled):
+        """Each side as the weights of the moving names and a constant."""
+        run, plan, ways, now = self.run, self.plan, self.run.ways, self.run.now
+        moving = self.moving_reads(left, right)
+        values = self.path_side(left, now), self.path_side(right, now)
+        values[0] - values[1]
+        if not (self.is_affine(left, moving) and self.is_affine(right, moving)):
+            raise SimulationError(
+                f'the first contact of {spelled} cannot be certified: a side is no sum of what moves',
+                kind='contact_uncertified')
+        still, found = self._still(moving), []
+        for side, value_now in zip((left, right), map(float, values)):
+            weights = {n: float(w) for n, w in self._weights(side, moving, now, still).items() if w}
+            for name in [n for n in weights if n != 't' and n not in ways.set_of]:
+                instance, known = self._giver(name), plan.values.get(name)
+                if known is None or known.kind != RATE or (instance is not None and instance.moves):
+                    raise SimulationError(
+                        f'the first contact of {spelled} cannot be certified: it reads {name}, which moves',
+                        kind='contact_uncertified')
+                del weights[name]  # a rate that holds
+            found.append((weights, value_now - sum(
+                w * (now if n == 't' else ways.value(n, now)) for n, w in weights.items())))
+        return found
+
+    def compiled(self, cond):
+        COUNT['compiled'] += 1
+        run, ways = self.run, self.run.ways
+        node = walked(self._reachable(cond.node, assertion=not cond.strict))
+        atoms = self._atoms(node)
+
+        def moves(atom):
+            direct = self.moving_reads(atom[0], atom[2], through_rates=False)
+            return not direct or not all(ways.held_rate(name) for name in direct)
+
+        found = [atom for atom in atoms if moves(atom)]
+        keyed = self._keyed(*([node] if len(atoms) == len(found) else [p for a, _, b, _ in found for p in (a, b)]))
+        cond.held = self._held(keyed)
+        found += [atom for atom in self._key_atoms(keyed) if moves(atom) and atom not in found]
+        rows = []
+        with run.holding(cond.held):
+            for left, op, right, positive in found:
+                if not self.moving_reads(left, right):
+                    continue
+                spelled = f'{nodes.notation(left)} {_SPELLING[op]} {nodes.notation(right)}'
+                try:
+                    (wa, ca), (wb, cb) = self.sides(left, right, spelled)
+                except (TypeError, ValueError):
+                    continue  # sides that are no numbers
+                if wa or wb:  # the last item keeps [the located contact, the end of its search]
+                    rows.append((left, op, right, wa, wb, ca, cb, self.plan.units.comparisons.band_floor(left, right),
+                                 cond.strict and (op in _CLOSED) != positive, spelled, []))
+        return rows
+
+    def arrays(self):
+        COUNT['tables'] += 1
+        rows = [(cond, row) for cond in self.conds.values() for row in cond.rows]
+        columns, col, wa, wb, starts = {}, [], [], [], []
+        for _, row in rows:
+            starts.append(len(col))
+            left, right = row[3], row[4]
+            for name in {**left, **right}:
+                col.append(columns.setdefault(name, len(columns)))
+                wa.append(left.get(name, 0.0))
+                wb.append(right.get(name, 0.0))
+        old, table = self.table, Table()
+        self.table = table
+        table.rows, table.names, n = rows, list(columns), len(columns)
+        table.col, table.starts = np.array(col, dtype=np.intp), np.array(starts, dtype=np.intp)
+        table.wa, table.wb = np.array(wa)[:, None], np.array(wb)[:, None]
+        table.ca, table.cb, table.floor = (np.array([row[k] for _, row in rows]) for k in (5, 6, 7))
+        table.low = np.array(['low' in _EDGES[row[1]] for _, row in rows], dtype=bool)
+        table.high = np.array(['high' in _EDGES[row[1]] for _, row in rows], dtype=bool)
+        table.strict = np.array([row[8] for _, row in rows], dtype=bool)
+        table.S, table.origin, table.end = np.zeros((n, 4)), np.zeros(n), np.full(n, math.inf)
+        if 't' in columns:
+            table.S[columns['t'], 1] = 1.0
+        if old is not None:
+            places = {name: k for k, name in enumerate(old.names)}
+            for name, k in columns.items():
+                if name in places:
+                    table.S[k], table.origin[k] = old.S[places[name]], old.origin[places[name]]
+        table.groups = None
+
+    # ---- the next contact --------------------------------------------------------------------------------
+    def look(self, moment):
+        COUNT['looks'] += 1
+        run, now = self.run, self.run.now
+        self.absorb()
+        registry = run.ways.registered()
+        if registry is not self.registry:
+            if self.registry is not None:
+                for name in (registry[0] ^ self.registry[0]) | (registry[1] ^ self.registry[1]):
+                    for cond in self.index.get(name, ()):
+                        self.stale[cond.key] = cond
+            self.registry = registry
+        if self.stale:
+            stale, self.stale = self.stale, {}
+            for cond in sorted(stale.values(), key=lambda c: ORDER[c.key[0]]):
+                before, cond.rows = cond.rows, self.compiled(cond)
+                self.dirty_rows = self.dirty_rows or bool(before or cond.rows)
+        rebuilt = self.dirty_rows
+        if rebuilt:
+            self.arrays()
+            self.dirty_rows = False
+        table, before = self.table, self.hot
+        # A step that ends inside the band, just short of a contact, must not lose it.
+        due = [] if moment else [(c, c.at, c.pairs, c.moving) for c in before if c.at <= run.clock.reach(now)]
+        if table.rows:
+            if moment or table.groups is None:
+                groups = {}
+                for k, name in enumerate(table.names):
+                    if name != 't':
+                        groups.setdefault(run.ways.instance_of(name), []).append(k)
+                table.groups = [[g, places, np.array([g.place[table.names[k]] for k in places]), None]
+                                for g, places in groups.items()]
+            cuts, moved = self.refresh(now, set())
+            if not (moment or rebuilt or moved):
+                COUNT['looks kept'] += 1
+                return  # no cubic of a condition changed
+        for cond in before:
+            cond.at, cond.pairs, cond.hot = math.inf, (), False
+        self.hot, self.witnesses, self.contact = [], {}, math.inf
+        if not table.rows:
+            return
+        start = now
+        while True:
+            stop = min((at for at in cuts if at > start), default=math.inf)
+            until = np.minimum(np.minimum.reduceat(table.end[table.col], table.starts), run.limit)
+            self.test(now, start, np.minimum(until, stop), run.clock.crossing)
+            if until.max() <= stop or self.contact <= stop:
+                break
+            start = stop
+            cuts, _ = self.refresh(start, cuts)
+        for cond, at, pairs, moving in due:
+            if at < cond.at and cond.key in self.conds:
+                cond.at, cond.pairs, cond.moving = at, pairs, moving
+                self.contact = min(self.contact, at)
+                if not cond.hot:
+                    cond.hot = True
+                    self.hot.append(cond)
+        for cond in self.hot:
+            if cond.at < math.inf:
+                self.witnesses[cond.key] = cond.at, cond.node, cond.pairs, cond.moving
+
+    def refresh(self, start, cuts):
+        """Read the cubics of the piece that holds `start` again. A row that reads a changed cubic forgets
+        its located contact. Returns the ends of the pieces, and whether a cubic or a window changed."""
+        table, moved, changed, ends_of = self.table, False, None, set(cuts)
+        for group in table.groups:
+            instance, places, at, seen = group
+            if instance.moves and instance.pending is not None and instance.pending is seen and not cuts:
+                continue
+            S, origin, ends = form(instance, at, start)
+            end, group[3] = instance.peek(), instance.pending
+            ends_of.update(ends)
+            if (S != table.S[places]).any() or (origin != table.origin[places]).any():
+                table.S[places], table.origin[places] = S, origin
+                if changed is None:
+                    changed = np.zeros(len(table.names), dtype=bool)
+                changed[places] = moved = True
+            if (table.end[places] != end).any():
+                table.end[places], moved = end, True
+        if changed is not None:
+            for k in np.flatnonzero(np.logical_or.reduceat(changed[table.col], table.starts)).tolist():
+                table.rows[k][1][10].clear()
+        return ends_of, moved
+
+    def test(self, now, start, until, crossing):
+        """Every row at once, from the Bernstein coefficients of its two sides over [now, until]."""
+        table, factor = self.table, self.plan.units.comparisons.factor
+        P, col, starts = shifted(table.S, now - table.origin), table.col, table.starts
+        size = np.abs(table.S[:, 0]) + np.abs(P[:, 0])
+        a = np.add.reduceat(table.wa * P[col], starts)
+        b = np.add.reduceat(table.wb * P[col], starts)
+        size = np.add.reduceat((np.abs(table.wa) + np.abs(table.wb))[:, 0] * size[col], starts)
+        a[:, 0] += table.ca
+        b[:, 0] += table.cb
+        for k in np.flatnonzero(table.strict & np.any((a - b)[:, 1:] != 0, axis=1)).tolist():
+            raise SimulationError(
+                f'a strict threshold on a value that changes continuously: {table.rows[k][1][9]} has no '
+                'first instant; use an inclusive threshold', kind='strict_threshold')
+        length = np.maximum(until - now, 0.0) + crossing
+        size = ROUND * (size + np.abs(table.ca) + np.abs(table.cb))
+        A, B = bernstein(a, length), bernstein(b, length)
+        D = A - B
+        low, high = D.min(axis=1), D.max(axis=1)
+        a0, a1, b0, b1 = A.min(axis=1), A.max(axis=1), B.min(axis=1), B.max(axis=1)
+        wide = np.maximum(table.floor, factor * np.maximum(np.maximum(-a0, a1), np.maximum(-b0, b1))) + size
+        thin = np.maximum(table.floor, factor * np.maximum(
+            np.maximum(np.maximum(a0, -a1), 0.0), np.maximum(np.maximum(b0, -b1), 0.0))) - size
+        inside = (low <= wide) & (high >= -wide)
+        still = (~table.low | (low > -thin) | (high < -wide)) & (~table.high | (high < thin) | (low > wide))
+        COUNT['rows tested'] += len(low)
+        for k in np.flatnonzero(inside).tolist():
+            cond, row = table.rows[k]
+            if not cond.hot:
+                cond.hot = True
+                self.hot.append(cond)
+            if still[k] or until[k] <= now:
+                continue
+            COUNT['open rows'] += 1
+            kept = row[10]
+            if kept and (until[k] <= kept[1] if kept[0] is None else now < kept[0][0] <= until[k]):
+                found = kept[0]  # the same cubics give the same contact
+            else:
+                COUNT['located'] += 1
+                found = self.locate(cond, row, a[k], b[k], now, start, float(until[k]) + crossing)
+                kept[:] = [found, until[k]]
+            if found is not None and found[0] <= cond.at:
+                at, physical = found
+                if at < cond.at:
+                    cond.at, cond.pairs, cond.moving = at, (), set()
+                if physical:
+                    cond.pairs = (*cond.pairs, row[:3:2])
+                elif cond.strict:
+                    cond.moving = {*cond.moving, *self.moving_reads(row[0], row[2])}
+                self.contact = min(self.contact, at)
+
+    def locate(self, cond, row, a, b, now, start, end):
+        """The first time in (now, end] at which the banded answer of a comparison differs from its answer
+        now, and whether it is the root of the difference; or None."""
+        left, op, right = row[:3]
+        run, clock = self.run, self.run.clock
+        factor, floor = self.plan.units.comparisons.factor, row[7]
+        first, d = clock.apart(now), a - b
+        join = clock.crossing * (2.0 if d[2] or d[3] else 1.0)
+        best = None
+
+        def holds(t, sign):
+            gap, band = self.gap_band(left, right, t)
+            return sign * gap >= -band
+
+        def flipped(at, sign, before):
+            step = math.ulp(at)
+            while at < end and holds(at, sign) == before and step < clock.crossing:
+                at, step = min(at + step, end), 2 * step
+            return at if holds(at, sign) != before else None
+
+        with run.holding(cond.held):
+            for edge in _EDGES[op]:
+                sign = 1.0 if edge == 'low' else -1.0
+                sides = [sign * d + s * factor * side for side in (a, b) for s in (1.0, -1.0)]
+                sides.append(sign * d + np.array([floor, 0.0, 0.0, 0.0]))
+                before = holds(now, sign)
+                begin = max(first - now, start - now)
+                times = sorted({begin, end - now, *(u for c in sides for u in roots(c, begin, end - now))})
+                for u, v in zip(times, times[1:]):
+                    after = max(value(c, 0.5 * (u + v)) for c in sides) >= 0
+                    at = None if after == before else flipped(max(now + u, first), sign, before)
+                    if at is None:
+                        continue
+                    root = next(iter(roots(d, u, end - now)), None) if after else None
+                    physical = root is not None and now < now + root <= at + join
+                    if physical:
+                        at = flipped(now + root, sign, before) or now + root
+                    if best is None or at < best[0]:
+                        best = at, physical
+                    break
+        return best
+
+    def switching_time(self, left, right, moving, outgoing, affine, held):
+        """When a switch of a set with no stores leaves its band or its open side: the ends of each stretch
+        on which the difference only rises or only falls decide."""
+        now, until = self.run.now, self._window(moving)
+        if until <= now:
+            return None
+        cuts, reader = {now, until}, held
+        for instance in {self._giver(name) for name in moving if name != 't'} - {None}:
+            cuts.update(instance.breaks(now, until))
+        if affine:
+            reader = lambda t: lambda node: self.side(node, t)
+            (wa, _), (wb, _) = self.sides(left, right, f'{nodes.notation(left)} and {nodes.notation(right)}')
+            for s, e in zip(sorted(cuts), sorted(cuts)[1:]):
+                rate = np.zeros(4)
+                for name in {*wa, *wb}:
+                    w = wa.get(name, 0.0) - wb.get(name, 0.0)
+                    if name == 't':
+                        rate[0] += w
+                        continue
+                    instance = self._giver(name)
+                    S, origin, _ = form(instance, np.array([instance.place[name]]), s)
+                    P = shifted(S, np.atleast_1d(s - origin))[0]
+                    rate += w * np.array([P[1], 2 * P[2], 3 * P[3], 0.0])
+                cuts.update(s + u for u in roots(rate, 0.0, e - s))
+        for s, e in zip(sorted(cuts), sorted(cuts)[1:]):
+            at = switch_time((left, right), reader, s, e, self.plan.units, outgoing)
+            if at is not None:
+                return at
+        return None
+
+
+def form(instance, at, start):
+    """The stores `at` of an instance as cubics of the hours from an origin, over the piece of its next step
+    that holds `start`: (the coefficients, the origins, the times at which the pieces end)."""
+    S, cuts = np.zeros((len(at), 4)), ()
+    if not instance.moves:
+        S[:, 0], S[:, 1] = instance.lines.y[at], instance.lines.slope[at]
+        return S, np.asarray(instance.lines.since)[at], cuts
+    solution = None if instance.pending is None else instance.pending.solution
+    if hasattr(solution, 'ts'):
+        cuts = [float(x) for x in solution.ts.tolist()]
+        k = int(np.searchsorted(solution.ts, start, side='right')) - 1
+        solution = solution.interpolants[min(max(k, 0), len(solution.interpolants) - 1)]
+    if not hasattr(solution, 'Q'):
+        S[:, 0] = (instance.y if solution is None else np.asarray(solution.value))[at]
+        return S, start, cuts
+    h = solution.h
+    S[:, 0], S[:, 1:] = solution.y_old[at], solution.Q[at] / (h, h * h, h * h * h)
+    return S, solution.t_old, cuts
+
+
+def shifted(S, s):
+    s0, s1, s2, s3 = S.T
+    return np.stack((s0 + s * (s1 + s * (s2 + s * s3)), s1 + s * (2 * s2 + 3 * s * s3), s2 + 3 * s * s3, s3), axis=1)
+
+
+def bernstein(c, length):
+    c0, c1, c2, c3 = c[:, 0], c[:, 1] * length, c[:, 2] * length ** 2, c[:, 3] * length ** 3
+    return np.stack((c0, c0 + c1 / 3, c0 + (2 * c1 + c2) / 3, c0 + c1 + c2 + c3), axis=1)
+
+
+def value(c, u):
+    return c[0] + u * (c[1] + u * (c[2] + u * c[3]))
+
+
+def roots(c, low, high):
+    """The roots of a cubic in (low, high], in order."""
+    span = max(abs(low), abs(high), 1e-300)
+    s = [float(c[k]) * span ** k for k in range(4)]
+    top = max(map(abs, s[1:]))
+    if top == 0.0:
+        return []
+    if abs(s[2]) + abs(s[3]) <= 1e-14 * top:
+        found = [-s[0] / s[1]]
+    else:
+        found = [z.real for z in np.roots(s[::-1]) if abs(z.imag) <= 1e-7 * (1 + abs(z.real))]
+        for i, z in enumerate(found):
+            for _ in range(2):
+                slope = s[1] + z * (2 * s[2] + 3 * z * s[3])
+                if slope:
+                    z -= (s[0] + z * (s[1] + z * (s[2] + z * s[3]))) / slope
+            found[i] = z
+    return sorted(z * span for z in found if low < z * span <= high)
+
+
+# Methods of Triggers that must never run any more: the proof that they can be deleted.
+for _name in '''_kept_forecast _read_once _holds_yet check watched _index _watch _searched _settled _of_the_moment _later
+_due _root_range _bounded _exactly _unchanged _unreached _comes _same_forecast _predicted _next _as_made _bound_now
+_complete _consulted _found _banded _leaves _entry _line_entry _entry_lines _entry_lowered _apart_lowered _entry_bound
+_apart_from_band _line_bound _line_read _observed _gated _assertion_sides _assertion_choice _assertion_contact _edges
+_continued_root _contact _search _forms _exact_root _kept_window _linear _same_still'''.split():
+    def _gone(self, *a, name=_name, **k):
+        raise AssertionError(f'{name} is gone')
+    setattr(Guards, _name, _gone)
+
+_stamp = Run._stamp
+
+def stamped(self, name):
+    _stamp(self, name)
+    guards = self.__dict__.get('triggers')
+    if type(guards) is Guards:
+        guards.fresh.add(name)
+
+Run._stamp = stamped
+
+
+def use(guards):
+    run_module.Triggers = Guards if guards else Triggers
+
+
+# ==== base against prototype ============================================================================
+def compare(program, one, two, points=50):
+    from napkin.commands.run import held
+    ta, tb = ([(e.kind, e.part, e.owner) for e in r.trace] for r in (one, two))
+    shift = max((abs(x.t - y.t) for x, y in zip(one.trace, two.trace)), default=0.0)
+    fails = [r.failure and (r.failure.detail('kind'), r.failure.t) for r in (one, two)]
+    end, paths, worst = min(float(one.end), float(two.end)), list(held(one, program)), (0.0,)
+    times = [end * k / points for k in range(points + 1)]
+    for path, x, y in zip(paths, read(one, program, paths, times), read(two, program, paths, times)):
+        numbers = [abs(v) for v in x.values if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        scale = max(numbers, default=1.0) or 1.0
+        for t, u, v in zip(times, x.values, y.values):
+            if isinstance(u, (int, float)) and isinstance(v, (int, float)) and not isinstance(u, bool):
+                worst = max(worst, (abs(u - v) / scale, path, t, u, v), key=lambda w: w[0])
+            elif type(u) is not type(v) or (isinstance(u, (bool, str)) and u != v):
+                worst = (math.inf, path, t, u, v)
+    return f'trace same {ta == tb}, time shift {shift:.1e} h, failures {fails}, largest relative gap {worst[:3]}'
+
+
+def trial(label, program, configuration, order=(0, 1, 1, 0)):
+    spent, runs = {0: [], 1: []}, {}
+    for g in order:
+        use(g)
+        COUNT.clear()
+        t = time.process_time()
+        runs[g] = engine_run(program, configuration)
+        spent[g].append(round(time.process_time() - t, 2))
+    assert COUNT['rounds'] or not order[-1]
+    use(0)
+    print(label, 'base', spent[0], 'guards', spent[1], compare(program, runs[0], runs[1]), flush=True)
+
+
+from napkin.model import library
+from napkin.model.compile import compile_text, library_units
+from tests.engine.random_programs import random_program
+from tools import verify
+from tools.bench import families
+
+units = library_units(library.empty_library())
+for n in (5, 10):
+    m = compile_text(families.FAMILIES['instances'].text(n), units)
+    trial(f'instances {n}', m.program, m.configure())
+for seed in (0, 1, 2, 265):
+    drawn = random_program(seed)
+    trial(f'random {seed}', drawn.program, drawn.configuration, (0, 1))
+for name in ('cyber_wartime', 'juneau', 'heat_wave'):  # and 'washington_dc' (order (0, 1): about 45 s)
+    c = next(x for x in verify.cases('timing') if x.name == 'timing:' + name)
+    m = verify._model(c)
+    trial(name, m.program, verify._configuration(m, c, verify._keys(m, c)))

@@ -1,0 +1,659 @@
+#PART rule
+import time, math, random, numpy as np, collections, sys
+from operator import itemgetter
+from napkin.engine.timeline.network import *
+from napkin.engine.timeline.network import _cycles
+from napkin.engine import sharing
+from napkin.core.union_find import UnionFind
+INF=math.inf; BIG=48
+# ===== the allocator =====
+def share(U,w,S,groups):
+    """Offers of a limiting point (None: free): own tiers, then excess tiers."""
+    n=len(U)
+    if n>=BIG: return share_np(U,w,S,groups)
+    if sum(U)<=S: return None
+    R=S;out=[0.0]*n
+    for j,g in enumerate(groups):
+        need=0.0
+        for i in g: u=U[i];v=w[i];need+=v if v<u else u
+        if need<=R:
+            R-=need
+            for i in g: out[i]=w[i]
+            continue
+        it=sorted((U[i]/w[i],w[i],U[i]) for i in g if w[i]>0);W=math.fsum(x[1] for x in it);t=0.0
+        for at,v,u in it:
+            if at*W>=R: break
+            R-=u;W-=v
+        t=R/W if W>0 else 1.0
+        for i in g: out[i]=t*w[i]
+        return out
+    last=len(groups)-1
+    for j,g in enumerate(groups):
+        room=0.0
+        for i in g:
+            if U[i]>w[i]: room+=U[i]-w[i]
+        if room<=R and j<last:
+            R-=room
+            for i in g: out[i]=INF
+            continue
+        it=sorted(U[i]-w[i] for i in g if U[i]>w[i]);W=len(it);lam=0.0
+        for h in it:
+            if h*W>=R: lam=R/W;break
+            R-=h;W-=1
+        else: lam=it[-1] if it else 0.0
+        for i in g: out[i]=w[i]+lam
+        return out
+def share_np(U,w,S,groups):
+    U=np.asarray(U);w=np.asarray(w)
+    if U.sum()<=S: return None
+    R=S;out=np.zeros(len(U))
+    for g in groups:
+        u=U[g];v=w[g];need=np.minimum(u,v).sum()
+        if need<=R: R-=need;out[g]=v;continue
+        p=v>0;u=u[p];v=v[p];q=u/v;o=np.argsort(q);u=u[o];v=v[o];W=v[::-1].cumsum()[::-1];C=u.cumsum()-u
+        i=int(np.argmax(q[o]*W+C>=R));out[g]=(R-C[i])/W[i]*w[g];return out.tolist()
+    for j,g in enumerate(groups):
+        h=np.maximum(U[g]-w[g],0.0);room=h.sum()
+        if room<=R and j<len(groups)-1: R-=room;out[g]=INF;continue
+        h=np.sort(h);W=np.arange(len(h),0,-1);C=h.cumsum()-h;k=h*W+C>=R;i=int(np.argmax(k)) if k.any() else len(h)-1
+        out[g]=w[g]+(R-C[i])/W[i];return out.tolist()
+def lift(L,D,w,T,groups,legs):
+    """Asks of a raising point (None: inactive, INF: saturated)."""
+    if len(L)>=BIG: return lift_np(L,D,w,T,groups,legs)
+    base=[a if a<b else b for a,b in zip(L,D)];need=T-sum(base)
+    if need<=0: return None
+    sl=sum(L)
+    if sl<=T: return [T-(sl-l) if T-(sl-l)>l else l for l in L]
+    out=list(w);last=len(groups)-1
+    for j,g in enumerate(groups):
+        room=0.0;ev=[]
+        for i in g:
+            if L[i]>base[i] and not legs[i]: room+=L[i]-base[i];ev.append((base[i]-w[i],1));ev.append((L[i]-w[i],-1))
+        if room<need and j<last:
+            need-=room
+            for i in g: out[i]=INF
+            continue
+        ev.sort();x=0.0;sl=0
+        for at,d in ev:
+            if sl and (at-x)*sl>=need: break
+            need-=(at-x)*sl if sl else 0.0;x=at;sl+=d
+        lam=x+need/sl if sl else x
+        for i in g: out[i]=w[i]+lam
+        return out
+def lift_np(L,D,w,T,groups,legs):
+    L=np.asarray(L);D=np.asarray(D);w=np.asarray(w);base=np.minimum(L,D);need=T-base.sum()
+    if need<=0: return None
+    sl=L.sum()
+    if sl<=T: return np.maximum(T-(sl-L),L).tolist()
+    out=w.copy();legs=np.asarray(legs)
+    for j,g in enumerate(groups):
+        l=L[g];b=base[g];ok=(l>b)&~legs[g];l=l[ok];b=b[ok];v=w[g][ok];room=(l-b).sum()
+        if room<need and j<len(groups)-1: need-=room;out[g]=INF;continue
+        at=np.concatenate((b-v,l-v));d=np.concatenate((np.ones(len(b)),-np.ones(len(b))));o=np.argsort(at);at=at[o];sl=d[o].cumsum()
+        fin=np.isfinite(at);at=at[fin];sl=sl[fin];got=np.concatenate(([0.0],(np.diff(at)*sl[:-1]).cumsum()))
+        i=int(np.searchsorted(got,need,side='right'))-1
+        out[g]=w[g]+at[i]+(need-got[i])/max(sl[i],1);return out.tolist()
+get=lambda ix: (itemgetter(*ix) if len(ix)>1 else (lambda a,i=ix[0]:(a[i],)) if ix else (lambda a:()))
+class Side:
+    """The members of a side of a unit: flows, connections and ranks."""
+    def __init__(s,members,groups,kind):   # members: (flow, [(sign, connection)])
+        s.flows=[k for k,_ in members];s.con=[m for _,m in members];s.n=len(members)
+        s.plain=all(kind[k]!=LEGS for k in s.flows);s.legs=[kind[k]==LEGS for k in s.flows]
+        s.first=[m[0][1] for m in s.con];s.gw=get(s.first)
+        s.groups=[np.array(g) for g in groups] if s.n>=BIG else groups
+    def w(s,r): return s.gw(r) if s.plain else [r[m[0][1]] if len(m)==1 else sum(a*r[c] for a,c in m) for m in s.con]
+class Rule:
+    def __init__(s,net):
+        s.net=net;s.kind=net.kinds.tolist();s.con=[net.conns.of(f).tolist() for f in range(len(net.flows))]
+        s.src,s.snk,s.of=net.source.tolist(),net.sink.tolist(),net.of.tolist()
+        s.rank={e:{c:j for j,g in enumerate(cl) for c in g} for e,cl in net.classes.items()}
+        s.plans={};s.stat=collections.Counter();s.legf=[f for f,k in enumerate(s.kind) if k==LEGS];s.routes=any(k==ROUTE for k in s.kind)
+        s.isleg=net.kinds==LEGS;s.isl=(net.roles==LEG).tolist();s.first=net.first
+    def allocate(s,r,c,Q,K,lo,up):
+        net=s.net
+        if len(s.src)<=40: return s.few(r.tolist(),c.tolist(),Q,K,lo,up)
+        # 1. what can carry, and the limits and requests of an endpoint that one connection meets
+        carries=c>0
+        for side,(met,st) in enumerate(net.met): carries[met]&=K[side][st]>0
+        if len(net.legs): carries[net.legs]&=r[net.legs]>0
+        every=carries.all();m=len(net.stores)
+        counts=net.counts if every else np.stack([np.bincount(e[carries&(e>=0)],minlength=m) for e in (net.source,net.sink)])
+        cap=np.where(carries,c,0.0);extra=np.zeros(len(r))
+        for side,(met,st) in enumerate(net.met):
+            j=(counts[side][st]==1)&carries[met]
+            a,b=met[j],st[j];cap[a]=np.minimum(cap[a],K[side][b]);extra[a]=np.maximum(extra[a],Q[side][b])
+        # 2. each flow alone
+        f0=s.first;L=cap[f0];D=np.maximum(r[f0],extra[f0])
+        if s.legf:
+            for f in s.legf:
+                L[f]=min([1.0,*(cap[j]/r[j] for j in s.con[f] if r[j]>0)]) if any(r[j]>0 for j in s.con[f]) else 0.0
+            D[s.isleg]=INF
+        rate=np.minimum(cap,np.maximum(r,extra)) if s.legf else np.minimum(L,D)
+        # 3. the structure
+        shared=counts>=2
+        tight=shared&np.isfinite(K)
+        if tight.any():
+            for side,e in enumerate((net.source,net.sink)):
+                if tight[side].any(): tight[side]&=np.bincount(e[e>=0],weights=np.where(cap[e>=0]<INF,cap[e>=0],1e300),minlength=m)>K[side]
+        asks=shared&(Q>0);raisable=D<L;held=(lo&(counts[0]>0))|(up&(counts[1]>0))
+        if not (held.any() or tight.any() or asks.any()): return np.minimum(L,D),()
+        key=b''.join((np.packbits(np.concatenate((lo&held,up&held,carries,tight.ravel(),asks.ravel(),raisable))).tobytes(),*([bytes(int(sum(x*r[j] for x,j in w)>0) for w in s.twice)] if s.legf and s.both() else [])))
+        plan=s.plans.get(key)
+        if plan is None: plan=s.plans[key]=s.plan(r,carries,tight,asks,lo,up,raisable,counts,D>r[f0])
+        s.stat['calls']+=1
+        # 4. the blocks, upstream first
+        L=L.tolist();D=D.tolist();x=[a if a<b else b for a,b in zip(L,D)];r=r.tolist();notes=[]
+        for kind,units,mine,rest in plan:
+            if kind=='once': units[0].once(L,D,x,r,K,Q)
+            elif kind=='tree' or (kind=='hard' and s.trust): s.sweep(units,mine,L,D,x,r,K,Q)
+            else: s.stat['hard']+=1;return None,('hard',)
+        return np.array(x),notes
+    trust=False;turns=60
+    def few(s,r,c,Q,K,lo,up):
+        """The same steps in scalars, for a set of few connections."""
+        src,snk=s.src,s.snk;Ko,Ki=K.tolist();Qo,Qi=Q.tolist();lol,upl=lo.tolist(),up.tolist();m=len(lol);no=[0]*m;ni=[0]*m
+        cap=[];car=[];so=[0.0]*m;si=[0.0]*m;leg=bool(s.legf);roles=s.isl
+        for j,z in enumerate(c):
+            a,b=src[j],snk[j]
+            ok=z>0 and (a<0 or Ko[a]>0) and (b<0 or Ki[b]>0) and not (leg and roles[j] and not r[j]>0)
+            car.append(ok);cap.append(z if ok else 0.0)
+            if ok:
+                if a>=0: no[a]+=1;so[a]+=z
+                if b>=0: ni[b]+=1;si[b]+=z
+        want=r[:]
+        for j,ok in enumerate(car):
+            if ok:
+                a,b=src[j],snk[j]
+                if a>=0 and no[a]==1:
+                    if Ko[a]<cap[j]: cap[j]=Ko[a]
+                    if Qo[a]>want[j]: want[j]=Qo[a]
+                if b>=0 and ni[b]==1:
+                    if Ki[b]<cap[j]: cap[j]=Ki[b]
+                    if Qi[b]>want[j]: want[j]=Qi[b]
+        if not leg: L,D=cap,want
+        else:
+            L=[];D=[]
+            for f,js in enumerate(s.con):
+                if s.kind[f]==LEGS:
+                    q=[cap[j]/r[j] for j in js if r[j]>0];L.append(min(1.0,*q) if q else 0.0);D.append(INF)
+                else: L.append(cap[js[0]]);D.append(want[js[0]])
+        # the sum of the capacities must hold those that the endpoint alone does not limit
+        tight=[];asks=[];any_=False
+        for e in range(m):
+            t=no[e]>1 and so[e]>Ko[e],ni[e]>1 and si[e]>Ki[e];q=no[e]>1 and Qo[e]>0,ni[e]>1 and Qi[e]>0
+            tight.append(t);asks.append(q);any_=any_ or t[0] or t[1] or q[0] or q[1] or (lol[e] and no[e]>0) or (upl[e] and ni[e]>0)
+        if not any_: return np.minimum(L,D),()
+        raisable=[b<a for a,b in zip(L,D)]
+        key=(tuple(car),tuple(tight),tuple(asks),tuple(lol),tuple(upl),tuple(raisable),tuple(sum(x*r[j] for x,j in w)>0 for w in s.both()) if leg else ())
+        plan=s.plans.get(key)
+        if plan is None:
+            z=np.array
+            plan=s.plans[key]=s.plan(z(r),z(car),z(tight).T,z(asks).T,lo,up,z(raisable),z([no,ni]),z([D[f]>r[js[0]] for f,js in enumerate(s.con)]))
+        s.stat['calls']+=1
+        x=[a if a<b else b for a,b in zip(L,D)]
+        for kind,units,mine,rest in plan:
+            if kind=='once': units[0].once(L,D,x,r,K,Q)
+            elif kind=='tree' or (kind=='hard' and s.trust): s.sweep(units,mine,L,D,x,r,K,Q)
+            else: s.stat['hard']+=1;return None,('hard',)
+        return np.array(x),()
+    def both(s):
+        if not hasattr(s,'twice'):
+            s.twice=[]
+            for f in s.legf:
+                at={}
+                for j in s.con[f]:
+                    for sg,e in ((1,s.src[j]),(-1,s.snk[j])):
+                        if e>=0: at.setdefault(e,[]).append((sg,j))
+                s.twice+=[w for w in at.values() if len({a for a,_ in w})>1]
+        return s.twice
+    def sweep(s,units,mine,L,D,x,r,K,Q):
+        at={};size=1e-300
+        for u in units: u.open(at,r)
+        for turn in range(s.turns):
+            moved=0.0
+            for u in (units if turn%2==0 else units[::-1]): moved=max(moved,u.respond(L,D,x,r,K,Q,at))
+            s.stat['sweeps']+=1
+            y=[]
+            for k in mine:
+                a,b=L[k],D[k]
+                for q in at[k]:
+                    if q[0]<a:a=q[0]
+                    if q[1]>b:b=q[1]
+                y.append(a if a<b else b)
+            size=max([size,*(abs(v) for v in y if v<INF)])
+            if turn and all(abs(v-x[k])<=1e-14*size for v,k in zip(y,mine)) and moved<=1e-13*size: 
+                for k,v in zip(mine,y): x[k]=v
+                return
+            for k,v in zip(mine,y): x[k]=v
+        raise ArithmeticError('no settling')
+    def plan(s,r,carries,tight,asks,lo,up,raisable,counts,lifted0):
+        s.stat['plans']+=1;net=s.net;kind=s.kind;units=[]
+        def groups(members,e):
+            rk=s.rank.get(e)
+            if not rk: return [list(range(len(members)))]
+            g={}
+            for i,(k,m) in enumerate(members): g.setdefault(rk.get(m[0][1],len(rk)+1),[]).append(i)
+            return [g[j] for j in sorted(g)]
+        odd=False
+        for side,e in enumerate((net.source,net.sink)):
+            for st in np.flatnonzero(tight[side]|asks[side]).tolist():
+                js=[j for j in net.ends[side].of(st).tolist() if carries[j]];mem=[(s.of[j],[(1,j)]) for j in js]
+                if len({k for k,_ in mem})<len(mem): odd=True
+                sd=Side(mem,groups(mem,(side,st)),kind)
+                if tight[side][st]: units.append(End(sd,side,st,True))
+                if asks[side][st]: units.append(End(sd,side,st,False))
+        for st in np.flatnonzero((lo&(counts[0]>0))|(up&(counts[1]>0))).tolist():
+            nets={}
+            for side,sg in ((0,1),(1,-1)):
+                for j in net.ends[side].of(st).tolist():
+                    if carries[j]: nets.setdefault(s.of[j],[]).append((sg,j))
+            outs,ins=[],[]
+            for k,m in nets.items():
+                t=sum(a*(r[j] if kind[k]==LEGS else 1.0) for a,j in m)
+                if len(m)>1 and kind[k]==LEGS and len({a for a,_ in m})==1 and s.rank.get((0 if m[0][0]>0 else 1,st)): odd=True
+                if t>0: outs.append((k,sorted(m,key=lambda z:-z[0])))
+                elif t<0: ins.append((k,sorted([(-a,j) for a,j in m],key=lambda z:-z[0])))
+            units.append(Store(Side(outs,groups(outs,(0,st)),kind),Side(ins,groups(ins,(1,st)),kind),bool(lo[st]),bool(up[st])))
+        n=len(kind);W=[set() for _ in range(n)];R=[set() for _ in range(n)];up_=[set() for _ in range(n)]
+        for u,un in enumerate(units):
+            for k,lim,rai in un.touch():
+                R[k].add(u)
+                if lim: W[k].add(u)
+                if rai and raisable[k]: W[k].add(u);up_[k].add(u)
+        after=[[] for _ in units]
+        for k in range(n):
+            for a in W[k]:
+                for b in R[k]:
+                    if a!=b: after[a].append((b,0))
+        out=[]
+        for scc in _cycles(len(units),after):
+            S=set(scc);mine=[];seen=set()
+            for u in sorted(scc):
+                for k,*_ in units[u].touch():
+                    if k not in seen and W[k]&S: seen.add(k);mine.append(k)
+            why='once' if len(scc)==1 else 'tree'
+            for u in scc:
+                un=units[u]
+                if isinstance(un,Store) and un.lo and un.up and un.outs.n and un.ins.n:
+                    for sd in (un.outs,un.ins):
+                        if sum(bool(raisable[k]) for k in sd.flows)>1 and any(kind[k]!=LEGS and (up_[k]-{u} or lifted0[k]) for k in sd.flows): why='hard'
+            if len(scc)>1:
+                uf=UnionFind()
+                for u in scc:
+                    for k in {k for k,*_ in units[u].touch()}:
+                        if W[k]&S and not uf.join(('u',u),('f',k)): why='hard'
+            if why=='hard' and s.common(units,scc,W,R,S,raisable): why='tree';s.stat['common level']+=1
+            if odd: why='hard'
+            for u in scc: units[u].mine=[k in seen for k in units[u].allflows()]
+            out.append((why,[units[u] for u in sorted(scc)],mine,None))
+        return out
+def common(s,units,scc,W,R,S,raisable):
+    """One level for each flow at all its points: the fixed point is the weighted max-min share, which is one."""
+    order=[];met=collections.Counter()
+    for u in scc:
+        for k in {k for k,*_ in units[u].touch()}: met[k]+=1
+    for u in scc:
+        un=units[u]
+        if isinstance(un,End):
+            if not un.limits: return False
+            order.append(un.sd);continue
+        if un.lo and un.up: return False
+        mine,other=(un.outs,un.ins) if un.lo else (un.ins,un.outs)
+        if any(met[k]>1 and W[k]&S for k in other.flows): return False
+        order.append(mine)
+    uf=UnionFind();flows={k for sd in order for k in sd.flows}
+    for sd in order:
+        for g in sd.groups:
+            for i in g[1:]: uf.join(sd.flows[int(g[0])],sd.flows[int(i)])
+    if all(len(sd.groups)==1 for sd in order): return True
+    name={k:n for n,g in enumerate(uf.groups_of(flows)) for k in g};after=[[] for _ in range(len(set(name.values())))]
+    for sd in order:
+        gs=sd.groups
+        for a,b in zip(gs,gs[1:]): after[name[sd.flows[int(a[0])]]].append((name[sd.flows[int(b[0])]],0))
+    return all(len(c)==1 and all(e!=c[0] for e,_ in after[c[0]]) for c in _cycles(len(after),after))
+Rule.common=common
+class Forest:
+    def __init__(s): s.p={}
+    def find(s,a):
+        s.p.setdefault(a,a)
+        while s.p[a]!=a: s.p[a]=s.p[s.p[a]];a=s.p[a]
+        return a
+    def join(s,a,b):
+        a,b=s.find(a),s.find(b);s.p[a]=b;return a!=b
+    def groups_of(s,items):
+        g={}
+        for k in items: g.setdefault(s.find(k),[]).append(k)
+        return list(g.values())
+UnionFind=Forest
+class End:
+    def __init__(s,sd,side,st,limits): s.sd,s.side,s.st,s.limits=sd,side,st,limits
+    def allflows(s): return s.sd.flows
+    def touch(s): return [(k,s.limits,not s.limits and not l) for k,l in zip(s.sd.flows,s.sd.legs)]
+    def once(s,L,D,x,r,K,Q):
+        sd=s.sd;w=sd.w(r);fl=sd.flows
+        if s.limits:
+            U=[x[k] for k in fl] if sd.plain else [x[k]*(v if l else 1.0) for k,v,l in zip(fl,w,sd.legs)]
+            o=share(U,w,K[s.side][s.st],sd.groups)
+            if o is not None:
+                for k,a,b,v,l in zip(fl,o,U,w,sd.legs):
+                    if a<b: x[k]=a/v if l else a
+        else:
+            sc=[v if l else 1.0 for v,l in zip(w,sd.legs)]
+            l_=[(L[k] if m else x[k])*z for k,z,m in zip(fl,sc,s.mine)];d=[D[k] for k in fl]
+            o=lift(l_,d,w,Q[s.side][s.st],sd.groups,sd.legs)
+            if o is not None:
+                for i,k in enumerate(fl):
+                    if s.mine[i] and not sd.legs[i]: x[k]=min(l_[i],max(d[i],INF if o is INF else o[i]))
+    def open(s,at,r): s.w=s.sd.w(r);s.sc=[v if l else 1.0 for v,l in zip(s.w,s.sd.legs)];s.box=[[INF,0.0,-1.0,-1.0] for _ in s.sd.flows];[at.setdefault(k,[]).append(b) for k,b in zip(s.sd.flows,s.box)]
+    def respond(s,L,D,x,r,K,Q,at):
+        sd=s.sd;l,d=ext(sd.flows,s.box,s.mine,s.sc,L,D,x,at)
+        if s.limits: return put(s.box,0,share([a if a<b else b for a,b in zip(l,d)],s.w,K[s.side][s.st],sd.groups),s.sc,l,d)
+        return put(s.box,1,lift(l,d,s.w,Q[s.side][s.st],sd.groups,sd.legs),s.sc,l,d)
+def ext(flows,box,mine,sc,L,D,x,at):
+    l=[];d=[]
+    for k,b,m,z in zip(flows,box,mine,sc):
+        if not m: v=x[k]*z;l.append(v);d.append(v);continue
+        p,q=L[k],D[k]
+        for o in at[k]:
+            if o is not b:
+                if o[0]<p:p=o[0]
+                if o[1]>q:q=o[1]
+        l.append(p*z);d.append(q*z if q<INF else INF)
+    return l,d
+def put(box,i,o,sc,l,d):
+    moved=0.0
+    for j,b in enumerate(box):
+        v=(INF if i==0 else 0.0) if o is None else INF if o is INF else o[j]/sc[j]
+        b[i]=v;a=l[j]/sc[j] if sc[j] else 0.0;q=d[j]/sc[j] if sc[j] else 0.0
+        z=min(v,a,q) if i==0 else min(a,max(v,q))
+        if z!=b[2+i]:
+            e=abs(z-b[2+i]);moved=e if e>moved else moved;b[2+i]=z
+    return moved
+class Store:
+    def __init__(s,outs,ins,lo,up): s.outs,s.ins,s.lo,s.up=outs,ins,lo,up
+    def allflows(s): return s.outs.flows+s.ins.flows
+    def touch(s):
+        both=s.outs.n and s.ins.n
+        return [(k,s.lo,s.up and both and not l) for k,l in zip(s.outs.flows,s.outs.legs)]+[(k,s.up,s.lo and both and not l) for k,l in zip(s.ins.flows,s.ins.legs)]
+    def open(s,at,r):
+        s.wo,s.wi=s.outs.w(r),s.ins.w(r)
+        s.so=[v if l else 1.0 for v,l in zip(s.wo,s.outs.legs)];s.si=[v if l else 1.0 for v,l in zip(s.wi,s.ins.legs)]
+        s.bo=[[INF,0.0,-1.0,-1.0] for _ in s.outs.flows];s.bi=[[INF,0.0,-1.0,-1.0] for _ in s.ins.flows]
+        for sd,b in ((s.outs,s.bo),(s.ins,s.bi)):
+            for k,v in zip(sd.flows,b): at.setdefault(k,[]).append(v)
+    def core(s,lo_,do,li,di,wo,wi):
+        """(offers to the outflows, asks of the outflows, offers to the inflows, asks of the inflows)"""
+        O,I=s.outs,s.ins;fo=ao=fi=ai=None
+        vo=[a if a<b else b for a,b in zip(lo_,do)];vi=[a if a<b else b for a,b in zip(li,di)]
+        A,B=sum(vo),sum(vi);both=O.n and I.n
+        if s.lo and s.up and not both:
+            fo=share(vo,wo,0.0,O.groups) if O.n else None;fi=share(vi,wi,0.0,I.groups) if I.n else None
+        elif s.lo and s.up and A<B or not s.lo:
+            if both:
+                ao=lift(lo_,do,wo,B,O.groups,O.legs)
+                if ao is not None: A=sum(min(l,max(d,a)) for l,d,a in zip(lo_,do,ao))
+            if I.n: fi=share(vi,wi,A,I.groups)
+        else:
+            if both:
+                ai=lift(li,di,wi,A,I.groups,I.legs)
+                if ai is not None: B=sum(min(l,max(d,a)) for l,d,a in zip(li,di,ai))
+            if O.n: fo=share(vo,wo,B,O.groups)
+        return fo,ao,fi,ai
+    def respond(s,L,D,x,r,K,Q,at):
+        no=s.outs.n
+        lo_,do=ext(s.outs.flows,s.bo,s.mine[:no],s.so,L,D,x,at);li,di=ext(s.ins.flows,s.bi,s.mine[no:],s.si,L,D,x,at)
+        fo,ao,fi,ai=s.core(lo_,do,li,di,s.wo,s.wi)
+        return max(put(s.bo,0,fo,s.so,lo_,do),put(s.bo,1,ao,s.so,lo_,do),put(s.bi,0,fi,s.si,li,di),put(s.bi,1,ai,s.si,li,di))
+    def once(s,L,D,x,r,K,Q):
+        O,I=s.outs,s.ins;wo,wi=O.w(r),I.w(r);no=O.n
+        def e(sd,w,mine):
+            if sd.plain: return [L[k] if m else x[k] for k,m in zip(sd.flows,mine)],[D[k] if m else x[k] for k,m in zip(sd.flows,mine)]
+            z=[v if l else 1.0 for v,l in zip(w,sd.legs)]
+            return [(L[k] if m else x[k])*a for k,m,a in zip(sd.flows,mine,z)],[INF if l else D[k] if m else x[k] for k,m,l in zip(sd.flows,mine,sd.legs)]
+        lo_,do=e(O,wo,s.mine[:no]);li,di=e(I,wi,s.mine[no:])
+        fo,ao,fi,ai=s.core(lo_,do,li,di,wo,wi)
+        for sd,l,d,w,f,a,mine in ((O,lo_,do,wo,fo,ao,s.mine[:no]),(I,li,di,wi,fi,ai,s.mine[no:])):
+            if f is None and a is None: continue
+            for i,k in enumerate(sd.flows):
+                if not mine[i]: continue
+                v=l[i] if a is INF else min(l[i],d[i] if a is None else max(d[i],a[i]))
+                if f is not None and f[i]<v: v=f[i]
+                x[k]=v/w[i] if sd.legs[i] else v
+#PART routes
+from itertools import product
+class Routed:
+    """Rule E with routes: a route is two directed connections, one of them closed; its direction is a decision."""
+    def __init__(s,net):
+        s.net=net;kinds=[];of=[];s.routes=[];s.back=[]
+        for f,k in enumerate(net.kinds.tolist()):
+            js=net.conns.of(f).tolist()
+            if k==ROUTE:
+                s.routes.append((f,js[0],js[1],len(kinds),len(kinds)+1));of+=[len(kinds),len(kinds)+1];kinds+=[DIRECTED]*2
+            else: s.back.append((f,len(kinds)));of+=[len(kinds)]*len(js);kinds.append(k)
+        roles=[DIRECT if r in (FORWARD,BACKWARD) else r for r in net.roles.tolist()]
+        s.rule=Rule(Network([f'g{i}' for i in range(len(kinds))],net.stores,net.source,net.sink,net.classes,net.flow_sets,net.store_sets,of=of,roles=roles,kinds=kinds,connections=net.connections));s.rule.trust=True
+        s.last=None;s.solves=0
+    def one(s,d,r,c,Q,K,lo,up):
+        s.solves+=1;z=c.copy()
+        for (f,a,b,_,_),v in zip(s.routes,d): z[b if v>0 else a]=0.0
+        try: x=s.rule.allocate(r,z,Q,K,lo,up)[0]
+        except ArithmeticError: return None
+        out=np.empty(len(s.net.flows))
+        for f,g in s.back: out[f]=x[g]
+        for (f,_,_,g,h),v in zip(s.routes,d): out[f]=x[g] if v>0 else -x[h]
+        return out
+    def follow(s,r,c,Q,K,lo,up):
+        """The state from the last directions, or from those that the requests ask for: turn each route that stands still where it would move."""
+        d=list(s.last or [1 if r[a]>=r[b] else -1 for _,a,b,_,_ in s.routes]);seen=set()
+        x=s.one(d,r,c,Q,K,lo,up)
+        while x is not None and tuple(d) not in seen:
+            seen.add(tuple(d));tol=1e-12*(1+np.abs(x).max());still=[n for n,q in enumerate(s.routes) if abs(x[q[0]])<=tol]
+            if not still: break
+            e=list(d)
+            for n in still: e[n]=-e[n]
+            y=s.one(e,r,c,Q,K,lo,up)
+            move=[] if y is None else [n for n in still if abs(y[s.routes[n][0]])>tol]
+            if not move: break
+            for n in move: d[n]=-d[n]
+            x=s.one(d,r,c,Q,K,lo,up) if len(move)<len(still) else y
+        s.last=d;return x
+    def every(s,r,c,Q,K,lo,up):
+        """Each state that every direction of its still routes gives (2 of the definition)."""
+        got={d:s.one(d,r,c,Q,K,lo,up) for d in product((1,-1),repeat=len(s.routes))};out=[]
+        for d,x in got.items():
+            if x is None: return None
+            tol=1e-9*(1+np.abs(x).max());still=[n for n,q in enumerate(s.routes) if abs(x[q[0]])<=tol];ok=True
+            for f in product((1,-1),repeat=len(still)):
+                e=list(d)
+                for n,v in zip(still,f): e[n]=v
+                y=got[tuple(e)];ok=ok and y is not None and np.abs(x-y).max()<=tol
+            if ok and not any(np.abs(x-z).max()<=tol for z in out): out.append(x)
+        return out
+#PART certify
+class Kept:
+    """The answer of a declared solver on the active set of its last answer, proved by the conditions of Karush, Kuhn and Tucker
+    of each rank: the objectives in order, each level of fair sharing, the distance. None where they do not hold: a whole solve."""
+    def __init__(s): s.sig=None
+    @staticmethod
+    def sides(z,x,row,tol=1e-7):
+        f=lambda v,b: np.abs(v-b)<=tol*(1+np.abs(np.where(np.isfinite(b),b,0)))
+        return f(row,z.row_lower),f(row,z.row_upper),f(x,z.lower),f(x,z.upper)
+    def take(s,z,x,levels):
+        s.sig=(z.A.shape,tuple(z.keys));s.at=s.sides(z,x,z.A@x);lv=np.asarray(levels,float) if len(z.request) else np.zeros(0)
+        s.groups=[]
+        for tier in sorted(set(z.tier.tolist())):
+            mine=[i for i in np.flatnonzero(z.tier==tier).tolist() if lv[i]<1-1e-9]
+            for v in sorted({round(lv[i],7) for i in mine}): s.groups.append([i for i in mine if round(lv[i],7)==v])
+        s.open=[i for i in range(len(lv)) if not lv[i]<1-1e-9]
+    def answer(s,z):
+        if s.sig!=(z.A.shape,tuple(z.keys)): return None
+        n=z.n;A=z.A.toarray();F=z.F.toarray();rl,ru,xl,xu=s.at;I=np.eye(n)
+        eq=rl&ru;fix=xl&xu
+        N=np.concatenate((A[rl&~eq],-A[ru&~eq],I[xl&~fix],-I[xu&~fix]));b=np.concatenate((z.row_lower[rl&~eq],-z.row_upper[ru&~eq],z.lower[xl&~fix],-z.upper[xu&~fix]))
+        Z=np.concatenate((A[eq],I[fix]));zb=np.concatenate((z.row_lower[eq],z.lower[fix]))
+        # 1. the point: the tight rows as equalities, one level for each group of claims, then the least distance
+        g=len(s.groups);E=np.zeros((len(N)+len(Z)+sum(map(len,s.groups)),n+g));E[:len(N),:n]=N;E[len(N):len(N)+len(Z),:n]=Z;e=np.concatenate((b,zb,np.zeros(len(E)-len(N)-len(Z))));k=len(N)+len(Z)
+        for j,m in enumerate(s.groups):
+            for i in m: E[k,:n]=F[i];E[k,n+j]=-z.request[i];k+=1
+        U,d,V=np.linalg.svd(E,full_matrices=True);r=int((d>1e-10*max(d.max(initial=0),1)).sum());y=V[:r].T@((U[:,:r].T@e)/d[:r]);null=V[r:].T
+        flow=np.flatnonzero(z.kind==FLOW);other=np.array([j for j in range(n) if z.kind[j]!=FLOW and j not in s.inner(z)],int)
+        for part in (flow,other):
+            if null.shape[1] and len(part):
+                w=1/z.scale[part];M=null[part]*w[:,None];u,q,v=np.linalg.svd(M,full_matrices=True);h=int((q>1e-10).sum())
+                y=y+null@(v[:h].T@((u[:,:h].T@((z.target[part]-y[part])*w))/q[:h]));null=null@v[h:].T
+        if len(E) and np.abs(E@y-e).max()>1e-9*(1+np.abs(e).max()+np.abs(y).max()): return None
+        x=y[:n];lev=y[n:]
+        # 2. it keeps each row, bound and claim
+        size=1e-9*(1+np.abs(x).max());row=A@x
+        if (row<z.row_lower-size).any() or (row>z.row_upper+size).any() or (x<z.lower-size).any() or (x>z.upper+size).any(): return None
+        if any((F[i]@x)<z.request[i]*(1-1e-9)-size for i in s.open) or (lev>1+1e-9).any(): return None
+        # 3. each rank is at its optimum there: its gradient is a sum of the tight rows, with multipliers of the right sign
+        free=[q for q in Z]
+        def optimal(c,normals,extra=None):
+            G=[*normals,*[f for f in free],*[-f for f in free]]
+            if not np.abs(c).max(initial=0)>0: return np.zeros(0)
+            if not G: return None
+            m,res=nnls(np.array(G).T,c,maxiter=200);return m if res<=1e-9*(1+np.abs(c).max()) else None
+        for t in z.objectives:
+            c=np.zeros(n);c[t[0]]=t[1]
+            if optimal(c,N) is None: return None
+            free.append(c)
+        held=list(N);full=[(i,F[i]) for i in s.open if (F[i]@x)<=z.request[i]*(1+1e-9)+size]
+        last=None
+        for j,m in enumerate(s.groups):
+            tier=z.tier[m[0]]
+            if last is not None and last[0]==tier and lev[j]<last[1]-1e-12: return None
+            last=tier,lev[j];mine=[F[i] for i in m];top=[q for i,q in full if z.tier[i]<=tier]
+            G=[np.append(q,z.request[i]) for i,q in zip(m,mine)]+[np.append(q,0) for q in held]+[np.append(q,0) for q in top]
+            G+=[np.append(q,0) for q in free]+[np.append(-q,0) for q in free];c=np.zeros(n+1);c[n]=1
+            mu,res=nnls(np.array(G).T,c,maxiter=300)
+            if res>1e-9 or (mu[:len(m)]<=0).any(): return None
+            held+=mine
+        c=np.zeros(n);c[flow]=2*(x[flow]-z.target[flow])/z.scale[flow]**2
+        if np.abs(c).max(initial=0)>size and optimal(c,held+[q for _,q in full]) is None: return None
+        return x
+    def inner(s,z):
+        return {int(j) for parts,*_ in z.positive for j in np.atleast_1d(np.arange(z.n)[parts])}
+#PART proof
+def fill(items,R):
+    items=sorted(((h/b if h<INF else INF),b,h) for b,h in items if b>0);W=sum(b for _,b,_ in items)
+    for at,b,h in items:
+        if at==INF or at*W>=R: return R/W
+        R-=h;W-=b
+    return INF
+def offer(f,U,S,w,cl,m):
+    n=len(U);R=S
+    for j in range(m):
+        need=sum(min(w[i],U[i]) if i!=f else w[i] for i in range(n) if cl[i]==j)
+        if need<=R: R-=need;continue
+        if cl[f]<j: return w[f]
+        if cl[f]>j: return 0.0
+        return fill([(w[i],U[i] if i!=f else INF) for i in range(n) if cl[i]==j],R)*w[f]
+    for j in range(m):
+        if cl[f]==j: return w[f]+fill([(1.0,max(U[i]-w[i],0) if i!=f else INF) for i in range(n) if cl[i]==j],R)
+        R-=min(R,sum(max(U[i]-w[i],0) for i in range(n) if cl[i]==j))
+def ask(f,L,D,T,w,cl,m,legs):
+    n=len(L);base=[min(a,b) for a,b in zip(L,D)];need=T-sum(base[i] for i in range(n) if i!=f)-w[f]
+    if need<=0: return w[f]
+    if need==INF: return INF
+    for j in range(m):
+        if cl[f]==j:
+            ev=[]
+            for i in range(n):
+                if i!=f and cl[i]==j and not legs[i] and L[i]>base[i]: ev+=[(base[i]-w[i],1.0),(L[i]-w[i],-1.0)]
+            ev.sort();x=0.0;sl=1.0;R=need
+            for at,ch in ev:
+                at=max(at,0.0)
+                if (at-x)*sl>=R: break
+                R-=(at-x)*sl;x=at;sl+=ch
+            return w[f]+x+R/sl
+        need-=min(need,sum(L[i]-base[i] for i in range(n) if cl[i]==j and not legs[i]))
+        if need<=0: return w[f]
+def proof(M,rounds=60):
+    """None, 'interval' or 'forest'"""
+    P=M.points;n=len(M.cap);cap=[float(x) for x in M.cap];want=[None if x is None else float(x) for x in M.want]
+    pts=[(p.flow,[float(x) for x in p.scale],[float(x) for x in p.weight],p.cls,p.classes,[(k,float(s)) for k,s in p.other]) for p in P]
+    lo=[[0.0]*len(p.flow) if p.limiting else list(q[2]) for p,q in zip(P,pts)];hi=[[INF]*len(p.flow) for p in P]
+    place=M.places
+    def LD(k,skip,arr):
+        L=cap[k];D=want[k]
+        for p,i in place[k]:
+            if p in skip: continue
+            v=arr[p][i]/pts[p][1][i]
+            if P[p].limiting: L=min(L,v)
+            elif D is not None: D=max(D,v)
+        return L,(INF if D is None else D)
+    prev=None
+    def limitp(p,Sl,Sh):
+        fl,sc,w,cl,m,_=pts[p]
+        Ul=[sc[i]*min(LD(k,(p,),lo)) for i,k in enumerate(fl)];Uh=[sc[i]*min(LD(k,(p,),hi)) for i,k in enumerate(fl)]
+        for i in range(len(fl)):
+            lo[p][i]=max(lo[p][i],offer(i,Uh,Sl,w,cl,m))
+            if Sh<INF: hi[p][i]=min(hi[p][i],offer(i,Ul,Sh,w,cl,m))
+    def raisep(p,Tl,Th,lowok=True):
+        fl,sc,w,cl,m,_=pts[p];legs=[want[k] is None for k in fl]
+        a=[LD(k,(p,),lo) for k in fl];b=[LD(k,(p,),hi) for k in fl]
+        Ll=[s*x for s,(x,_) in zip(sc,a)];Dl=[s*x for s,(_,x) in zip(sc,a)];Lh=[s*x for s,(x,_) in zip(sc,b)];Dh=[s*x for s,(_,x) in zip(sc,b)]
+        for i in range(len(fl)):
+            if legs[i]: continue
+            if lowok: lo[p][i]=max(lo[p][i],ask(i,Lh,Dh,Tl,w,cl,m,legs))
+            hi[p][i]=min(hi[p][i],ask(i,Ll,Dl,Th,w,cl,m,legs))
+    tot=lambda o,skip,arr: sum(s*min(LD(k,skip,arr)) for k,s in o)
+    for r in range(rounds):
+        for u in M.units:
+            if len(u)==1:
+                p,=u;A=float(P[p].amount)
+                limitp(p,A,A) if P[p].limiting else raisep(p,A,A)
+                continue
+            e,f,pl,ps=u
+            if pl is not None: wl,wh=[tot(pts[pl][5],(e,ps),z) for z in (lo,hi)]
+            if ps is not None: ol,oh=[tot(pts[ps][5],(f,pl),z) for z in (lo,hi)]
+            if pl is not None: raisep(pl,wl,wh)
+            if ps is not None: raisep(ps,ol,oh)
+            if e is not None: limitp(e,tot(pts[e][5],(),lo),tot(pts[e][5],(),hi))
+            if f is not None: limitp(f,tot(pts[f][5],(),lo),tot(pts[f][5],(),hi))
+        a=[min(LD(k,(),lo)) for k in range(n)];b=[min(LD(k,(),hi)) for k in range(n)]
+        size=1e-300+max([abs(x) for x in b if x<INF],default=0)
+        if all(y-x<=1e-10*size for x,y in zip(a,b)): return 'interval',a,b
+        now=(a,b)
+        if now==prev: break
+        prev=now
+    # what is left: flows that are not fixed, and the points that can still bind them
+    tol=1e-10*size;free=[y-x>tol for x,y in zip(a,b)]
+    W=[set() for _ in range(n)];R=[set() for _ in range(n)];lifted=[set() for _ in range(n)]
+    for u,unit in enumerate(M.units):
+        for p in unit:
+            if p is None: continue
+            fl,sc,w,_,_,oth=pts[p]
+            for k,_ in oth:
+                if free[k]: R[k].add(u)
+            for i,k in enumerate(fl):
+                if not free[k]: continue
+                R[k].add(u);Lh,Dh=LD(k,(p,),hi);Ll,Dl=LD(k,(p,),lo)
+                if P[p].limiting:
+                    if lo[p][i]/sc[i]<min(Lh,Dh)-tol: W[k].add(u)
+                elif want[k] is not None and hi[p][i]/sc[i]>Dl+tol and Lh>Dl+tol: W[k].add(u);lifted[k].add(u)
+    after=[[] for _ in M.units]
+    for k in range(n):
+        for x in W[k]:
+            for y in R[k]:
+                if x!=y: after[x].append((y,0))
+    for scc in _cycles(len(M.units),after):
+        S=set(scc)
+        for u in scc:
+            unit=M.units[u]
+            if len(unit)==4:
+                e,f,pl,ps=unit
+                for g,h in ((e,ps),(f,pl)):
+                    if g is None or h is None: continue
+                    fr=[k for k in pts[g][0] if free[k] and want[k] is not None and LD(k,(),hi)[0]>want[k]+tol]
+                    up=[k for i,k in enumerate(pts[g][0]) if free[k] and want[k] is not None and (lifted[k]-{u} or want[k]>pts[g][2][i])]
+                    if len(fr)>1 and up: return None,a,b
+        if len(scc)>1:
+            uf=UnionFind()
+            for u in scc:
+                fl={k for p in M.units[u] if p is not None for k in P[p].flow}|{k for p in M.units[u] if p is not None for k,_ in P[p].other}
+                for k in fl:
+                    if W[k]&S and not uf.join(('u',u),('f',k)): return None,a,b
+    return 'forest',a,b
+
