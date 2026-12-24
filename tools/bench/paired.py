@@ -20,6 +20,9 @@ builds, cases and number of pairs must match the original campaign. The exit sta
 case does not pass.
 
 Take the samples alone on the machine, with the same Python and the same power settings throughout.
+
+`campaign` and `order` take the samples of the speed gate too (`gate.py`), which gives its own way to
+take one.
 """
 
 from __future__ import annotations
@@ -83,6 +86,15 @@ def git(folder, *arguments):
 
 def sample(build, case):
     """One sample of `case` in a fresh process of `build`: {'seconds', 'error', 'record'}."""
+    found, error = launched(build, ['-c', SAMPLE, case])
+    return {'seconds': None, 'error': error, 'record': None} if error else reported(found)
+
+
+def launched(build, arguments, timeout=None):
+    """(what it printed, its error) of a fresh Python process of a build: the process runs in the folder
+    of the build, with the run store off and one thread for the linear algebra, and its last line is one
+    JSON value. A process that fails gives its last words as the error, and one that takes more than
+    `timeout` seconds raises `subprocess.TimeoutExpired`."""
     environment = {
         **os.environ,
         **THREADS,
@@ -91,17 +103,18 @@ def sample(build, case):
         'PYTHONDONTWRITEBYTECODE': '1',
     }
     done = subprocess.run(
-        [sys.executable, '-B', '-c', SAMPLE, case],
+        [sys.executable, '-B', *arguments],
         cwd=build,
         env=environment,
         capture_output=True,
         text=True,
         check=False,
+        timeout=timeout,
     )
     if done.returncode:
         said = done.stderr.strip().splitlines()
-        return {'seconds': None, 'error': said[-1] if said else f'exit {done.returncode}', 'record': None}
-    return reported(json.loads(done.stdout.splitlines()[-1]))
+        return None, said[-1] if said else f'exit {done.returncode}'
+    return json.loads(done.stdout.splitlines()[-1]), None
 
 
 def reported(found):
@@ -127,9 +140,13 @@ def samples(out):
     return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines() if line]
 
 
-def campaign(builds, out, cases, pairs):
+def campaign(builds, out, cases, pairs, take=None, plan=None):
     """Take each sample of `cases` that OUT does not hold, case by case, and add it to OUT. `builds` is
-    {'base': folder, 'candidate': folder}; OUT/builds.json gives their commits."""
+    {'base': folder, 'candidate': folder}, or one of the two; OUT/builds.json gives their commits.
+
+    `take(name, case, pair)` takes one sample of the build `name`, as `sample` does by default. `plan`
+    holds the settings of the campaign that a second command must not change: here the limit."""
+    take = take or (lambda name, case, pair: sample(builds[name], case))
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     cases = list(cases)
@@ -138,9 +155,8 @@ def campaign(builds, out, cases, pairs):
     identity = {
         'cases': cases,
         'pairs': pairs,
-        'limit': LIMIT,
-        'base': commit(builds['base']),
-        'candidate': commit(builds['candidate']),
+        **({'limit': LIMIT} if plan is None else plan),
+        **{name: commit(build) for name, build in builds.items()},
         'python': platform.python_version(),
         'machine': platform.platform(),
     }
@@ -152,13 +168,19 @@ def campaign(builds, out, cases, pairs):
         raise SystemExit(f'{out} already contains samples without a campaign definition')
     else:
         held.write_text(json.dumps(identity, indent=2) + '\n', encoding='utf-8')
-    schedule = ((case, pair, build) for case in cases for pair in range(pairs) for build in order(pair))
+    schedule = (
+        (case, pair, build)
+        for case in cases
+        for pair in range(pairs)
+        for build in order(pair)
+        if build in builds
+    )
     for row in samples(out):
         if (row['case'], row['pair'], row['build']) != next(schedule, None):
             raise SystemExit(f'{out} contains samples outside the scheduled sequence')
     with (out / 'samples.jsonl').open('a', encoding='utf-8') as file:
         for case, pair, build in schedule:
-            found = {'case': case, 'pair': pair, 'build': build, **sample(builds[build], case)}
+            found = {'case': case, 'pair': pair, 'build': build, **take(build, case, pair)}
             file.write(json.dumps(found) + '\n')
             file.flush()
             took = (

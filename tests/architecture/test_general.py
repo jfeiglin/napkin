@@ -143,7 +143,7 @@ def test_the_guard_finds_a_name_in_each_spelling_and_no_word_of_english():
         'self._juneau = 1': 'juneau',
         'class HeatWaveBlackout:': 'heat_wave_blackout',
         'the prototype 5y': 'prototype_5y',
-        'MOVES = AGGREGATE_GUARD_STEP': 'aggregate_guard',
+        'MOVES = HELD_SOLVER_STEP': 'held_solver',
         'if run.name == "early_cooling"': 'early_cooling',
         "napkin.load_scenario('examples/reservoir')": 'reservoir',
         "CASE = 'fixture:meter'": 'meter',
@@ -151,8 +151,8 @@ def test_the_guard_finds_a_name_in_each_spelling_and_no_word_of_english():
         assert dict(_mentions(text, names)).get(name) == 1, text
     # Words of English that the package writes in their own sense.
     text = (
-        'The events of the instances of a reservoir, at a standard rate and an early time.\n'
-        'Two rounds of a moment; an aggregate output of a guard; a stiff chain of compartments.\n'
+        'The events of the members of a reservoir, at a standard rate and an early time.\n'
+        'Two rounds of a moment; a table of times; a stiff chain of compartments.\n'
         "_EDGES = {'le': ('high',)}\n"
         'METER = 1  # a meter of the draw, and juneaux\n'
     )
