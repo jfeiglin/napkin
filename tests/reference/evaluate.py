@@ -45,6 +45,7 @@ rates and results last shared, at the moment's time. Setup has no shared value t
 """
 
 import itertools
+import math
 from dataclasses import dataclass, field
 from fractions import Fraction
 from types import SimpleNamespace
@@ -267,6 +268,18 @@ REVERSED = 'the interval of a membership test is reversed'
 REVERSED_CLIP = 'the interval of a clip is reversed'
 
 
+# The functions whose value is no fraction, on floats; `pow` is `x ** n`.
+FUNCTIONS = {
+    'exp': math.exp,
+    'expm1': math.expm1,
+    'ln': math.log,
+    'log1p': math.log1p,
+    'sqrt': math.sqrt,
+    'erf': math.erf,
+    'pow': math.pow,
+}
+
+
 # The side of its band (1 above, -1 below) from which a difference that enters the band changes the
 # answer of its comparison: `x >= 5 L` changes where `x` comes into the band from below
 # (docs/language/numerics.md, "The band rule").
@@ -370,6 +383,8 @@ class InForce:
 class Ev:
     """An evaluator: one state, one scope, one mode."""
 
+    numeric = False  # whether it reads curves (`numeric.NumericEv`)
+
     def __init__(
         self,
         run,
@@ -407,7 +422,7 @@ class Ev:
 
     def fork(self, scope):
         """The same evaluator in another scope."""
-        return Ev(self.run, self.view, scope, self.mode, self.tx, self.unknowns, self.shared)
+        return self.run.Ev(self.run, self.view, scope, self.mode, self.tx, self.unknowns, self.shared)
 
     # --- the three ways to read ------------------------------------------------------------------
 
@@ -854,7 +869,7 @@ class Ev:
             # Locate the true root above. For the branch at a held bound, use
             # the admissible movement of both operands while evaluating all
             # other state and time dependencies on their actual trajectory.
-            probe = Ev(self.run, self.view, self.scope, self.mode, self.tx, self.unknowns)
+            probe = self.run.Ev(self.run, self.view, self.scope, self.mode, self.tx, self.unknowns)
             probe.shared.probing_faces = True
             left, right = (poly(probe.num(e)) for e in operands)
             motion = left - right
@@ -881,7 +896,7 @@ class Ev:
         x, y = self.val(a), self.val(b)
         if sym in ('==', '!=', '<=', '>=', '<', '>'):
             return self.compare(sym, x, y, (a, b))
-        x, y = self.same_kind(x, y)
+        x, y = self.same_kind(x, y, sym)
         try:
             if sym == '+':
                 return collapse(x + y)
@@ -895,11 +910,16 @@ class Ev:
         except TypeError:
             raise RunFailed(f'{show(a)} {sym} {show(b)} cannot be computed from {x!r} and {y!r}') from None
 
-    def same_kind(self, x, y):
-        """Refuse to mix an unknown of a solve with a value that moves between moments."""
+    def same_kind(self, x, y, sym=None):
+        """Refuse to mix an unknown of a solve with a value that moves between moments. `sym` is the operation
+        of arithmetic that takes the two, if any."""
         if (isinstance(x, Lin) and isinstance(y, Poly)) or (isinstance(x, Poly) and isinstance(y, Lin)):
             raise NotCovered('a coefficient of a solve that moves between two moments')
         return x, y
+
+    def now(self, x):
+        """A setting as an assembly takes it: here the value itself, which may be a polynomial."""
+        return x
 
     def operand(self, expression, member=None):
         """Own scale and unit size of a compared value, independently of the engine. No floor depends
@@ -1026,6 +1046,20 @@ class Ev:
             kept = contributors or parts
             floor = max(part[0] for part in kept)
             return floor, kept[0][1], {expression: floor} if contributors else {}
+        if kind == 'fn' and args[0] in FUNCTIONS:
+            floor, unit, terms = self.operand(args[1][0])
+            if not terms:
+                return Fraction(0), unit, {}
+            exponents = (0.5,) if args[0] == 'sqrt' else (1,) if args[0] != 'pow' else self.sides(args[1][1])
+            if exponents in ((1,), (Fraction(1),)):
+                return floor, unit, {expression: floor}
+            sizes = (
+                [1.0]
+                if exponents is None
+                else [float(floor) ** float(k) for k in exponents if floor or k >= 0]
+            )
+            size = Fraction(max(sizes, default=0.0))
+            return size, size, {expression: size}
         return Fraction(1), Fraction(1), {expression: Fraction(1)}
 
     def scaled(self, expression, sym, size, terms, unit, values):
@@ -1289,7 +1323,7 @@ class Ev:
     def compare(self, sym, x, y, texts):
         """A comparison: a relation of a solve, a yes or no, or the sign just after a moment."""
         if isinstance(x, Lin) or isinstance(y, Lin):
-            self.same_kind(x, y)
+            x, y = self.same_kind(x, y)
             return relation(x, sym, y)
         plain_kinds = (bool, str, Ent, Occ, FlowRT, LegRT)
         if isinstance(x, plain_kinds) or isinstance(y, plain_kinds):
@@ -1427,11 +1461,42 @@ class Ev:
         for i in items:
             v = self.val(i)
             if isinstance(v, Coll):  # a keyed projection: lower keys first, equal keys share a class
-                for key in sorted({k for k, _, _ in v.items}):
-                    classes.append(tuple(self.deref(x) for k, _, x in v.items if k == key))
+                classes += self.ranked(v)
             else:
                 classes.append((v,))
         return Alloc(tuple(classes))
+
+    def ranked(self, c):
+        """The classes of a keyed projection: lower keys first, equal keys in one class. A key that moves
+        orders the members as it moves (docs/design/decisions.md, change 52): two keys compare as the two
+        sides of a comparison of a rate do (`sided`), so the order changes where they cross. Keys that
+        cross and that the order after the crossing moves back have no order that holds: the members share
+        the access so that their keys stay equal, which the settling refuses here (`network._moving`) and
+        the numerical mode finds."""
+        if not any(isinstance(k, Poly) for k, _, _ in c.items):
+            return [
+                tuple(self.deref(x) for k, _, x in c.items if k == key)
+                for key in sorted({k for k, _, _ in c.items})
+            ]
+        return self.classes(c, self.pair_side)
+
+    def pair_side(self, one, other):
+        """The order of the keys of two members, each (key, the cell of the key)."""
+        return self.sided(one[0], other[0], (one[1], other[1]))
+
+    def classes(self, c, side):
+        """The members of a keyed projection by the number of members before each: `side` gives the order of two
+        (`pair_side`)."""
+        keys = [(k, self.attr(m, c.key_field) if c.key_field else k) for k, m, _ in c.items]
+        before = [0] * len(keys)
+        for i, j in itertools.combinations(range(len(keys)), 2):
+            order = side(keys[i], keys[j])
+            before[i] += order > 0
+            before[j] += order < 0
+        return [
+            tuple(self.deref(x) for n, (_, _, x) in zip(before, c.items) if n == place)
+            for place in sorted(set(before))
+        ]
 
     def _proportional(self):
         return Alloc(())
@@ -1527,7 +1592,13 @@ class Ev:
             return x if self.sign(x, (args[0], E('const', Fraction(0)))) >= 0 else -x
         if name == 'clip':
             return self.clip(*args)
+        if name in FUNCTIONS:
+            return self.smooth(name, [self.num(a) for a in args])
         raise RunFailed(f'the function {name} is not known')
+
+    def smooth(self, name, values):
+        """A function whose values are no fractions (`FUNCTIONS`): only the numerical mode has it."""
+        raise NotCovered(f'the function {name}: the exact mode computes in fractions')
 
     def clip(self, x, lo, hi):
         """`clip(x, lo, hi)`: x held inside the interval [lo, hi] (docs/language/values-and-types.md),
@@ -1571,6 +1642,8 @@ class Ev:
                 vs.append((a, v))
         if not vs:  # an empty collection and no scalar beside it: there is no value to give (D4)
             raise RunFailed(f'{name}({", ".join(show(a) for a in args)}) reads an empty collection')
+        if any(isinstance(v, Lin) for _, v in vs):
+            vs = [(a, self.now(v)) for a, v in vs]
         owner, best = vs[0]
         for a, v in vs[1:]:
             if isinstance(best, Lin) or isinstance(v, Lin):

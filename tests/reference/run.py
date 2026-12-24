@@ -195,7 +195,12 @@ class Unavailable:
 
 
 class Run:
-    """One run of a model: `Run(model, config).run()`, then read its record with `read`."""
+    """One run of a model: `Run(model, config).run()`, then read its record with `read`.
+
+    This is the exact mode. `numeric.NumericRun` is the same timeline with another way to settle the rates
+    (`_settle`), to move between two moments (`_motion`) and to read an expression (`Ev`)."""
+
+    Ev = Ev
 
     def __init__(self, model, config=None, **options):
         self.model = model
@@ -290,7 +295,7 @@ class Run:
 
     def _start_value(self, ent, inst, f):
         scope = Scope(ent)
-        ev = Ev(self, self.view, scope, may_draw=True)
+        ev = self.Ev(self, self.view, scope, may_draw=True)
         given = inst.values.get(f.name, _MISSING)
         cell = Cell(ent, f.name)
         if f.kind == 'link':
@@ -379,7 +384,7 @@ class Run:
     def _prop(self, expr, scope):
         """A setting of a flow or of an endpoint: a captured value, or a formula that stays live.
         None when the model left it out."""
-        return None if expr is None else Ev(self, self.view, scope, may_draw=True).val(expr)
+        return None if expr is None else self.Ev(self, self.view, scope, may_draw=True).val(expr)
 
     def _endpoints(self, cell, decl, scope):
         """The settings of `outflow` and `inflow` written under a store, of a member or of an
@@ -400,7 +405,7 @@ class Run:
                 self.view.entered[Cell(end, name)] = self.view.t
 
     def _make_flow(self, decl, owner, scope):
-        ev = Ev(self, self.view, scope)
+        ev = self.Ev(self, self.view, scope)
         cells = self.view.cells
 
         def end(path):
@@ -481,7 +486,7 @@ class Run:
                 if nxt is None:
                     break
                 self._advance(nxt)
-                self._moment()
+                self._arrive()
         except Paused as p:
             self.paused = p.decision
         except (RunFailed, NotCovered) as e:
@@ -594,6 +599,18 @@ class Run:
             }
         )
 
+    def _arrive(self):
+        """What happens at a time that the run goes to: here each one is a moment."""
+        self._moment()
+
+    def _settle(self):
+        """The rates and the results that hold just after this moment (`network.settle`)."""
+        network.settle(self)
+
+    def _motion(self):
+        """The motion after this moment, and the times at which a rate or a bound asks for a new one."""
+        return network.motion(self)
+
     def _next_time(self, horizon):
         t = self.view.t
         if horizon is not None and t >= horizon:
@@ -630,7 +647,7 @@ class Run:
             for root, scope, pair, _, _ in self.contacts:
                 if isinstance(root, Irrational) or abs(t + root - first) > self.config.crossing:
                     continue
-                ev = Ev(self, self.view, scope)
+                ev = self.Ev(self, self.view, scope)
                 cells = ev.shared.contact_reads = set()
                 ev.num(pair[0])
                 ev.num(pair[1])
@@ -663,9 +680,9 @@ class Run:
             at_root.t += root
             at_root.cells.update((c, p(root)) for c, p in view.levels.items())
             at_root.results.update((v, p(root)) for v, p in view.rates.items())
-            if condition is not None and not Ev(self, at_root, scope).truth(condition):
+            if condition is not None and not self.Ev(self, at_root, scope).truth(condition):
                 continue
-            ev = Ev(self, at_root, scope)
+            ev = self.Ev(self, at_root, scope)
             cells = ev.shared.contact_reads = set()
             ev.num(pair[0])
             ev.num(pair[1])
@@ -948,7 +965,7 @@ class Run:
 
     def _settle_and_check(self):
         self.phase = 'settle'
-        network.settle(self)
+        self._settle()
         self.settled_at = self.view.t
         self._finish_delays()
         self.phase = 'conditions'
@@ -996,7 +1013,7 @@ class Run:
         scope = self.scope_of(occ)
         tx = Tx(occ)
         self.stage_draws = {}
-        ran = step.guard is None or Ev(self, self.view, scope, tx=tx).truth(
+        ran = step.guard is None or self.Ev(self, self.view, scope, tx=tx).truth(
             step.guard
         )  # the guard is read once, now
         if ran:
@@ -1020,7 +1037,7 @@ class Run:
         for s in statements:
             if tx.occ is not None and (self.breakpoints or self.passed):
                 self._stop(tx.occ, s.origin, tx)
-            ev = Ev(self, self.view, scope, tx=tx, may_draw=True, owner=owner)
+            ev = self.Ev(self, self.view, scope, tx=tx, may_draw=True, owner=owner)
             if isinstance(s, Assign):
                 self._assign(s, ev, tx)
             elif isinstance(s, Start):
@@ -1212,7 +1229,7 @@ class Run:
         for name, v in zip(event.params, args):  # each argument within its parameter's range
             if name in event.ranges:
                 cell = Cell(occ, name)
-                view.cells[cell] = self._range(cell, event.ranges[name], Ev(self, view, scope), v)
+                view.cells[cell] = self._range(cell, event.ranges[name], self.Ev(self, view, scope), v)
         decls = event.locals
         for i, d in enumerate(decls):
             later = _forward(d, decls[i + 1 :])
@@ -1229,7 +1246,7 @@ class Run:
             if d.kind == 'formula':
                 view.cells[cell] = FormulaV(d.init, scope)
             else:
-                ev = Ev(self, view, scope, may_draw=True)
+                ev = self.Ev(self, view, scope, may_draw=True)
                 view.cells[cell] = UNSET if d.init is None else ev.val(d.init)
                 view.cells[cell] = self._range(cell, d, ev, view.cells[cell])
             view.entered[cell] = t
@@ -1283,7 +1300,7 @@ class Run:
             occ.waiting = True
             return None
         try:  # ordinary inputs of the delay are captured now; a computed result waits for the settlement
-            delay = Ev(self, self.view, self.scope_of(occ), may_draw=True, defer=True).val(step.delay)
+            delay = self.Ev(self, self.view, self.scope_of(occ), may_draw=True, defer=True).val(step.delay)
         except NeedsSettle:
             self.awaiting.append((occ, self.view.copy()))
         else:
@@ -1303,7 +1320,9 @@ class Run:
         for occ, snapshot in waiting:
             snapshot.results = self.view.results  # the state as captured, the results as just settled
             step = occ.event.steps[occ.step]
-            self._schedule(occ, Ev(self, snapshot, self.scope_of(occ), may_draw=True).val(step.delay), step)
+            self._schedule(
+                occ, self.Ev(self, snapshot, self.scope_of(occ), may_draw=True).val(step.delay), step
+            )
 
     def _complete(self, occ):
         """Normal completion. A store of the occurrence must be empty, within the comparison band of
@@ -1336,7 +1355,7 @@ class Run:
         """The result that a formula of a finishing occurrence keeps, or the recorded reason. Its floor
         stays its event's (`declared`)."""
         try:
-            return plain(Ev(self, self.view, Scope()).cell(cell))
+            return plain(self.Ev(self, self.view, Scope()).cell(cell))
         except RunFailed as e:
             return Failed(
                 f'{label(cell)} was not available when {occ.label} finished at t = {self.view.t} h: {e}'
@@ -1353,7 +1372,7 @@ class Run:
         view, t = self.view, self.view.t
         fires = []
         for trig in self.triggers:
-            ev = Ev(self, view, Scope(trig.ent, None, trig.caps))
+            ev = self.Ev(self, view, Scope(trig.ent, None, trig.caps))
             reset = trig.decl.reset
             if not trig.armed:
                 if reset is None:
@@ -1369,7 +1388,7 @@ class Run:
         releases = [
             o
             for o in self._gates()
-            if Ev(self, view, self.scope_of(o)).truth(o.event.steps[o.step].condition)
+            if self.Ev(self, view, self.scope_of(o)).truth(o.event.steps[o.step].condition)
         ]
         self._asserts()
         for trig in fires:
@@ -1390,13 +1409,13 @@ class Run:
         firing = f'{trig.label}!{trig.firings + 1}'
         caps = {}
         for name, expr in trig.decl.captures:
-            ev = Ev(self, self.view, Scope(trig.ent, None, dict(caps)), may_draw=True, owner=firing)
+            ev = self.Ev(self, self.view, Scope(trig.ent, None, dict(caps)), may_draw=True, owner=firing)
             caps[name] = ev.val(expr)
         tx = Tx()
         self._execute(trig.decl.starts, tx, Scope(trig.ent, None, caps), firing)
         trig.caps, trig.armed, trig.firings = caps, False, trig.firings + 1
         if trig.decl.reset is not None and trig.decl.reset[0] == 'after':
-            ev = Ev(self, self.view, Scope(trig.ent, None, caps), may_draw=True, owner=firing)
+            ev = self.Ev(self, self.view, Scope(trig.ent, None, caps), may_draw=True, owner=firing)
             trig.rearm_at = t + ev.num(trig.decl.reset[1])
         mark = len(self.trace)
         self._note('fire', trig.label, origin=trig.decl.origin)
@@ -1406,17 +1425,17 @@ class Run:
     def _asserts(self):
         for a in self.model.asserts:
             scope = Scope(self.ents[a.owner]) if a.owner else Scope()
-            if not Ev(self, self.view, scope).truth(a.condition):
+            if not self.Ev(self, self.view, scope).truth(a.condition):
                 raise RunFailed(f'assert {a.text or show(a.condition)} fails at t = {self.view.t} h')
 
     def _stops(self):
         """The times after this moment at which something can happen without a scheduled stage."""
         view = self.view
-        stops = network.motion(self)
+        stops = self._motion()
         self.contacts = [(*found, None) for found in self.switch_contacts]
 
         def watch(expr, scope, strict, armed=False):
-            ev = Ev(self, view, scope, mode='germ')
+            ev = self.Ev(self, view, scope, mode='germ')
             ev.shared.strict, ev.shared.watched = strict, True
             v = ev.val(expr)
             stops.extend(ev.shared.stops)
@@ -1535,7 +1554,7 @@ class Run:
         """A flow of an occurrence of `any_occurrence`, with its ends: its settings and its rates have
         its unit's size as their floor (`declared`). An end that the run chooses is not covered, or,
         not `strict`, none."""
-        ev = Ev(self, self.view, scope)
+        ev = self.Ev(self, self.view, scope)
 
         def end(path):
             try:
@@ -1622,7 +1641,7 @@ class Run:
                 formula = s.value._k == 'formula'
                 if not formula and not (s.target._k == 'attr' and s.target._a[1] in ('request', 'capacity')):
                     continue
-                ev = Ev(self, self.view, scope)
+                ev = self.Ev(self, self.view, scope)
                 try:
                     cells = ev.selection(s.target)
                     cells = [ev.ref(s.target)] if cells is None else cells
@@ -1753,7 +1772,7 @@ class Run:
         frame read. At the time of a stop, the record keeps the settings that a stage committed
         (docs/engine/README.md, "The rates at the time of the stop"), and no step has read them: a
         comparison there reads the values, and inside its band the side in force (`in_force`)."""
-        ev = Ev(self, frame, Scope(self.ents[owner]) if owner else Scope())
+        ev = self.Ev(self, frame, Scope(self.ents[owner]) if owner else Scope())
         ev.shared.reading = self.in_force() if self._stopped(frame.t) else frame.sides
         v = ev.val(lit(expr))
         size = Fraction(1) if unit is None else scale_of(unit)

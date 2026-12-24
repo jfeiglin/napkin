@@ -12,8 +12,9 @@ and it must be the answer of the references.
 - `records(program, configuration)`: {method: the record of the run that forces it}.
 - `disagreements(a, b, program, configuration, keys, times)`: the differences between two answers to a
   program, as texts. An answer is a record, a run of the reference interpreter as `run_of` gives it (the
-  run and its failure), or a solution of the reference of high precision. At least one of the two is a
-  record. The values are those of `keys` at `times`.
+  run and its failure), the answer of the judge (`tests/reference/judge.py`, `judged`), or a solution of the
+  reference of high precision. At least one of the two is a record. The values are those of `keys` at
+  `times`.
 
 Two answers agree when these three rules hold.
 
@@ -35,6 +36,10 @@ gives 2.4 L/h from 2 h"), and the reference interpreter reads the value "after t
 time" (`from_program.value_at`). So a time within `MOVED` of a decision of either answer is read in both
 answers at the latest of these decisions: each gives its value after the moment, the right limit, at one
 time. A jump that is no decision (a contact with a bound, a crossing of a switch) moves no time.
+
+**The error of the judge.** Where the exact mode of the reference does not cover a program, the judge gives an
+answer of its numerical mode with an estimate of its error: of each value (`Judged.error`), and of the times
+of its decisions (`Judged.late`). Each is added to what the comparison allows.
 
 **Failures.** Both answers finish, or both stop with the same kind (the reference interpreter names no
 kind: then only the time counts) at times that agree within `MOVED`. Decisions and values are compared
@@ -59,6 +64,7 @@ from napkin.engine.timeline.record import Reader
 from napkin.program.config import METHODS
 from napkin.program.record import Record, Unavailable
 from tests.reference.from_program import KINDS, values_at
+from tests.reference.judge import Judged
 from tests.reference.precise import Solution
 from tools.verify import DECISIONS, _scale, moved
 
@@ -99,13 +105,16 @@ def records(program, configuration):
 class Answer:
     """What the comparison reads of one answer: its name; its decisions, {(kind, part): times in order};
     its stop, (the kind of its failure or None, the time) or None; whether the stop is that of a forced
-    method that cannot hold a set (`excused`); and its values, `reading(keys, times)` -> {key: values}."""
+    method that cannot hold a set (`excused`); its values, `reading(keys, times)` -> {key: values}; the errors of
+    these values that it estimates, in the same form, or None; and the error of its times, in hours."""
 
     name: str
     decisions: dict
     stop: tuple | None
     excused: bool
     reading: Callable
+    error: Callable | None = None
+    late: float = 0.0
 
 
 def _of_record(record, program):
@@ -140,6 +149,18 @@ def _of_reference(found, program):
     return Answer('the reference', decisions, stop, False, reading)
 
 
+def _of_judge(found):
+    """The answer of the judge: its run, with the errors that it estimates in its numerical mode."""
+    known = _of_reference((found.run, found.failure), found.program)
+    if found.exact:
+        return known
+
+    def error(keys, times):
+        return found.error(keys, [Fraction(time) for time in times])
+
+    return replace(known, name='the judge', error=error, late=found.late)
+
+
 def _of_solution(solution):
     def value(key, time):
         if key.steps[-1] == 'actual_rate':
@@ -154,11 +175,13 @@ def _of_solution(solution):
 
 def answer(found, program):
     """The `Answer` of a record, of a run of the reference interpreter (the run and its failure, as
-    `run_of` gives them) or of a solution of the reference of high precision."""
+    `run_of` gives them), of the judge or of a solution of the reference of high precision."""
     if isinstance(found, Record):
         return _of_record(found, program)
     if isinstance(found, Solution):
         return _of_solution(found)
+    if isinstance(found, Judged):
+        return _of_judge(found)
     return _of_reference(found, program)
 
 
@@ -190,7 +213,8 @@ def _failures(first, second):
     if not stops:
         return [], None
     cut = min(found.stop[1] for found in stops)
-    there = [found for found in stops if not moved(found.stop[1], cut)]
+    late = first.late + second.late
+    there = [found for found in stops if found.stop[1] - cut <= late or not moved(found.stop[1], cut)]
     if any(found.excused for found in there):
         return [], cut
     if len(there) == 1:
@@ -210,6 +234,7 @@ def disagreements(a, b, program, configuration, keys, times):
     first, second = answer(a, program), answer(b, program)
     tol = tolerance(next(x for x in (a, b) if isinstance(x, Record)), program, configuration)
     found, cut = _failures(first, second)
+    late = first.late + second.late
 
     def compared(time):
         return cut is None or (time < cut and moved(float(time), cut))
@@ -221,7 +246,7 @@ def disagreements(a, b, program, configuration, keys, times):
             found.append(f'{kind} {part}: {len(xs)} in {first.name}, {len(ys)} in {second.name}')
             continue
         for x, y in zip(xs, ys, strict=True):
-            if moved(float(x), float(y)):
+            if moved(float(x), float(y)) and abs(float(x) - float(y)) > late:
                 found.append(f'{kind} {part} at {float(x)} h in {first.name}, {float(y)} h in {second.name}')
                 break
     decided = sorted(
@@ -235,15 +260,16 @@ def disagreements(a, b, program, configuration, keys, times):
         return found
     at = [max([time, *(d for d in decided if not moved(float(d), float(time)))]) for time in sampled]
     xs, ys = first.reading(keys, at), second.reading(keys, at)
+    errors = [answered.error(keys, at) for answered in (first, second) if answered.error is not None]
     for key in keys:
-        for time, x, y in zip(sampled, xs[key], ys[key], strict=True):
+        for n, (time, x, y) in enumerate(zip(sampled, xs[key], ys[key], strict=True)):
             p, q = _number(x), _number(y)
             if p is not None and q is not None:
-                bound = 2 * tol(key, p, q)
+                bound = 2 * tol(key, p, q) + sum(error[key][n] for error in errors)
                 if abs(p - q) > bound:
                     found.append(
                         f'{key} at {float(time)} h: {first.name} {p!r}, {second.name} {q!r} '
-                        f'(by {abs(p - q):.3g}, more than 2 tol = {bound:.3g})'
+                        f'(by {abs(p - q):.3g}, more than {bound:.3g})'
                     )
                     break
             elif not (x == y or (isinstance(x, Unavailable) and isinstance(y, Unavailable))):
