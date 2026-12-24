@@ -1,7 +1,7 @@
 """Find the cells that a declared move or flow can reach before its first transfer."""
 
 from .errors import RunFailed
-from .evaluate import Bound, Cell, Coll, Ent, Ev, Scope
+from .evaluate import Bound, Cell, Coll, Ent, Scope
 from .model import Branch, Field, Flow, Move, Switch
 
 
@@ -122,9 +122,9 @@ def planned_stocks(run):
                 else:
                     member_cells.add(cell)
 
-    collect(_targets(run.model.setup), Ev(run, run.view, Scope()), None)
+    collect(_targets(run.model.setup), run.Ev(run, run.view, Scope()), None)
     for ent in run.ents.values():
-        ev = Ev(run, run.view, Scope(ent))
+        ev = run.Ev(run, run.view, Scope(ent))
         for event in ent.template.events:
             collect(_event_ends(event), ev, Bound(ent, event))
     return member_cells, locals_by_event

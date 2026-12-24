@@ -48,7 +48,7 @@ from fractions import Fraction
 
 from . import sharing as rule_e
 from .errors import Diagnostic, NotCovered, RunFailed
-from .evaluate import Cell, Coll, End, Ev, FlowRT, LegRT, Res, Scope, Sol, _rows, label
+from .evaluate import Cell, Coll, End, FlowRT, LegRT, Res, Scope, Sol, _rows, label
 from .model import Unknown, show
 from .order import Lin, relation, select
 from .poly import Poly, plain
@@ -113,7 +113,7 @@ def declarations(run):
     for ent in run.ents.values():
         for decl in ent.template.solvers:
             sol = Sol(ent, decl.name)
-            ev = Ev(run, view, Scope(ent))
+            ev = run.Ev(run, view, Scope(ent))
             scope = Scope(ent, None, {name: ev.ref(e) for name, e in decl.inputs.items()})
             claimed = []
             for entry in decl.solve_for:
@@ -121,7 +121,7 @@ def declarations(run):
                     scope.extra[entry.name] = Res(('local', sol, entry.name))
                     claimed.append(('local', sol, entry.name))
                 else:
-                    claimed += _targets(Ev(run, view, scope).ref(entry), entry)
+                    claimed += _targets(run.Ev(run, view, scope).ref(entry), entry)
             yield sol, decl, scope, claimed
 
 
@@ -381,7 +381,7 @@ def _after(run, comp):
     read in the time since the moment (mode 'germ'), at its value as that time starts, so that a
     comparison answers for the instants just after the moment. A request that moves gives its value
     at the moment (`motion` follows it)."""
-    ev = Ev(run, run.view, None, mode='germ', unknowns=set(comp.vars))
+    ev = run.Ev(run, run.view, None, mode='germ', unknowns=set(comp.vars))
     return assemble(run, comp, ev, {})
 
 
@@ -416,6 +416,7 @@ def _select(run, comp, problem):
             problem['tiers'],
             problem['prefs'],
             problem['groups'],
+            rational=run.Ev.numeric,
         )
     except RunFailed as e:
         who = label(comp.sols[0][0]) if comp.sols else 'the flows ' + ', '.join(f.label for f in comp.flows)
@@ -586,6 +587,8 @@ def _signed(ev, f, request, moving):
     from where the flow follows it. A request that the flow follows (`_carried`) has none at its zero:
     up to its breach, the rate follows it below zero by no more than the band, and a moment at a
     root of a switch inside its band would read that switch again."""
+    if ev.numeric:
+        return ev.nonnegative(Cell(f, 'request'), request, f.label)
     edge = ev.band(Cell(f, 'request'), Fraction(0), Fraction(0), Fraction(0))
     gap = None if moving is None else moving + Poly([edge])
     if request < -edge or (gap is not None and gap.c[0] == 0 and gap.sign_after() < 0):
@@ -603,6 +606,8 @@ def _zero_or_more(ev, cell, number, what):
     zero where it is below zero inside the band of the comparison `setting >= 0` (its floor, the size
     of its unit, or its size: change 29), and a failure where it is below zero by more than that band.
     None for no setting."""
+    if ev.numeric and number is not None:
+        return ev.nonnegative(cell, number, what)
     if number is None or number >= 0:
         return number
     if -number > ev.band(cell, Fraction(0), number, Fraction(0)):
@@ -634,7 +639,7 @@ def assemble(run, comp, ev, follow=None):
     shared_flows, shared_stocks, shared_ends = [], [], []
 
     def fixed(value, what, flow=None):
-        value = plain(value)
+        value = ev.now(plain(value))
         if isinstance(value, Lin):
             raise Diagnostic(f'{what} reads an unknown of the same solve')
         if isinstance(value, Poly):
@@ -967,7 +972,7 @@ def _carried(run, follow=None):
     if follow is None:
         follow = {}
         for comp in run.components:
-            assemble(run, comp, Ev(run, view, None, mode='germ', unknowns=set(comp.vars)), follow)
+            assemble(run, comp, run.Ev(run, view, None, mode='germ', unknowns=set(comp.vars)), follow)
     net, moving, rates = {}, [], {}
 
     def carry(src, dst, p, name):
@@ -1057,7 +1062,7 @@ def _trajectories(run, *, settling):
         run.sides_read = {}  # the sides of this pass alone (`Ev.kept_side`)
         run.breaches = set()
         for comp in run.components:
-            ev = Ev(run, view, None, mode='germ', unknowns=set(comp.vars))
+            ev = run.Ev(run, view, None, mode='germ', unknowns=set(comp.vars))
             problem = assemble(run, comp, ev, again)
             if settling and problem['signature'] != comp.signature:
                 changed.append(comp)

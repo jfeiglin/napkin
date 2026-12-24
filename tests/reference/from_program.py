@@ -10,6 +10,8 @@ of napkin: no `napkin.core.evaluation`, no `napkin.expressions`, nothing of `nap
   each draw its site, so that the oracle's trace names the parts of the program.
 - `config_of(program, configuration)` gives the oracle's `Config`: the inputs, the mode and the
   seed, and the limits. Budgets and numerical settings do not apply to exact arithmetic.
+- `drive(run, program, stops)` does the same with a run that the caller made, exact or numerical
+  (`judge.py`).
 - `run_of(program, configuration, stops)` runs it, and stops at each breakpoint of `stops` in turn,
   makes its edits and resumes (docs/design/decisions.md, change 15).
 - `value_at(run, program, key, t)` reads the value at a key of the record (`record.Key`) at a time,
@@ -29,7 +31,7 @@ from napkin.program import refs
 from napkin.program.config import Quantity
 
 from .errors import NotCovered, RunFailed
-from .evaluate import ITEM
+from .evaluate import FUNCTIONS, ITEM
 from .model import (
     SINK,
     SOURCE,
@@ -176,8 +178,8 @@ class _Translation:
                 return E('const', -_number(x), unit_size=x._unit_size)
             return E('neg' if n.op == 'neg' else 'not', x)
         if isinstance(n, nodes.Binary):
-            if n.op not in SYMBOLS:
-                raise NotCovered(f'the operation {n.op}: the oracle computes in fractions')
+            if n.op == 'pow':
+                return fn('pow', self.node(n.left, expression), self.node(n.right, expression))
             return _folded(SYMBOLS[n.op], self.node(n.left, expression), self.node(n.right, expression))
         if isinstance(n, nodes.Compare):
             operands = [self.node(x, expression) for x in n.operands]
@@ -202,13 +204,13 @@ class _Translation:
             amount = _folded('*', self.node(number, expression), E('const', size))
             return E(amount._k, *amount._a, unit_size=size)
         values = [self.node(x, expression) for x in n.args]
-        if n.function in ('min', 'max', 'abs', 'clip'):
+        if n.function in ('min', 'max', 'abs', 'clip', *FUNCTIONS):
             return fn(n.function, *values)
         if n.function == 'within':
             return E('within', *values)  # `x in [lo, hi]`: its ends are checked when it is read
         if n.function in ('sum', 'any', 'all') and values:
             return _joined({'sum': '+', 'any': 'or', 'all': 'and'}[n.function], values)
-        raise NotCovered(f'the function {n.function}: the oracle computes in fractions')
+        raise NotCovered(f'the function {n.function}')
 
     def read(self, read):
         """What a name of a node reads."""
@@ -238,10 +240,12 @@ class _Translation:
         """A distribution, its parameters in canonical units."""
         if d.family == 'categorical':
             return E('categorical', tuple((m, E('const', _exact(w))) for m, w in zip(d.outcomes, d.params)))
-        if d.family not in ('uniform', 'normal') or len(d.params) != 2:
-            raise NotCovered(f'the distribution {refs.spelled(d)}')
         size = self.scale(d.unit)
-        return E('dist', d.family, tuple(E('const', _exact(x) * size) for x in d.params))
+        values = [_exact(x) * size for x in d.params]
+        if d.family == 'lognormal':
+            values[1] = _exact(d.params[1])  # its geometric standard deviation is a plain number
+        kind = 'cut normal' if d.family == 'normal' and len(values) == 4 else d.family
+        return E('dist', kind, tuple(E('const', x) for x in values))
 
     def path(self, path):
         """A path: its start, then a step for each name, as the oracle resolves a dotted name."""
@@ -502,6 +506,11 @@ def run_of(program, configuration, stops=()):
         run = Run(model_of(program), config_of(program, configuration))
     except RunFailed as e:
         return None, e
+    return drive(run, program, stops)
+
+
+def drive(run, program, stops=()):
+    """Run a prepared run of a program through its `stops` (`run_of`): the run, and its failure or None."""
     run.breakpoints = [(origin, occurrence) for origin, occurrence, _ in stops]
     try:
         run.run()

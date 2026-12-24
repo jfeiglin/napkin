@@ -418,14 +418,16 @@ def least_distance(variables, rows, groups, lp):
 # --- the whole order ---------------------------------------------------------------------------------
 
 
-def select(variables, rows, objectives=(), tiers=(), prefs=(), groups=()):
+def select(variables, rows, objectives=(), tiers=(), prefs=(), groups=(), rational=False):
     """The answer of one solve: a mapping from each unknown to its exact value.
 
     rows        relations (`Rel`), positive parts allowed on the small side of `<=`
     objectives  (lin, text) pairs to minimise, in written order
     tiers       lists of claims (lin, request), first tier first
     prefs       (lin, amount) pairs: carry as much of `amount` on `lin` as can be, in order
-    groups      the targets of the least-distance rank"""
+    groups      the targets of the least-distance rank
+    rational    whether to rank in fractions from the start, where a float optimum has no simple fraction
+                that it stands for (`_snap`): the coefficients of a problem that moves"""
     rows = [plain for r in rows for plain in expand(r)]
     for r in rows:
         if r.lin.known and not r.holds({}):
@@ -452,7 +454,7 @@ def select(variables, rows, objectives=(), tiers=(), prefs=(), groups=()):
         goals = [(term, text) for value, text in objectives if not (term := substitute(value)).known]
         claims = [[(term, r) for value, r in tier if not (term := substitute(value)).known] for tier in tiers]
         preferred = [(term, r) for value, r in prefs if not (term := substitute(value)).known]
-        return fixed | select(free, constraints, goals, claims, preferred, groups)
+        return fixed | select(free, constraints, goals, claims, preferred, groups, rational)
     if not variables:
         return {}
     _lp(variables, rows, Lin())
@@ -471,7 +473,7 @@ def select(variables, rows, objectives=(), tiers=(), prefs=(), groups=()):
         return least_distance(variables, kept_rows, groups, lp)
 
     try:
-        return ranked(_lp)
+        return ranked(_rational_lp if rational else _lp)
     except (Infeasible, _UnresolvedRank):
         # A nearly fulfilled request can snap to 100% and contradict a hard
         # capacity. Recompute the ranks from the original authored constraints.
