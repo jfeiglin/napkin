@@ -3,8 +3,11 @@
 [--samples N] [--jobs N] [--survey] [--timeout SECONDS] [--out FILE].
 
 The harness records times and memory, prints a short table and, with `--out FILE`, writes one JSON
-document. It asserts no time: a gate reads the document and judges it. No test, renderer or tool
-reads its numbers.
+document. It asserts no time, and no test, renderer or tool reads its numbers.
+
+Two other commands of this folder compare builds: `python -m tools.bench.gate`, the speed gate, judges
+the CPU time by kind of work on the same families (`gate.py`), and `python -m tools.bench.paired` compares
+the slow models of the catalogue (`paired.py`).
 
 The workloads (`workloads.py`):
 
@@ -13,12 +16,8 @@ The workloads (`workloads.py`):
   its models are slow: without `--scenario`, no model of the catalogue is measured;
 - the examples, with `--example`: each `examples/<name>/model.scn`, as `examples.<name>`;
 - the synthetic families, with `--family NAME` (repeatable) at each size of `--sizes` (default 10,40):
-  models made as text in a temporary folder, `<family>_<n>/model.scn` (`families.py`). The families
-  are `instances`, `aggregate_output`, `aggregate_guard`, `aggregate_feedback`, `stiff`, `events`,
-  `rationing`, `priority`, `compartments` and `formulas`, in the language of the rewrite, and the four
-  families of copies again with their members from a table (`table_instances`,
-  `table_aggregate_output`, `table_aggregate_guard` and `table_aggregate_feedback`); the docstring of
-  each says what it stresses.
+  models made as text in a temporary folder, `<family>_<n>/model.scn` (`families.py`). There is one
+  family for each kind of work of the engine, and the docstring of each says what it stresses.
 
 `--runs first` (the default) measures the first named run of each model (its default run when it names
 none), and `--runs all` every run. With no workload, the command stops.

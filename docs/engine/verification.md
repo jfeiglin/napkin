@@ -193,6 +193,48 @@ This tool replaces the paired benchmark of the port (`tools/bench/port_benchmark
 workloads in `tools/bench/port/`, at commit `17271d5` in the history). Those workloads read internal
 names of the engine, so a change of these names broke them.
 
+### The speed gate by kind of work
+
+`python -m tools.bench.gate` (`tools/bench/gate.py`) measures the CPU time of the engine by kind of
+work, and not by model. A kind is a family of `tools/bench/families.py`: a function that writes a
+program from a size and a seed. The kinds come from the language and from what can cost time. Examples
+are stiffness, many watched conditions, a ring of routes, a declared solver, and the report of a record.
+The docstring of each family says what it stresses.
+
+| Command | What it does |
+| --- | --- |
+| `measure OUT [BUILD]` | Measure one build: the time of each kind at each size, the growth, and the failure of a run that stops |
+| `compare OUT BASE CANDIDATE` | Measure two builds in turn, and judge the candidate: PASS or FAIL, with the worst kind first |
+
+A build is the folder of a clean checkout. `FOLDER@MODULE` names another engine in that checkout: a
+module with `run(program, configuration)`, and with its own `read` and `report` if it has them.
+
+**The rules:**
+
+- A sample is the CPU time of one run in a fresh process, with one thread for the linear algebra and
+  the run store off. The compile is not in it. The samples of two builds alternate, as in the paired
+  timings, and the same command again continues a campaign.
+- Each kind has a small and a large size, and the declared solvers have three. The growth is the power
+  of the work with which the time grows from one size to the next. The family says what the work of a
+  size is.
+- A run has a limit of CPU time (`--limit`, 120 s). A run that passes it has no time: the gate records
+  "over 120 s". A candidate over the limit fails. Where the base is over it, the ratio is a bound.
+- The candidate passes a kind when it finishes each size, and takes at most 1.05 times the time of the
+  base at each size (`--ratio`). Its growth must also stay within the limit of the kind (`--growth`).
+- The answers of the two builds must agree: the same decisions, and the same readings within the
+  tolerances of `tools/verify.py`. A fast wrong answer fails.
+- The seven models of the timing set are one line, with their geometric mean.
+- A time with `~` has repeats that differ by more than 10%. Take that kind again on a quiet machine.
+  The noise alone can be over 5% where a run takes a second or less. So before you
+  believe a narrow FAIL, take the kind again with more `--repeats`.
+
+The limits of the growth are the aim of a good engine. A build that has a slow kind fails them against
+itself too, and `--growth off` compares the times alone.
+
+`tests/tools/test_speed_gate.py` runs each kind once at its small size, so a family always compiles and
+runs. The baseline is in
+[the measurements page](../design/measurements.md#the-speed-by-kind-of-work).
+
 ### The benchmark of models
 
 `python -m tools.bench` (`tools/bench/measure.py`) measures the compiler and the engine on models:

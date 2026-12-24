@@ -1063,7 +1063,7 @@ the machine does.
 
 The last two were counted on an earlier form of the last package, G3, which gives the same records.
 
-**Synthetic models** (`tools/bench/families.py`), instructions of a warm run:
+**Synthetic models** (`tools/bench/families.py` at `ee049e9`), instructions of a warm run:
 
 | Model | Before | After | Ratio |
 | --- | ---: | ---: | ---: |
@@ -1080,3 +1080,22 @@ half or more from pair to pair, so they show no difference of this size.
 **Threads.** At `51c59c1` a run of `compartments` with 120 tanks gave other bits with four threads of the linear
 algebra than with one, by the exponential of its matrix. At `ee049e9` the bits are the same, and with 250 tanks
 too.
+
+## The speed by kind of work
+
+The speed gate (`python -m tools.bench.gate`,
+[verification.md](../engine/verification.md#the-speed-gate-by-kind-of-work)) measures the CPU time of
+each kind of work at a small and a large size. The sizes are in `FAMILIES` of
+`tools/bench/families.py`. The large size takes about 4 s to 34 s on the engine of commit `e078c98`.
+The baseline of that engine is not measured yet.
+
+**What did not finish on that engine.** These sizes were tried on 2026-12-24, on a machine with other
+work, so the times are rough:
+
+| Program | Result |
+| --- | --- |
+| `members`, 2,000 members | Over 200 s. 500 members take about 30 s: the time grows with the square of the number |
+| `moving_solver`, 300 places | Over 200 s for 0.1 h. 60 places take about 23 s |
+| A ring of routes that move, with limits at its stocks | 10 stocks take over 50 s, so the family `moving_routes` has only the capacities of its routes |
+| A ring of routes that hold, with limits at its stocks | 10 stocks take over 50 s. The exact search of rule E doubles with each route |
+| `held_solver` with a level at each place and a rate of each route from two levels | The run stops with `solve_failed` at 300 places or more in some networks, although rates of zero satisfy each constraint. The family has no levels |

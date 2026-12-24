@@ -963,7 +963,10 @@ GUARDS = {
     # The tools.
     'tools/__init__.py': ['tests/test_check.py'],
     'tools/bench/*.py': ['tests/test_bench.py', 'tests/architecture/test_hooks.py'],
-    'tools/bench/paired.py': ['tests/tools/test_paired_benchmark.py'],
+    'tools/bench/families.py': ['tests/tools/test_speed_gate.py'],
+    'tools/bench/gate.py': ['tests/tools/test_speed_gate.py'],
+    'tools/bench/paired.py': ['tests/tools/test_paired_benchmark.py', 'tests/tools/test_speed_gate.py'],
+    'tools/bench/probe.py': ['tests/tools/test_speed_gate.py'],
     'tools/catalogue.py': [
         'tests/test_check.py',
         'tests/test_scenario_ownership.py',

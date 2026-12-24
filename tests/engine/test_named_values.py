@@ -427,19 +427,17 @@ def ways(plan, bare=False):
 
 
 FAMILIES = [
-    ('instances', 300),
-    ('table_instances', 1000),
-    ('aggregate_feedback', 300),
+    ('independent', 1000),
+    ('coupled', 300),
     ('compartments', 300),
-    ('rationing', 300),
-    ('priority', 300),
+    ('sharing', 300),
     ('stiff', 100),
     ('formulas', 100),
 ]
 
 
 @pytest.mark.parametrize(
-    'family, size', [*FAMILIES, pytest.param('table_instances', 5000, marks=pytest.mark.deep)]
+    'family, size', [*FAMILIES, pytest.param('independent', 5000, marks=pytest.mark.deep)]
 )
 def test_an_endpoint_that_sets_nothing_changes_the_way_of_no_set(family, size, tmp_path):
     """Declaring every endpoint that a flow meets leaves the way of each connected set as it was: an

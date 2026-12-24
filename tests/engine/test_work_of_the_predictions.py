@@ -15,9 +15,9 @@ moment, where the run knows the time of that moment (`Triggers.begin`).
 
 The programs:
 
-- `timer`: a clock rings each hour, as in the family `events` (tools/bench/families.py): each ring
-  sets the time of the next one and switches a lamp, which starts or stops a flow. The condition of
-  the ring comes true at the next moment, so no prediction of it is kept.
+- `timer`: a clock rings each hour. Each ring sets the time of the next one and switches a lamp, which
+  starts or stops a flow. The condition of the ring comes true at the next moment, so no prediction of
+  it is kept.
 - `stock`: a tank fills at 1 L/h, and an event empties it where it holds 2 L. The condition comes
   true at the next moment, so no prediction of it is kept.
 - `clocks`: two clocks ring each 1 h and each 0.73 h. The ring of each clock is a moment before the

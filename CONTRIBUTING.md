@@ -410,7 +410,7 @@ does each selected test. `-x` stops at the first failure.
   (`tests/test_examples.py`), the notebooks (`tests/test_notebooks.py`), the run store, the session
   and the spreads.
 - **The tools** (`tests/tools/`, `tests/test_check.py`, `tests/test_bench.py`): the check, the map of
-  the guards, the comparison of two builds and the benchmarks.
+  the guards, the comparison of two builds, the speed gate and the benchmarks.
 - **The catalogue** (`scenarios/tests/` and the `tests/` of each package): each model compiles, runs
   and keeps its format, and its oracles agree with its runs.
 - **The picture, the dynamics, the evidence and the publisher** (`tests/draw/`, `tests/dynamics/`,
@@ -505,7 +505,22 @@ compares the median of the paired ratios CANDIDATE/BASE with the limit 1.05 for 
 status is 1 when a case does not pass. Take the samples alone on the machine, with the same Python and
 the same power settings throughout.
 [docs/engine/verification.md](docs/engine/verification.md#the-paired-timings-of-two-builds) gives the
-rules. `python -B -m tools.bench` measures the compiler and the engine on the models of the catalogue.
+rules.
+
+The slow models are examples of the language, not its limit. So the speed gate, `tools/bench/gate.py`,
+compares two builds by kind of work, on programs that a function writes from a size and a seed
+(`tools/bench/families.py`):
+
+- `python -B -m tools.bench.gate compare RESULTS BASE CANDIDATE` judges the candidate on every kind at
+  each size, and on the large models as one line. It ends with PASS or FAIL.
+- `python -B -m tools.bench.gate measure RESULTS` measures this checkout alone.
+- `--kind NAME` and `--size small` give a quick look at one kind.
+
+When you add a construct that costs time in a new way, add one family for it. Do not add a second
+family for a kind that has one. [docs/engine/verification.md](docs/engine/verification.md#the-speed-gate-by-kind-of-work)
+gives the rules of the gate.
+
+`python -B -m tools.bench` measures the compiler and the engine on the models of the catalogue.
 
 ## The publisher
 

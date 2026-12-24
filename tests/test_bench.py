@@ -1,11 +1,9 @@
 """The benchmark harness (`tools/bench/`), on synthetic models and made-up profiles.
 
-Each family compiles and runs at its smallest size, and is what its docstring says, read from its
-program and its record: copies that read only themselves, an aggregate that only a value of the top
-level reads, a guard that reads every copy, a rate that reads every copy, flows that differ by the
-stiffness, `n` starts at equal steps, a tank drained to its bound with rates that read the state, the
-same tank in order, a linear chain of compartments, a chain of formulas, and each family of copies
-again from a table. The closed forms are worked by hand. The attribution of a profile puts each
+Each family compiles and runs at its smallest size, a seed gives one program, and some families are what
+their docstrings say, read from the program and the record: parts that read only themselves, a guard that
+reads every member, a compartment with a closed form, tanks drained to their bound, a rest on a switch,
+and flows that come and go. The closed forms are worked by hand. The attribution of a profile puts each
 function in the group of its file, a factorization of C in the linear algebra, moves the time of a
 helper to its callers, and keeps the whole. A workload that fails is a record, and the harness goes
 on. The document has its slots and goes through JSON. The catalogue is found by its locator and is
@@ -55,15 +53,6 @@ def at(made, family, n, paths, times):
     return [reading.values for reading in napkin.read(record, model.program, paths, times)]
 
 
-def written(made, family, n, template, part):
-    """The names that a part of a family's program reads directly: a flow's request, or a value's
-    formula (`this.c1`, `pool.mean`)."""
-    model, _ = made(family, n)
-    found = model.program.template(template).part(part)
-    expr = getattr(found, 'request', None) or found.init
-    return {name for name, _ in getattr(expr, 'expr', expr).reads}
-
-
 def reads(made, family, n, path):
     """The origins of the parts that a value of a family's run can read (its evidence trail)."""
     model, record = made(family, n)
@@ -76,10 +65,10 @@ def reads(made, family, n, path):
 
 @pytest.mark.parametrize('family', list(families.FAMILIES))
 def test_each_family_compiles_and_its_run_reaches_its_horizon_at_its_smallest_size(family, made):
-    _, record = made(family, 1)
+    model, record = made(family, 1)
     assert record.failure is None, record.failure
-    assert float(record.manifest.horizon) == (48 if family in ('rationing', 'priority') else 240)
-    assert families.FAMILIES[family].stresses
+    assert record.manifest.horizon == model.configuration.request.horizon > 0
+    assert 'It stresses' in families.FAMILIES[family].stresses
 
 
 def test_a_family_has_no_size_below_one(tmp_path):
@@ -90,121 +79,75 @@ def test_a_family_has_no_size_below_one(tmp_path):
         families.write('no_such_family', 1, tmp_path)
 
 
-def test_the_copies_of_instances_read_only_themselves(made):
-    """The water of each copy rests on its own flows and inputs, and on no other copy's."""
-    for k in (1, 2, 3):
-        found = reads(made, 'instances', 3, f'c{k}.water')
-        assert 'Cell.storm' in found and 'Cell.inflow' in found
-    model, _ = made('instances', 3)
-    assert [member.id for template in model.program.templates for member in template.members] == [
-        'c1',
-        'c2',
-        'c3',
+@pytest.mark.parametrize('family', list(families.FAMILIES))
+def test_a_seed_gives_one_program_and_another_seed_another_one(family):
+    found = families.FAMILIES[family]
+    assert found.package(4) == found.package(4)
+    assert found.package(4, seed=1) != found.package(4, seed=2)
+
+
+def test_a_larger_program_starts_with_the_members_of_a_smaller_one():
+    small, large = (families.FAMILIES['independent'].package(n)['cells.csv'] for n in (3, 9))
+    assert large.startswith(small)
+
+
+def test_the_parts_of_independent_read_only_themselves(made):
+    """The rows of the table have no names, so the parts are counted through one whole: what the program
+    says of a cell reads `this` and the time, and no collection."""
+    model, _ = made('independent', 3)
+    template = model.program.template('Cell')
+    assert len(template.members) == 3
+    names = {name for flow in template.flows for name, _ in flow.request.expr.reads}
+    assert names and all(name.startswith('this.') for name in names)
+
+
+def test_the_guard_of_members_counts_every_flag_and_fires_with_the_last(made):
+    _, record = made('members', 3)
+    rows = families.FAMILIES['members'].package(3)['cells.csv'].splitlines()[1:]
+    dues = [float(row.split(',')[0]) for row in rows]
+    raised = [
+        float(entry.t) for entry in record.trace if (entry.kind, entry.part) == ('start', 'Cell.raise_flag')
     ]
+    assert raised == pytest.approx(sorted(dues))
+    (sound,) = [entry for entry in record.trace if (entry.kind, entry.part) == ('start', 'watch.sound')]
+    assert float(sound.t) == pytest.approx(max(dues))
+    assert at(made, 'members', 3, ['watch.alarm'], [0, 100]) == [(False, True)]
 
 
-def test_only_a_value_of_the_top_level_reads_the_aggregate_of_aggregate_output(made):
-    assert 'pool.held' in reads(made, 'aggregate_output', 2, 'held')
-    for path in ('c1.water', 'c1.spill.actual_rate', 'spilled_total'):
-        assert 'pool.held' not in reads(made, 'aggregate_output', 2, path), path
+def test_one_compartment_drains_in_closed_form(made):
+    """The rate is the content over a time of 5 to 20 h, a: the content is e^(-t / a) L."""
+    text = families.FAMILIES['compartments'].package(1)['model.scn']
+    pace = float(re.search(r'this\.c0 / \(([0-9.]+) h\)', text)[1])
+    ((c0,),) = at(made, 'compartments', 1, ['chain.c0'], [10])
+    assert c0 == pytest.approx(math.exp(-10 / pace), rel=1e-7)
 
 
-def test_the_guard_of_aggregate_guard_counts_every_flag_and_fires_with_the_last(made):
-    """The k-th flag of 3 rises at 9 days k / 3: at 72, 144 and 216 h; the watcher sounds once, at
-    216 h, when the count of flags reaches 3."""
-    _, record = made('aggregate_guard', 3)
-    raised = sorted(
-        float(entry.t) for entry in record.trace if entry.kind == 'start' and entry.part == 'Cell.raise_flag'
-    )
-    assert raised == pytest.approx([72, 144, 216])
-    (sound,) = [entry for entry in record.trace if entry.kind == 'start' and entry.part == 'watch.sound']
-    assert float(sound.t) == pytest.approx(216)
-    assert 'Cell.flag' in reads(made, 'aggregate_guard', 3, 'watch.alarm')
+def test_each_tank_of_sharing_ends_on_its_bound_and_serves_its_inflow(made):
+    """The two tanks hold and get the same and serve at the same cap, so they are empty at the same time,
+    and from then each serves what comes in: the first one in proportion, the second one its first user
+    first."""
+    paths = [
+        f'{tank}.{path}' for tank in ('fair', 'ranked') for path in ('water', 'water.outflow.actual_rate')
+    ]
+    fair, fair_out, ranked, ranked_out = at(made, 'sharing', 3, paths, [5, 47])
+    assert fair == pytest.approx(ranked) and fair[0] > 1 and fair[1] == pytest.approx(0, abs=1e-6)
+    (inflow,) = at(made, 'sharing', 3, ['fair.fill.actual_rate'], [47])
+    assert (fair_out[1], ranked_out[1]) == pytest.approx((inflow[0], inflow[0]))
+    first, last = at(made, 'sharing', 3, ['ranked.use_0.actual_rate', 'ranked.use_2.actual_rate'], [47])
+    assert first[0] > 0 and last[0] == pytest.approx(0, abs=1e-9)
 
 
-def test_every_rate_of_aggregate_feedback_reads_the_mean_of_every_copy(made):
-    for k in (1, 2, 3):
-        assert 'pool.mean' in reads(made, 'aggregate_feedback', 3, f'c{k}.grow.actual_rate')
-    # The mean starts at the mean of the starts 0.05 + 0.4 k / 3: 0.05 + 0.4 * 2 / 3.
-    (levels,) = at(made, 'aggregate_feedback', 3, ['level_total'], [0])
-    assert levels[0] == pytest.approx(3 * (0.05 + 0.4 * 2 / 3))
+def test_the_level_of_rest_lies_on_its_mark(made):
+    warm, mark = at(made, 'rest', 40, ['room.warm', 'room.mark'], [20, 35])
+    assert warm == pytest.approx(mark, rel=1e-6)
 
 
-def test_the_flows_of_stiff_differ_by_the_stiffness(made):
-    assert written(made, 'stiff', 2, 'chain', 'f1') == {'this.slow', 'this.stiffness', 'this.c1', 'this.half'}
-    assert written(made, 'stiff', 2, 'chain', 'f2') == {'this.slow', 'this.c2', 'this.half'}
-    # Nothing leaves the chain: what the first compartment held is in the compartments or out.
-    c1, c2, out = at(made, 'stiff', 2, ['chain.c1', 'chain.c2', 'chain.out'], [240])
-    assert c1[0] + c2[0] + out[0] == pytest.approx(1, abs=1e-8)
-
-
-@pytest.mark.parametrize('n', [1, 2, 3])
-def test_the_event_of_events_starts_n_times_at_equal_steps(n, made):
-    """The period is 240 h / (n + 0.5); the k-th ring is at k periods, and the lamp is on from the
-    first ring to the second, from the third to the fourth, and so on, until 240 h."""
-    _, record = made('events', n)
-    period = 240 / (n + 0.5)
-    rings = [float(entry.t) for entry in record.trace if entry.kind == 'start']
-    assert rings == pytest.approx([k * period for k in range(1, n + 1)])
-    ends = [*rings, 240.0]
-    lit = sum(ends[k + 1] - ends[k] for k in range(0, n, 2))
-    assert at(made, 'events', n, ['clock.lit'], [240])[0][0] == pytest.approx(lit)
-
-
-def test_rationing_drains_its_tank_to_its_bound_then_serves_the_inflow(made):
-    """One user asks at least 20 L/h, capped at 16 L/h, from 160 L that 5 L/h fill: empty at
-    160 / 11 h, and from then the user takes the inflow."""
-    use, water = at(made, 'rationing', 1, ['tank.use_1.actual_rate', 'tank.water'], [10, 47])
-    assert use == pytest.approx([16, 5]) and water == pytest.approx([160 - 11 * 10, 0], abs=1e-9)
-    assert at(made, 'rationing', 1, ['tank.water'], [160 / 11 - 0.5])[0][0] == pytest.approx(5.5)
-
-
-def test_priority_serves_the_first_user_in_full_and_the_rest_to_the_second(made):
-    """Two users capped at 48 L/h from 480 L that 15 L/h fill: the first takes its whole request and
-    the second the rest of the cap until the tank empties at 480 / 33 h; then the first takes the
-    inflow and the second nothing."""
-    first, second = at(made, 'priority', 2, ['tank.use_1.actual_rate', 'tank.use_2.actual_rate'], [10, 47])
-    assert first[0] + second[0] == pytest.approx(48) and first[0] > 20
-    assert (first[1], second[1]) == (pytest.approx(15), pytest.approx(0, abs=1e-9))
-    assert at(made, 'priority', 2, ['tank.water'], [480 / 33 - 0.5])[0][0] == pytest.approx(16.5)
-
-
-def test_the_chain_of_compartments_drains_in_closed_form(made):
-    """One compartment that drains at 2 x 0.05 an hour: c1 = e^(-0.1 t)."""
-    c1, out = at(made, 'compartments', 1, ['chain.c1', 'chain.out'], [10, 240])
-    assert c1 == pytest.approx([math.exp(-1), math.exp(-24)], rel=1e-6, abs=1e-10)
-    assert out[0] == pytest.approx(1 - math.exp(-1), rel=1e-8)
-
-
-def test_the_rates_of_formulas_read_a_chain_of_n_formulas(made):
-    """Each formula reads the one before it and the stock; the flows read the last, the middle and
-    the first, and through them the drain rests on the whole chain."""
-    n = 4
-    assert written(made, 'formulas', n, 'tank', 'f1') == {'this.level'}
-    for k in range(2, n + 1):
-        assert written(made, 'formulas', n, 'tank', f'f{k}') == {f'this.f{k - 1}', 'this.level'}
-    assert written(made, 'formulas', n, 'tank', 'drain') == {'this.pace', f'this.f{n}'}
-    assert written(made, 'formulas', n, 'tank', 'see') == {'this.pace', f'this.f{n // 2}'}
-    assert written(made, 'formulas', n, 'tank', 'note') == {'this.pace', 'this.f1'}
-    assert {f'tank.f{k}' for k in range(1, n + 1)} <= reads(made, 'formulas', n, 'tank.drain.actual_rate')
-
-
-@pytest.mark.parametrize(
-    'family, total',
-    [
-        ('instances', 'spilled_total'),
-        ('aggregate_output', 'held'),
-        ('aggregate_guard', 'filled_total'),
-        ('aggregate_feedback', 'level_total'),
-    ],
-)
-def test_a_family_from_a_table_runs_as_its_family_of_copies(family, total, made):
-    """The same cells, written by hand or read from a table, give the same sums."""
-    plain = at(made, family, 3, [total], [60, 240])[0]
-    tabled = at(made, f'table_{family}', 3, [total], [60, 240])[0]
-    assert tabled == pytest.approx(plain, rel=1e-9, abs=1e-12)
-    model, _ = made(f'table_{family}', 3)
-    assert sum(len(template.members) for template in model.program.templates if template.name == 'Cell') == 3
+def test_each_occurrence_of_structure_brings_two_flows_and_takes_them_away(made):
+    """Every occurrence has gone 5 h after the last start: only the two flows of the tank are left."""
+    _, record = made('structure', 3)
+    starts = [entry for entry in record.trace if (entry.kind, entry.part) == ('start', 'tank.trip')]
+    assert len(starts) == 3
+    assert at(made, 'structure', 3, ['tank.active_trips'], [1.2, 6.4]) == [(2, 0)]
 
 
 # --- Where the time goes ----------------------------------------------------------------------------
@@ -432,7 +375,6 @@ def test_a_function_that_the_profiler_gives_no_entry_of_its_own_keeps_its_time()
 
 # --- The harness ------------------------------------------------------------------------------------
 
-BROKEN = families.events(1).replace('t >= this.next', 't >= this.nothing_declared')
 # A model that compiles and whose run stops: a move of 9 L from 8 L at 1 h.
 STOPS = """scenario "A run that stops"
     summary "A move takes more than the tank holds."
@@ -451,6 +393,7 @@ tank.take.start()
 
 record shape: assumption "A synthetic model of the benchmark, with no source."
 """
+BROKEN = STOPS.replace('to this.out', 'to this.nothing_declared')
 
 
 @pytest.fixture(scope='module')
@@ -463,9 +406,9 @@ def records(tmp_path_factory):
         path = folder / name / 'model.scn'
         path.parent.mkdir()
         path.write_text(text, encoding='utf-8')
-        (path.parent / 'units.json').write_text(json.dumps(families.RATIONING_UNITS), encoding='utf-8')
+        (path.parent / 'units.json').write_text(json.dumps(families.UNITS), encoding='utf-8')
         selected.append(Workload('family', name, path))
-    selected += workloads(ROOT, families=['events'], sizes=[2], folder=folder)
+    selected += workloads(ROOT, families=['members'], sizes=[2], folder=folder)
     said = []
     found = measure.bench(selected, repeats=2, samples=4, run_task=measure.inline, say=said.append)
     assert len(said) == len(found)
@@ -486,7 +429,7 @@ def measurements(record):
 
 
 def test_a_workload_that_fails_is_a_record_and_the_harness_goes_on(records):
-    assert [record['name'] for record in records] == ['broken', 'stops', 'events_2']
+    assert [record['name'] for record in records] == ['broken', 'stops', 'members_2']
     broken, stops, good = records
     # The compile fails: no later measurement is tried, and each says where its failure comes from.
     assert broken['compile']['cold']['failed'].startswith('LanguageError: ')
@@ -504,7 +447,7 @@ def test_a_workload_that_fails_is_a_record_and_the_harness_goes_on(records):
     for later in measurements(stops)[2:]:
         assert later == {'failed': failed['failed'], 'from': 'first result'}
     assert not any('failed' in found for found in measurements(good))
-    assert good['run'] is None and good['family'] == 'events' and good['size'] == 2
+    assert good['run'] is None and good['family'] == 'members' and good['size'] == 2
 
 
 def test_a_run_that_stops_says_its_time_and_its_kind_wherever_the_harness_runs_it(tmp_path):
@@ -515,7 +458,7 @@ def test_a_run_that_stops_says_its_time_and_its_kind_wherever_the_harness_runs_i
     path = tmp_path / 'stops' / 'model.scn'
     path.parent.mkdir()
     path.write_text(STOPS, encoding='utf-8')
-    (path.parent / 'units.json').write_text(json.dumps(families.RATIONING_UNITS), encoding='utf-8')
+    (path.parent / 'units.json').write_text(json.dumps(families.UNITS), encoding='utf-8')
     said = 'the run stops at 1 h (outside_range): '
     first = measure.perform({'kind': 'first', 'path': str(path), 'started': 0.0})
     assert first['failed'].startswith('RuntimeError: ' + said)
@@ -591,10 +534,10 @@ def test_the_document_has_its_slots_and_goes_through_json(records):
     assert warm['repeats'] == 2 == len(warm['seconds'])
     assert warm['median_seconds'] == statistics.median(warm['seconds'])
     assert warm['min_seconds'] == min(warm['seconds'])
-    # Two rings, each a firing, a start, a commit and a finish; one template, one member, one flow.
+    # Two flags and one alarm, each a firing, a start, a commit and a finish; the cells and the watch.
     size = warm['size']
-    assert (size['templates'], size['members'], size['flows'], size['events']) == (1, 1, 1, 1)
-    assert size['trace_kinds'] == {'commit': 2, 'finish': 2, 'fire': 2, 'start': 2} and size['trace'] == 8
+    assert (size['templates'], size['members'], size['flows'], size['events']) == (2, 3, 0, 2)
+    assert size['trace_kinds'] == {'commit': 3, 'finish': 3, 'fire': 3, 'start': 3} and size['trace'] == 12
     assert size['pieces'] >= size['histories'] > 0
     assert set(one['where']['groups']) == set(measure.GROUPS)
     assert sum(group['share'] for group in one['where']['groups'].values()) == pytest.approx(1)
@@ -603,7 +546,7 @@ def test_the_document_has_its_slots_and_goes_through_json(records):
     assert one['where']['groups']['reporting']['own_seconds'] > 0
     assert one['where']['groups']['scheduler']['own_seconds'] > 0
     assert good['values']['batch'] == {'skipped': 'no draw'}
-    assert good['path'] == 'events_2/model.scn'
+    assert good['path'] == 'members_2/model.scn'
     # The table: one row for each record, and a failure in the row of its workload.
     lines = measure.table(document).splitlines()
     assert len(lines) == len(records) + 3  # the heads, the rows, the count, the legend
@@ -627,7 +570,7 @@ def test_a_study_measures_a_run_with_a_draw_and_skips_one_without(tmp_path):
     assert (found['samples'], found['jobs'], found['run']) == (5, 1, None)
     assert 'first_seconds' not in found
     assert found['samples_per_second'] == pytest.approx(5 / found['seconds'])
-    plain = napkin.load_scenario(families.write('events', 1, tmp_path))
+    plain = napkin.load_scenario(families.write('members', 1, tmp_path))
     assert measure.study(plain, None, 5) == {'skipped': 'no draw'}
 
 
@@ -719,9 +662,10 @@ def test_the_survey_times_each_run_of_a_model_in_its_order(tmp_path):
 
 
 def test_a_measurement_runs_in_a_process_of_its_own_within_its_time(tmp_path):
-    good = families.write('events', 1, tmp_path)
+    good = families.write('members', 1, tmp_path)
     broken = tmp_path / 'broken.scn'
     broken.write_text(BROKEN, encoding='utf-8')
+    (tmp_path / 'units.json').write_text(json.dumps(families.UNITS), encoding='utf-8')
     failed = measure.isolated({'kind': 'compile', 'path': str(broken)}, 120)
     assert failed['failed'].startswith('LanguageError: ') and 'nothing_declared' in failed['failed']
     late = measure.isolated({'kind': 'compile', 'path': str(good)}, 0.01)
@@ -738,7 +682,7 @@ def test_a_process_that_is_stopped_keeps_what_it_saved(tmp_path):
     assert measure.outcome(whole, problem) == {'seconds': 1.5}
     assert measure.outcome(part, problem) == {'warm': {'repeats': 2}, **late}
     # The warm process saves after each measurement; its last write is its whole result.
-    path = families.write('events', 1, tmp_path)
+    path = families.write('members', 1, tmp_path)
     task = {'kind': 'warm', 'path': str(path), 'run': None, 'repeats': 1, 'samples': None}
     saved = []
     found = measure.perform(task, saved.append)
@@ -760,7 +704,7 @@ def test_a_process_that_is_stopped_keeps_what_it_saved(tmp_path):
         found = measure.inline(task)
         return {'run': found['run'], 'warm': found['warm'], **late} if task['kind'] == 'warm' else found
 
-    (record,) = measure.bench([Workload('family', 'events_1', path)], repeats=1, run_task=stopped)
+    (record,) = measure.bench([Workload('family', 'members_1', path)], repeats=1, run_task=stopped)
     assert 'failed' not in record['values']['one_run']['warm']
     assert record['values']['one_run']['report'] == late
     assert record['values']['one_run']['where'] == {**late, 'from': 'report'}
@@ -770,18 +714,18 @@ def test_a_process_that_is_stopped_keeps_what_it_saved(tmp_path):
 
 def test_the_command_measures_a_family_and_writes_the_document(tmp_path, capsys):
     out = tmp_path / 'results' / 'bench.json'
-    assert main(['--family', 'events', '--sizes', '1', '--repeats', '1', '--out', str(out)]) == 0
+    assert main(['--family', 'members', '--sizes', '1', '--repeats', '1', '--out', str(out)]) == 0
     document = json.loads(out.read_text(encoding='utf-8'))
     (item,) = document['workloads']
-    assert item['name'] == 'events_1' and item['kind'] == 'family' and item['run'] is None
+    assert item['name'] == 'members_1' and item['kind'] == 'family' and item['run'] is None
     assert not any('failed' in found for found in measurements(item))
     assert item['values']['batch'] == {'skipped': 'no samples asked'}
     assert all(isinstance(found.get('peak_mb'), float) for found in measurements(item)[:3])
-    assert document['settings']['families'] == ['events'] and document['settings']['sizes'] == [1]
+    assert document['settings']['families'] == ['members'] and document['settings']['sizes'] == [1]
     assert document['settings']['scenarios'] == [] and document['settings']['repeats'] == 1
     assert document['settings']['jobs'] == 1
     printed = capsys.readouterr().out
-    assert 'events_1' in printed and 'FAILED' not in printed
+    assert 'members_1' in printed and 'FAILED' not in printed
 
 
 @pytest.mark.parametrize(
@@ -790,7 +734,7 @@ def test_the_command_measures_a_family_and_writes_the_document(tmp_path, capsys)
         [],
         ['--scenario', 'SC97'],
         ['--family', 'no_such_family'],
-        ['--family', 'events', '--sizes', '0'],
+        ['--family', 'members', '--sizes', '0'],
         ['--runs', 'some'],
     ],
 )
@@ -806,7 +750,7 @@ def test_the_command_stops_when_it_has_nothing_to_measure(arguments, capsys):
 
 def test_the_catalogue_is_opt_in_and_the_list_writes_nothing(tmp_path):
     found = workloads(
-        ROOT, examples=True, families=['events', 'stiff', 'events'], sizes=[1, 4], folder=tmp_path
+        ROOT, examples=True, families=['members', 'stiff', 'members'], sizes=[1, 4], folder=tmp_path
     )
     assert [item for item in found if item.kind == 'catalogue'] == []
     examples = sorted((ROOT / 'examples').glob('*/model.scn'))
@@ -815,13 +759,17 @@ def test_the_catalogue_is_opt_in_and_the_list_writes_nothing(tmp_path):
         (f'examples.{path.parent.name}', path) for path in examples
     ]
     made_up = [item for item in found if item.kind == 'family']
-    assert [item.name for item in made_up] == ['events_1', 'events_4', 'stiff_1', 'stiff_4']
+    assert [item.name for item in made_up] == ['members_1', 'members_4', 'stiff_1', 'stiff_4']
     assert all(item.path == tmp_path / item.name / 'model.scn' for item in made_up)
-    assert [(item.family, item.size) for item in made_up[:2]] == [('events', 1), ('events', 4)]
+    assert [(item.family, item.size) for item in made_up[:2]] == [('members', 1), ('members', 4)]
     assert all(item.run is None for item in found)
     assert list(tmp_path.iterdir()) == []  # the list writes nothing
     assert workloads(ROOT) == []
-    for wrong in ({'families': ['no_such_family']}, {'families': ['events'], 'sizes': [0]}, {'runs': 'some'}):
+    for wrong in (
+        {'families': ['no_such_family']},
+        {'families': ['members'], 'sizes': [0]},
+        {'runs': 'some'},
+    ):
         with pytest.raises(ValueError):
             workloads(ROOT, examples=True, **wrong)
 
