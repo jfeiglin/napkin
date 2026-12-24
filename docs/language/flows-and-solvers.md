@@ -374,6 +374,9 @@ reservoir.water.outflow.request       L/h    0     0     0     0
 - A route gives `link.forward` or `link.backward`. A flow with legs gives the leg at that endpoint.
 - A projection ranks the rows of a table: `priority(customers.by(rank).delivery)`. A lower rank is
   served first. Members with equal ranks share in proportion.
+- A key can move, for example `priority(tanks.by(level).fill)`. The order then follows the key: it changes
+  where two keys cross. Members whose keys meet share, so that they stay equal while their requests and
+  capacities allow it ([change 52](../design/decisions.md#change-52)).
 - The flows that a `priority(...)` does not name share the remainder in proportion to their
   requests. A new flow of an event is such a flow.
 - An endpoint can have one request and several equal flows that make no claim of their own. The

@@ -19,6 +19,7 @@ the entry says what replaced it.
 | Change 49 | The ruling of the owner on a question of package W37 of [the repair of the engine](../progress.md) | 2026-12-17 |
 | Change 50 | The ruling of the owner on a question of package W38 of [the repair of the engine](../progress.md) | 2026-12-17 |
 | Change 51 | The owner's decision on negative settings of a direct flow from `SOURCE` to `SINK` | 2026-12-19 |
+| Change 52 | The ruling of the owner on a question of [the new engine core](../progress.md#a-new-engine-core-2026-12-24) | 2026-12-24 |
 
 Each change from 36 through 50 names the package of work that applies it, in
 [the repair of the engine](../progress.md). Until that package merges, the code follows the earlier
@@ -1627,3 +1628,20 @@ Previously Family, Lines and Sparse could publish a negative rate on this flow. 
 methods accepted a negative request and could silently give zero. They already rejected
 negative capacities outside the band. The change removes the exception on directed flows.
 A reversible route still accepts a signed request, with a nonnegative capacity.
+
+### Change 52
+
+**A priority by a key that moves follows the key.** The owner, 2026-12-24, on a question of the plan of
+[the new engine core](../progress.md#a-new-engine-core-2026-12-24). The new core applies it. The present
+engine keeps the order of the last event ([known issues](../known-issues.md)).
+
+- `priority(tanks.by(level).fill)` ranks the members by the key at each time. The order of two members
+  changes where their keys cross, as every other condition of a rate does ([change 47](#change-47)).
+- Members whose keys become equal and whose ranks would drive them together share what their rank gets,
+  so that their keys stay equal, as a value rests on a switch ([change 38](#change-38)). A member whose
+  request or capacity cannot give the rate that this needs leaves the group.
+- Members whose keys are equal and stay equal without this, such as numbers, share in proportion as before.
+
+**Example.** Two tanks hold 1 L and 4 L, and a source of 3 L/h fills the emptiest first. The first tank gets
+3 L/h until both hold 4 L at 1 h. Then each gets 1.5 L/h. At 10 h each holds 4 + 9 × 1.5 = 17.5 L. The
+present engine gives 31 L and 4 L.
