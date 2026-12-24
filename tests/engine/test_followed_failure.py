@@ -4,10 +4,8 @@ from math import sqrt
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.failures import SimulationError
+from napkin.engine import SimulationError, dumps, loads, read, resume, run
 from napkin.engine.locate import first_change
-from napkin.engine.timeline import dumps, loads, resume
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Numerics, Request

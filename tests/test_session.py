@@ -30,8 +30,7 @@ from pathlib import Path
 
 import pytest
 
-from napkin.engine import timeline
-from napkin.engine.timeline import dumps, read, run
+from napkin.engine import dumps, read, run, timeline
 from napkin.model.compile import compile_text
 from napkin.program.artifact import Artifact, value_of
 from napkin.program.checkpoint import Breakpoint, CheckpointError

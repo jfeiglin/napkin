@@ -6,7 +6,9 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads, read
+from napkin.engine import dumps, loads, read
+from napkin.engine import run as engine_run
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.declared import _DeclaredSolver
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
@@ -91,8 +93,7 @@ yard.change.start()
         return solved(self, t, *args)
 
     monkeypatch.setattr(_DeclaredSolver, '_solved', count)
-    run = Run(Plan.of(model.program, replace(model.configuration, method=METHOD[moving])))
-    record = run.run()
+    record = engine_run(model.program, replace(model.configuration, method=METHOD[moving]))
     assert record.failure is None
     assert read(record, model.program, ['yard.water'], [0.5, 1, 1.5, 2])[0].values == pytest.approx(
         (0.5, 0, 0.5, 1)

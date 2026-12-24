@@ -6,9 +6,7 @@ import numpy as np
 import pytest
 
 from napkin import distributions
-from napkin.engine import SamplingSettings, configurations, monte_carlo
-from napkin.engine.sampling import stream
-from napkin.engine.timeline.record import key_of
+from napkin.engine import SamplingSettings, configurations, key_of, monte_carlo, stream
 from napkin.model import load_json
 from napkin.program.config import Request
 from tests.engine import distribution_oracles as oracle

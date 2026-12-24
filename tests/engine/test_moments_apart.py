@@ -77,12 +77,12 @@ from itertools import pairwise
 import pytest
 
 from napkin.engine import run
-from napkin.engine.timeline.plan import LINES, SPARSE, Plan
+from napkin.engine.timeline.plan import Plan
 from napkin.engine.timeline.run import Run
 from napkin.engine.timeline.triggers import Triggers
 from napkin.program.build import SOURCE, Builder, flow, formula, named, q, start, t, this, value
 from napkin.program.canonical import value_bytes
-from napkin.program.config import Configuration, Request
+from napkin.program.config import LINES, SPARSE, Configuration, Request
 from tests.engine.test_checkpoints import UNITS, alarm, ticks
 from tests.engine.test_contact_group_distance import (
     METHODS,

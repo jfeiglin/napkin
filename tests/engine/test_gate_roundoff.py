@@ -9,7 +9,8 @@ enters the band of its bound.
 import pytest
 
 from napkin.core import expr as nodes
-from napkin.engine.timeline import Plan, Run, read, triggers
+from napkin.engine import read, run
+from napkin.engine.timeline import triggers
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request
 from tests.comparison_bands import changes_between
@@ -52,7 +53,7 @@ def test_a_gate_on_a_stock_that_empties_opens_where_it_empties_whatever_the_sign
 
     monkeypatch.setattr(triggers.Triggers, 'side', rounded)
     model = compile_text(BACKLOG, {'L': {'volume': 1}, 'h': {'time': 1}})
-    record = Run(Plan.of(model.program, Configuration(Request(20), method='sparse'))).run()
+    record = run(model.program, Configuration(Request(20), method='sparse'))
     assert record.failure is None
     (release,) = [entry.t for entry in record.trace if entry.kind == 'release']
     numerics = Configuration(Request(20)).numerics

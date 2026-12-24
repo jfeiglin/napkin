@@ -2,8 +2,7 @@
 
 from dataclasses import replace
 
-from napkin.engine.report import Lag, report
-from napkin.engine.timeline import read, run
+from napkin.engine import Lag, read, report, run
 from napkin.model.compile import compile_text
 from napkin.program.record import Key
 

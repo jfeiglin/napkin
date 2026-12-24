@@ -17,8 +17,8 @@ they read (`Reader`).
 
 import pytest
 
+from napkin.engine import read
 from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.record import read
 from napkin.model.compile import compile_text
 from napkin.program.record import Key, Unavailable, occurrence_owner
 

@@ -22,9 +22,8 @@ from collections import Counter
 
 import pytest
 
-from napkin.engine import failures, surfaces
+from napkin.engine import InternalFault, failures, surfaces
 from napkin.engine.continuous import integrate
-from napkin.engine.failures import InternalFault
 from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline import sparse as sparse_module
 from napkin.engine.timeline.plan import Connected

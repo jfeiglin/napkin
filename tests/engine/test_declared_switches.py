@@ -5,8 +5,8 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.engine import LiveRun, dumps, loads, read, resume, run
+from napkin.engine.timeline import Plan, Run
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -176,10 +176,10 @@ def test_rebuilding_a_moving_solver_keeps_a_clock_switch_that_the_previous_momen
     b.setup(start(tank.look))
     model = b.finish()
     config = Configuration(Request(3))
-    work = Run(Plan.of(model, config), [Breakpoint('tank.look.step[2]')])
+    work = LiveRun(model, config, [Breakpoint('tank.look.step[2]')])
     stop = work.run()
     assert isinstance(stop, Checkpoint)
-    for record in (Run(Plan.of(model, config)).run(), work.resume(), resume(model, loads(dumps(stop)))):
+    for record in (run(model, config), work.resume(), resume(model, loads(dumps(stop)))):
         assert record.failure is None
         rates = read(record, model, [f'tank.r{k}' for k in range(4)], [3])
         assert [each.values[0] for each in rates] == [4, 1, 1, 1]
@@ -210,7 +210,7 @@ def test_a_declared_limit_falls_to_zero_on_its_incoming_segment(source):
         ),
     )
     model = b.finish()
-    record = Run(Plan.of(model, Configuration(Request(2)))).run()
+    record = run(model, Configuration(Request(2)))
     assert record.failure is None
     water, rate = read(record, model, ['tank.water', 'tank.pipe.actual_rate'], [0.5, 1, 2])
     assert water.values == pytest.approx((3 / 8, 1 / 2, 1 / 2))
@@ -310,7 +310,7 @@ def test_two_storeless_rates_feed_the_field_of_the_stock_they_read(declared):
         parts.append(flow('drain', this.water, SINK, request=formula(tap.copy.actual_rate)))
     b.entity('tank', *parts)
     model = b.finish()
-    record = Run(Plan.of(model, Configuration(Request(1)))).run()
+    record = run(model, Configuration(Request(1)))
     assert record.failure is None
     paths = ['tank.water', 'tank.drain.actual_rate', 'tap.copy.actual_rate', 'tap.meter.actual_rate']
     times = [0, 0.5, 1]

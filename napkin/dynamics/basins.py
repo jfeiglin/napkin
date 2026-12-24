@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ..engine.timeline import run
+from ..engine import run
 from .field import configured, started
 
 

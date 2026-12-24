@@ -47,7 +47,6 @@ from napkin.engine import read, run
 from napkin.engine.continuous import dense
 from napkin.engine.locate import CROSSING as PLACED_TO_THE_CROSSING
 from napkin.engine.locate import OUTSIDE, first_change, rule
-from napkin.engine.timeline.plan import MOVING_DECLARED, SPARSE
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SINK,
@@ -71,7 +70,7 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.config import Configuration, Request
+from napkin.program.config import MOVING_DECLARED, SPARSE, Configuration, Request
 from napkin.program.record import Key, Unavailable
 from tests.engine.test_a_branch_with_no_value_past_its_switch import (
     ACTUAL,

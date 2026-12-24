@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import mpmath
 import pytest
 
-from napkin.engine.timeline import read, run
+from napkin.engine import read, run
 from napkin.engine.timeline.chance import described
 from napkin.program.build import Builder, after, assign, dist_of, event, normal, q, start, this, value
 from napkin.program.config import Configuration, Request

@@ -11,9 +11,7 @@ import math
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline.plan import SPARSE
-from napkin.engine.timeline.record import Reader, key_of, unit_of
+from napkin.engine import Reader, key_of, read, run, unit_of
 from napkin.program.build import (
     BOOL,
     SINK,
@@ -39,6 +37,7 @@ from napkin.program.build import (
 )
 from napkin.program.config import (
     SAMPLED,
+    SPARSE,
     Configuration,
     ConfigurationError,
     InputValue,
@@ -302,7 +301,7 @@ def test_a_negative_request_stops_the_run():
 def test_the_recorder_writes_only_the_kinds_of_an_entry_of_a_record():
     """A trace holds the kinds of `record.KINDS` only: any other is a defect of the engine
     (`InternalFault`), and the trace stays as it was."""
-    from napkin.engine.failures import InternalFault
+    from napkin.engine import InternalFault
     from napkin.engine.timeline import Plan
     from napkin.engine.timeline.record import Recorder
     from napkin.program.record import KINDS
@@ -349,7 +348,6 @@ def test_held_formula_keeps_lazy_branches_and_full_history(monkeypatch, selectiv
     """A held formula records what the eager reads record. The choice of a fine and a coarse value has
     the larger floor of the two in both branches (docs/language/numerics.md): a sample inside the
     coarse band is positive at no time, and a sample outside both bands at each time."""
-    from napkin.engine.timeline import Plan, Run
     from napkin.engine.timeline import record as recording
     from napkin.program.build import ifelse, start
 
@@ -373,9 +371,9 @@ def test_held_formula_keeps_lazy_branches_and_full_history(monkeypatch, selectiv
         return b.finish()
 
     programs = [program_of(sample) for sample in (inside, 100 * inside)]
-    actual = [Run(Plan.of(program, config)).run() for program in programs]
+    actual = [run(program, config) for program in programs]
     monkeypatch.setattr(recording, '_held_formula', lambda *_: None)
-    eager = [Run(Plan.of(program, config)).run() for program in programs]
+    eager = [run(program, config) for program in programs]
     assert actual == eager
     assert all(record.failure is None for record in actual)
     assert at(actual[0], programs[0], 'tank.positive', 0, 1, 2) == (False, False, False)

@@ -3,8 +3,7 @@ model: the stop of the service rests on the assumption A-STOP, and the stop star
 
 import pytest
 
-from napkin.engine.report import report
-from napkin.engine.timeline import run
+from napkin.engine import report, run
 from napkin.model.compile import load_scenario
 from tests.evidence.support import SERVICE, evidence_library, write_package
 from tools.evidence.trail import disclosures, evidence

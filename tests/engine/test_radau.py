@@ -19,8 +19,8 @@ from scipy.integrate import Radau
 
 import napkin.engine.continuous.integrate as integrate
 from napkin.core.errors import digits
+from napkin.engine import SimulationError
 from napkin.engine.continuous import loop
-from napkin.engine.failures import SimulationError
 from napkin.engine.numerics import STEP_AIM, STEP_LONGEST_WAIT
 from napkin.engine.solvers import radau_rate
 from napkin.engine.timeline import Plan

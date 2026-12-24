@@ -12,8 +12,8 @@ from fractions import Fraction as F
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.engine import LiveRun, dumps, loads, read, resume, run
+from napkin.engine.timeline import Plan, Run
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -83,7 +83,7 @@ def check(program, horizon, expected, stop=None, origin=STOP):
     stops = [(origin, None, [stop])] if stop else []
     oracle, failure = run_of(program, configuration, stops)
     if stop:
-        made = Run(Plan.of(program, configuration), (Breakpoint(origin),))
+        made = LiveRun(program, configuration, (Breakpoint(origin),))
         paused = made.run()
         assert isinstance(paused, Checkpoint), paused
         edited = made.edit(*stop)
@@ -803,7 +803,7 @@ def test_an_outside_pipe_keeps_the_shared_side_until_a_later_contact(kind, scale
     )
     b.setup(start(named('tap').copy))
     p = b.finish()
-    live = Run(Plan.of(p, config), (Breakpoint('tap.copy.step[1]'),))
+    live = LiveRun(p, config, (Breakpoint('tap.copy.step[1]'),))
     paused = live.run()
     assert isinstance(paused, Checkpoint)
     shared = 4 if scale == 1 else 1

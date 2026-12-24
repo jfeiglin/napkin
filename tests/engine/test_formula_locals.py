@@ -23,8 +23,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.engine import LiveRun, dumps, loads, read, resume, run
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -125,7 +124,7 @@ def records(program, configuration, stop):
     from the saved state."""
     if not stop:
         return [run(program, configuration)]
-    made = Run(Plan.of(program, configuration), (Breakpoint(LOOK),))
+    made = LiveRun(program, configuration, (Breakpoint(LOOK),))
     found = made.run()
     if not isinstance(found, Checkpoint):
         return [found]

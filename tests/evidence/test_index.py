@@ -1,6 +1,6 @@
 """E12: evidence lineage. A value that a run reports traces to the parts of its evidence trail, their
 records, and the claims and assumptions of the library behind them, each with its status
-(`tools/evidence/trail.py` over `napkin/engine/report.py`); the front end resolves each reference of a
+(`tools/evidence/trail.py` over `napkin/engine/reports.py`); the front end resolves each reference of a
 record, reads only the lines that a record has, and checks that a datum names data of its claim.
 
 The model is the synthetic service of `tests/evidence/support.py`: 20 people wait, the service serves
@@ -17,8 +17,7 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine.report import report
-from napkin.engine.timeline import run
+from napkin.engine import report, run
 from napkin.expressions import UnitSystem
 from napkin.model import ModelError
 from napkin.model.compile import compile_text, library_units, load_scenario

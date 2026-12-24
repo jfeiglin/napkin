@@ -36,10 +36,9 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read
+from napkin.engine import read, run
 from napkin.engine.numerics import HIGHS_FEASIBILITY
 from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -62,7 +61,7 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.config import Configuration, Request
+from napkin.program.config import DECLARED, LINES, MOVING_DECLARED, SPARSE, Configuration, Request
 from napkin.program.record import Key
 from tests.engine.test_a_branch_with_no_value_past_its_switch import STAGES, model
 from tests.engine.test_a_moment_keeps_the_side_of_a_switch import FALLING, HALF, RISING, ROOT, UNITS
@@ -247,7 +246,7 @@ def test_a_method_that_holds_its_rates_does_not_carry_a_rate_that_moves(directio
     the run at its start, by the kind `method_cannot_hold`: the record holds no rate of the flow that
     it does not carry."""
     program, configuration = held(HELD[method], direction)
-    record = Run(Plan.of(program, configuration)).run()
+    record = run(program, configuration)
     failure = record.failure
     assert failure is not None and failure.detail('kind') == 'method_cannot_hold'
     assert failure.t == 0.0

@@ -2,7 +2,7 @@
 
 import pytest
 
-from napkin.engine.sampling import sample_seed
+from napkin.engine import sample_seed
 from tests.engine.study_request_cases import study_case
 
 

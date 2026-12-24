@@ -14,10 +14,9 @@ import pytest
 
 from napkin.engine import read
 from napkin.engine.timeline import Plan
-from napkin.engine.timeline.plan import SPARSE
 from napkin.engine.timeline.run import Run
 from napkin.program.build import SINK, SOURCE, Builder, call, endpoint, flow, formula, q, t, this, value
-from napkin.program.config import Configuration, Request
+from napkin.program.config import SPARSE, Configuration, Request
 from napkin.program.record import Key
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}

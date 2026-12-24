@@ -4,8 +4,7 @@ from itertools import pairwise
 
 import pytest
 
-from napkin.engine import read
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume, run
+from napkin.engine import LiveRun, dumps, loads, read, resume, run
 from napkin.model.compile import compile_text
 from napkin.program.canonical import value_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint
@@ -48,7 +47,7 @@ tank.pause.start()
 def records(model, config):
     """Stop after change, while take still waits. Each route must give the uninterrupted record."""
     straight = run(model, config)
-    live = Run(Plan.of(model, config), (Breakpoint('tank.pause.step[0]'),))
+    live = LiveRun(model, config, (Breakpoint('tank.pause.step[0]'),))
     stop = live.run()
     assert isinstance(stop, Checkpoint)
     for rec in (straight, live.resume(), resume(model, loads(dumps(stop)))):

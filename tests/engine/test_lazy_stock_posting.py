@@ -3,7 +3,8 @@ its stocks (docs/design/decisions.md, change 37)."""
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads, read
+from napkin.engine import LiveRun, dumps, loads, read
+from napkin.engine.timeline import Plan, Run
 from napkin.program.build import SOURCE, Builder, after, event, flow, move, named, q, start, this, value
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Request
@@ -61,9 +62,9 @@ yard.change.start()
         method,
         'main',
     )
-    machine = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.change.step[0]'),))
+    machine = LiveRun(model.program, model.configuration, (Breakpoint('yard.change.step[0]'),))
     stopped = machine.run()
-    restored = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(stopped)))
+    restored = LiveRun.restored(model.program, loads(dumps(stopped)))
     records = []
     for simulation in (machine, restored):
         record = simulation.resume()

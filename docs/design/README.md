@@ -103,14 +103,14 @@ engine.
 | 4. Program and artifact | The program as canonical bytes, and the artifact: the program with its side table (the place, the label and the evidence of each part). A fresh process loads an artifact and runs it without the parser. | `napkin/program/parts.py`, `canonical.py`, `artifact.py`; proofs in `proofs.py` and `reach.py` |
 | 5. Plan | What the engine runs of one program under one configuration: an engine name and an expression for each value, the connected sets of stocks and the **method** of each set. | `napkin/engine/timeline/plan.py` (`Plan.of(program, configuration)`) |
 | 6. Run | The start, then **moment** after moment to the horizon. Each moment has rounds of **stages**, a new share of the flows, and the triggers. Between moments, each method calculates its sets. | `napkin/engine/timeline/run.py` (`Run`), `moment.py`, `triggers.py`, `occurrences.py`, `ways.py`, `checkpoints.py` |
-| 7. Record | The history of each value as pieces, the trace, the failure if one stopped the run, and the manifest. A reader gives the **reading** of a path at a time. | `napkin/program/record.py` (the interface), `napkin/engine/timeline/record.py` (`read`), `napkin/engine/report.py`, `napkin/store.py` (the run store) |
+| 7. Record | The history of each value as pieces, the trace, the failure if one stopped the run, and the manifest. A reader gives the **reading** of a path at a time. | `napkin/program/record.py` (the interface), `napkin/engine/timeline/record.py` (`read`), `napkin/engine/reports.py`, `napkin/store.py` (the run store) |
 
 Two entry points join the steps:
 
 - `napkin/model/compile.py` does steps 1 to 3. `compile_text` reads a text, and `load_scenario`
   reads a package or a **variant**. The result (`Compiled`) holds the declared model, the program,
   the configuration of one run, the side table and the hash of the model.
-- `napkin.engine.timeline.run(program, configuration)` does steps 5 to 7. With breakpoints, it
+- `napkin.engine.run(program, configuration)` does steps 5 to 7. With breakpoints, it
   gives a **checkpoint**, and `resume` goes on from it in this process or in a fresh one.
 
 The configuration comes from the model and its named runs (`napkin/model/runs.py`), with the

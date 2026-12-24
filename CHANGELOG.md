@@ -11,6 +11,10 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 settings of each run. Recompile from the model text and revalidate edits against its new hash.
 Use the original engine to resume a checkpoint from an older build.
 
+- `napkin.engine` is the one public door of the engine. Import `run`, `read`, `resume`, `dumps`, `loads`,
+  `report`, `study` and the other names from it ([docs/python-api.md](docs/python-api.md)). The modules
+  `napkin.engine.report` and `napkin.engine.study` are now `reports` and `studies`: take their names from
+  `napkin.engine`. `napkin.engine.timeline` still imports, and a later version removes it.
 - Changes to formulas reach scheduled rates, assertions and proofs. Deferred delays retain the
   definitions in force at entry. Historical rate and lag reads follow the definitions in force
   at the reported time.

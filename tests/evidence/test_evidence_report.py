@@ -120,8 +120,7 @@ def test_a_report_rests_on_the_case_of_a_display_that_applied_and_the_branch_tha
     """The re-audit's row 16: the display's first case always holds, so the value rests on that case's
     record and only could rest on its fallback's; a number that took the second side of a choice rests
     on that side's record, not the first's."""
-    from napkin.engine import run
-    from napkin.engine.report import report
+    from napkin.engine import report, run
     from tools.evidence.trail import evidence
 
     model = compile_text(

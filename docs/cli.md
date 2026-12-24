@@ -526,7 +526,7 @@ bad.json: error: set/attack.admitted: attack.admitted is a state value: an edit 
 bad.json: error: options/Rapid/response.containment_delay: containment_delay is h: it takes no true or false [value]
 ```
 
-In Python, `napkin.engine.study.edits_for(model, edits)` adds the version and the hash to a
+In Python, `napkin.engine.edits_for(model, edits)` adds the version and the hash to a
 document, and `Compiled.configure(run, edits)` applies it ([python-api.md](python-api.md)).
 
 ## The run store

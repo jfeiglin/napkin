@@ -52,6 +52,7 @@ if TYPE_CHECKING:  # record.py imports Numerics: a record's manifest holds the s
 SAMPLED, MEDIAN = 'sampled', 'median'
 # The methods that run a connected set (docs/engine/methods.md), which a configuration can choose.
 METHODS = ('lines', 'sparse', 'declared', 'moving_declared')
+LINES, SPARSE, DECLARED, MOVING_DECLARED = METHODS
 # The older names of methods, each with the method that runs its sets now.
 RENAMED = {'component': 'sparse', 'family': 'lines'}
 

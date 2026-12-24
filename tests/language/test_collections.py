@@ -10,7 +10,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from napkin.engine import read, run
+from napkin.engine import LiveRun, read, run
 from napkin.engine.timeline import Plan
 from napkin.model import semantic as s
 from napkin.model.compile import compile_text
@@ -793,8 +793,7 @@ def test_a_named_collection_that_names_another_reports_stores_and_resumes_as_the
     water to 7 L makes the stage's sum over its local 13 L (7 L + 6 L, by hand), resumed in place and
     in a fresh process."""
     from napkin import store
-    from napkin.engine.report import Lag, report
-    from napkin.engine.timeline import Plan, Run
+    from napkin.engine import Lag, report
     from napkin.program.checkpoint import Breakpoint, Checkpoint
     from tests.engine.test_checkpoints import in_a_fresh_process
 
@@ -819,7 +818,7 @@ def test_a_named_collection_that_names_another_reports_stores_and_resumes_as_the
         warm = store.run(model.program, model.configuration)
     paths = [*READS, 'boss.seen', 'h.held']
     assert read(cold, model.program, paths, [1.5]) == read(warm, model.program, paths, [1.5])
-    made = Run(Plan.of(model.program, model.configuration), (Breakpoint('boss.look.step[0]'),))
+    made = LiveRun(model.program, model.configuration, (Breakpoint('boss.look.step[0]'),))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint) and stopped.stop.t == 1.0
     edited = made.edit('t0.water', 7)

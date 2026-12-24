@@ -279,7 +279,7 @@ class Way(ABC):
         raise InternalFault(f'the method {self.method} gives no rates at a state')
 
     # What a method can do. Callers ask these, never the class of an instance.
-    # The name of the method (`plan.METHODS`), which the registry of the methods maps to its class and
+    # The name of the method (`config.METHODS`), which the registry of the methods maps to its class and
     # under which a checkpoint saves an instance (`ways.WAYS`).
     method = None
     # Whether the sets of one level that a build makes on the method run in one instance (the

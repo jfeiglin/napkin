@@ -24,7 +24,7 @@ from napkin.dynamics import (
     continue_equilibrium,
     fold_curve,
 )
-from napkin.engine.failures import InternalFault, SimulationError
+from napkin.engine import InternalFault, SimulationError
 from tests.dynamics.models import CENTRE, cusp, fold, fold_in_time, fold_with_empty_stock, hopf, queue, ridge
 
 

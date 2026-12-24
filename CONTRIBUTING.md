@@ -114,6 +114,7 @@ Each mechanism of napkin has one module, and every other module calls it.
 | The private parts of SciPy (a step taken again, the end of the interval of a solver, the nodes of Radau) | `napkin/engine/continuous/scipy_adapter.py` |
 | The level of a stock: one float of its method, and the checks of its books | `napkin/engine/timeline/books.py` |
 | The field of a run and the ranges of its values, which the analysis of the dynamics reads | `napkin/engine/field.py` |
+| The names that code outside the engine uses | `napkin/engine/__init__.py` |
 
 When you add a mechanism, give it one module and tests that run models, and put them in
 `tools/guards.py`. No test fixes where the code sits. The tests in `tests/architecture/` read the source
@@ -126,7 +127,8 @@ of `napkin/` for the rules that no run of a model can show:
 | Each failure has a documented kind, and nothing takes a fault of the engine for an answer | `test_failures.py` |
 | Nothing replays a run | `test_state.py` |
 | The names of a package load in one way | `test_exports.py` |
-| `napkin.dynamics` reads the engine through its public names | `test_dynamics.py` |
+| Code outside the engine takes the names of `napkin.engine` and imports no module of the engine | `test_door.py` |
+| `napkin.dynamics` reads no private member of the engine, and the field reads a method through its interface | `test_dynamics.py` |
 | The engine keeps no hook for a test or a benchmark: a test reads the engine through its interfaces | `test_hooks.py` |
 
 ### Fix the cause, not the case
@@ -374,6 +376,11 @@ a check needs more time than the user gave you, say so before you start it.
 The tests in `tests/engine/`, `tests/model/` and `tests/acceptance/` always calculate their runs.
 Every other test takes its runs from the run store, which is `.cache/runs` in the checkout.
 `NAPKIN_STORE=off` stops the store, and `NAPKIN_STORE=DIR` uses another folder.
+
+`NAPKIN_ENGINE=NAME` runs the tests on another engine than `timeline`, the default. It is for the tests of
+the [new engine core](docs/scoping/engine-core/README.md) only, while both engines exist, and it goes with the
+old one. `napkin/engine/__init__.py` reads it and lists the engines. A stored run and a checkpoint of one
+engine are never those of another.
 
 `pytest --scenario ID --focused` applies the filter of a focused check: the tests of the folders of
 the scenario and the central tests with the mark `scenario_contract`. Without `--focused`,

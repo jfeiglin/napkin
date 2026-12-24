@@ -21,7 +21,7 @@ GONE = {
     'napkin/engine/solve': {'Work', 'work'},
     'napkin/store.py': {'counts'},
     'napkin/spread.py': STUDY,
-    'napkin/engine/study.py': STUDY,
+    'napkin/engine/studies.py': STUDY,
     'napkin/engine/uncertainty.py': STUDY,
 }
 

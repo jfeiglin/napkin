@@ -4,8 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from napkin import report
-from napkin.engine.report import Shown, reading_scale
-from napkin.engine.timeline.record import Reader
+from napkin.engine import Reader, Shown, reading_scale
 from napkin.model import load_scenario
 from napkin.model.runs import options_of
 from napkin.model.support import CODE, DATUM

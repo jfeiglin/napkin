@@ -37,8 +37,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from napkin.engine import failures, sharing, surfaces
-from napkin.engine.failures import SimulationError
+from napkin.engine import SimulationError, failures, sharing, surfaces
 from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.network import LEGS, Asked, Instant, Network
 from napkin.model.compile import compile_text

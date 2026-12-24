@@ -21,8 +21,7 @@ from tests.language.test_solvers import network
 
 
 def test_frozen_stock_failure_keeps_every_leg_in_python_and_json(tmp_path, capsys):
-    from napkin.engine import run
-    from napkin.engine.report import report
+    from napkin.engine import report, run
     from napkin.model.compile import load_scenario
 
     # Eight legs cross together. Declare inflows first and use non-alphabetic names.
@@ -307,7 +306,7 @@ def test_the_text_of_a_run_builds_no_evidence_trail(tmp_path, capsys, monkeypatc
     """Repair 12 of the audit (section 3.10): only the JSON document prints the evidence trails, so only
     `--json` builds them, because they cost more than the values. The trail builder is replaced by one
     that fails: the text of the run prints its table, with a lag too, and the JSON document fails."""
-    from napkin.engine import report as reporting
+    from napkin.engine import reports as reporting
 
     class Refused:
         def __init__(self, *args, **kwargs):
@@ -410,8 +409,7 @@ def test_a_near_tie_of_the_run_is_listed_under_the_table(tmp_path, capsys):
 @pytest.mark.parametrize('same_end', [False, True], ids=['two-ends', 'same-end'])
 @pytest.mark.parametrize('outside', [False, True], ids=['within-band', 'outside-band'])
 def test_a_grouped_placement_reports_each_targets_own_band(tmp_path, capsys, same_end, outside):
-    from napkin.engine import run
-    from napkin.engine.report import report
+    from napkin.engine import report, run
     from napkin.model.compile import load_scenario
     from napkin.program.artifact import loads
     from napkin.program.config import Configuration, Request

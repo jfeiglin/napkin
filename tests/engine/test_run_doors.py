@@ -20,7 +20,8 @@ from copy import copy
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, checkpoints, dumps, loads, saved
+from napkin.engine import dumps, loads
+from napkin.engine.timeline import Plan, Run, checkpoints, saved
 from napkin.engine.timeline.occurrences import Occurrences
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint

@@ -34,10 +34,6 @@ from .timeline.plan import MOVING_DECLARED, STATE, Plan
 from .timeline.run import Run
 from .timeline.ways import moves
 
-# What an evaluation of the rates raises where the field has no value at a state: a request or a
-# capacity that the run refuses, a formula that fails.
-FAILURES = (SimulationError, ExpressionError, ArithmeticError)
-
 
 def at_start(run):
     """Start a run for a reader of the run at its start (see the module): the start of every run
@@ -80,11 +76,15 @@ class Field:
     - `start`, `sizes`, `bounds`, `units`: for each store of `stores`, its value at the start, its size,
       its bounds (low, high), and one of its declared unit in canonical units.
     - `horizon`: the horizon of the run, in hours.
+    - `failures`: the errors that `rates` raises where the field has no value at a state: a request or a
+      capacity that the run refuses, a formula that fails.
 
     The values that the rates read and that hold between moments keep their values at the start: the
     held values, the captured requests and capacities, and the rates of the sets that do not move. A
     set of a declared solver whose problem moves, and a set whose rates move and that waits for the
     solve of the setup, give no field: the constructor names them (ValueError)."""
+
+    failures = (SimulationError, ExpressionError, ArithmeticError)
 
     def __init__(self, program, configuration):
         plan = Plan.of(program, configuration)
@@ -139,7 +139,7 @@ class Field:
     def rates(self, t, y):
         """The rate of each store of `stores` (per hour, in canonical units) at the time t and the state
         `y`, one value for each store of `stores`. Where the field has no value at the state, the error
-        of the engine (`FAILURES`)."""
+        of the engine (`failures`)."""
         y = np.asarray(y, dtype=float)
         derivative = np.zeros(len(y))
         for instance, rows in self._parts:

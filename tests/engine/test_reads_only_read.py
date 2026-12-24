@@ -40,10 +40,9 @@ from contextlib import contextmanager
 
 import pytest
 
+from napkin.engine import SimulationError, kind_of
 from napkin.engine import run as run_of
-from napkin.engine.failures import SimulationError, kind_of
 from napkin.engine.timeline import Plan, Run, saved
-from napkin.engine.timeline.plan import LINES
 from napkin.engine.timeline.triggers import Triggers
 from napkin.program.build import (
     SINK,
@@ -65,7 +64,7 @@ from napkin.program.build import (
     when,
 )
 from napkin.program.canonical import value_bytes
-from napkin.program.config import Configuration, Request
+from napkin.program.config import LINES, Configuration, Request
 from tests.engine.test_checkpoint_bytes import CASES as STOPPED
 from tests.engine.test_checkpoint_bytes import FAILURES
 from tests.engine.test_checkpoints import UNITS, Case

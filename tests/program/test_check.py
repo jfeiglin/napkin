@@ -570,7 +570,7 @@ def test_a_solver_that_names_one_value_twice_is_its_one_writer():
     still its one writer: the check refused it as "two writers: plan.s, plan.s", and the run as a
     value that no solver can determine. The run holds the solver's answer, 3 L; a stage that writes
     the value too is a second writer."""
-    from napkin.engine.timeline import read, run
+    from napkin.engine import read, run
     from napkin.program.build import constraint
     from napkin.program.config import Configuration, Request
 

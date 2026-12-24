@@ -5,7 +5,8 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import LiveRun, dumps, loads, resume
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from tests.engine.resume_parity import assert_resume_parity
@@ -63,8 +64,7 @@ plant.pause.start()
     assert direct.failure.t == pytest.approx(failure_time, abs=5e-9, rel=0)
     details = ' '.join(str(item) for item in direct.failure.details)
     assert 'plant.relay#0.there' in details and 'into plant.retire#0.batch' in details
-    stopped = Run(Plan.of(model.program, config), (Breakpoint('plant.pause.step[0]'),))
+    stopped = LiveRun(model.program, config, (Breakpoint('plant.pause.step[0]'),))
     checkpoint = stopped.run()
-    restored = Run.restored(Plan.of(model.program, config), loads(dumps(checkpoint)))
-    assert_resume_parity(direct, restored.resume())
+    assert_resume_parity(direct, resume(model.program, loads(dumps(checkpoint))))
     assert_resume_parity(direct, stopped.resume())

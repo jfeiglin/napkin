@@ -6,6 +6,7 @@ from fractions import Fraction
 
 import pytest
 
+from napkin.engine import run
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
@@ -351,12 +352,11 @@ box:
 )
 def test_a_curved_departure_from_rest_turns_the_switch_on_at_once(text):
     from napkin.engine import read
-    from napkin.engine.timeline import Plan, Run
 
     model = compile_text(
         'scenario "A curved departure"\n    horizon 1 h\nyard:\n    other: L = 0 L\n' + text, UNITS
     )
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     assert record.failure is None
     (other,) = read(record, model.program, ['yard.other'], [1])
     assert other.values == pytest.approx((1,))
@@ -364,7 +364,6 @@ def test_a_curved_departure_from_rest_turns_the_switch_on_at_once(text):
 
 def test_two_values_that_separate_slowly_from_equality_turn_the_switch_on_at_once():
     from napkin.engine import read
-    from napkin.engine.timeline import Plan, Run
 
     # 2a and 2b start equal; a curves up from rest, so the switch leaves on its upper side at once, by
     # the second derivative of 2a - 2b (`surfaces.leaving`).
@@ -382,7 +381,7 @@ yard:
 """,
         UNITS,
     )
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     assert record.failure is None
     (other,) = read(record, model.program, ['yard.other'], [1])
     assert other.values == pytest.approx((1,))

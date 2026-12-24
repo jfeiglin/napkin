@@ -26,8 +26,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from napkin.engine import failures, sharing
-from napkin.engine.failures import InternalFault
+from napkin.engine import InternalFault, failures, sharing
 from napkin.engine.timeline.network import DIRECT, DIRECTED, LEG, LEGS, Asked, Instant, Network
 from tests.reference.sharing import Stock, endpoint, leg, legs, problem, solve
 from tests.reference.sharing import directed as directed_flow

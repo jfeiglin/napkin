@@ -9,7 +9,7 @@ from itertools import pairwise
 from math import isfinite
 from numbers import Integral, Real
 
-from napkin.engine.timeline.record import Reader
+from napkin.engine import Reader
 from napkin.program.checkpoint import Checkpoint
 from tests.engine.band_contacts import decision_identity, paired_fire_details
 from tests.engine.decision_trace import decisions

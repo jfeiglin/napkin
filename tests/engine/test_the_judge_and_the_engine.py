@@ -11,8 +11,7 @@ strict xfail: the repair of the engine deletes its row.
 
 import pytest
 
-from napkin.engine import run
-from napkin.engine.timeline.record import key_of
+from napkin.engine import key_of, run
 from napkin.model.compile import compile_text
 from tests.engine.differential import answer, disagreements
 from tests.engine.random_programs import random_program

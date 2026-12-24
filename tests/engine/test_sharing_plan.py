@@ -8,8 +8,7 @@ import random
 import numpy as np
 import pytest
 
-from napkin.engine import sharing
-from napkin.engine.failures import SimulationError
+from napkin.engine import SimulationError, sharing
 from napkin.engine.timeline.network import (
     BACKWARD,
     DIRECT,

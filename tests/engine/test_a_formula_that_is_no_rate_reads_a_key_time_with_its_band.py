@@ -26,9 +26,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
-from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
+from napkin.engine import LiveRun, dumps, loads, read, resume, run
 from napkin.program.build import (
     SOURCE,
     Builder,
@@ -56,7 +54,7 @@ from napkin.program.build import (
     when,
 )
 from napkin.program.checkpoint import Breakpoint, Checkpoint
-from napkin.program.config import Configuration, Request
+from napkin.program.config import DECLARED, LINES, MOVING_DECLARED, SPARSE, Configuration, Request
 from napkin.program.record import Key
 from tests.comparison_bands import TIME, band, clock
 from tests.engine.test_a_moment_keeps_the_side_of_a_switch import methods_at_the_horizon
@@ -317,7 +315,7 @@ def test_a_run_stopped_at_a_stage_inside_the_band_resumes_to_the_run_that_did_no
     found = marks(straight, program, len(times), end)
     answer = expected(key, True, times)
     assert found == {mark: [float(value) for value in values] for mark, values in answer.items()}
-    machine = Run(Plan.of(program, configuration), (Breakpoint(f'ops.plook{place}.step[{step}]'),))
+    machine = LiveRun(program, configuration, (Breakpoint(f'ops.plook{place}.step[{step}]'),))
     stopped = machine.run()
     assert isinstance(stopped, Checkpoint)
     assert stopped.stop.t == float(times[place])

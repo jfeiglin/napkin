@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from napkin.engine.sampling import sample_seed
+from napkin.engine import sample_seed
 from napkin.engine.uncertainty import Sample
 from tests.test_record_publication import SOURCE
 from tools.publish import __main__ as cli

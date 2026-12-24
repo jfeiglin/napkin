@@ -41,10 +41,9 @@ from dataclasses import dataclass, replace
 import pytest
 
 from napkin import store
-from napkin.engine.report import Lag, report
-from napkin.engine.timeline import Run, read, run
+from napkin.engine import Lag, declaration, key_of, read, report, run
+from napkin.engine.timeline import Run
 from napkin.engine.timeline.plan import Plan, RunPlan
-from napkin.engine.timeline.record import declaration, key_of
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Request

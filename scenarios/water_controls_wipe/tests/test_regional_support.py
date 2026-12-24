@@ -7,8 +7,7 @@ from pathlib import Path
 import pytest
 
 import napkin
-from napkin.engine import edits_for
-from napkin.engine.sampling import SamplingSettings, sampled
+from napkin.engine import SamplingSettings, edits_for, sampled
 from tests.helpers import catalogue_model
 
 AREA = 'water_controls_wipe:lumberton'

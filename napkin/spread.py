@@ -1,7 +1,7 @@
 """Spreads: one run of a model sampled many times (docs/engine/README.md, "Studies").
 
 `spread(model, paths, times=None, *, run=None, edits=None, samples=200, seed=0, jobs=1, ...)` is the
-Monte Carlo study (`napkin.engine.uncertainty.monte_carlo`) of one run of a model, as a command or a
+Monte Carlo study (`napkin.engine.monte_carlo`) of one run of a model, as a command or a
 script asks for it:
 
     from napkin.spread import spread
@@ -27,8 +27,7 @@ it: a script that uses more than one process calls `spread` under `if __name__ =
 
 from __future__ import annotations
 
-from .engine.sampling import SamplingSettings
-from .engine.uncertainty import monte_carlo
+from .engine import SamplingSettings, monte_carlo
 from .model.compile import Compiled, load_scenario
 
 

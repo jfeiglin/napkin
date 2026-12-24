@@ -14,10 +14,8 @@ import sys
 import time
 from pathlib import Path
 
-from napkin import read, report
+from napkin import read, report, run, study
 from napkin.commands.run import Offered, chosen, named
-from napkin.engine.study import study
-from napkin.engine.timeline import Plan, Run
 from napkin.model import load_scenario
 from napkin.model.runs import options_of
 
@@ -35,7 +33,7 @@ def case(folder):
     model = load_scenario(Path(folder))
     name = next(iter(study(model)))
     configuration = model.configure(name)
-    record, ran = timed(lambda: Run(Plan.of(model.program, configuration)).run())
+    record, ran = timed(lambda: run(model.program, configuration))
     paths = chosen(named(model, record), Offered(record, model.program), None)
     return model, name, configuration, record, ran, paths
 

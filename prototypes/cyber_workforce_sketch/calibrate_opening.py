@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 
 import napkin  # noqa: E402
-from napkin.engine.study import edits_for  # noqa: E402
+from napkin.engine import edits_for  # noqa: E402
 
 MODEL = HERE / 'model.scn'
 YEAR = 8760.0

@@ -13,8 +13,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.engine import LiveRun, dumps, loads, read, resume, run
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SOURCE,
@@ -75,7 +74,7 @@ def test_fifty_millilitres_can_be_refunded_after_a_four_million_litre_withdrawal
     assert tank.values == pytest.approx((0.05, 0), abs=3e-10, rel=0)
     assert refund.values == pytest.approx((0, 0.05), abs=3e-10, rel=0)
     assert refund.values[-1] == record.entries('move')[-1].detail('amount')
-    stopped = Run(Plan.of(program, config), (Breakpoint('yard.cycle.step[1]'),))
+    stopped = LiveRun(program, config, (Breakpoint('yard.cycle.step[1]'),))
     checkpoint = stopped.run()
     assert isinstance(checkpoint, Checkpoint)
     assert_resume_parity(record, stopped.resume())
@@ -140,7 +139,7 @@ def frozen_flow(request, scale, split):
     )
     record = run(model.program, model.configuration)
     if split:
-        paused = Run(Plan.of(model.program, model.configuration), (Breakpoint('plant.watch.step[1]'),))
+        paused = LiveRun(model.program, model.configuration, (Breakpoint('plant.watch.step[1]'),))
         checkpoint = paused.run()
         assert isinstance(checkpoint, Checkpoint)
         assert_resume_parity(record, paused.resume())
@@ -210,7 +209,7 @@ def test_a_small_deposit_on_a_large_stock_is_refunded_after_a_resume_or_an_edit_
     edit to 10,000,000.001 L keeps its level (docs/design/decisions.md, change 37). After the bulk
     leaves, that float holds 6e-11 L more than the deposit, and the refund passes after either."""
     program, config = cycle(10_000_000, 0.0010000001, 1)
-    live = Run(Plan.of(program, config), (Breakpoint('yard.cycle.step[1]'),))
+    live = LiveRun(program, config, (Breakpoint('yard.cycle.step[1]'),))
     checkpoint = live.run()
     assert isinstance(checkpoint, Checkpoint)
     if replace_balance:

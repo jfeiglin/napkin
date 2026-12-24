@@ -7,7 +7,9 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import dumps, loads
+from napkin.engine import run as engine_run
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.canonical import value_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint
@@ -226,7 +228,7 @@ yard.launch.start()
         # With time to continue, the outgoing physical leg really exhausts the frozen allowance.
         config = replace(model.configuration, request=replace(model.configuration.request, horizon=1.1))
         continued, problem = run_of(model.program, config)
-        longer = Run(Plan.of(model.program, config)).run()
+        longer = engine_run(model.program, config)
         assert longer.failure is not None and problem is not None
         assert longer.end == pytest.approx(float(continued.view.t), abs=2e-15, rel=0)
         assert continued.view.t == 1

@@ -67,8 +67,9 @@ SCHEMA_VERSION = '0.0.1'
 def _exports(namespace, table):
     """(`__getattr__`, `__dir__`) of the package whose globals are `namespace`: its names load on first
     use. `table` gives each name of the package the module that defines it, as its path in the
-    package (`'engine.timeline'` in `napkin`). A name whose path is the name itself is that module
-    (`'spread': 'spread'`). Any other name that does not start with `_` is a module of the package,
+    package (`'model.compile'` in `napkin`), or a function that gives this path for the name, when the
+    package chooses it at the first use (`napkin.engine`). A name whose path is the name itself is that
+    module (`'spread': 'spread'`). Any other name that does not start with `_` is a module of the package,
     which loads on first use, or no attribute. A value is kept in the package after its first use.
 
     The package file names each module as text and imports none of them: `import napkin` loads no
@@ -78,6 +79,8 @@ def _exports(namespace, table):
 
     def __getattr__(name):
         path = table.get(name)
+        if callable(path):
+            path = path(name)
         if path is not None:
             module = _import_module(f'{package}.{path}')
             value = module if path == name else getattr(module, name)
@@ -104,14 +107,14 @@ def _exports(namespace, table):
 _EXPORTS = {
     'load_scenario': 'model.compile',
     'load_package': 'package',
-    'run': 'engine.timeline',
-    'read': 'engine.timeline.record',
-    'report': 'engine.report',
-    'Lag': 'engine.report',
+    'run': 'engine',
+    'read': 'engine',
+    'report': 'engine',
+    'Lag': 'engine',
     'Session': 'session',
-    'study': 'engine.study',
-    'edits_for': 'engine.study',
-    'monte_carlo': 'engine.uncertainty',
+    'study': 'engine',
+    'edits_for': 'engine',
+    'monte_carlo': 'engine',
     'spread': 'spread',
     'store': 'store',
     'instances': 'model.views',

@@ -9,7 +9,7 @@ compiler of model text refuses the same model.
 """
 
 import napkin
-from napkin.engine.timeline import run
+from napkin.engine import run
 from napkin.model.compile import compile_text
 from napkin.model.language.problems import LanguageError
 from napkin.program.build import SINK, Builder, flow, formula, q, this, value

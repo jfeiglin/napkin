@@ -27,7 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 
 import napkin  # noqa: E402
-from napkin.engine.study import edits_for  # noqa: E402
+from napkin.engine import edits_for  # noqa: E402
 
 YEAR = 8760.0
 DECISIONS = [1.3, 2, 3, 4, 6]  # workforce_authority.ai_eventual

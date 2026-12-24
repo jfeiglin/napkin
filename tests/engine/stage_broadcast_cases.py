@@ -2,7 +2,7 @@
 
 from random import Random
 
-from napkin.engine.timeline import read, run
+from napkin.engine import read, run
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key

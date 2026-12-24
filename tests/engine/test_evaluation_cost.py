@@ -33,8 +33,8 @@ import pytest
 from napkin.core import arrays, comparisons, evaluation, expr
 from napkin.core.errors import ExpressionError
 from napkin.core.units import UnitRegistry, UnitSystem
+from napkin.engine import Reader
 from napkin.engine.timeline import Plan, Run, reads, record, sparse
-from napkin.engine.timeline.record import Reader
 from napkin.model.compile import compile_text
 from tests import texts
 

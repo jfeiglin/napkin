@@ -7,8 +7,8 @@ from fractions import Fraction as F
 import pytest
 
 from napkin.core.errors import digits
-from napkin.engine import read
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import dumps, loads, read
+from napkin.engine.timeline import Plan, Run
 from napkin.program.build import (
     SINK,
     SOURCE,

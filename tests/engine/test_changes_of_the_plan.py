@@ -39,8 +39,8 @@ from itertools import pairwise
 import pytest
 
 from napkin.core import expr as nodes
-from napkin.engine import failures
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.engine import LiveRun, dumps, failures, loads, resume
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.declared import _DeclaredSolver
 from napkin.engine.timeline.former import Former
 from napkin.engine.timeline.plan import (
@@ -434,7 +434,7 @@ def test_a_resumed_run_keeps_the_predictions_of_its_checkpoint():
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(Triggers, '_next', counting)
-        again = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(stop)))
+        again = LiveRun.restored(model.program, loads(dumps(stop)))
         record = again.resume()
         while isinstance(record, Checkpoint):
             record = again.resume()

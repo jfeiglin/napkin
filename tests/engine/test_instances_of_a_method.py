@@ -11,8 +11,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from napkin.engine import methods_for
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import dumps, loads, methods_for
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.plan import RATE
 from napkin.engine.timeline.record import Recorder
 from napkin.engine.timeline.saved import save

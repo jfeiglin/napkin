@@ -194,7 +194,7 @@ PLACES = {
         '/x/napkin/engine/timeline/way.py',
         '/x/napkin/engine/timeline/moment.py',
     ],
-    'reporting': ['/x/napkin/engine/report.py'],
+    'reporting': ['/x/napkin/engine/reports.py'],
     'other': [
         '/x/napkin/engine/session_notes.py',
         '/usr/lib/python3/copy.py',

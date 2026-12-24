@@ -23,19 +23,19 @@ import napkin
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# The public API, each with the module that defines it, as its path in the package. `spread`, `store`
+# The public API, each with the module that gives it, as its path in the package. `spread`, `store`
 # and `dynamics` are modules.
 API = {
     'load_scenario': 'model.compile',
     'load_package': 'package',
-    'run': 'engine.timeline',
-    'read': 'engine.timeline.record',
-    'report': 'engine.report',
-    'Lag': 'engine.report',
+    'run': 'engine',
+    'read': 'engine',
+    'report': 'engine',
+    'Lag': 'engine',
     'Session': 'session',
-    'study': 'engine.study',
-    'edits_for': 'engine.study',
-    'monte_carlo': 'engine.uncertainty',
+    'study': 'engine',
+    'edits_for': 'engine',
+    'monte_carlo': 'engine',
     'spread': 'spread',
     'store': 'store',
     'instances': 'model.views',
@@ -92,7 +92,7 @@ def test_an_export_loads_its_module_on_first_use():
     """The laziness is real: the first use of an export loads the compiler, and only then."""
     found = fresh(f'import napkin; napkin.load_scenario; {LOADED.format(heavy=HEAVY)}')
     assert {'napkin.model.compile', 'napkin.model'} <= set(found)
-    assert 'napkin.engine.study' not in found
+    assert 'napkin.engine.studies' not in found
 
 
 def test_a_name_that_is_no_export_is_a_module_of_the_package_or_no_attribute():
@@ -123,13 +123,16 @@ def test_each_export_is_the_object_of_its_module(name):
     if name in MODULES:
         assert value is module
     else:
-        assert value is getattr(module, name) and value.__module__ == module.__name__
+        # The engine gives its names at its door, and defines them in its modules.
+        home = value.__module__
+        assert value is getattr(module, name)
+        assert home.startswith('napkin.engine.') if API[name] == 'engine' else home == module.__name__
     # The value is kept, so the next use asks the module no more.
     assert vars(napkin)[name] is value
 
 
 def test_the_version_and_the_schema_version_are_plain_attributes():
-    """The studies import the schema version by name (`engine/study.py`)."""
+    """The studies import the schema version by name (`engine/studies.py`)."""
     assert {'__version__', 'SCHEMA_VERSION'} <= set(vars(napkin))
     assert napkin.SCHEMA_VERSION == '0.0.1' and isinstance(napkin.__version__, str)
 

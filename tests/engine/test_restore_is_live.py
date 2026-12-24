@@ -20,8 +20,7 @@ from functools import cache
 
 import pytest
 
-from napkin.engine import run
-from napkin.engine.timeline import dumps
+from napkin.engine import dumps, run
 from napkin.model.compile import compile_text
 from napkin.program.canonical import value_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint

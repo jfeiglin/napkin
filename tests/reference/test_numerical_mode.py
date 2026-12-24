@@ -8,7 +8,7 @@ import math
 
 import pytest
 
-from napkin.engine.timeline.record import key_of
+from napkin.engine import key_of
 from napkin.model.compile import compile_text
 from tests.engine.distribution_oracles import tails
 from tests.engine.random_programs import random_program

@@ -59,9 +59,8 @@ from pathlib import Path
 
 import pytest
 
-from napkin.engine.report import report
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume, run
-from napkin.engine.timeline.plan import LINES, SPARSE
+from napkin.engine import dumps, loads, report, resume, run
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.way import Way
 from napkin.model.compile import compile_text
 from napkin.program.build import (
@@ -92,7 +91,7 @@ from napkin.program.build import (
 )
 from napkin.program.canonical import value_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint
-from napkin.program.config import Configuration, Request
+from napkin.program.config import LINES, SPARSE, Configuration, Request
 from tests.engine.test_checkpoints import SCENARIOS, UNITS, Case, in_one_process
 
 ROOT = Path(__file__).resolve().parents[2]

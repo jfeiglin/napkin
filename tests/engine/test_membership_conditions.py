@@ -26,7 +26,7 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read, run
+from napkin.engine import LiveRun, read, run
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Request
@@ -146,7 +146,7 @@ def test_an_edit_at_a_stop_that_reverses_the_interval_fails_the_resumed_run_when
         text.replace('INSIDE', '').replace('CONDITION', 'tank.water in [tank.lo, tank.hi]')
         + 'tank.swap.start()\n'
     )
-    made = Run(Plan.of(found.program, found.configuration), (Breakpoint('tank.swap.step[0]'),))
+    made = LiveRun(found.program, found.configuration, (Breakpoint('tank.swap.step[0]'),))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint) and stopped.stop.t == 1
     made.edit(Key('tank', ('hi',)), 0.5)

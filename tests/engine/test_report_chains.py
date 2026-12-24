@@ -23,9 +23,8 @@ from contextlib import contextmanager
 
 import pytest
 
-from napkin.engine.report import Lag, report
-from napkin.engine.timeline import Plan, Run, read
-from napkin.engine.timeline.record import Reader
+from napkin.engine import Lag, Reader, read, report, run
+from napkin.engine.timeline import Plan
 from napkin.program.build import (
     SOURCE,
     Builder,
@@ -175,7 +174,7 @@ def keyed(n):
 def test_child_evidence_is_consulted_a_bounded_number_of_times_per_name_and_time(monkeypatch):
     program, end = children(64)
     configuration = Configuration(Request(2))
-    record = Run(Plan.of(program, configuration)).run()
+    record = run(program, configuration)
     calls = Counter()
     original = Reader.evidence_pair
 
@@ -219,7 +218,7 @@ def test_a_chain_of_keyed_reads_by_constant_keys_reads_one_history_a_link(n, nar
     monkeypatch.setattr(Plan, 'reads', direct)
     request = Request(2, everything=not narrow, keys=(end,) if narrow else ())
     with shallow():
-        record = Run(Plan.of(program, Configuration(request))).run()
+        record = run(program, Configuration(request))
         assert record.failure is None, record.failure
         assert read(record, program, [str(end)], [0, 2])[0].values == (n, n)
     assert len(made) <= 4 * n, len(made)
@@ -236,7 +235,7 @@ def test_a_chain_of_named_collections_is_lagged_and_traced_without_recursion(n, 
     path = str(end)
     configuration = Configuration(Request(2, everything=not narrow, keys=(end,) if narrow else ()))
     with shallow():
-        record = Run(Plan.of(program, configuration)).run()
+        record = run(program, configuration)
         assert record.failure is None, record.failure
         (plain,) = report(record, program, configuration, [path], [2]).values
         (delayed,) = report(record, program, configuration, [path], [2], {path: LAG}).values
@@ -263,7 +262,7 @@ def test_a_chain_is_recorded_read_lagged_and_traced_without_recursion(n, form, n
     request = Request(2, everything=not narrow, keys=(end,) if narrow else ())
     configuration = Configuration(request)
     with shallow():
-        record = Run(Plan.of(program, configuration)).run()
+        record = run(program, configuration)
         assert record.failure is None, record.failure
         assert read(record, program, [path], [2])[0].values == (pytest.approx(value_at),)
         (plain,) = report(record, program, configuration, [path], [2]).values

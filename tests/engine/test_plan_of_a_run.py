@@ -10,7 +10,8 @@ import pytest
 
 from napkin.core.comparisons import Comparisons
 from napkin.core.units import UnitRegistry
-from napkin.engine.timeline import Plan, Run, dumps, loads, read
+from napkin.engine import dumps, loads, read
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.collections import OccurrenceHistory
 from napkin.engine.timeline.floors import Floors
 from napkin.engine.timeline.plan import RunPlan

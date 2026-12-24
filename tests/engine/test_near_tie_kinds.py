@@ -10,8 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.report import report
+from napkin.engine import read, report, run
 from napkin.program.build import (
     SOURCE,
     Builder,

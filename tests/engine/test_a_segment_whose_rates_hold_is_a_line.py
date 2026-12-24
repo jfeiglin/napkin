@@ -24,9 +24,8 @@ import numpy as np
 import pytest
 from scipy.linalg import expm
 
-from napkin.engine import read, run
+from napkin.engine import dumps, loads, read, resume, run
 from napkin.engine.continuous import loop
-from napkin.engine.timeline import dumps, loads, resume
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import METHODS, ConfigurationError

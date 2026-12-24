@@ -5,7 +5,8 @@ from math import isclose
 from operator import ge, gt, le, lt
 from random import Random
 
-from napkin.engine.timeline import Plan, Run, read
+from napkin.engine import read
+from napkin.engine.timeline import Plan, Run
 from napkin.program.build import (
     SINK,
     SOURCE,

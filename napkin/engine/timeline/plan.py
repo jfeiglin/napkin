@@ -165,7 +165,7 @@ from ...core.units import rational
 from ...expressions import UnitSystem, evaluate
 from ...program import parts as p
 from ...program.check import Found, Scope, resolved, statement_expressions
-from ...program.config import METHODS, ConfigurationError, Quantity
+from ...program.config import DECLARED, LINES, MOVING_DECLARED, SPARSE, ConfigurationError, Quantity
 from ...program.record import Key, occurrence_owner
 from ...program.refs import (
     By,
@@ -227,7 +227,6 @@ STARTS = (INPUT, STATE, CAPTURE, LINK)  # the kinds that the start of a run eval
 FIXED = (INPUT, LINK)  # what an assertion over inputs may read
 BUILTINS = p.OCCURRENCE_PROPERTIES
 SIDES = ('outflow', 'inflow')  # the endpoints of a stored number
-LINES, SPARSE, DECLARED, MOVING_DECLARED = METHODS  # the methods of a connected set (`choose`)
 # The kinds of a flow (`Flow.kind`), and the roles of a connection (`Connection.role`).
 DIRECTED, ROUTE, LEGS = 'directed', 'route', 'legs'
 DIRECT, FORWARD, BACKWARD, LEG = 'direct', 'forward', 'backward', 'leg'

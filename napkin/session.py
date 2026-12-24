@@ -35,9 +35,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
 
-from .engine.timeline import Plan, Run, dumps, loads, read, validate_checkpoint
-from .engine.timeline.plan import name_of
-from .engine.timeline.record import declaration, key_of, unit_of
+from .engine import LiveRun, declaration, dumps, key_of, loads, name_of, read, unit_of, validate_checkpoint
 from .program import parts as p
 from .program.artifact import Location, SideTable
 from .program.checkpoint import Checkpoint, CheckpointError, Edit, Stop
@@ -98,7 +96,7 @@ class Session:
     """
 
     def __init__(self, program, configuration, breakpoints=(), *, table=None):
-        self._begin(program, table, Run(Plan.of(program, configuration), tuple(breakpoints)), breakpoints)
+        self._begin(program, table, LiveRun(program, configuration, breakpoints), breakpoints)
 
     def _begin(self, program, table, run, breakpoints):
         self.program, self.table = program, table if table is not None else SideTable()
@@ -124,7 +122,7 @@ class Session:
                 f'the checkpoint is of another run: it differs in its {" and ".join(differ)}'
             )
         session = cls.__new__(cls)
-        run = Run.restored(Plan.of(program, checkpoint.configuration), checkpoint)
+        run = LiveRun.restored(program, checkpoint)
         session._begin(program, table, run, checkpoint.breakpoints)
         session.checkpoint = checkpoint
         return session
@@ -142,7 +140,7 @@ class Session:
     @property
     def configuration(self):
         """The configuration of the run."""
-        return self._run.plan.configuration
+        return self._run.configuration
 
     def advance(self):
         """Go on to the next stop, from the start or from the stop at which the run waits, and give
@@ -169,7 +167,7 @@ class Session:
 
     def save(self, path):
         """Write the checkpoint at which the run waits, with its edits, to `path`
-        (`napkin.engine.timeline.dumps`): whole or not at all, through a new file in the same
+        (`napkin.engine.dumps`): whole or not at all, through a new file in the same
         folder. `load` goes on from it, in this process or another."""
         data = dumps(self._waiting())
         path = Path(path)

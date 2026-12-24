@@ -7,8 +7,7 @@ from dataclasses import replace
 import pytest
 
 import napkin
-from napkin.engine import edits_for
-from napkin.engine.sampling import SamplingSettings, sampled
+from napkin.engine import SamplingSettings, edits_for, sampled
 from scenarios.heat_wave_blackout.tests.support import FOLDER, model, readings
 from tests.comparison_bands import ROUNDING, TIME, change, clock
 

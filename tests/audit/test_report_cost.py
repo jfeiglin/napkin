@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from napkin import read
-from napkin.engine import report as reporting
+from napkin.engine import reports as reporting
 from napkin.program.proofs import Proofs
 
 ROOT = Path(__file__).resolve().parents[2]

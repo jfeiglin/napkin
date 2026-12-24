@@ -16,8 +16,8 @@ import numpy as np
 import pytest
 
 from napkin.dynamics import SADDLE, STABLE, equilibria, vector_field
-from napkin.engine import run
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.engine import dumps, loads, resume, run
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.model.language.problems import LanguageError
 from napkin.program import artifact
@@ -38,7 +38,7 @@ def ran(text, tables=None, forced=None):
     """The compiled model of a text, and the record of its run, on the method `forced` where it is
     given (`Configuration.method`)."""
     model = compiled(text, tables)
-    record = Run(Plan.of(model.program, replace(model.configuration, method=forced))).run()
+    record = run(model.program, replace(model.configuration, method=forced))
     assert record.failure is None, message(record)
     return model, record
 
@@ -681,7 +681,7 @@ def test_a_run_resumed_from_its_saved_state_is_the_run_that_never_stopped():
     bit, and the levels of both sets are the matrix exponential of each."""
     model = compiled(EXCHANGE)
     straight = run(model.program, model.configuration)
-    found = Run(Plan.of(model.program, model.configuration), (Breakpoint('a.look.step[0]'),)).run()
+    found = run(model.program, model.configuration, (Breakpoint('a.look.step[0]'),))
     assert isinstance(found, Checkpoint)
     assert found.stop.t == 3
     resumed = resume(model.program, loads(dumps(found)))

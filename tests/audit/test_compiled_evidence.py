@@ -1,7 +1,6 @@
 """A cited change to a member's field belongs in the compiled artifact's side table."""
 
-from napkin.engine.report import report
-from napkin.engine.timeline import run
+from napkin.engine import report, run
 from napkin.model.compile import compile_text
 from napkin.program.artifact import loads
 

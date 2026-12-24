@@ -30,12 +30,11 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from napkin.engine import failures
-from napkin.engine.failures import InternalFault
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import InternalFault, LiveRun, dumps, failures, loads, run
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.declared import _DeclaredSolver
 from napkin.engine.timeline.former import Former
-from napkin.engine.timeline.plan import DECLARED, DEFINED, MOVING_DECLARED
+from napkin.engine.timeline.plan import DEFINED
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SINK,
@@ -61,7 +60,7 @@ from napkin.program.build import (
     value,
 )
 from napkin.program.checkpoint import Breakpoint, Checkpoint
-from napkin.program.config import Configuration, Request
+from napkin.program.config import DECLARED, MOVING_DECLARED, Configuration, Request
 from tests.engine.resume_parity import first_difference
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
@@ -281,7 +280,7 @@ def test_a_run_from_a_checkpoint_has_the_totals_of_its_trace():
         record = again.resume()
     assert record.failure is None
     assert again.recorder.answered(*SOLVER) == answered(list(again.recorder.trace), *SOLVER)
-    assert first_difference(record, Run(Plan.of(conditional(), Configuration(Request(12)))).run()) is None
+    assert first_difference(record, run(conditional(), Configuration(Request(12)))) is None
 
 
 def test_a_projection_keeps_totals_of_its_own():
@@ -578,7 +577,7 @@ def test_a_run_from_a_checkpoint_of_sets_made_again_is_the_run_that_did_not_stop
 
     def stops():
         program, configuration = conditional(), Configuration(Request(12))
-        live = Run(Plan.of(program, configuration), [Breakpoint('tank.tick.step[0]')])
+        live = LiveRun(program, configuration, [Breakpoint('tank.tick.step[0]')])
         found, stop = [], live.run()
         while isinstance(stop, Checkpoint):
             found.append(dumps(stop))
@@ -591,7 +590,7 @@ def test_a_run_from_a_checkpoint_of_sets_made_again_is_the_run_that_did_not_stop
     assert stops()[0] == kept
     monkeypatch.setattr(failures, 'FAST_PATHS_CHECKED', False)
     for raw in kept[::4]:
-        again = Run.restored(Plan.of(conditional(), Configuration(Request(12))), loads(raw))
+        again = LiveRun.restored(conditional(), loads(raw))
         resumed = again.resume()
         while isinstance(resumed, Checkpoint):
             resumed = again.resume()

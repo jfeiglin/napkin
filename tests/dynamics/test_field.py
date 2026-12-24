@@ -20,7 +20,7 @@ from napkin.dynamics import (
     started,
     vector_field,
 )
-from napkin.engine.failures import InternalFault, SimulationError
+from napkin.engine import InternalFault, SimulationError
 from napkin.program.config import ConfigurationError
 from tests.dynamics.models import CENTRE, fold_in_time, linear, logistic, mixed, pond, scheduled
 

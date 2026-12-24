@@ -67,7 +67,7 @@ LISTED = {
     ),
     ('sharing.py', 'Limits.name'): ({'3'}, 'an index: each connection has three limits before the ends'),
     ('solve/kept.py', 'PRIMAL_SIMPLEX'): ({'4'}, 'an option value of HiGHS'),
-    ('study.py', 'CHUNKS'): ({'4'}, 'how a pool splits a study among its processes: no answer changes'),
+    ('studies.py', 'CHUNKS'): ({'4'}, 'how a pool splits a study among its processes: no answer changes'),
     ('surfaces.py', 'PART_SIZE'): (
         {'32'},
         'speed alone: a part read by its name or written out has one value',

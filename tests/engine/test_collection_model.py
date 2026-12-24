@@ -17,6 +17,7 @@ continuously on a flow that a capacity limits. The values of the pipe come from 
 
 import pytest
 
+from napkin.engine import run
 from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.record import Key
@@ -148,7 +149,7 @@ def compiled(text):
 def model():
     """The compiled model and the record of its run."""
     found = compiled(MODEL)
-    record = Run(Plan.of(found.program, found.configuration)).run()
+    record = run(found.program, found.configuration)
     assert record.failure is None, message(record)
     return found, record
 

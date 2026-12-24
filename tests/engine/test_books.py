@@ -11,9 +11,9 @@ has one (`Manifest.residues`).
 
 import pytest
 
-from napkin.engine import read
+from napkin.engine import dumps, loads, read, resume, run
 from napkin.engine.continuous.transfers import HeldAmounts
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.books import Books
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
@@ -146,11 +146,11 @@ def test_a_fast_pipe_late_on_the_clock_keeps_its_last_step_in_its_band():
     and the run completes, also from a checkpoint at the watch."""
     program = compile_text(LATE, UNITS).program
     configuration = Configuration(Request(1.000000008), method='sparse')
-    straight = Run(Plan.of(program, configuration)).run()
+    straight = run(program, configuration)
     assert straight.failure is None
     (seen,) = read(straight, program, ['tank.water'], [straight.end])
     assert seen.values == pytest.approx([0.2], abs=1e-6, rel=0)
-    stopped = Run(Plan.of(program, configuration), (Breakpoint('tank.watch.step[0]'),)).run()
+    stopped = run(program, configuration, (Breakpoint('tank.watch.step[0]'),))
     assert isinstance(stopped, Checkpoint)
     assert stopped.stop.t == pytest.approx(1.000000005, abs=1e-12, rel=0)
     assert resume(program, loads(dumps(stopped))) == straight
@@ -162,8 +162,8 @@ def test_the_books_go_through_a_checkpoint(method):
     record, the residues of its manifest too, is the record of the run with no stop."""
     program = compile_text(REST, UNITS).program
     configuration = Configuration(Request(6), method=method)
-    straight = Run(Plan.of(program, configuration)).run()
-    stopped = Run(Plan.of(program, configuration), (Breakpoint('tank.stop.step[0]'),)).run()
+    straight = run(program, configuration)
+    stopped = run(program, configuration, (Breakpoint('tank.stop.step[0]'),))
     assert isinstance(stopped, Checkpoint)
     rest = resume(program, loads(dumps(stopped)))
     assert rest == straight

@@ -5,8 +5,8 @@ from math import exp
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read, run
-from napkin.engine.timeline.record import Reader, key_of
+from napkin.engine import LiveRun, Reader, key_of, read, run
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.engine.record_history_oracle import check_history_rebuilds
@@ -107,7 +107,7 @@ yard:
 """
     model, selected = meter_observation(meter, 'yard.pump.start()\n')
     program = model.program
-    live = Run(Plan.of(program, selected), (Breakpoint('yard.clock.step[0]'),))
+    live = LiveRun(program, selected, (Breakpoint('yard.clock.step[0]'),))
     before_join = live.run()
     assert isinstance(before_join, Checkpoint) and before_join.stop.t == 0.3
     assert any(

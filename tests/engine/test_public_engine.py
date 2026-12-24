@@ -1,4 +1,4 @@
-"""The public contract of a study (`napkin/engine/study.py`) and three time integrals of the engine.
+"""The public contract of a study (`napkin/engine/studies.py`) and three time integrals of the engine.
 
 A study runs one program under the configurations of a model's named runs, under one edit document
 that the front end checks whole, in every run, before any run starts. Its records are the engine's
@@ -16,9 +16,7 @@ import textwrap
 import pytest
 
 from napkin import SCHEMA_VERSION, store
-from napkin.engine import read
-from napkin.engine.study import configurations, edits_for, run_all, study
-from napkin.engine.timeline import run
+from napkin.engine import configurations, edits_for, read, run, run_all, study
 from napkin.model.compile import compile_text
 from napkin.model.language.problems import LanguageError
 from napkin.program.config import InputValue, Quantity

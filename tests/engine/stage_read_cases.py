@@ -2,7 +2,7 @@
 
 from random import Random
 
-from napkin.engine.timeline import Plan, Run, read
+from napkin.engine import read, run
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
@@ -108,7 +108,7 @@ def scalar_stage_observations(seed):
         if oracle_rows[key][0] != expected[key.steps[0]]
     }
     assert not differences, (seed, 'reference', differences)
-    record = Run(Plan.of(program, config)).run()
+    record = run(program, config)
     assert record.failure is None, (seed, 'engine', record.failure)
     rows = read(record, program, keys, [2])
     return expected, {name: row.values[0] for name, row in zip(expected, rows, strict=True)}

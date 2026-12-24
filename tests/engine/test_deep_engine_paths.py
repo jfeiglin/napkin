@@ -36,8 +36,8 @@ from contextlib import contextmanager
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read
-from napkin.engine.timeline.plan import DECLARED, LINES, SPARSE
+from napkin.engine import read
+from napkin.engine.timeline import Plan, Run
 from napkin.program.build import (
     SINK,
     Builder,
@@ -68,7 +68,7 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.config import Configuration, Request
+from napkin.program.config import DECLARED, LINES, SPARSE, Configuration, Request
 from tests.comparison_bands import changes_between
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}

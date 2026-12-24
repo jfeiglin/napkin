@@ -227,7 +227,7 @@ def entries(root=ROOT):
 
 def completed_study(model, runs=None, edits=None, *, jobs=1):
     """The selected run records of a compiled catalogue model, each complete to its horizon."""
-    from napkin.engine.study import study
+    from napkin.engine import study
 
     records = study(model, runs=runs, edits=edits, jobs=jobs)
     for name, record in records.items():

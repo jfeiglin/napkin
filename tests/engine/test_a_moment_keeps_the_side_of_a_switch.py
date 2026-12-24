@@ -31,9 +31,8 @@ from itertools import pairwise
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
-from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
+from napkin.engine import LiveRun, dumps, loads, read, resume, run
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SINK,
@@ -58,7 +57,7 @@ from napkin.program.build import (
     value,
 )
 from napkin.program.checkpoint import Breakpoint, Checkpoint
-from napkin.program.config import Configuration, Request
+from napkin.program.config import DECLARED, LINES, MOVING_DECLARED, SPARSE, Configuration, Request
 from napkin.program.record import Key
 from tests.comparison_bands import band
 from tests.reference.from_program import run_of, value_at, values_at
@@ -277,7 +276,7 @@ def test_a_run_stopped_at_the_stage_resumes_to_the_record_of_the_run_that_did_no
     if stops:
         stages['tank.fill.step[0]'] = stage_at(side)
     for stage, at in stages.items():
-        machine = Run(Plan.of(program, configuration), (Breakpoint(stage),))
+        machine = LiveRun(program, configuration, (Breakpoint(stage),))
         stopped = machine.run()
         assert isinstance(stopped, Checkpoint)
         assert stopped.stop.t == float(at)
@@ -696,7 +695,7 @@ def test_a_run_stopped_inside_the_band_of_a_bound_resumes_to_the_record_of_the_r
     written = STAGES['cap'] if write == 'cap' else f'ops.spill = {SPILLS[write][0]}'
     program, configuration = bound_model(name, written)
     straight = run(program, configuration)
-    machine = Run(Plan.of(program, configuration), (Breakpoint('ops.look.step[0]'),))
+    machine = LiveRun(program, configuration, (Breakpoint('ops.look.step[0]'),))
     stopped = machine.run()
     assert isinstance(stopped, Checkpoint)
     assert stopped.stop.t == float(stage_at(-1))

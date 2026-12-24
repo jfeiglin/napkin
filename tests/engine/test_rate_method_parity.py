@@ -7,11 +7,10 @@ import numpy as np
 import pytest
 from scipy.linalg import expm
 
-from napkin.engine import read, run
-from napkin.engine.failures import SimulationError
+from napkin.engine import SimulationError, dumps, loads, read, run
 from napkin.engine.numerics import REQUEST_MOST
 from napkin.engine.requests import requests, zero_or_more
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import METHODS, Configuration, Request

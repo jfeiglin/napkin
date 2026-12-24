@@ -3,8 +3,7 @@
 import pytest
 
 from napkin import read
-from napkin.engine import edits_for
-from napkin.engine.study import study
+from napkin.engine import edits_for, study
 from tests.helpers import catalogue_study
 
 

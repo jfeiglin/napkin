@@ -6,7 +6,7 @@ from numbers import Real
 
 import numpy as np
 
-from napkin.engine.sampling import sample_seed
+from napkin.engine import sample_seed
 
 from .readings import display, visible_value
 

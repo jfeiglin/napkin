@@ -23,8 +23,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.report import Lag, report
+from napkin.engine import Lag, read, report, run
 from napkin.model.compile import compile_text
 from tests.commands.call import napkin, package
 from tests.program.examples import UNITS

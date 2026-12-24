@@ -16,11 +16,9 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 
-from napkin.engine import read, run
-from napkin.engine.failures import Outside, kind_of
+from napkin.engine import Outside, dumps, kind_of, loads, read, resume, run
 from napkin.engine.solve.failures import NUMERICAL, SolveFailure
 from napkin.engine.solve.kept import Kept
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
 from napkin.program.build import (
     SINK,
     Builder,
@@ -149,7 +147,7 @@ def test_a_restored_run_stops_at_the_stage_that_reads_a_capacity_left_out():
     that did not stop."""
     program = looking(after(q(1, 'h'), assign(this.kept, named('a').pipe.capacity)))
     configuration = Configuration(Request(4))
-    stop = Run(Plan.of(program, configuration), (Breakpoint('ops.look.step[0]'),)).run()
+    stop = run(program, configuration, (Breakpoint('ops.look.step[0]'),))
     assert isinstance(stop, Checkpoint) and stop.stop.t == 1
     failure = resume(program, loads(dumps(stop))).failure
     assert (failure.t, failure.detail('kind')) == (1, 'outside')

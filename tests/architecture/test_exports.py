@@ -36,16 +36,20 @@ def test_a_package_lists_the_names_of_its_table(package):
 
 def test_a_name_of_a_table_loads_the_object_of_its_module_and_any_other_a_module():
     """The one rule, on a package of its own: a name of the table is the object of its module, or the
-    module whose path is the name; any other name is a module of the package or no attribute."""
-    namespace = {'__name__': 'napkin'}
-    get, listed = napkin._exports(namespace, {'Lag': 'engine.report', 'spread': 'spread'})
+    module whose path is the name; a function of the table gives the path at the first use; any other name
+    is a module of the package or no attribute."""
+    namespace, asked = {'__name__': 'napkin'}, []
+    table = {'Lag': 'engine', 'Key': lambda name: asked.append(name) or 'program.record', 'spread': 'spread'}
+    get, listed = napkin._exports(namespace, table)
     from napkin import spread
-    from napkin.engine.report import Lag
+    from napkin.engine import Lag
+    from napkin.program.record import Key
 
     assert get('Lag') is Lag and namespace['Lag'] is Lag
+    assert get('Key') is Key and namespace['Key'] is Key and asked == ['Key']
     assert get('spread') is spread
     assert get('paths').__name__ == 'napkin.paths'
     for missing in ('no_such_module', '_paths'):
         with pytest.raises(AttributeError, match='no attribute'):
             get(missing)
-    assert {'Lag', 'spread', 'paths'} <= set(listed())
+    assert {'Lag', 'Key', 'spread', 'paths'} <= set(listed())

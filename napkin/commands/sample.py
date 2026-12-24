@@ -1,7 +1,7 @@
 """`napkin sample`: run one run many times with drawn inputs, and print the spread of named values
 (docs/cli.md).
 
-The work is the engine's Monte Carlo study (`napkin.engine.uncertainty.monte_carlo`, the study of
+The work is the engine's Monte Carlo study (`napkin.engine.monte_carlo`, the study of
 `napkin.spread.spread`). The run is the model's default run, or `--run NAME`, under the edit document
 of `--edits FILE`, which can give a distribution-valued input a law ("pert(48 h, 96 h, 200 h)"); the
 document is checked whole first. A central run in `median` mode, run once, gives the values that the
@@ -140,8 +140,7 @@ def tail_key(p):
 def main(args):
     """Sample the run that the arguments name, and print the spread of its values; give the exit
     code."""
-    from ..engine.sampling import SamplingSettings
-    from ..engine.uncertainty import monte_carlo
+    from ..engine import SamplingSettings, monte_carlo
     from .run import Offered, chosen, named, recorded
 
     entry = common.entry_of(args.model)
@@ -211,7 +210,7 @@ def exceedances(items, known):
 
 def document(model, entry, args, configuration, when, found, rows, exceed, drawn):
     """The JSON document of `--json` (see the module), which the text shows a part of."""
-    from ..engine import expectations
+    from ..engine import exceedance, quantile
 
     def estimate(item):
         return None if item is None else {'value': item.value, 'low': item.low, 'high': item.high}
@@ -238,8 +237,7 @@ def document(model, entry, args, configuration, when, found, rows, exceed, drawn
                 greatest=summary.greatest,
                 percentiles={f'p{p}': value for p, value in summary.percentiles},
                 tails={
-                    tail_key(p): expectations.quantile(sampled, float(p) / 100).value
-                    for p in shown_tails(len(sampled))
+                    tail_key(p): quantile(sampled, float(p) / 100).value for p in shown_tails(len(sampled))
                 },
                 drivers=[{'site': site, 'owner': owner, 'rho': rho} for site, owner, rho in item.drivers],
             )
@@ -248,7 +246,7 @@ def document(model, entry, args, configuration, when, found, rows, exceed, drawn
     for path, value in exceed:
         sampled = [sample.values[place[path]][0] for sample in found.samples]
         if all(isinstance(each, (int, float)) for each in sampled):
-            share = expectations.exceedance(sampled, value)
+            share = exceedance(sampled, value)
             above = round(share.value * share.n)
             exceeded.append(
                 {

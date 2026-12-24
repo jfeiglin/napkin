@@ -11,14 +11,14 @@ meanings of [the terms](language/README.md#terms).
 | --- | --- | --- |
 | [`load_scenario`](#load_scenario) | `napkin.model.compile` | The compiled model of a package, of a variant or of a model file |
 | [`load_package`](#load_package) | `napkin.package` | The compiled model of each variant of a package, or of its main file |
-| [`run`](#run) | `napkin.engine.timeline` | The record of one run, or a checkpoint |
-| [`read`](#read) | `napkin.engine.timeline.record` | The values of paths at times, from a record |
-| [`report`](#report-and-lag) | `napkin.engine.report` | The values of paths at times, with units, labels, lags, evidence trails and near-ties |
-| [`Lag`](#report-and-lag) | `napkin.engine.report` | A lag of a report |
+| [`run`](#run) | `napkin.engine` | The record of one run, or a checkpoint |
+| [`read`](#read) | `napkin.engine` | The values of paths at times, from a record |
+| [`report`](#report-and-lag) | `napkin.engine` | The values of paths at times, with units, labels, lags, evidence trails and near-ties |
+| [`Lag`](#report-and-lag) | `napkin.engine` | A lag of a report |
 | [`Session`](#session) | `napkin.session` | One run, stopped at breakpoints, edited, saved and resumed |
-| [`study`](#study) | `napkin.engine.study` | The records of the named runs of a model |
-| [`edits_for`](#study) | `napkin.engine.study` | An edit document for the revision of a model |
-| [`monte_carlo`](#monte_carlo) | `napkin.engine.uncertainty` | A Monte Carlo study of one run of a program |
+| [`study`](#study) | `napkin.engine` | The records of the named runs of a model |
+| [`edits_for`](#study) | `napkin.engine` | An edit document for the revision of a model |
+| [`monte_carlo`](#monte_carlo) | `napkin.engine` | A Monte Carlo study of one run of a program |
 | [`spread`](#spread) | `napkin.spread` | The module of the Monte Carlo study of one run of a model |
 | [`store`](#store) | `napkin.store` | The module of the run store, which keeps the record of each run between processes |
 | [`instances`](#instances) | `napkin.model.views` | The members of a template, with their links |
@@ -28,18 +28,24 @@ meanings of [the terms](language/README.md#terms).
 version of the edit document.
 
 **How the names load.** One function of `napkin/__init__.py`, `_exports`, gives the names of the
-package on first use. It also gives the names of `napkin.engine` and `napkin.model`, which are
-internal. A package file has a table of its names. The table gives the module that defines each name,
-as its path in the package (`'engine.timeline'` for `run`). The rules:
+package on first use. It also gives the names of `napkin.engine` and `napkin.model`. Of these, only the
+names of the table above and the names that this page writes with their package
+(`napkin.engine.SamplingSettings`) are public. A package file has a table of its names. The table gives
+the module that defines each name, as its path in the package (`'model.compile'` for `load_scenario`). The
+rules:
 
 - A name of the table gives the object of that name in its module, and the module keeps it after the
   first use.
+- The table of `napkin.engine` can give a function in place of a path. The function gives the path when a
+  script first uses the name.
 - A name whose path is the name itself gives the module (`spread`, `store`, `dynamics`).
 - Any other name that does not start with `_` gives the module of the package of that name, if there
   is one (`napkin.paths`). Else the name is no attribute (`AttributeError`).
 
 A test fails if a module of the package gives its names in another way
-(`tests/architecture/test_exports.py`).
+(`tests/architecture/test_exports.py`). `napkin.engine` is the one door of the engine: a module outside the
+engine that takes a name from one of its modules (`napkin.engine.timeline`) fails a test
+(`tests/architecture/test_door.py`).
 
 The examples on this page ran in a folder that holds the `examples/` folder of this repository. Each
 example shows the output that it printed.
@@ -121,12 +127,12 @@ which it stopped, with its failure. A run that one of `breakpoints` stops gives 
 
 A part that the engine does not run stops the run with a failure of the kind `outside`. If the plan
 refuses the part, the record holds no history and only the failure, at 0 h. A check of the engine
-on its own work that fails raises a `napkin.engine.failures.InternalFault`, a defect of the engine:
+on its own work that fails raises a `napkin.engine.InternalFault`, a defect of the engine:
 a run that meets it stops with a failure of the kind `internal`, also at 0 h where the plan finds
 it, and `methods_for` and `napkin.dynamics` let it leave as it is. The engine refuses a
 configuration that the program cannot take with `napkin.program.config.ConfigurationError`. The
 failure of a record gives its kind (`record.failure.detail('kind')`, one of
-`napkin.engine.failures.KINDS`) and its words (`detail('message')`): see "When a run stops" in
+`napkin.engine.KINDS`) and its words (`detail('message')`): see "When a run stops" in
 [engine/README.md](engine/README.md#when-a-run-stops).
 
 A `Record` has its `manifest`, its `histories`, its `trace` and its `failure`. `record.entries(kind)`
@@ -137,8 +143,8 @@ them: a value that the reader works out has the bands and the tolerances of the 
 
 A `Checkpoint` has the `program`, the `engine` that ran it, the `configuration`, the `breakpoints`, the
 `stop`, the logical `state` at the stop, the `record` so far, the `edits` and the `saved` state of the
-engine (bytes). `napkin.engine.timeline.dumps(checkpoint)` gives the bytes of its file, and
-`napkin.engine.timeline.loads(data)` gives the checkpoint again, in this process or in another: it
+engine (bytes). `napkin.engine.dumps(checkpoint)` gives the bytes of its file, and
+`napkin.engine.loads(data)` gives the checkpoint again, in this process or in another: it
 makes the run again from the saved state, which gives the state and the record. A
 [`Session`](#session) saves and loads with them.
 
@@ -306,7 +312,7 @@ formula that reads a rate gets the value of the rate.
 
 A path that names no value of the program raises `KeyError`.
 
-A record has one reader (`napkin.engine.timeline.record.Reader.of`), which the first read of the
+A record has one reader (`napkin.engine.Reader.of`), which the first read of the
 record makes, with its plan. Every later `read` and `report` of the record shares it, so a second read
 builds nothing again.
 
@@ -407,10 +413,10 @@ A session refuses an unknown location and a location in the body of a trigger wi
 `napkin.program.checkpoint.CheckpointError`. It refuses a checkpoint of another program, another
 engine or another configuration by name.
 
-The file that `save` writes (`napkin.engine.timeline.dumps`) holds the program's file, the run's
+The file that `save` writes (`napkin.engine.dumps`) holds the program's file, the run's
 configuration, breakpoints, stop and edits, and the saved state of the engine, each in canonical bytes
 (`napkin/program/canonical.py`). It holds no copy of the record or of the logical state:
-`Session.load` (`napkin.engine.timeline.loads`) makes the run again from the saved state, and the run
+`Session.load` (`napkin.engine.loads`) makes the run again from the saved state, and the run
 gives them. Nothing before the stop runs again, and a session keeps no log of its stops and edits: it
 goes on from its checkpoint, and a resumed session with no further edit gives the record of the run
 that did not stop, bit for bit ([numerics.md](language/numerics.md#reproducibility)). A file of
@@ -488,7 +494,7 @@ The function reads the values of `paths` at `times` in a central run and in each
    the study runs the central run itself, because a record of more values can stop at its budget of
    pieces. A central run that stops refuses the study before any sample runs.
 2. Each sample is the configuration in `sampled` mode, with its own seed.
-   `napkin.engine.sampling.SamplingSettings(samples=200, seed=0)` gives the number of samples and
+   `napkin.engine.SamplingSettings(samples=200, seed=0)` gives the number of samples and
    the seed of the study.
 3. A sample that stops before its horizon refuses the study. `refused` names each such sample, and
    the study has no summary.
@@ -510,7 +516,7 @@ A `summary` has `central`, `mean` (an estimate with `value`, `low` and `high`), 
 
 ```python
 import napkin
-from napkin.engine.sampling import SamplingSettings
+from napkin.engine import SamplingSettings
 
 model = napkin.load_scenario('examples/piano_tuners')
 study = napkin.monte_carlo(
@@ -690,11 +696,10 @@ What the module promises:
 - **No field.** A connected set of a declared solver whose problem moves has no field. A set whose
   rates read what a declared solver gives has no field too. `vector_field` names the set
   (`ValueError`).
-- **The interface.** The module reads the engine through one module, `napkin.engine.field`: the field
-  of a run at its start, and the ranges of the values of a program. That module reads the method of
-  each set only through the interface of the methods: the rates at a state (`Way.rates`). Of the rest
-  of the engine, the module uses public names only. Tests make sure of this
-  (`tests/architecture/test_dynamics.py`).
+- **The interface.** The module reads the engine through the names of `napkin.engine` only: the field of
+  a run at its start (`Field`), the ranges of the values of a program (`ranges`), and the names that run
+  and read. `Field` reads the method of each set only through the interface of the methods: the rates at a
+  state (`Way.rates`). Tests make sure of this (`tests/architecture/test_door.py`, `test_dynamics.py`).
 
 | Function | What it gives |
 | --- | --- |

@@ -23,7 +23,7 @@ IDS = ('SC97', 'SC98', 'fake_case')
         (['docs/engine.md', 'CONTRIBUTING.md'], ()),
         # The package, the engine, the tests and the package's scenario code check everything.
         (['napkin/spread.py'], None),
-        (['napkin/engine/study.py', 'scenarios/SC98/model.scn'], None),
+        (['napkin/engine/studies.py', 'scenarios/SC98/model.scn'], None),
         (['tests/helpers.py'], None),
         (['scenarios/__init__.py'], None),
         # The catalogue's own folders hold no scenario: a change in them is no scenario's change.

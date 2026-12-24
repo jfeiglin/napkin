@@ -16,9 +16,7 @@ import textwrap
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.report import report
-from napkin.engine.timeline import Plan, Run
+from napkin.engine import LiveRun, read, report, run
 from napkin.model.compile import compile_text
 from napkin.model.language.problems import LanguageError
 from napkin.program.checkpoint import Breakpoint, Checkpoint
@@ -193,7 +191,7 @@ def test_an_edit_that_reverses_the_interval_at_a_stop_fails_by_name_in_place_and
         '    plant.go.start()',
     ).replace('plant.swap.start()', '')
     model = compiled(text)
-    made = Run(Plan.of(model.program, model.configuration), (Breakpoint('plant.go.step[0]'),))
+    made = LiveRun(model.program, model.configuration, (Breakpoint('plant.go.step[0]'),))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint) and stopped.stop.t == 2.0
     made.edit('plant.lo', 3)

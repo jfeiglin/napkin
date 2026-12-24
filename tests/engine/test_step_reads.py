@@ -32,9 +32,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from napkin.engine import failures
-from napkin.engine.failures import InternalFault
-from napkin.engine.timeline import Plan, Run, dumps
+from napkin.engine import InternalFault, LiveRun, dumps, failures
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.engine.resume_parity import first_difference
@@ -328,7 +327,7 @@ def test_the_kept_rates_and_the_rates_made_again_give_one_run(monkeypatch):
     def outcome():
         model = compile_text(FOLLOWED, UNITS)
         configuration = replace(model.configuration, method='sparse')
-        run = Run(Plan.of(model.program, configuration), (Breakpoint('yard.pause.step[0]'),))
+        run = LiveRun(model.program, configuration, (Breakpoint('yard.pause.step[0]'),))
         stop = run.run()
         assert isinstance(stop, Checkpoint) and stop.stop.t == 1
         saved = dumps(stop)

@@ -16,8 +16,7 @@ import textwrap
 import pytest
 
 from napkin.draw.text import in_words
-from napkin.engine.report import report
-from napkin.engine.timeline import run
+from napkin.engine import report, run
 from napkin.model.compile import compile_text
 from napkin.model.language.problems import LanguageError
 from tests.program.examples import UNITS

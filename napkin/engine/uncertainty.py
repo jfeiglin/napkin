@@ -5,7 +5,7 @@
 
 1. **The central run** is the configuration in `median` mode: each numeric draw is its distribution's
    median, each categorical one its most likely eligible outcome. It runs first, alone, and its report
-   (`report.report`, with no evidence trail) gives each value's unit and label and its central values.
+   (`reports.report`, with no evidence trail) gives each value's unit and label and its central values.
    A caller that ran it already gives its record (`central`), of any request that holds the paths
    (`napkin sample` runs every value to list them), and the study reads that record and does not run
    it again: a request selects what a record keeps of a run, not what the run does
@@ -15,7 +15,7 @@
    at a failure or a pause, refuses the study before any sample runs.
 2. **The samples** are the configuration in `sampled` mode, each with its own seed
    (`sampling.sampled`), recording only the values that the study reads. Each runs through the run
-   store, in this process or in `jobs` processes (`study.run_all`), and gives its values in their
+   store, in this process or in `jobs` processes (`studies.run_all`), and gives its values in their
    declared units (`napkin.engine.read`), the draws of its run in the order of its trace (their sites,
    owners and values, a number in its canonical unit), the number of its near-ties, and why it
    stopped if it did (`Sample`).
@@ -39,13 +39,10 @@ from dataclasses import dataclass, replace
 from functools import partial
 
 from ..program.config import MEDIAN
-from . import expectations
+from . import Reader, expectations, key_of, named, paused, read, reading_scale, report
 from .estimators import CONFIDENCE
-from .report import reading_scale, report
 from .sampling import SamplingSettings, sampled
-from .study import run_all
-from .timeline import paused, read
-from .timeline.record import Reader, key_of, named
+from .studies import run_all
 
 
 @dataclass(frozen=True)
@@ -135,8 +132,8 @@ def monte_carlo(
     central=None,
 ):
     """The Monte Carlo study of a run (see the module): `paths` and `times` are the caller's, `table`
-    the side table of the compiler or of an artifact (`report.report`), `jobs` that of
-    `study.run_all`, and `central` the record of the central run when the caller ran it (None, or a
+    the side table of the compiler or of an artifact (`reports.report`), `jobs` that of
+    `studies.run_all`, and `central` the record of the central run when the caller ran it (None, or a
     record that stops: the study runs it). A path that the program does not have is a KeyError, and a
     time outside [0, horizon] or a number of jobs that is no whole number from 1 a ValueError, before
     any run starts."""

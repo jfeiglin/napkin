@@ -14,8 +14,7 @@ can pass between two reads (docs/audit/README.md, 3.2).
 
 import pytest
 
-from napkin.engine import read
-from napkin.engine.timeline.record import key_of
+from napkin.engine import key_of, read
 from napkin.model.compile import compile_text
 from tests.engine.differential import name_of, records
 

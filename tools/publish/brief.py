@@ -29,8 +29,7 @@ import re
 from dataclasses import dataclass
 
 from napkin.draw.style import StyleError, beside, checked, lookup, names_of, problem, table, unknown
-from napkin.engine.sampling import SamplingSettings
-from napkin.engine.timeline.record import declaration, key_of, named
+from napkin.engine import SamplingSettings, declaration, key_of, named
 from napkin.model import semantic
 from napkin.model.language.nodes import Text
 from napkin.program import parts

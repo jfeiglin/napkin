@@ -27,8 +27,7 @@ import pytest
 
 from napkin.core import expr, intervals
 from napkin.core.errors import ExpressionError
-from napkin.engine.report import Lag, report
-from napkin.engine.timeline import read, run
+from napkin.engine import Lag, read, report, run
 from napkin.model.compile import compile_text
 from napkin.model.language import nodes as tree
 from napkin.model.language.parse import parse_expression

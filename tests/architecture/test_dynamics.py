@@ -1,7 +1,7 @@
-"""`napkin.dynamics` reads the engine through its public names (docs/python-api.md, "Dynamics", "The
-interface"): "The module reads the engine through one module, `napkin.engine.field` [...] That module reads
-the method of each set only through the interface of the methods: the rates at a state (`Way.rates`). Of the
-rest of the engine, the module uses public names only."
+"""`napkin.dynamics` and the field of a run read the engine through interfaces (docs/python-api.md, "Dynamics",
+"The interface"): "The module reads the engine through the names of `napkin.engine` only [...] `Field` reads
+the method of each set only through the interface of the methods: the rates at a state (`Way.rates`)."
+The rule of the names holds for all code outside the engine (`test_door.py`). The tests here hold the rest.
 """
 
 import ast
@@ -10,48 +10,32 @@ from pathlib import Path
 
 import numpy as np
 
-from napkin.engine.field import Field
+from napkin.engine import Field
 from napkin.engine.timeline.ways import Ways
 from tests.dynamics.models import scheduled
 
 FOLDER = Path(__file__).resolve().parents[2] / 'napkin' / 'dynamics'
-# What the analysis imports of the engine: the interface of the module of the field, and public names.
-ENGINE = {
-    'engine.field': {'FAILURES', 'Field', 'at_start', 'ranges'},
-    'engine.failures': {'SimulationError'},
-    'engine.sampling': {'stream'},
-    'engine.timeline': {'read', 'run'},
-    'engine.timeline.record': {'key_of'},  # the record key of a path, which `read` finds for each path
-}
 
 
-def _outside(tree):
-    """What a module of the package takes of the engine outside `ENGINE`, and its reads of a private
-    member of another object."""
-    found = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            found += [each.name for each in node.names if each.name.startswith('napkin.engine')]
-        elif isinstance(node, ast.ImportFrom):
-            module = (node.module or '').removeprefix('napkin.')
-            if module.partition('.')[0] == 'engine' or (not module and node.level > 1):
-                found += [each.name for each in node.names if each.name not in ENGINE.get(module, ())]
-        elif isinstance(node, ast.Attribute) and node.attr.startswith('_') and not node.attr.endswith('__'):
-            found += [node.attr] if getattr(node.value, 'id', None) != 'self' else []
-    return found
+def _private(tree):
+    """The private members of another object that a module reads."""
+    return [
+        node.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and node.attr.startswith('_')
+        and not node.attr.endswith('__')
+        and getattr(node.value, 'id', None) != 'self'
+    ]
 
 
-def test_the_analysis_reads_the_engine_through_its_public_names():
-    found = {path.name: _outside(ast.parse(path.read_text())) for path in sorted(FOLDER.glob('*.py'))}
+def test_the_analysis_reads_no_private_member_of_another_object():
+    found = {path.name: _private(ast.parse(path.read_text())) for path in sorted(FOLDER.glob('*.py'))}
     assert found and not any(found.values()), found
 
 
-def test_the_scan_finds_a_second_door_into_the_engine():
-    text = (
-        'import napkin.engine.timeline.ways\nfrom .. import engine\nfrom ..engine.timeline.ways import WAYS\n'
-        'from ..engine.field import Field, _sets\nrates = way._rates, self._rates, way.__class__\n'
-    )
-    assert _outside(ast.parse(text)) == ['napkin.engine.timeline.ways', 'engine', 'WAYS', '_sets', '_rates']
+def test_the_scan_finds_a_private_member():
+    assert _private(ast.parse('rates = way._rates, self._rates, way.__class__\n')) == ['_rates']
 
 
 class _Watched:

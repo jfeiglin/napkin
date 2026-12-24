@@ -46,8 +46,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.core.units import rational
-from napkin.engine import failures, run
-from napkin.engine.failures import InternalFault
+from napkin.engine import InternalFault, failures, run
 from napkin.engine.timeline import triggers
 from napkin.engine.timeline.triggers import Triggers
 from napkin.program.canonical import value_bytes

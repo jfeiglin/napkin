@@ -8,9 +8,7 @@ from math import fsum, isclose
 from random import Random
 from traceback import format_exc
 
-from napkin.engine import read, run
-from napkin.engine.report import Lag, report
-from napkin.engine.timeline.record import Reader, key_of
+from napkin.engine import Lag, Reader, key_of, read, report, run
 from napkin.model.compile import compile_text
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}

@@ -12,9 +12,7 @@ from random import Random
 from tempfile import TemporaryDirectory
 
 from napkin import store
-from napkin.engine import read
-from napkin.engine.report import report
-from napkin.engine.timeline.record import key_of
+from napkin.engine import key_of, read, report
 from napkin.model.compile import compile_text
 from napkin.program.artifact import load, value_of
 from napkin.program.canonical import value_bytes

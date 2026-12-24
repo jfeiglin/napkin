@@ -4,8 +4,8 @@ from dataclasses import replace
 
 import pytest
 
+from napkin.engine import Reader
 from napkin.engine.timeline import Plan
-from napkin.engine.timeline.record import Reader
 from napkin.model.compile import compile_text
 from napkin.program.record import Entry, History, Manifest, Piece, Record
 from tests.engine.band_contacts import band_preemptions, compared_fire_details, paired_fire_details

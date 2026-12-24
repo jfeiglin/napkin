@@ -24,9 +24,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, dumps, loads, methods_for, resume
-from napkin.engine.timeline.record import Reader
+from napkin.engine import LiveRun, Reader, dumps, loads, methods_for, read, resume, run
 from napkin.program.build import (
     BOOL,
     SINK,
@@ -454,7 +452,7 @@ def followed(program, configuration):
     process, and from the bytes of its checkpoint, each is the record bit for bit."""
     record = run(program, configuration)
     assert record.failure is None, record.failure.detail('message')
-    stopped = Run(Plan.of(program, configuration), (Breakpoint('watch.pause.step[0]'),))
+    stopped = LiveRun(program, configuration, (Breakpoint('watch.pause.step[0]'),))
     checkpoint = stopped.run()
     assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == 0.5
     assert_resume_parity(record, stopped.resume())
@@ -637,7 +635,7 @@ def test_a_run_resumes_through_the_join_of_a_flow_that_reads_members_that_change
     record = run_for(program, 5)
     assert values(record, program, 'look.seen', [2]) == pytest.approx(outflow_counted([2]), rel=1e-7)
     for stop, at in (('kick.go.step[0]', 1), ('look.pause.step[0]', 2)):
-        stopped = Run(Plan.of(program, configuration), (Breakpoint(stop),))
+        stopped = LiveRun(program, configuration, (Breakpoint(stop),))
         checkpoint = stopped.run()
         assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == at
         assert_resume_parity(record, stopped.resume())

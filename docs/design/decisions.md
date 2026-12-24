@@ -600,7 +600,7 @@ on the reference. [docs/engine/owners.md](../engine/owners.md) names the owner o
 
 **A lag before the run.** The owner, 2026-11-19. A reporting lag shows a value as a report gives it
 some hours later. A lag window that starts before 0 h has no history to read. The report gives
-`Unavailable` there, with the reason, and fills in nothing (`napkin/engine/report.py`). Before this
+`Unavailable` there, with the reason, and fills in nothing (`napkin/engine/reports.py`). Before this
 change, the report gave the value at 0 h, and the engine before the rewrite gave 0 ([D10](#d10)).
 
 ### Change 23

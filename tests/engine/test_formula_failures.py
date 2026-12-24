@@ -31,9 +31,7 @@ import pytest
 
 from napkin import store
 from napkin.core import ops
-from napkin.engine import read, run
-from napkin.engine.report import report
-from napkin.engine.timeline.record import Reader
+from napkin.engine import Reader, read, report, run
 from napkin.model.compile import compile_text
 from napkin.program.record import Key, Unavailable
 

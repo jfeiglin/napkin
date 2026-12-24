@@ -23,7 +23,6 @@ import pytest
 
 from napkin.engine import read
 from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.plan import MOVING_DECLARED
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -46,7 +45,7 @@ from napkin.program.build import (
     value,
     within,
 )
-from napkin.program.config import Configuration, Request
+from napkin.program.config import MOVING_DECLARED, Configuration, Request
 from napkin.program.record import Key
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}

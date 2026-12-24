@@ -35,9 +35,9 @@ from contextlib import suppress
 import pytest
 
 from napkin.core.errors import ExpressionError
-from napkin.engine.failures import SimulationError
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume, saved
-from napkin.engine.timeline import run as run_of
+from napkin.engine import LiveRun, SimulationError, dumps, loads, resume
+from napkin.engine import run as run_of
+from napkin.engine.timeline import Run, saved
 from napkin.engine.timeline.moment import Moment
 from napkin.engine.timeline.sparse import Sparse
 from napkin.program.build import (
@@ -413,7 +413,7 @@ def test_a_stop_at_each_stage_resumed_in_place_and_from_its_file_is_the_run_that
     stages = [entry.part for entry in straight.trace if entry.kind == 'commit']
     assert stages
     for stage in stages:
-        stopped = Run(Plan.of(made, configuration), (Breakpoint(stage),))
+        stopped = LiveRun(made, configuration, (Breakpoint(stage),))
         checkpoint = stopped.run()
         assert isinstance(checkpoint, Checkpoint), stage
         in_place = stopped.resume()

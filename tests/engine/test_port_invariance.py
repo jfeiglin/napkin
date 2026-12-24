@@ -8,7 +8,8 @@ from itertools import zip_longest
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads, read, resume
+from napkin.engine import dumps, loads, read, resume, run
+from napkin.engine.timeline import Plan, Run
 from napkin.program.artifact import loads as load_artifact
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
@@ -415,7 +416,7 @@ def check_invariants(seed):
     inside its bounds and conserved to roundoff, each actual rate inside its capacity, and each served
     fraction in [0, 1]."""
     original = text_program(Case.of(seed), Spelling())
-    record = Run(Plan.of(original.program, CONFIG)).run()
+    record = run(original.program, CONFIG)
     assert invariants(original, record, CONFIG.numerics) == []
 
 

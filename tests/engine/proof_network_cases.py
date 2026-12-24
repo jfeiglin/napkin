@@ -5,9 +5,7 @@ from hashlib import sha256
 from math import isclose
 from random import Random
 
-from napkin.engine import run
-from napkin.engine.report import report
-from napkin.engine.timeline.record import key_of
+from napkin.engine import key_of, report, run
 from napkin.model.compile import compile_text
 from napkin.program.artifact import loads
 from napkin.program.proofs import Proofs

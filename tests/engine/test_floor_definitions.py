@@ -6,7 +6,7 @@ floors do not take it, and it leaves."""
 
 import pytest
 
-from napkin.engine.failures import Outside
+from napkin.engine import Outside
 from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.floors import Floors
 from napkin.model.compile import compile_text

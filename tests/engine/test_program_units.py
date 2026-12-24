@@ -39,12 +39,11 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 
-from napkin.engine import read, sharing
+from napkin.engine import read, run, sharing
 from napkin.engine.solve import highs
 from napkin.engine.solve.failures import SolveFailure
 from napkin.engine.solve.kept import Kept
 from napkin.engine.solve.scaled import dropped
-from napkin.engine.timeline import Plan, Run
 from napkin.program.build import SINK, SOURCE, Builder, call, flow, formula, legs, q, t, this, value
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key
@@ -90,7 +89,7 @@ def test_a_half_life_outflow_beside_an_empty_shelf_runs_through_every_scale(monk
         ),
     )
     program = b.finish()
-    record = Run(Plan.of(program, Configuration(Request(hours)))).run()
+    record = run(program, Configuration(Request(hours)))
     assert record.failure is None, record.failure.detail('message')
     times = [0.0, 0.1, 0.25, 0.5, hours]
     (served,) = read(record, program, [Key('shop', ('use', 'served_fraction'))], times)
@@ -127,7 +126,7 @@ def test_a_flow_that_moves_dollars_and_a_rare_item_shares_the_items_as_the_oracl
     general(monkeypatch)
     program = shop()
     configuration = Configuration(Request(2.0))
-    record = Run(Plan.of(program, configuration)).run()
+    record = run(program, configuration)
     assert record.failure is None, record.failure.detail('message')
     keys = [
         Key('shop', ('buy', 'served_fraction')),
@@ -208,7 +207,7 @@ def test_a_small_term_holds_its_claim_at_the_level_of_its_row(leg, monkeypatch):
     run stopped by name), and did not hold buy's claim at its level at 2e-9 and 1e-7 (change 45)."""
     general(monkeypatch)
     program = items(leg)
-    record = Run(Plan.of(program, Configuration(Request(1)))).run()
+    record = run(program, Configuration(Request(1)))
     assert record.failure is None, record.failure.detail('message')
     (buy,) = read(record, program, [Key('shop', ('buy', 'served_fraction'))], [0.5])
     assert buy.values[0] == pytest.approx(1 / (100 + leg), rel=1e-9)

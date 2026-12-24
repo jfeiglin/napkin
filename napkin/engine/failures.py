@@ -180,7 +180,7 @@ class SimulationError(RuntimeError):
 
     def __reduce__(self):
         """A failure goes through pickle with its kind and the rest of its state (a run in a process
-        of a pool, `study._pool`)."""
+        of a pool, `studies._pool`)."""
         return partial(SimulationError, kind=self.kind), (str(self),), self.__dict__
 
 
@@ -206,7 +206,7 @@ class InternalFault(Exception):
 
     def __reduce__(self):
         """A fault goes through pickle with the rest of its state (a run in a process of a pool,
-        `study._pool`)."""
+        `studies._pool`)."""
         return InternalFault, (str(self),), self.__dict__
 
 

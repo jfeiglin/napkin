@@ -1,4 +1,4 @@
-"""The report of a run (`napkin/engine/report.py`): the values that a caller selects at the times that it
+"""The report of a run (`napkin/engine/reports.py`): the values that a caller selects at the times that it
 selects (D10), each with its unit and its label; status displays; reporting lags and their proof; the
 evidence trail; the near-ties of the run; and a run that stopped. It ports the old reporting, timeline
 report, evidence trail, run evidence, paused result and output category tests onto the record. Every
@@ -16,8 +16,7 @@ from dataclasses import asdict, replace
 import pytest
 
 from napkin.core.errors import digits
-from napkin.engine import run
-from napkin.engine.report import Lag, Shown, report
+from napkin.engine import Lag, Shown, report, run
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, InputValue, Numerics, Request

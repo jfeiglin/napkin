@@ -324,7 +324,12 @@ GUARDS = {
     'napkin/program/solvers.py': SOLVERS,
     # The engine: its studies, reports and estimators.
     'napkin/engine/*.py': ENGINE,
-    'napkin/engine/__init__.py': ['tests/architecture/test_exports.py', 'tests/test_api.py'],
+    'napkin/engine/__init__.py': [
+        'tests/architecture/test_exports.py',
+        'tests/architecture/test_door.py',
+        'tests/engine/test_engine_choice.py',
+        'tests/test_api.py',
+    ],
     'napkin/engine/allocation.py': [
         'tests/engine/test_allocation_bound_band.py',
         'tests/engine/test_valve_allocation.py',
@@ -391,7 +396,7 @@ GUARDS = {
         'tests/reference/test_switch_band.py',
         'tests/commands/test_contract.py',
     ],
-    'napkin/engine/report.py': [
+    'napkin/engine/reports.py': [
         'tests/engine/test_shared_history_pieces.py',
         'tests/commands/test_run_report.py',
         'tests/acceptance/test_rules_across_paths.py',
@@ -446,7 +451,7 @@ GUARDS = {
         'tests/engine/test_rate_guard.py',
         'tests/engine/test_solver_guard.py',
     ],
-    'napkin/engine/study.py': [
+    'napkin/engine/studies.py': [
         'tests/test_spread.py',
         'tests/architecture/test_hooks.py',
         'tests/publish/test_identity.py',

@@ -3,7 +3,7 @@
 import pytest
 
 from napkin.commands.run import Offered
-from napkin.engine.timeline import Plan, Run, dumps, loads, read
+from napkin.engine import LiveRun, dumps, loads, read, run
 from napkin.model.compile import compile_text
 from napkin.program import artifact
 from napkin.program.checkpoint import Breakpoint, Checkpoint
@@ -41,7 +41,7 @@ yard.adjust.start()
 """,
         UNITS,
     )
-    machine = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.adjust.step[0]'),))
+    machine = LiveRun(model.program, model.configuration, (Breakpoint('yard.adjust.step[0]'),))
     paused = machine.run()
     assert isinstance(paused, Checkpoint)
     final = machine.resume()
@@ -90,7 +90,7 @@ yard.launch.start()
 """,
         UNITS,
     )
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     assert record.failure is None, record.failure
     program = artifact.loads(model.artifact().data()).program
     offered = Offered(record, program)
@@ -129,7 +129,7 @@ yard:
 """,
         UNITS,
     )
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     assert record.failure is None and not record.entries('start')
     paths = ['north.water.external', 'yard.credits.external', 'yard.spent.external']
     assert [row.values for row in read(record, model.program, paths, [0, 1])] == [(0, 0)] * 3
@@ -150,10 +150,10 @@ yard.visit.start()
 """,
         UNITS,
     )
-    live = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.visit.step[0]'),))
+    live = LiveRun(model.program, model.configuration, (Breakpoint('yard.visit.step[0]'),))
     assert isinstance(live.run(), Checkpoint)
     edited = live.edit('yard.visit#0.remembered', 5)
-    restored = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(edited)))
+    restored = LiveRun.restored(model.program, loads(dumps(edited)))
     for machine in (live, restored):
         record = machine.resume()
         assert record.failure is None and len(record.entries('finish')) == 1

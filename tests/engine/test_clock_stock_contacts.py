@@ -4,7 +4,8 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import dumps, loads, resume
+from napkin.engine.timeline import Plan, Run
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Key
 from tests.engine.resume_parity import assert_resume_parity
@@ -67,5 +68,4 @@ yard.clock.start()
     assert run.level('yard.second', run.now) == pytest.approx(7 - steady, rel=0, abs=1e-13)
     if route:
         assert way.transferred('yard.link.backward', run.now) == 0
-    again = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(checkpoint)))
-    assert_resume_parity(run.resume(), again.resume())
+    assert_resume_parity(run.resume(), resume(model.program, loads(dumps(checkpoint))))

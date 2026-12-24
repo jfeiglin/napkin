@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from napkin.engine import read
+from napkin.engine import read, run
 from napkin.engine.timeline import Plan, Run, sparse
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
@@ -152,8 +152,7 @@ plant:
 """,
         UNITS,
     )
-    machine = Run(Plan.of(model.program, replace(model.configuration, method='moving_declared')))
-    record = machine.run()
+    record = run(model.program, replace(model.configuration, method='moving_declared'))
     assert record.failure is None
     times = (0, 0.5, 1, 1.5, 2)
     (rate,) = read(record, model.program, ['plant.meter.actual_rate'], times)

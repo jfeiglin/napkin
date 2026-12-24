@@ -14,8 +14,7 @@ import numpy as np
 import pytest
 
 from napkin.core import expr as nodes
-from napkin.engine import read, run
-from napkin.engine.failures import SimulationError
+from napkin.engine import SimulationError, read, run
 from napkin.engine.surfaces import (
     PART_SIZE,
     REPEL,

@@ -5,7 +5,7 @@ from fractions import Fraction
 from random import Random
 from traceback import format_exc
 
-from napkin.engine.timeline import read, run
+from napkin.engine import read, run
 from napkin.model.compile import compile_text
 from napkin.model.language.problems import LanguageError
 from napkin.program.build import Builder, after, event, param, q, start, value

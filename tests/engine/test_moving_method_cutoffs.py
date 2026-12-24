@@ -6,9 +6,8 @@ from dataclasses import replace
 import pytest
 
 from napkin.core import expr
-from napkin.engine import read
-from napkin.engine.failures import InternalFault
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import InternalFault, dumps, loads, read
+from napkin.engine.timeline import Plan, Run
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_threshold_transfer_placement import use_method
