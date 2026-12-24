@@ -27,10 +27,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.report import report
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
-from napkin.engine.timeline.plan import MOVING_DECLARED
+from napkin.engine import LiveRun, dumps, loads, read, report, resume, run
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SINK,
@@ -53,7 +50,7 @@ from napkin.program.build import (
     value,
 )
 from napkin.program.checkpoint import Breakpoint, Checkpoint
-from napkin.program.config import Configuration, Request
+from napkin.program.config import MOVING_DECLARED, Configuration, Request
 from napkin.program.record import Key
 from tests.engine.test_a_moment_keeps_the_side_of_a_switch import (
     FALLING,
@@ -320,7 +317,7 @@ def test_the_record_of_a_rate_after_a_resume_inside_the_band_gives_the_reads_of_
     if stops:
         stages['tank.fill.step[0]'] = stage_at(side)
     for stage, at in stages.items():
-        machine = Run(Plan.of(program, configuration), (Breakpoint(stage),))
+        machine = LiveRun(program, configuration, (Breakpoint(stage),))
         stopped = machine.run()
         assert isinstance(stopped, Checkpoint)
         assert stopped.stop.t == float(at)
@@ -375,7 +372,7 @@ def test_the_record_of_a_request_that_a_moving_solver_reads_gives_the_side_that_
     assert failure is None
     for at, expected in zip(TIMES, answer, strict=True):
         assert value_at(oracle, program, request, at) == value_at(oracle, program, rate, at) == expected
-    machine = Run(Plan.of(program, configuration), (Breakpoint('ops.look.step[0]'),))
+    machine = LiveRun(program, configuration, (Breakpoint('ops.look.step[0]'),))
     stopped = machine.run()
     assert isinstance(stopped, Checkpoint)
     assert stopped.stop.t == float(stage_at(side))

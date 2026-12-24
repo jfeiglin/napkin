@@ -3,7 +3,8 @@
 import pytest
 
 from napkin.core.fold import walked
-from napkin.engine.failures import InternalFault, Pending, SimulationError
+from napkin.engine import InternalFault, SimulationError
+from napkin.engine.failures import Pending
 from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.former import Columns
 from napkin.engine.timeline.reads import Dependencies

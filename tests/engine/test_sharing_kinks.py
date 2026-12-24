@@ -10,7 +10,8 @@ from math import isclose
 import numpy as np
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads, read
+from napkin.engine import LiveRun, dumps, loads, read, run
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
@@ -113,7 +114,7 @@ def test_the_rates_around_a_kink_of_the_sharing_are_their_closed_forms(probe):
     source, kink, exact = PROBES[probe]
     model = compile_text(source, UNITS)
     horizon = float(model.configuration.request.horizon)
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     assert record.failure is None and record.end == horizon
     times = sorted(t for t in {float(kink + F(d)) for d in AROUND} if t <= horizon)
     assert_closed_form(record, model.program, exact, times)
@@ -163,7 +164,7 @@ def test_a_limit_that_the_rates_meet_for_hours_ends_no_step(source, exact):
     step and none inside one (the band rule), so the run takes a few long steps, with no chattering, and
     the rates are their closed forms."""
     model = compile_text(source, UNITS)
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     assert record.failure is None and record.end == 10.0
     assert_closed_form(record, model.program, exact, [k / 4 for k in range(41)])
     assert all(len(record.history(key).pieces) <= 12 for key in exact(F(0)))
@@ -252,11 +253,11 @@ def test_a_run_that_resumes_at_a_moment_near_a_kink_is_the_run_that_did_not_stop
     (docs/design/decisions.md, change 39), and the rates around the kink are their closed forms."""
     source, kink, exact = PROBES[probe]
     model = compile_text(source + BELL.format(at=repr(float(kink) + offset)), UNITS)
-    straight = Run(Plan.of(model.program, model.configuration)).run()
-    live = Run(Plan.of(model.program, model.configuration), (Breakpoint('bell.ring.step[0]'),))
+    straight = run(model.program, model.configuration)
+    live = LiveRun(model.program, model.configuration, (Breakpoint('bell.ring.step[0]'),))
     stop = live.run()
     assert stop.stop is not None
-    again = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(stop)))
+    again = LiveRun.restored(model.program, loads(dumps(stop)))
     for resumed in (live.resume(), again.resume()):
         assert_resume_parity(straight, resumed)
     assert_closed_form(straight, model.program, exact, sorted(float(kink + F(d)) for d in AROUND))

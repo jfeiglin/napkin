@@ -27,8 +27,9 @@ its digest and the saved state as text (`_checkpoint`). A checkpoint holds the h
 code (`Checkpoint.engine`), which every edit of the engine changes: the capture checks that the hash is
 the one of the code that made it, and keeps the checkpoint with that field blanked. A capture of this
 version holds `capture: 2`, and the comparisons read no other (`_load`). A `baseline` runs this file in
-the tree of its commit, so the commit has the checkpoint file of canonical bytes and the one digest of
-the engine, as each commit of this version has.
+the tree of its commit, so the commit has the checkpoint file of canonical bytes, the one digest of the
+engine, and the names of the door of the engine that this file reads (`napkin/engine/__init__.py`). A commit
+from before the door gives a capture of this version with its own `tools.verify capture`, run in its tree.
 
 A capture also holds **the readings** of the record and of the resumed record: what `read` gives of each
 value that the record lists (`commands.run.held`), at up to 64 of its check times and 65 even times. A
@@ -337,8 +338,7 @@ def _configuration(model, case, keys):
 
 def _keys(model, case):
     from napkin.commands.run import named
-    from napkin.engine import run
-    from napkin.engine.timeline.record import key_of
+    from napkin.engine import key_of, run
 
     if not case.keys:
         return ()
@@ -417,8 +417,7 @@ def _readings(model, record):
     """What `read` gives of every value that the record lists (`held`) at up to 64 of its check times
     and 65 even times: what a change of what a record stores must keep."""
     from napkin.commands.run import held
-    from napkin.engine import read
-    from napkin.engine.timeline.plan import name_of
+    from napkin.engine import name_of, read
 
     end = float(record.end)
     checks = [float(t) for t in (record.manifest.check_times or ()) if float(t) <= end]
@@ -437,22 +436,20 @@ def _readings(model, record):
         'worked_out': sorted(
             name
             for name in {*paths, *(name_of(history.key) for history in record.histories)}
-            if name in reader.plan.values and reader.evaluates(name)
+            if reader.evaluates(name)
         ),
     }
 
 
 def _reader(record, program):
     """The reader of a record, which every read of it shares (`Reader.of`)."""
-    from napkin.engine.timeline.record import Reader
+    from napkin.engine import Reader
 
     return Reader.of(record, program)
 
 
 def capture_one(case):
-    from napkin.engine import run
-    from napkin.engine.digest import engine_digest
-    from napkin.engine.timeline import dumps, loads
+    from napkin.engine import dumps, engine_digest, loads, run
     from napkin.program.checkpoint import Breakpoint
     from napkin.session import Session
 
@@ -621,7 +618,7 @@ def _scale(reader, key, scales):
 
 def _stocks(record, program):
     """(history, declaration) of each stored number that the record holds."""
-    from napkin.engine.timeline.record import declaration
+    from napkin.engine import declaration
     from napkin.program import parts
 
     for history in record.histories:
@@ -821,7 +818,7 @@ def _times(reader, keys, end, crossing):
 def _limits(program, reader, factor, crossing, end):
     """{'capacities': ..., 'requests': ...}: (key, time, what) where an actual rate is more than its
     capacity by more than the band, or a served fraction is out of [0, 1]."""
-    from napkin.engine.timeline.record import declaration
+    from napkin.engine import declaration
     from napkin.program import parts
     from napkin.program.record import Key
 
@@ -1287,10 +1284,12 @@ def digests():
     folders of `scenarios/` and `conftest.py`), the tools (`tools/`), and the other files (the models,
     the documents and the settings, which the tests read too). `combined` covers them all: a tier
     whose combined digest is the one of its last pass has nothing new to test."""
-    from napkin.engine.digest import PACKAGE, digest_of, engine_digest
+    import napkin
+    from napkin.engine import digest_of, engine_digest
 
-    if PACKAGE != ROOT / 'napkin':
-        raise SystemExit(f'the engine of {PACKAGE} is not the one of this checkout: set PYTHONPATH to {ROOT}')
+    package = Path(napkin.__file__).resolve().parent
+    if package != ROOT / 'napkin':
+        raise SystemExit(f'the engine of {package} is not the one of this checkout: set PYTHONPATH to {ROOT}')
     command = ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z']
     listed = subprocess.run(command, cwd=ROOT, capture_output=True, check=True).stdout.decode().split('\0')
     parts = {'package': [], 'tests': [], 'tools': [], 'other': []}

@@ -6,7 +6,8 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads, read
+from napkin.engine import dumps, loads, read, run
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.declared import DeclaredWay
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
@@ -149,11 +150,11 @@ yard.inspect.start()
     stop = machine.run()
     assert isinstance(stop, Checkpoint) and stop.stop.t == 1
     restored = Run.restored(Plan.of(program, config), loads(dumps(stop)))
-    for run in (machine, restored):
-        way = run.ways.instance_of('yard.stock')
+    for each in (machine, restored):
+        way = each.ways.instance_of('yard.stock')
         assert way.method == ('moving_declared' if moving else 'declared')
-        assert run.level('yard.stock', 1) == 0
-        record = run.resume()
+        assert each.level('yard.stock', 1) == 0
+        record = each.resume()
         assert record.end == 2 and record.failure is None
         incoming = way.transferred('yard.feed', 2)
         outgoing = way.transferred('yard.drain', 2)
@@ -161,7 +162,7 @@ yard.inspect.start()
         assert float(outgoing) == float(2 * output_rate)
         # The held stock keeps its level: the net of both legs, which the reference interpreter posts to
         # it, is the residue of its steps (docs/design/decisions.md, change 37).
-        assert run.level('yard.stock', 2) == 0
+        assert each.level('yard.stock', 2) == 0
         residue = dict(record.manifest.residues)['yard.stock']
         assert residue == pytest.approx(-float(2 * unit), rel=1e-3, abs=0)
         stock, feed, drain = read(
@@ -218,7 +219,7 @@ yard:
         request = 1 L/h
 """
     model = use_method(text, method, 'tap')
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     assert record.failure is None and record.end == 1
     (stock,) = read(record, model.program, ['yard.stock'], [0.25, 0.5, 0.75, 1])
     assert stock.values == pytest.approx([0, 0, 1 / 16, 1 / 4], rel=0, abs=1e-9)
@@ -250,7 +251,7 @@ owner:
 """,
         {'L': {'volume': 1}, 'h': {'time': 1}},
     )
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     assert record.failure is None
     trickle, big = read(record, model.program, ['yard.trickle.actual_rate', 'yard.big.actual_rate'], [0, 1])
     assert trickle.values == (0, 0) and big.values == pytest.approx((1, 1))

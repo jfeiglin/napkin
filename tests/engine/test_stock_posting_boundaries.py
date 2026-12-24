@@ -9,7 +9,9 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads, read, resume
+from napkin.engine import LiveRun, dumps, loads, read, resume, run
+from napkin.engine import run as engine_run
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.record import Key
@@ -43,7 +45,7 @@ def test_a_stock_increment_then_decrement_keeps_the_carried_remainder():
         'move this.tank from this.tank to this.refund',
     ]
     model = compile_text(STOCK.replace('BODY', '\n            '.join(actions)), UNITS)
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     assert record.failure is None, record.failure
     assert [row.values for row in read(record, model.program, ['yard.tank', 'yard.refund'], [1])] == [
         (0,),
@@ -55,7 +57,7 @@ def test_a_stock_increment_then_decrement_keeps_the_carried_remainder():
 @pytest.mark.parametrize('stop', ['yard.adjust.step[1]', 'yard.adjust.step[1].do[0]'])
 def test_checkpoint_edit_books_its_difference_from_the_physical_balance(replacement, stop):
     model = compile_text(STOCK.replace('BODY', 'this.bulk = 1 L'), UNITS)
-    live = Run(Plan.of(model.program, model.configuration), (Breakpoint(stop),))
+    live = LiveRun(model.program, model.configuration, (Breakpoint(stop),))
     live.run()
     checkpoint = live.edit('yard.tank', replacement)
     saved = dumps(checkpoint)
@@ -123,8 +125,7 @@ plant.inspect.start()
     stops = (Breakpoint('plant.inspect.step[0].do[0]'),) if cutoff == 'checkpoint' else ()
 
     def observe(request):
-        run = Run(Plan.of(model.program, replace(model.configuration, request=request)), stops)
-        result = run.run()
+        result = engine_run(model.program, replace(model.configuration, request=request), stops)
         return loads(dumps(result)).record if cutoff == 'checkpoint' else result
 
     record = observe(request)
@@ -156,7 +157,7 @@ plant.inspect.start()
         UNITS,
     )
     config = replace(model.configuration, method='sparse')
-    live = Run(Plan.of(model.program, config), (Breakpoint('plant.inspect.step[1]'),))
+    live = LiveRun(model.program, config, (Breakpoint('plant.inspect.step[1]'),))
     checkpoint = loads(dumps(live.run()))
     assert checkpoint.stop.t == 0.5
     early = [0, 0.1, 0.2]
@@ -187,8 +188,8 @@ plant.inspect.start()
         UNITS,
     )
     config = model.configuration
-    early = Run(Plan.of(model.program, replace(config, request=replace(config.request, horizon=0.25)))).run()
-    whole = Run(Plan.of(model.program, config)).run()
+    early = run(model.program, replace(config, request=replace(config.request, horizon=0.25)))
+    whole = run(model.program, config)
     assert early.failure is whole.failure is None
     # The record keeps no history of `watched` (a formula in each definition): its reader gives 2 L,
     # then the pool, 2.25 L at 1 h.
@@ -214,7 +215,7 @@ yard.mark.start()
         UNITS,
     )
     stops = tuple(Breakpoint(f'yard.mark.step[{k}]') for k in range(2))
-    machine = Run(Plan.of(model.program, model.configuration), stops)
+    machine = LiveRun(model.program, model.configuration, stops)
     machine.run()
     # 10**16 + 2 L and 2 L: floats that hold the small net transfer of the two edits.
     machine.edit('yard.tank', Fraction(10**16 + 2))

@@ -565,7 +565,7 @@ To edit a run and resume it:
 
 ```python
 import napkin
-from napkin.engine.timeline import dumps, loads, resume, run
+from napkin.engine import dumps, loads, resume, run
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.record import Key
 
@@ -626,7 +626,7 @@ bit for bit.
 
 ## Studies
 
-A study runs one program under several configurations (`napkin/engine/study.py`). A Monte Carlo study
+A study runs one program under several configurations (`napkin/engine/studies.py`). A Monte Carlo study
 (`napkin.monte_carlo`, `napkin/engine/uncertainty.py`) does these steps:
 
 1. It runs the configuration in `median` mode. A central run that stops refuses the study.

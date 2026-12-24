@@ -21,8 +21,7 @@ from itertools import pairwise
 
 import pytest
 
-from napkin.engine.report import Lag, report
-from napkin.engine.timeline import Plan, Run, read, run
+from napkin.engine import Lag, LiveRun, read, report, run
 from napkin.program.build import (
     BOOL,
     SOURCE,
@@ -64,7 +63,7 @@ SEEDS = range(40)
 def edited(program, configuration, breakpoints=(), edits=()):
     """The record of a run stopped at each hit of `breakpoints`, edited there by `edits` (target,
     value) at the first stop, and resumed to its end."""
-    made = Run(Plan.of(program, configuration), breakpoints)
+    made = LiveRun(program, configuration, breakpoints)
     found = made.run()
     first = True
     while isinstance(found, Checkpoint):

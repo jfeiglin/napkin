@@ -34,8 +34,8 @@ import pytest
 from scipy.integrate._ivp.radau import TI_REAL
 
 from napkin.core.errors import ExpressionError
-from napkin.engine import read
-from napkin.engine.timeline import Plan, Run, dumps, loads, sparse
+from napkin.engine import dumps, loads, read, resume, run
+from napkin.engine.timeline import Run, sparse
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -94,7 +94,7 @@ def values(record, made, path, *times):
 @pytest.mark.parametrize('switch', [True, False], ids=['sampled', 'composed'])
 def test_the_run_stops_at_the_time_from_which_the_rate_has_no_value(switch):
     made = program(switch)
-    record = Run(Plan.of(made, Configuration(Request(HORIZON)))).run()
+    record = run(made, Configuration(Request(HORIZON)))
     failure = record.failure
     assert failure is not None and failure.kind == 'failure'
     assert failure.detail('kind') == 'evaluation'
@@ -106,7 +106,7 @@ def test_the_run_stops_at_the_time_from_which_the_rate_has_no_value(switch):
 @pytest.mark.parametrize('switch', [True, False], ids=['sampled', 'composed'])
 def test_the_record_holds_each_value_to_the_stop_and_none_after_it(switch):
     made = program(switch)
-    record = Run(Plan.of(made, Configuration(Request(HORIZON)))).run()
+    record = run(made, Configuration(Request(HORIZON)))
     before = (0.5, 3.0, 6.5, 6.9, 6.93)
     level = [math.exp(-RATE * t) for t in before]
     assert values(record, made, 'm.a', *before) == pytest.approx(level, rel=1e-6)
@@ -142,7 +142,7 @@ def test_a_moment_after_that_time_is_not_where_the_run_stops(switch):
             when(t >= q(10, 'h'), start(this.double), reset=reset_when(False)),
         ),
     )
-    record = Run(Plan.of(b.finish(), Configuration(Request(HORIZON)))).run()
+    record = run(b.finish(), Configuration(Request(HORIZON)))
     assert record.failure is not None and record.failure.detail('kind') == 'evaluation'
     assert record.failure.t == pytest.approx(STOP, abs=1e-8)
 
@@ -169,7 +169,7 @@ def test_the_span_before_the_failed_sample_is_fitted_once(monkeypatch):
 
     monkeypatch.setattr(sparse, 'fitted', counted)
     made = program(switch=True)
-    record = Run(Plan.of(made, Configuration(Request(HORIZON)))).run()
+    record = run(made, Configuration(Request(HORIZON)))
     assert record.failure is not None
     assert not failed and complete[0][0] == pytest.approx(SWITCH, abs=1e-8)
     assert complete[-1][1] == record.failure.t
@@ -249,7 +249,7 @@ def test_a_rate_that_has_no_value_after_the_last_sample_of_its_step_stops_the_ru
         HORIZON,
         late=6.95,
     )
-    record = Run(Plan.of(made, configuration)).run()
+    record = run(made, configuration)
     assert record.failure is not None and record.failure.detail('kind') == 'evaluation'
     assert record.failure.t == pytest.approx(STOP, abs=1e-8)
     assert all(
@@ -264,7 +264,7 @@ def test_a_side_that_has_no_value_before_its_switch_stops_the_run():
         lambda x: ifelse(this.a > q(0.4999, 'L'), q(1, 'L/h') * (2 + sqrt(x) * sqrt(x)), q(0.25, 'L/h')),
         HORIZON,
     )
-    record = Run(Plan.of(made, configuration)).run()
+    record = run(made, configuration)
     assert record.failure is not None and record.failure.detail('kind') == 'evaluation'
     assert record.failure.t == pytest.approx(STOP, abs=1e-8)
 
@@ -273,7 +273,7 @@ def test_a_root_that_its_switch_guards_completes():
     """The switch leaves the root where `a` comes to 0.5 L, the time from which it has no value: the
     side that the contact of the step ends has a value up to that contact, and the run completes."""
     made, configuration = ticking(guarded, HORIZON)
-    record = Run(Plan.of(made, configuration)).run()
+    record = run(made, configuration)
     assert record.failure is None
     rates = [math.sqrt(math.exp(-RATE * at) - 0.5) for at in (1.0, 6.0)]
     assert values(record, made, 'm.leak.actual_rate', 1.0, 6.0) == pytest.approx(rates, rel=1e-6)
@@ -285,7 +285,7 @@ def test_a_level_that_grows_toward_the_largest_float_stops_the_run():
     its three nodes, each the level here, by `TI_REAL`. That is before `GROWN`, where the level itself
     does. The steps shrink there without an end. The record has nothing after the stop."""
     made, configuration = growing()
-    record = Run(Plan.of(made, configuration)).run()
+    record = run(made, configuration)
     assert record.failure is not None and record.failure.detail('kind') == 'chattering'
     assert GROWN - math.log(sum(abs(TI_REAL))) < record.failure.t < GROWN
     assert record.end == record.failure.t
@@ -312,11 +312,11 @@ def test_a_run_resumed_before_the_stop_is_the_straight_run(case):
     resumed from its file, gives the record of the straight run, bit for bit: the read at the end of
     each step and the stages that read the rate follow the instances that the restore made."""
     made, configuration = CASES[case]()
-    straight = Run(Plan.of(made, configuration)).run()
+    straight = run(made, configuration)
     for k in range(2):
-        stop = Run(Plan.of(made, configuration), (Breakpoint(f'm.tick.step[{k}]'),)).run()
+        stop = run(made, configuration, (Breakpoint(f'm.tick.step[{k}]'),))
         assert isinstance(stop, Checkpoint)
-        resumed = Run.restored(Plan.of(made, configuration), loads(dumps(stop))).resume()
+        resumed = resume(made, loads(dumps(stop)))
         assert value_bytes(resumed) == value_bytes(straight)
 
 
@@ -345,7 +345,7 @@ def guarded_stage(at, reads):
 def contact():
     """The time at which the run places the switch of `guarded`: `STOP`, but for the error of `a`."""
     made, configuration = ticking(guarded, HORIZON)
-    pieces = Run(Plan.of(made, configuration)).run().history(Key('m', ('leak', 'actual_rate'))).pieces
+    pieces = run(made, configuration).history(Key('m', ('leak', 'actual_rate'))).pieces
     at = next(piece.t for piece in pieces if piece.value == 0)
     assert at == pytest.approx(STOP, abs=1e-8)
     return at
@@ -364,16 +364,16 @@ def test_a_stage_at_a_guarded_switch_reads_the_failure_that_the_arrival_holds(la
     the record of the straight run: the checkpoint keeps what the publication holds."""
     at = contact() + late
     made, configuration = guarded_stage(at, reads)
-    straight = Run(Plan.of(made, configuration)).run()
+    straight = run(made, configuration)
     if reads:
         assert straight.failure is not None and straight.failure.detail('kind') == 'evaluation'
         assert straight.failure.t == at
     else:
         assert straight.failure is None
         assert list(values(straight, made, 'm.leak.actual_rate', at + 1, HORIZON - 1)) == [0.0, 0.0]
-    stop = Run(Plan.of(made, configuration), (Breakpoint('m.tick.step[0]'),)).run()
+    stop = run(made, configuration, (Breakpoint('m.tick.step[0]'),))
     assert isinstance(stop, Checkpoint) and stop.stop.t == at
-    resumed = Run.restored(Plan.of(made, configuration), loads(dumps(stop))).resume()
+    resumed = resume(made, loads(dumps(stop)))
     assert value_bytes(resumed) == value_bytes(straight)
 
 
@@ -382,7 +382,7 @@ def test_the_boundary_of_a_run_gives_a_record_where_the_commit_at_its_failure_fa
     own: the run gives the record of the first failure, which holds the failure alone (`run.alone`),
     not the second failure as an exception."""
     made, configuration = guarded_stage(contact() + 1e-12, reads=True)
-    first = Run(Plan.of(made, configuration)).run().failure
+    first = run(made, configuration).failure
     commit = Run.finish_arrival
 
     def failing(self):
@@ -391,5 +391,5 @@ def test_the_boundary_of_a_run_gives_a_record_where_the_commit_at_its_failure_fa
         return commit(self)
 
     monkeypatch.setattr(Run, 'finish_arrival', failing)
-    record = Run(Plan.of(made, configuration)).run()
+    record = run(made, configuration)
     assert record.failure == first and record.histories == ()

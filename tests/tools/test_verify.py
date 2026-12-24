@@ -12,9 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from napkin.engine import run
-from napkin.engine.digest import engine_digest
-from napkin.engine.timeline.record import key_of
+from napkin.engine import engine_digest, key_of, run
 from napkin.model.compile import compile_text
 from napkin.program.record import Curve, Piece
 from tools import verify

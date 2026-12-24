@@ -5,9 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine import read
-from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.record import requested
+from napkin.engine import LiveRun, read, requested
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Key
@@ -25,7 +23,7 @@ def recorded(model, names, *, budget=None, horizon=None, stop=()):
         horizon=request.horizon if horizon is None else horizon,
         pieces=request.pieces if budget is None else budget,
     )
-    run = Run(Plan.of(model.program, replace(model.configuration, request=request)), stop)
+    run = LiveRun(model.program, replace(model.configuration, request=request), stop)
     return run, run.run()
 
 

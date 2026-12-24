@@ -16,8 +16,7 @@ from dataclasses import replace
 import pytest
 from scipy import integrate, stats
 
-from napkin.engine import read, run
-from napkin.engine.failures import SimulationError
+from napkin.engine import SimulationError, read, run
 from napkin.engine.timeline.chance import described, numeric, outcome, uniform
 from napkin.expressions import UnitSystem
 from napkin.program import parts as p

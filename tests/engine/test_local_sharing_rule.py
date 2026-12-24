@@ -46,8 +46,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.engine import LiveRun, dumps, loads, read, resume, run
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -306,7 +305,7 @@ def engine_records(program, configuration, edit):
     resumed in place and from the checkpoint's saved state (what a fresh process loads)."""
     if edit is None:
         return [run(program, configuration)]
-    made = Run(Plan.of(program, configuration), (Breakpoint(LOOK),))
+    made = LiveRun(program, configuration, (Breakpoint(LOOK),))
     found = made.run()
     if not isinstance(found, Checkpoint):
         return [found]
@@ -546,7 +545,7 @@ def test_a_setup_that_breaks_a_ring_runs_and_a_ring_that_leaks_carries_nothing()
     engine, exact, failure, failed = both(program, Key('s1', ('water',)), [0, 1, 2, 4])
     assert failure is None and failed is None
     assert engine == [0, 0, 0, 0] and exact == [0, 0, 0, 0]
-    made = Run(Plan.of(program, Configuration(Request(HORIZON))), (Breakpoint('setup[0]'),))
+    made = LiveRun(program, Configuration(Request(HORIZON)), (Breakpoint('setup[0]'),))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint)
     for record in (made.resume(), resume(program, loads(dumps(stopped)))):
@@ -754,7 +753,7 @@ def test_a_stage_assigns_a_capacity_that_the_model_leaves_out(target, tmp_path):
     engine, exact, failure, failed = both(program, Key('s0', ('water',)), [1, 2, 4])
     assert failure is None and failed is None
     assert engine == pytest.approx([7, 6, 4], rel=1e-12) and exact == [7, 6, 4]
-    made = Run(Plan.of(program, Configuration(Request(HORIZON))), (Breakpoint('ops.change.step[0]'),))
+    made = LiveRun(program, Configuration(Request(HORIZON)), (Breakpoint('ops.change.step[0]'),))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint)
     for record in (made.resume(), resume(program, loads(dumps(stopped)))):

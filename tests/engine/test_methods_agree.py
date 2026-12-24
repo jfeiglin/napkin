@@ -34,8 +34,7 @@ from contextlib import suppress
 
 import pytest
 
-from napkin.engine import failures, read, run
-from napkin.engine.timeline.record import key_of
+from napkin.engine import failures, key_of, read, run
 from napkin.model.compile import compile_text
 from napkin.program.config import METHODS
 from tests.engine.differential import answer, disagreements, name_of, records, tolerance

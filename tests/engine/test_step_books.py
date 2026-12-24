@@ -24,11 +24,10 @@ import numpy as np
 import pytest
 from scipy.integrate import Radau
 
-from napkin.engine import read, run
+from napkin.engine import SimulationError, read, run
 from napkin.engine.continuous import loop
 from napkin.engine.continuous.scipy_adapter import C, newton_norm, newton_tolerance
 from napkin.engine.continuous.transfers import CollocationRates, radau_amount
-from napkin.engine.failures import SimulationError
 from napkin.engine.numerics import SUM_ROUNDOFF
 from napkin.model.compile import compile_text
 

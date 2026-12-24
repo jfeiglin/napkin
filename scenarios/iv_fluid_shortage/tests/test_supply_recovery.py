@@ -235,8 +235,7 @@ def test_credentials_are_revoked_on_a_confirmed_hold_or_the_scheduled_reset(rese
 
 
 def test_holding_an_empty_reserve_uses_its_accepted_balance():
-    from napkin.engine import edits_for
-    from napkin.engine.timeline import run
+    from napkin.engine import edits_for, run
     from scenarios.iv_fluid_shortage.tests.clinical_industrial_damage_support import model
 
     m = model()

@@ -24,8 +24,7 @@ import textwrap
 
 import pytest
 
-from napkin.engine.report import Lag, report
-from napkin.engine.timeline import Plan, Run
+from napkin.engine import Lag, LiveRun, report
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Key, Unavailable
@@ -128,7 +127,7 @@ def reported(text, path, edit):
     run straight on."""
     found = compile_text(text, UNITS)
     program, configuration = found.program, found.configuration
-    made = Run(Plan.of(program, configuration), (Breakpoint('crew.tick.step[0]'),) if edit else ())
+    made = LiveRun(program, configuration, (Breakpoint('crew.tick.step[0]'),) if edit else ())
     record = made.run()
     if edit is not None:
         assert isinstance(record, Checkpoint)

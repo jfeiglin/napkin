@@ -25,8 +25,9 @@ plan is made before the member of the parameter is known.
 
 import pytest
 
-from napkin.engine.failures import Outside
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import Outside, dumps, loads
+from napkin.engine import run as engine_run
+from napkin.engine.timeline import Plan
 from napkin.model.compile import compile_text
 from napkin.model.language.problems import LanguageError
 from napkin.program.checkpoint import Breakpoint
@@ -150,7 +151,7 @@ def program(flows, statements, member, delay):
 
 
 def run(model):
-    return Run(Plan.of(model.program, model.configuration), ()).run()
+    return engine_run(model.program, model.configuration, ())
 
 
 def levels_and_rates(record, model):

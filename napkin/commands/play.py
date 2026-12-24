@@ -130,7 +130,7 @@ def session_of(args, model, configuration, entry):
     """A new session at the breakpoints of `--break`, or the session that goes on from the checkpoint
     of `--from`. A breakpoint that the engine refuses (one in a trigger's body) is a UsageError; a
     part that it does not run, and a checkpoint that does not go on here, are a Failed."""
-    from ..engine.failures import Outside
+    from ..engine import Outside
     from ..program.checkpoint import CheckpointError
     from ..program.config import ConfigurationError
     from ..session import Session
@@ -161,7 +161,7 @@ def session_of(args, model, configuration, entry):
 
 def advanced(session, entry):
     """The session gone on to its next stop (its checkpoint) or to the end (None)."""
-    from ..engine.failures import SimulationError
+    from ..engine import SimulationError
 
     try:
         return session.advance()
@@ -171,10 +171,10 @@ def advanced(session, entry):
 
 def known(program, path):
     """Check that a path of `--value` names a value of the program as the reader checks it
-    (`napkin.engine.timeline.record.named`), else a UsageError with why: what the reader says where
+    (`napkin.engine.named`), else a UsageError with why: what the reader says where
     it says more than that the program has no such value, else the closest names of its members' and
     its root's values."""
-    from ..engine.timeline.record import key_of, named
+    from ..engine import key_of, named
 
     try:
         named(program, key_of(program, path))
@@ -353,7 +353,7 @@ def ended(model, args, session, configuration, paths, entry):
     as the record reads it (`unavailable` with the reason where it has none, as of an occurrence that
     never started), or every named value; then each edit that the run took. A run that failed raises
     Failed after its table."""
-    from ..engine.timeline.record import key_of, unit_of
+    from ..engine import key_of, unit_of
 
     record = session.record
     horizon = float(configuration.request.horizon)

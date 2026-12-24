@@ -4,8 +4,8 @@ from math import sqrt
 
 import pytest
 
-from napkin.engine import run
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.engine import dumps, loads, resume, run
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Numerics, Request

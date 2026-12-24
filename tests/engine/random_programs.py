@@ -32,7 +32,7 @@ import random
 from fractions import Fraction
 from typing import NamedTuple
 
-from napkin.engine.timeline.record import key_of
+from napkin.engine import key_of
 from napkin.model.compile import compile_text
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}

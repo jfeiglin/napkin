@@ -20,8 +20,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run
+from napkin.engine import LiveRun, read, run
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     Builder,
@@ -119,7 +118,7 @@ def test_an_edit_at_a_stop_outside_a_range_writes_it_in_its_unit(unit):
     its range [0 day, 2 day]` (on 2cd1751: `right.level = 72 ... [0, 48]`)."""
     name, number, high = ('water', 5, 4) if unit in VOLUMES else ('level', 3, 2)
     program_ = program(unit, after(q(1, 'h')))
-    made = Run(Plan.of(program_, Configuration(Request(2))), (Breakpoint('mover.shift.step[0]'),))
+    made = LiveRun(program_, Configuration(Request(2)), (Breakpoint('mover.shift.step[0]'),))
     made.run()
     with pytest.raises(CheckpointError) as refused:
         made.edit(Key('right', (name,)), number)

@@ -44,7 +44,7 @@ import pytest
 
 from napkin import store
 from napkin.core.errors import digits
-from napkin.engine.timeline import Plan, Run, dumps, read, run
+from napkin.engine import LiveRun, dumps, read, run
 from napkin.model.compile import compile_text
 from napkin.program.artifact import Artifact, value_of
 from napkin.program.checkpoint import Breakpoint, Checkpoint, CheckpointError
@@ -402,7 +402,7 @@ def guarded(go, write):
 
 FRESH = """
 import sys
-from napkin.engine.timeline import loads, resume
+from napkin.engine import loads, resume
 from napkin.program.artifact import load
 from napkin.program.canonical import value_bytes
 
@@ -436,7 +436,7 @@ def test_a_run_stopped_before_the_write_fails_by_name_when_it_resumes_three_ways
     assert straight.failure.t == (3 + 1e-10 if write == 'flow' else 3) and GUARDED_WRITES[write][
         1
     ] in message(straight)
-    made = Run(Plan.of(found.program, found.configuration), (STAGE,))
+    made = LiveRun(found.program, found.configuration, (STAGE,))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint) and stopped.stop.t == 3
     # An edit of the finished repair's value is refused by name, and changes nothing.
@@ -452,7 +452,7 @@ def test_an_edit_at_a_stop_that_enables_the_write_gives_the_failure_three_ways(w
     guard is read, the resumed run fails at 3 h by name, in place and in a fresh process."""
     found = guarded('false', write)
     assert run(found.program, found.configuration).failure is None
-    made = Run(Plan.of(found.program, found.configuration), (STAGE,))
+    made = LiveRun(found.program, found.configuration, (STAGE,))
     assert isinstance(made.run(), Checkpoint)
     edited = made.edit(Key('crew', ('go',)), True)
     fresh = in_a_fresh_process(found.program, edited, tmp_path)
@@ -473,7 +473,7 @@ def test_a_flow_opened_between_moments_fails_at_its_time_after_a_resume_three_wa
     assert straight.failure.t == pytest.approx(failure_time(case), abs=1e-8, rel=0) and re.search(
         carries(case), message(straight)
     )
-    made = Run(Plan.of(found.program, found.configuration), (Breakpoint('crew.tick.step[0]'),))
+    made = LiveRun(found.program, found.configuration, (Breakpoint('crew.tick.step[0]'),))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint) and stopped.stop.t == 2.5
     assert_resume_parity(straight, in_a_fresh_process(found.program, stopped, tmp_path))

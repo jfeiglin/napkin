@@ -298,7 +298,7 @@ def test_play_shows_and_edits_a_value_in_its_declared_unit(tmp_path, capsys, mon
 
 
 def test_play_checks_the_unrounded_edit_and_keeps_it_in_the_saved_checkpoint(tmp_path, capsys, monkeypatch):
-    from napkin.engine.timeline import read
+    from napkin.engine import read
     from napkin.model import load_scenario
     from napkin.session import Session
 

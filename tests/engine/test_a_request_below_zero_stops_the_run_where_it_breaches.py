@@ -39,7 +39,6 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read, run
-from napkin.engine.timeline.plan import MOVING_DECLARED
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SOURCE,
@@ -57,7 +56,7 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.config import Configuration, Request
+from napkin.program.config import MOVING_DECLARED, Configuration, Request
 from napkin.program.record import Key
 from tests.comparison_bands import band
 from tests.reference.from_program import run_of, values_at

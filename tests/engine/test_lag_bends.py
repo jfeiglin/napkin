@@ -3,8 +3,7 @@ points."""
 
 import pytest
 
-from napkin.engine import run
-from napkin.engine.timeline.record import Reader, key_of
+from napkin.engine import Reader, key_of, run
 from napkin.model.compile import compile_text
 from tests.engine.lag_bend_cases import check_lag_bends
 

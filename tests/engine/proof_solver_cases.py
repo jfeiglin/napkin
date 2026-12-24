@@ -5,9 +5,7 @@ from fractions import Fraction
 from hashlib import sha256
 from random import Random
 
-from napkin.engine import read, run
-from napkin.engine.report import report
-from napkin.engine.timeline.record import key_of
+from napkin.engine import key_of, read, report, run
 from napkin.model.compile import compile_text
 from napkin.program.artifact import loads
 from napkin.program.proofs import Proofs

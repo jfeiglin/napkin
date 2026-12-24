@@ -17,10 +17,9 @@ import textwrap
 
 import pytest
 
-from napkin.engine.report import Lag, report
-from napkin.engine.timeline import Plan, Run, dumps, loads, read, run
+from napkin.engine import Lag, LiveRun, Reader, dumps, loads, read, report, run
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.plan import DEFINED
-from napkin.engine.timeline.record import Reader
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SINK,
@@ -182,7 +181,7 @@ def test_an_edit_in_a_stage_whose_commit_fails_is_discarded_with_it():
     )
     b.setup(start(named('depot').order))
     program, configuration = b.finish(), Configuration(Request(3))
-    made = Run(Plan.of(program, configuration), (Breakpoint('depot.order.step[0].do[1]'),))
+    made = LiveRun(program, configuration, (Breakpoint('depot.order.step[0].do[1]'),))
     made.run()
     made.edit('depot.water', 10)
     record = made.resume()
@@ -379,7 +378,7 @@ def pouring():
 
 def edited(program, configuration, target, new):
     """The record of the run edited at its stop at 2 h: `target` takes `new` L."""
-    made = Run(Plan.of(program, configuration), (Breakpoint('tank.tick.step[0]'),))
+    made = LiveRun(program, configuration, (Breakpoint('tank.tick.step[0]'),))
     made.run()
     made.edit(target, new)
     return made.resume()

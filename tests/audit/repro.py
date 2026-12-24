@@ -5,8 +5,7 @@ names (`Configuration.method`)."""
 from dataclasses import replace
 from pathlib import Path
 
-from napkin.engine import read
-from napkin.engine.timeline import Plan, Run
+from napkin.engine import read, run
 from napkin.model.compile import compile_text
 
 MODELS = Path(__file__).parent / 'models'
@@ -27,7 +26,7 @@ def ran(name, method=None):
     `method`."""
     model = compiled(name)
     configuration = model.configuration if method is None else replace(model.configuration, method=method)
-    return model.program, Run(Plan.of(model.program, configuration)).run()
+    return model.program, run(model.program, configuration)
 
 
 def values(program, record, path, times):

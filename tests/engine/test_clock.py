@@ -34,7 +34,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.core.units import rational
-from napkin.engine.timeline import read, run
+from napkin.engine import read, run
 from napkin.program.build import (
     Builder,
     add,

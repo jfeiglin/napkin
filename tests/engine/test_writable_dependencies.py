@@ -5,12 +5,12 @@ from dataclasses import replace
 import pytest
 
 from napkin.core import expr as nodes
-from napkin.engine.report import Lag, report
-from napkin.engine.timeline import Plan, Run, dumps, loads, methods_for, read, resume, run
+from napkin.engine import Lag, LiveRun, dumps, loads, methods_for, read, report, resume, run
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.collections import Collection
-from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
+from napkin.program.config import DECLARED, LINES, MOVING_DECLARED, SPARSE
 from napkin.program.reach import reach
 from tests.engine.resume_parity import assert_resume_parity
 
@@ -53,7 +53,7 @@ def test_a_redefined_key_moves_the_step_of_a_rate(method):
     assert method in methods_for(model.program, model.configuration)['tank.fill']
     config = replace(model.configuration, method=method)
     straight = run(model.program, config)
-    live = Run(Plan.of(model.program, config), (Breakpoint('tank.shift.step[1]'),))
+    live = LiveRun(model.program, config, (Breakpoint('tank.shift.step[1]'),))
     stop = live.run()
     assert isinstance(stop, Checkpoint) and stop.record.end == 1.5
     for record in (straight, live.resume(), resume(model.program, loads(dumps(stop)))):

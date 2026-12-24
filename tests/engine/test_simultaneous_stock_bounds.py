@@ -5,7 +5,8 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read
+from napkin.engine import read
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 
 

@@ -34,13 +34,13 @@ from collections import defaultdict
 import pytest
 
 from napkin.core import expr as nodes
-from napkin.engine import failures
-from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.plan import LINES, SPARSE
+from napkin.engine import LiveRun, dumps, failures, loads
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.triggers import Triggers
 from napkin.model.compile import compile_text
 from napkin.program.canonical import value_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint
+from napkin.program.config import LINES, SPARSE
 from tests.engine.test_kept_predictions import as_before
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}
@@ -208,7 +208,7 @@ def test_a_resumed_run_keeps_the_prediction_on_the_other_set(change):
     straight = machine(LINES, change).run()
     stop = machine(LINES, change, Breakpoint('yard.work.step[0]')).run()
     assert isinstance(stop, Checkpoint)
-    made, configuration = program(LINES, change)
-    found, _, record = searched(Run.restored(Plan.of(made, configuration), loads(dumps(stop))), resumed=True)
+    made, _ = program(LINES, change)
+    found, _, record = searched(LiveRun.restored(made, loads(dumps(stop))), resumed=True)
     assert found[YARD] == []
     assert value_bytes(record) == value_bytes(straight)

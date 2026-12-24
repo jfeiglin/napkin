@@ -9,9 +9,8 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read
-from napkin.engine.report import report
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import dumps, loads, read, report
+from napkin.engine.timeline import Plan, Run
 from napkin.program.build import (
     SOURCE,
     Builder,

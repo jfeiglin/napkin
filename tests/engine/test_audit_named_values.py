@@ -4,9 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.report import report
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import dumps, loads, read, report, resume, run
 from napkin.model.compile import load_scenario
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.record import Key, Unavailable
@@ -124,9 +122,8 @@ def test_frozen_formula_keeps_its_finish_time_evidence(tmp_path, everything):
     )
     record = run(model.program, config)
     assert record.failure is None
-    machine = Run(Plan.of(model.program, config), (Breakpoint('plant.schedule.step[1]'),))
-    checkpoint = machine.run()
-    resumed = Run.restored(Plan.of(model.program, config), loads(dumps(checkpoint))).resume()
+    checkpoint = run(model.program, config, (Breakpoint('plant.schedule.step[1]'),))
+    resumed = resume(model.program, loads(dumps(checkpoint)))
     for held, time in [(record, 1.75), (record, 2), (record, 3), (resumed, 3)]:
         (value,) = report(held, model.program, config, [path], [time], table=model.table).values
         assert value.values == (1,)

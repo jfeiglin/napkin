@@ -5,8 +5,7 @@ from fractions import Fraction
 import pytest
 
 import napkin
-from napkin.engine import edits_for
-from napkin.engine.report import Lag, report
+from napkin.engine import Lag, edits_for, report
 from napkin.program.config import Numerics
 from scenarios.iv_fluid_shortage.tests.clinical_industrial_damage_support import model, readings, record
 from tests.comparison_bands import change, clock

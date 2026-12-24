@@ -79,7 +79,7 @@ from .reads import Held
 from .sparse import Sparse
 from .way import Lifecycle
 
-# The classes in installation order, keyed by the method name a checkpoint saves (`plan.METHODS`).
+# The classes in installation order, keyed by the method name a checkpoint saves (`config.METHODS`).
 WAYS = {way.method: way for way in (Lines, Sparse, DeclaredWay, MovingDeclared)}
 
 

@@ -6,7 +6,8 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import dumps, loads
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 

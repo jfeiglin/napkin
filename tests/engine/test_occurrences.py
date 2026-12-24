@@ -25,9 +25,9 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, dumps
-from napkin.engine.timeline import loads as load_checkpoint
+from napkin.engine import dumps, read, run
+from napkin.engine import loads as load_checkpoint
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.occurrences import Live
 from napkin.program.artifact import Artifact, loads, value_of
 from napkin.program.build import (

@@ -16,8 +16,7 @@ from pathlib import Path
 import pytest
 
 from napkin.core.errors import ExpressionError
-from napkin.engine import methods_for, run
-from napkin.engine.failures import KINDS, InternalFault, SimulationError, kind_of
+from napkin.engine import KINDS, InternalFault, SimulationError, kind_of, methods_for, run
 from napkin.engine.timeline import Plan
 from napkin.engine.timeline.books import Books
 from napkin.engine.timeline.ways import Ways
@@ -33,19 +32,20 @@ ARGUMENT, FAULT, PLAIN = 'makes a ValueError', 'catches a fault of the engine', 
 # and any other handler that takes a failure of the model and a plain error of Python (`ValueError`,
 # `LookupError`) can take a defect of the engine for an answer.
 ALLOWED = {
+    ('__init__.py', 'chosen', ARGUMENT): 'a NAPKIN_ENGINE that names no engine',
     ('estimators.py', 'mean_interval', ARGUMENT): 'fewer than two samples',
     ('estimators.py', 'quantile_interval', ARGUMENT): 'a quantile outside 0 to 1',
     ('failures.py', 'SimulationError.__init__', ARGUMENT): 'a kind that KINDS does not have',
     ('field.py', 'Field.__init__', ARGUMENT): 'a program whose rates the field does not read',
-    ('report.py', 'Lag.__post_init__', ARGUMENT): 'a lag that is no interval of delays',
-    ('report.py', 'report', ARGUMENT): 'a time outside the run, or a lag of a path that it does not read',
+    ('reports.py', 'Lag.__post_init__', ARGUMENT): 'a lag that is no interval of delays',
+    ('reports.py', 'report', ARGUMENT): 'a time outside the run, or a lag of a path that it does not read',
     (
         'sampling.py',
         'SamplingSettings.__post_init__',
         ARGUMENT,
     ): 'a number of samples or a seed outside its range',
-    ('study.py', 'configurations', ARGUMENT): 'runs that are a text, or that name a run two times',
-    ('study.py', 'run_all', ARGUMENT): 'a number of jobs that is no whole number from 1',
+    ('studies.py', 'configurations', ARGUMENT): 'runs that are a text, or that name a run two times',
+    ('studies.py', 'run_all', ARGUMENT): 'a number of jobs that is no whole number from 1',
     (
         'uncertainty.py',
         'monte_carlo',

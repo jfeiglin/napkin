@@ -4,9 +4,10 @@ from unittest.mock import patch
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import LiveRun, dumps, loads, requested, resume, run
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.lines import Lines
-from napkin.engine.timeline.record import Recorder, requested
+from napkin.engine.timeline.record import Recorder
 from napkin.engine.timeline.saved import at_stop
 from napkin.program.build import (
     BOOL,
@@ -86,7 +87,7 @@ def run_held(program, keys, pieces, *, horizon=5):
         return original(way, levels)
 
     request = Request(horizon, everything=not keys, keys=keys, pieces=pieces)
-    engine = Run(Plan.of(program, Configuration(request)))
+    engine = LiveRun(program, Configuration(request))
     with patch.object(Lines, 'step', step):
         record = engine.run()
     return record, seen
@@ -143,12 +144,10 @@ def test_stage_breakpoints_on_held_bounds_and_serialized_resume_obey_the_budget(
 
     def paused(budget):
         config = Configuration(Request(5, everything=False, keys=keys, pieces=budget))
-        engine = Run(Plan.of(program, config), stops)
-        found, prefixes = engine.run(), []
+        found, prefixes = run(program, config, stops), []
         while isinstance(found, Checkpoint):
             prefixes.append((found.stop.t, found.record))
-            restored = Run.restored(Plan.of(program, config), loads(dumps(found)))
-            found = restored.resume()
+            found = resume(program, loads(dumps(found)))
         return found, prefixes
 
     whole, checkpoints = paused(100_000)

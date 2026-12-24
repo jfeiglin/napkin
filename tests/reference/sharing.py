@@ -1505,10 +1505,9 @@ def problem_at(model, record, t):
     that the record holds at t), the requests, capacities and levels that the record holds at t, and
     the declared constant bounds of its stocks (a level within the comparison band of the run of a
     bound is on it)."""
-    from napkin.engine import read
+    from napkin.engine import Reader, declaration, key_of, read
     from napkin.engine.timeline import Plan
     from napkin.engine.timeline.plan import DIRECTED, ROUTE
-    from napkin.engine.timeline.record import Reader, declaration, key_of
     from napkin.expressions import evaluate
 
     program = model.program

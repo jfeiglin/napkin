@@ -2,9 +2,7 @@
 
 from dataclasses import replace
 
-from napkin.engine.sampling import SamplingSettings, sampled
-from napkin.engine.timeline import read, run
-from napkin.engine.uncertainty import monte_carlo
+from napkin.engine import SamplingSettings, monte_carlo, read, run, sampled
 from napkin.model.compile import compile_text
 from napkin.program.config import Request
 from napkin.program.record import Key

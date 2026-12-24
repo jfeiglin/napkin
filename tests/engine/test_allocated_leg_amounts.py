@@ -5,8 +5,8 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import dumps, loads, read, run
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.plan import RUNS
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
@@ -47,8 +47,7 @@ plant:
 """
     model = compile_text(source + 'plant.pause.start()\n', {'L': {'volume': 1}, 'h': {'time': 1}})
     config = replace(model.configuration, method=method)
-    direct = Run(Plan.of(model.program, config))
-    record = direct.run()
+    record = run(model.program, config)
     assert record.failure is None, record.failure
     pay = (Fraction(5, 8), Fraction(3, 2)) if moving else (Fraction(1, 2), 1)
     local = (Fraction(1, 8), Fraction(1, 4))

@@ -66,14 +66,12 @@ from dataclasses import replace
 import pytest
 
 from napkin.core import expr as nodes
-from napkin.engine import failures, run
-from napkin.engine.failures import InternalFault
+from napkin.engine import InternalFault, failures, run
 from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
 from napkin.engine.timeline.triggers import Triggers
 from napkin.model.compile import compile_text
 from napkin.program.canonical import value_bytes
-from napkin.program.config import METHODS
+from napkin.program.config import DECLARED, LINES, METHODS, MOVING_DECLARED, SPARSE
 from tests.engine.test_kept_predictions import as_before
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}

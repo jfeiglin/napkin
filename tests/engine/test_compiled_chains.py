@@ -16,7 +16,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read
+from napkin.engine import read, run
 from napkin.model.compile import compile_text
 from tests.model.test_deep_chains import FORMS, LINKS
 from tests.program.examples import UNITS
@@ -64,7 +64,7 @@ def test_a_chain_of_five_thousand_links_runs_and_reads_with_the_recursion_limit_
     text, tables = made if isinstance(made, tuple) else (made, None)
     found = compile_text(text + WATCH.replace('CONDITION', condition), UNITS, tables=tables)
     with shallow():
-        record = Run(Plan.of(found.program, found.configuration)).run()
+        record = run(found.program, found.configuration)
         assert record.failure is None, record.failure.detail('message')
         values = [reading.values[0] for reading in read(record, found.program, [head, 'watch.rung'], [1.5])]
     # The trigger holds at the start, so its event starts then and writes at 1 h.

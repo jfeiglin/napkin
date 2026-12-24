@@ -33,14 +33,14 @@ from dataclasses import replace
 import pytest
 
 from napkin.core import expr as nodes
-from napkin.engine import failures, run
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import dumps, failures, loads, run
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.declared import MovingDeclared
-from napkin.engine.timeline.plan import MOVING_DECLARED
 from napkin.engine.timeline.triggers import Triggers
 from napkin.model.compile import compile_text
 from napkin.program.canonical import value_bytes
 from napkin.program.checkpoint import Breakpoint
+from napkin.program.config import MOVING_DECLARED
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_kept_predictions import as_before
 from tests.engine.test_sparse_prefix import plain
@@ -158,7 +158,7 @@ def test_a_stop_at_a_moment_that_keeps_the_segment_resumes_bit_for_bit(alarm, dr
     that resumes there, in place or from the checkpoint, gives the record of the run that did not
     stop, bit for bit."""
     program, configuration = pond_beside_a_tank('count', drain)
-    straight = Run(Plan.of(program, configuration)).run()
+    straight = run(program, configuration)
     live = Run(Plan.of(program, configuration), (Breakpoint(f'tank.{alarm}.step[0]'),))
     stop = live.run()
     way = live.ways.instance_of('pond.water')

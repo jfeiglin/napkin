@@ -4,7 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads, saved
+from napkin.engine import LiveRun, dumps, loads, run
+from napkin.engine.timeline import Plan, Run, saved
 from napkin.engine.timeline.declared import MovingDeclared
 from napkin.engine.timeline.way import MovingTransfers
 from napkin.model.compile import compile_text
@@ -77,8 +78,8 @@ def test_mixed_methods_preserve_the_incoming_prefix_across_a_stop(monkeypatch, f
     assert saved.save(live, live.recorder.projection(), None) == before
     assert consumer.recorded_through < 0.5 and supplier.recorded_through < 0.5
 
-    restored = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(checkpoint)))
-    straight = Run(Plan.of(model.program, model.configuration)).run()
+    restored = LiveRun.restored(model.program, loads(dumps(checkpoint)))
+    straight = run(model.program, model.configuration)
     assert live.resume() == restored.resume() == straight
     if fail:
         assert straight.failure.detail('kind') == 'bad_setting'

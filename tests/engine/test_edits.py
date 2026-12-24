@@ -15,8 +15,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.report import Lag, report
-from napkin.engine.timeline import Plan, Run, dumps, loads, read, resume, run
+from napkin.engine import Lag, LiveRun, dumps, loads, read, report, resume, run
 from napkin.program.build import (
     BOOL,
     SINK,
@@ -49,7 +48,7 @@ from tests.reference.from_program import run_of, value_at
 def edited(case, edits):
     """A run stopped at each hit, edited there by `edits` ({stop: ((target, value), ...)}) and
     resumed in place: (each checkpoint as it stopped, as it was edited, the final record)."""
-    made = Run(Plan.of(case.program, case.configuration), case.breakpoints)
+    made = LiveRun(case.program, case.configuration, case.breakpoints)
     found, stopped, edits_made = made.run(), [], []
     while isinstance(found, Checkpoint):
         stopped.append(found)
@@ -129,7 +128,7 @@ def test_the_acceptance_example_of_change_15(name, tmp_path):
     spares, stops, expected = PAUSES[name]
     program, configuration = pump_dispatch(spares), Configuration(Request(1))
     breakpoints = tuple(Breakpoint(stop.at, stop.occurrence or '') for stop in stops)
-    made = Run(Plan.of(program, configuration), breakpoints)
+    made = LiveRun(program, configuration, breakpoints)
     found, stopped, edits_made = made.run(), [], []
     for stop in stops:
         assert isinstance(found, Checkpoint) and (found.stop.at, found.stop.owner) == (
@@ -165,7 +164,7 @@ def test_the_acceptance_example_of_change_15(name, tmp_path):
 
 def test_an_edit_that_breaks_a_rule_of_the_run_is_refused_by_name():
     case = SCENARIOS['ordering']()
-    made = Run(Plan.of(case.program, case.configuration), case.breakpoints)
+    made = LiveRun(case.program, case.configuration, case.breakpoints)
     checkpoint = made.run()
     for target, value_, message in (
         ('depot.nowhere', 1, 'no value of the state'),
@@ -175,7 +174,7 @@ def test_an_edit_that_breaks_a_rule_of_the_run_is_refused_by_name():
         with pytest.raises(CheckpointError, match=message):
             made.edit(target, value_)
     dispatch = SCENARIOS['dispatch']()
-    made = Run(Plan.of(dispatch.program, dispatch.configuration), dispatch.breakpoints)
+    made = LiveRun(dispatch.program, dispatch.configuration, dispatch.breakpoints)
     made.run()
     with pytest.raises(CheckpointError, match='takes a member of SEND, WAIT'):
         made.edit('depot.request_pump#0.order', 'MAYBE')
@@ -184,14 +183,14 @@ def test_an_edit_that_breaks_a_rule_of_the_run_is_refused_by_name():
     with pytest.raises(CheckpointError, match='a parameter or a built-in field of its occurrence'):
         made.edit('depot.request_pump#0.active', False)
     held = SCENARIOS['steady']()
-    made = Run(Plan.of(held.program, held.configuration), held.breakpoints)
+    made = LiveRun(held.program, held.configuration, held.breakpoints)
     found = made.run()
     while found.stop.t < 4:
         found = made.resume()
     with pytest.raises(CheckpointError, match=r'finished occurrence tank\.alarm#0, which is frozen'):
         made.edit('tank.alarm#0.done', False)
     with pytest.raises(CheckpointError, match='at no stop'):
-        Run(Plan.of(held.program, held.configuration)).edit('tank.water', 1)
+        LiveRun(held.program, held.configuration).edit('tank.water', 1)
     assert checkpoint.edits == ()
 
 
@@ -201,7 +200,7 @@ def test_an_edit_of_an_input_is_refused_when_the_run_goes_on():
     b.entity('tank', input_('size', 'L', 5), value('ticks', '', 0), ticks(1, 2))
     b.setup(start(named('tank').tick))
     program = b.finish()
-    made = Run(Plan.of(program, Configuration(Request(3))), (Breakpoint('tank.tick.step[0]'),))
+    made = LiveRun(program, Configuration(Request(3)), (Breakpoint('tank.tick.step[0]'),))
     made.run()
     with pytest.raises(CheckpointError, match=r'tank\.size: an edit changes a stored value'):
         made.edit('tank.size', 6)
@@ -224,7 +223,7 @@ def test_an_edit_that_lowers_a_tally_withdraws_its_never_falls_proof_for_the_run
     lags = {'tank.served': Lag(0.5, 1)}
     plain = report(run(program, configuration), program, configuration, ['tank.served'], [4], lags)
     assert plain.values[0].lag == Lag(0.5, 1)
-    made = Run(Plan.of(program, configuration), (Breakpoint('tank.tick.step[0]'),))
+    made = LiveRun(program, configuration, (Breakpoint('tank.tick.step[0]'),))
     made.run()
     made.edit('tank.served', 1)
     record = made.resume()
@@ -260,7 +259,7 @@ def test_an_edit_names_a_value_as_the_model_does_in_its_unit_or_by_its_engine_na
     """At 1 h the tank holds 1 kL; edited to 1.5 kL (by its key, in kL) or to 1,500 L (by its engine
     name, in canonical litres), it is empty at 2.5 h; its books hold 0.5 kL brought in from outside."""
     program, configuration = scaled()
-    made = Run(Plan.of(program, configuration), (Breakpoint('tank.tick.step[0]'),))
+    made = LiveRun(program, configuration, (Breakpoint('tank.tick.step[0]'),))
     checkpoint = made.run()
     edited = made.edit(target, 1.5 if isinstance(target, Key) else 1500)
     final = made.resume()
@@ -273,7 +272,7 @@ def test_an_edit_names_a_value_as_the_model_does_in_its_unit_or_by_its_engine_na
     (fresh,) = in_a_fresh_process(program, [edited], tmp_path)
     assert_resume_parity(final, fresh)
     with pytest.raises(CheckpointError, match='outside its range'):
-        made_again = Run(Plan.of(program, configuration), (Breakpoint('tank.tick.step[0]'),))
+        made_again = LiveRun(program, configuration, (Breakpoint('tank.tick.step[0]'),))
         made_again.run()
         made_again.edit(Key('tank', ('water',)), -0.5)
 
@@ -353,7 +352,7 @@ def test_an_edit_withdraws_the_proof_that_an_event_cannot_start():
 
     alone = repair(run(program, configuration))
     assert not alone.exercised and alone.why.startswith('it cannot start under this configuration: ')
-    made = Run(Plan.of(program, configuration), (Breakpoint('plant.tick.step[0]'),))
+    made = LiveRun(program, configuration, (Breakpoint('plant.tick.step[0]'),))
     made.run()
     made.edit(Key('plant', ('open',)), True)
     record = made.resume()

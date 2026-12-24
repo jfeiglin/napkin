@@ -28,7 +28,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline.record import key_of
+from napkin.engine import key_of
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request
 from tests.audit.repro import UNITS, compiled

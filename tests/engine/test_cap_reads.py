@@ -14,8 +14,9 @@ from itertools import repeat
 
 import pytest
 
+from napkin.engine import dumps
 from napkin.engine.continuous import loop
-from napkin.engine.timeline import Plan, Run, dumps
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.sparse import Sparse, _Evaluation
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint

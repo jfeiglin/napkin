@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads, read, resume, run
+from napkin.engine import LiveRun, dumps, loads, read, resume, run
 from napkin.model.compile import load_scenario
 from napkin.program.build import (
     BOOL,
@@ -126,7 +126,7 @@ def test_fast_reservoir_stays_exactly_on_the_crossed_threshold(factor, switched,
 def test_a_checkpoint_keeps_the_exact_threshold_of_an_invertible_formula():
     program = fast_tank(10_000)
     configuration = Configuration(Request(120))
-    model = Run(Plan.of(program, configuration), (Breakpoint('tank.close.step[0]'),))
+    model = LiveRun(program, configuration, (Breakpoint('tank.close.step[0]'),))
     checkpoint = model.run()
     assert isinstance(checkpoint, Checkpoint)
     for record in (model.resume(), resume(program, loads(dumps(checkpoint)))):

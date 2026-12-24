@@ -9,12 +9,11 @@ import numpy as np
 import pytest
 from numpy.polynomial import chebyshev
 
+from napkin.engine import InternalFault, LiveRun, dumps, loads, run
 from napkin.engine.continuous.scipy_adapter import C
 from napkin.engine.continuous.transfers import radau_amount
-from napkin.engine.failures import InternalFault
 from napkin.engine.field import at_start
-from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.plan import SPARSE
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.record import collocated
 from napkin.engine.timeline.sparse import Sparse
 from napkin.model.compile import compile_text
@@ -35,7 +34,7 @@ from napkin.program.build import (
     when,
 )
 from napkin.program.checkpoint import Breakpoint
-from napkin.program.config import Configuration, Request
+from napkin.program.config import SPARSE, Configuration, Request
 from tests.engine.resume_parity import assert_resume_parity
 
 
@@ -155,7 +154,7 @@ def test_a_moment_that_does_not_change_a_way_keeps_its_step_through_a_checkpoint
     that resumes there, in place or from the checkpoint, gives the record of the run that did not stop,
     bit for bit."""
     program, configuration = alarms_beside_a_pond(drain)
-    straight = Run(Plan.of(program, configuration)).run()
+    straight = run(program, configuration)
     live = Run(Plan.of(program, configuration), (Breakpoint(f'tank.{alarm}.step[0]'),))
     stop = live.run()
     way = live.ways.instance_of('pond.water')
@@ -172,7 +171,7 @@ def test_a_moment_that_does_not_change_a_way_keeps_its_step_through_a_checkpoint
 
 def test_a_checkpoint_at_the_second_round_of_a_moment_resumes_bit_for_bit(model):
     config = model.configuration
-    direct = Run(Plan.of(model.program, config)).run()
+    direct = run(model.program, config)
     live = Run(Plan.of(model.program, config), (Breakpoint('tank.pause.step[0]'),))
     stop = live.run()
     assert (stop.stop.t, stop.stop.round) == (1, 2)
@@ -256,7 +255,7 @@ def test_failure_beyond_an_earlier_stop_waits_until_the_failed_interval(model, m
         return field(self, t, y, allocation=allocation, watched=watched)
 
     monkeypatch.setattr(Sparse, 'field', fail_after)
-    live = Run(Plan.of(model.program, model.configuration), (Breakpoint('tank.pause.step[0]'),))
+    live = LiveRun(model.program, model.configuration, (Breakpoint('tank.pause.step[0]'),))
     stop = live.run()
     assert stop.stop.t == 1
     # A step can try past the moment of the stop, which leaves the tank as it stands (`Sparse.stands`):

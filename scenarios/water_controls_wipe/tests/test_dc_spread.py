@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import napkin
-from napkin.engine.sampling import SamplingSettings, sampled
+from napkin.engine import SamplingSettings, sampled
 from tests.helpers import catalogue_model
 
 DC = Path(__file__).resolve().parents[1] / 'variants' / 'washington_dc'

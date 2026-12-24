@@ -4,8 +4,7 @@ fails gives no rate, and a sharing that no step followed is not lost."""
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline import methods_for
+from napkin.engine import methods_for, read, run
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request
 from napkin.program.record import Key

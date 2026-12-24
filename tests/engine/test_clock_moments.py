@@ -17,8 +17,8 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.engine import LiveRun, dumps, loads, read, resume, run
+from napkin.engine.timeline import Plan, Run
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -59,7 +59,7 @@ def engine_records(program, configuration, edit):
     loads)."""
     if edit is None:
         return [run(program, configuration)]
-    made = Run(Plan.of(program, configuration), (Breakpoint(LOOK),))
+    made = LiveRun(program, configuration, (Breakpoint(LOOK),))
     found = made.run()
     if not isinstance(found, Checkpoint):
         return [found]
@@ -376,7 +376,7 @@ def test_a_stop_at_a_switch_keeps_the_incoming_rate_in_place_and_in_a_fresh_proc
     request = formula(ifelse(plant_water < q(2, 'L'), rate(1), rate(3)))
     program, _ = plant(request, after(q(2, 'h'), assign(named('ops').seen, FILL)))
     configuration = Configuration(Request(4))
-    made = Run(Plan.of(program, configuration), (Breakpoint(LOOK),))
+    made = LiveRun(program, configuration, (Breakpoint(LOOK),))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint) and stopped.stop.t == 2
     for record in (made.resume(), *in_a_fresh_process(program, [stopped], tmp_path)):

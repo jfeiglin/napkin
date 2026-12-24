@@ -13,8 +13,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.engine import LiveRun, dumps, loads, read, resume, run
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -259,7 +258,7 @@ def engine_records(program, configuration, edit):
     loads)."""
     if edit is None:
         return [run(program, configuration)]
-    made = Run(Plan.of(program, configuration), (Breakpoint(LOOK),))
+    made = LiveRun(program, configuration, (Breakpoint(LOOK),))
     found = made.run()
     if not isinstance(found, Checkpoint):
         return [found]
@@ -592,13 +591,13 @@ def test_an_edit_at_a_stop_keeps_the_round_rate_in_place_and_in_a_fresh_process(
     """The operator reads 3 L/h after an edit, in place and from the saved stop."""
     program, _ = tank(after(q(1, 'h'), assign(this.seen, PIPE.actual_rate)))
     configuration = Configuration(Request(6))
-    made = Run(Plan.of(program, configuration), (Breakpoint(LOOK),))
+    made = LiveRun(program, configuration, (Breakpoint(LOOK),))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint) and stopped.stop.t == 1
     edited = made.edit(Key('tank', ('water',)), 0)
     for record in (made.resume(), *in_a_fresh_process(program, [edited], tmp_path)):
         assert record.failure is None and seen(program, record, 1) == 3
-    made = Run(Plan.of(program, configuration), (Breakpoint(LOOK),))
+    made = LiveRun(program, configuration, (Breakpoint(LOOK),))
     made.run()
     record = made.resume()
     assert failure(record)[0] is None and seen(program, record, 1) == 3

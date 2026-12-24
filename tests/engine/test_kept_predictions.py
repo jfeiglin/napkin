@@ -62,10 +62,8 @@ from fractions import Fraction
 import pytest
 
 from napkin.core import expr as nodes
-from napkin.engine import failures, run
-from napkin.engine.failures import InternalFault
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
-from napkin.engine.timeline.plan import SPARSE
+from napkin.engine import InternalFault, LiveRun, dumps, failures, loads, resume, run
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.run import Run as RunOf
 from napkin.engine.timeline.saved import decoded
 from napkin.engine.timeline.triggers import Triggers
@@ -89,7 +87,7 @@ from napkin.program.build import (
 )
 from napkin.program.canonical import value_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint
-from napkin.program.config import Configuration, Request
+from napkin.program.config import SPARSE, Configuration, Request
 from tests.comparison_bands import changes_between
 from tests.engine.test_checkpoints import UNITS, alarm, in_a_fresh_process, stages, ticks
 from tests.engine.test_decisions_at_one_door import PROGRAMS as DECIDING
@@ -451,7 +449,7 @@ def test_a_run_that_stops_at_each_moment_and_resumes_is_the_run_straight_through
     n = 5
     program = make(n)
     straight = run(program, configuration)
-    made = Run(Plan.of(program, configuration), stages('tank.tick', n))
+    made = LiveRun(program, configuration, stages('tank.tick', n))
     found, stops = made.run(), []
     while isinstance(found, Checkpoint):
         stops.append(found)

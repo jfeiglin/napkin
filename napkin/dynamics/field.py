@@ -2,7 +2,7 @@
 
 Between moments, the stores that flows meet move by the rates of their flows. `VectorField` gives
 those rates at any state and time. It reads them from the engine's field of a run of a program under
-a configuration at its start (`napkin.engine.field.Field`): the run starts as every run starts, and
+a configuration at its start (`napkin.engine.Field`): the run starts as every run starts, and
 the instance of the way of each set that moves gives its rates, on the method that the plan chooses
 for the set under `Configuration.method`. So the equations of the analysis are the equations that the
 engine runs: one implementation.
@@ -17,7 +17,7 @@ engine runs: one implementation.
 - **Inside the bounds.** No bound and no stock face holds, so the field is the one inside the bounds,
   where no bound cuts a flow. Capacities, the settings of endpoints and local sharing still apply.
 - **Where the field has a value.** Each state of the field is a state that a run accepts, so each
-  request follows the rule of its sign there (`napkin.engine.requests`): a request below zero by more
+  request follows the rule of its sign there (`napkin/engine/requests.py`): a request below zero by more
   than its band stops a run, and the field has no value at that state (`OutsideDomain`), as where a
   formula fails or a rate is not finite. A derivative at the edge of that domain takes the difference
   on the side that has a value.
@@ -37,8 +37,7 @@ from dataclasses import replace
 
 import numpy as np
 
-from ..engine.field import FAILURES, Field
-from ..engine.timeline.record import key_of
+from ..engine import Field, key_of
 from ..program import parts as p
 from ..program.build import X, expr_of, q
 from ..program.config import InputValue, Quantity
@@ -166,7 +165,7 @@ class VectorField:
         """The rate of every store of the state `y` (`state_ids`) at the time t."""
         try:
             derivative = self.engine.rates(t, y)
-        except FAILURES as exc:
+        except Field.failures as exc:
             raise OutsideDomain(str(exc)) from exc
         if not np.all(np.isfinite(derivative)):
             raise OutsideDomain('A rate is not finite')
@@ -260,7 +259,7 @@ class VectorField:
 
     def at_bound(self, x):
         """The active stores on a bound at the active values `x`, by the engine's one test of a stock
-        on its bound (`napkin.engine.field.Field.at_bound`), as a run reads them."""
+        on its bound (`napkin.engine.Field.at_bound`), as a run reads them."""
         found = set(self.engine.at_bound(self.full(x)))
         return tuple(name for name in self.names if name in found)
 

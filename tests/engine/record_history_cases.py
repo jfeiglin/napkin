@@ -6,8 +6,7 @@ from fractions import Fraction
 from hashlib import sha256
 from random import Random
 
-from napkin.engine import read, run
-from napkin.engine.report import report
+from napkin.engine import read, report, run
 from napkin.model.compile import compile_text
 from napkin.program.record import Key
 from tests.engine.stock_balance_cases import LOWER, _model, _move, breach, held, plus

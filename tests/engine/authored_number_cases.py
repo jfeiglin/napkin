@@ -11,8 +11,7 @@ from tempfile import TemporaryDirectory
 
 from napkin.commands import common, play, sample
 from napkin.commands.run import Offered
-from napkin.engine.expectations import exceedance
-from napkin.engine.timeline import read, run
+from napkin.engine import exceedance, read, run
 from napkin.model import load_scenario
 from napkin.model.language.problems import LanguageError
 from napkin.model.library import empty_library

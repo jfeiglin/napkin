@@ -20,9 +20,10 @@ from dataclasses import replace
 
 import pytest
 
+from napkin.engine import LiveRun, dumps, loads, read, requested, resume, run
+from napkin.engine import run as engine_run
 from napkin.engine.field import at_start
-from napkin.engine.timeline import Plan, Run, dumps, loads, read
-from napkin.engine.timeline.record import requested
+from napkin.engine.timeline import Plan, Run
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -145,16 +146,14 @@ tank.tick.start()
     assert len(starts) >= 2
     for limit in (1, len(starts) - 1, len(starts)):
         bounded = replace(config, request=replace(config.request, pieces=limit))
-        actual = Run(Plan.of(program, bounded)).run()
+        actual = run(program, bounded)
         expected = requested(whole.within(limit), program)
         assert actual == expected
         assert len(charged_starts(actual)) <= limit
 
-    stopped = Run(Plan.of(program, config), (Breakpoint('tank.tick.step[0]'),))
-    cutoff = stopped.run()
+    cutoff = run(program, config, (Breakpoint('tank.tick.step[0]'),))
     assert isinstance(cutoff, Checkpoint) and cutoff.stop.t == 1
-    restored = Run.restored(Plan.of(program, config), loads(dumps(cutoff)))
-    assert_resume_parity(whole, restored.resume())
+    assert_resume_parity(whole, resume(program, loads(dumps(cutoff))))
 
 
 @pytest.mark.parametrize('stage_fails', [False, True], ids=['horizon', 'stage-failure'])
@@ -194,7 +193,7 @@ clock.tick.start()
         return boundary(recorder, end, **options)
 
     def run(request):
-        return Run(Plan.of(model.program, replace(model.configuration, request=request))).run()
+        return engine_run(model.program, replace(model.configuration, request=request))
 
     with monkeypatch.context() as witness:
         witness.setattr(Recorder, 'boundary', observe)
@@ -243,10 +242,10 @@ box.tick.start()
         model.configuration,
         request=replace(model.configuration.request, everything=False, keys=(key,), pieces=1),
     )
-    straight = Run(Plan.of(model.program, configuration)).run()
+    straight = run(model.program, configuration)
     assert straight.failure is not None and straight.failure.t == 1
     assert straight.history(key).pieces == (Piece(0, 0),)
-    live = Run(Plan.of(model.program, configuration), (Breakpoint('box.clear_flag.step[0]'),))
+    live = LiveRun(model.program, configuration, (Breakpoint('box.clear_flag.step[0]'),))
     checkpoint = live.run()
     # Between the rounds the record holds the one piece before 1 h; the state holds x = 1. The pause
     # does not end the run: resumed, it stops by its budget where the run with no pause does.
@@ -255,7 +254,7 @@ box.tick.start()
     saved = loads(dumps(checkpoint))
     assert dict(saved.state.values)['box.x'] == 1
     assert any(occurrence.id.startswith('box.clear_flag#') for occurrence in saved.state.occurrences)
-    assert Run.restored(Plan.of(model.program, configuration), saved).resume() == straight
+    assert resume(model.program, saved) == straight
     assert live.resume() == straight
 
 
@@ -325,7 +324,7 @@ def log(rng):
 def fresh(program, configuration, breakpoints, edits):
     """The run of a log straight on: stopped at each hit, edited there, resumed in place. Gives its
     record and its checkpoints."""
-    made = Run(Plan.of(program, configuration), breakpoints)
+    made = LiveRun(program, configuration, breakpoints)
     found, stops = made.run(), []
     while isinstance(found, Checkpoint):
         stops.append(found)
@@ -338,13 +337,13 @@ def fresh(program, configuration, breakpoints, edits):
 def resumed(program, configuration, breakpoints, edits):
     """The same run, saved at its first stop with the edits made there, loaded as a fresh process
     loads it and resumed from its saved state, then edited at each later stop."""
-    made = Run(Plan.of(program, configuration), breakpoints)
+    made = LiveRun(program, configuration, breakpoints)
     found = made.run()
     if not isinstance(found, Checkpoint):
         return found
     for target, new in edits.get(found.stop.hit, ()):
         found = made.edit(target, new)
-    again = Run.restored(Plan.of(program, configuration), loads(dumps(found)))
+    again = LiveRun.restored(program, loads(dumps(found)))
     found = again.resume()
     while isinstance(found, Checkpoint):
         for target, new in edits.get(found.stop.hit, ()):
@@ -457,8 +456,8 @@ WATER = Key('tank', ('water',))
 def test_a_two_piece_budget_keeps_the_tank_line_at_the_checkpoint_and_horizon():
     program = tank()
     configuration = Configuration(Request(4, everything=False, keys=(WATER,), pieces=2))
-    straight = Run(Plan.of(program, configuration)).run()
-    live = Run(Plan.of(program, configuration), (Breakpoint('tank.tick.step[0]'),))
+    straight = run(program, configuration)
+    live = LiveRun(program, configuration, (Breakpoint('tank.tick.step[0]'),))
     checkpoint = live.run()
     assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == 2
     saved = loads(dumps(checkpoint))
@@ -474,7 +473,7 @@ def test_a_two_piece_budget_keeps_the_tank_line_at_the_checkpoint_and_horizon():
         assert record.within(2) == record
         assert record.within(1).failure.t == 0
 
-    for final in (live.resume(), Run.restored(Plan.of(program, configuration), saved).resume()):
+    for final in (live.resume(), resume(program, saved)):
         assert_resume_parity(straight, final)
 
 
@@ -482,9 +481,9 @@ def test_a_real_tick_exhausts_the_budget_while_the_tank_drains():
     program = tank()
     ticks = Key('tank', ('ticks',))
     request = Request(4, everything=False, keys=(WATER, ticks))
-    whole = Run(Plan.of(program, Configuration(request))).run()
+    whole = run(program, Configuration(request))
     assert whole.failure is None and whole.value(ticks, 2) == 1
-    bounded = Run(Plan.of(program, Configuration(replace(request, pieces=3)))).run()
+    bounded = run(program, Configuration(replace(request, pieces=3)))
 
     assert bounded == requested(whole.within(3), program)
     assert bounded.end == 2 and bounded.failure.detail('budget') == 3
@@ -498,7 +497,7 @@ def test_a_real_tick_exhausts_the_budget_while_the_tank_drains():
 def test_an_inclusive_stage_failure_keeps_the_stock_line():
     program = tank(assign(this.ticks, 1 / this.ticks))
     request = Request(4, everything=False, keys=(WATER,), pieces=2)
-    record = Run(Plan.of(program, Configuration(request))).run()
+    record = run(program, Configuration(request))
     assert record.end == 2 and record.failure.detail('kind') == 'evaluation'
     assert record.failure.detail('budget') is None
     assert record.history(WATER).pieces[-1] == Piece(0, 10, -2)
@@ -517,9 +516,9 @@ def test_a_stock_posting_at_the_horizon_still_uses_a_piece():
     )
     b.setup(start(named('tank').fill))
     program = b.finish()
-    full = Run(Plan.of(program, Configuration(Request(2, everything=False, keys=(WATER,), pieces=2)))).run()
+    full = run(program, Configuration(Request(2, everything=False, keys=(WATER,), pieces=2)))
     assert full.failure is None and full.value(WATER, 2) == 9
-    one = Run(Plan.of(program, Configuration(Request(2, everything=False, keys=(WATER,), pieces=1)))).run()
+    one = run(program, Configuration(Request(2, everything=False, keys=(WATER,), pieces=1)))
     assert one.failure.t == 2 and one.failure.detail('budget') == 1
     assert one == requested(full.within(1), program)
 
@@ -538,13 +537,13 @@ def test_checkpoint_after_a_child_starts_counts_projected_pieces_separately():
     program = b.finish()
     count = Key('plant', ('count',))
     configuration = Configuration(Request(2, everything=False, keys=(count,), pieces=2))
-    engine = Run(Plan.of(program, configuration), (Breakpoint('plant.watch.step[0]'),))
+    engine = LiveRun(program, configuration, (Breakpoint('plant.watch.step[0]'),))
     checkpoint = engine.run()
     # The driver writes once before the watch in the same round. The checkpoint keeps that write.
     assert [piece.value for piece in checkpoint.record.history(count).pieces] == [0, 1]
     assert checkpoint.record.within(2) == checkpoint.record
     record = engine.resume()
-    assert_resume_parity(Run(Plan.of(program, configuration)).run(), record)
+    assert_resume_parity(run(program, configuration), record)
     assert record.failure.t == 1 and record.failure.detail('budget') == 2
 
 
@@ -572,8 +571,8 @@ def test_a_run_past_its_budget_at_0_h_gives_no_checkpoint_at_2_h():
     checkpoint, as the run with none does."""
     program, stops = tank(), (Breakpoint('tank.tick.step[0]'),)
     configuration = Configuration(Request(4, pieces=1))
-    found = Run(Plan.of(program, configuration), stops).run()
-    straight = Run(Plan.of(program, configuration)).run()
+    found = run(program, configuration, stops)
+    straight = run(program, configuration)
     assert not isinstance(found, Checkpoint)
     assert found == straight and found.end == 0 and found.failure.detail('budget') == 1
 
@@ -599,7 +598,7 @@ def test_a_rate_at_the_horizon_is_the_one_that_its_last_round_committed():
         b.setup(start(named('plant').tick))
         program = b.finish()
         for horizon in (1, 4):
-            record = Run(Plan.of(program, Configuration(Request(horizon)))).run()
+            record = run(program, Configuration(Request(horizon)))
             assert read(record, program, ['plant.pipe.actual_rate'], [1])[0].values == (1,), (curved, horizon)
 
 
@@ -664,7 +663,7 @@ def test_repeated_budget_checks_append_only_the_changed_selected_pieces(ticks, m
 
     monkeypatch.setattr(recording, '_continues', count_pieces)
     monkeypatch.setattr(recording.Recorder, 'record', count_records)
-    found = Run(Plan.of(b.finish(), Configuration(request))).run()
+    found = run(b.finish(), Configuration(request))
     assert found.history(key).at(ticks) == ticks
     assert len(found.history(key).pieces) == ticks + 1
     assert len(visits) <= 10 * (ticks + 1)

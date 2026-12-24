@@ -16,9 +16,7 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine.sampling import SamplingSettings, sample_seed
-from napkin.engine.timeline import read, run
-from napkin.engine.uncertainty import monte_carlo
+from napkin.engine import SamplingSettings, monte_carlo, read, run, sample_seed
 from napkin.model.compile import compile_text
 from napkin.program.config import MEDIAN, SAMPLED
 from tests.program.examples import UNITS

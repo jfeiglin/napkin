@@ -4,7 +4,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
+from napkin.engine import read, resume, run
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     BOOL,
@@ -706,7 +706,7 @@ def test_an_occurrence_formula_has_the_floor_of_its_declared_unit(reader, other)
     whatever it can choose, while it runs, when it finishes at hour one and after the source changes
     sides at hour two, also through a checkpoint. A sample of 1e-12 L lies inside that band at each
     time, and a sample outside it is positive."""
-    from napkin.engine.timeline import Plan, Run, dumps, loads
+    from napkin.engine import dumps, loads
     from napkin.program.build import ifelse, t
     from napkin.program.checkpoint import Breakpoint
 
@@ -733,9 +733,8 @@ def test_an_occurrence_formula_has_the_floor_of_its_declared_unit(reader, other)
             assert failure is None
             return [value_at(oracle, p, key, at) for at in times]
         if reader == 'checkpoint':
-            machine = Run(Plan.of(p, cfg), (Breakpoint('tank.change.step[0]'),))
-            checkpoint = machine.run()
-            record = Run.restored(Plan.of(p, cfg), loads(dumps(checkpoint))).resume()
+            checkpoint = run(p, cfg, (Breakpoint('tank.change.step[0]'),))
+            record = resume(p, loads(dumps(checkpoint)))
         else:
             record = run(p, cfg)
         assert record.failure is None
@@ -850,7 +849,7 @@ def test_an_occurrence_formula_without_a_unit_counts_as_one_through_a_checkpoint
     one, as for each occurrence of its event, while it runs and after it finishes, also through a
     checkpoint. Divided by 1e200 its floor is 1e-200, so the band follows the offset: an offset of a
     tenth of the band at 1e200 is positive, as one of ten such bands."""
-    from napkin.engine.timeline import Plan, Run, dumps, loads
+    from napkin.engine import dumps, loads
     from napkin.program.build import t
     from napkin.program.checkpoint import Breakpoint
 
@@ -866,9 +865,8 @@ def test_an_occurrence_formula_without_a_unit_counts_as_one_through_a_checkpoint
     )
     b.setup(start(tank.job), start(tank.read_later))
     program = b.finish()
-    machine = Run(Plan.of(program, cfg), (Breakpoint('tank.read_later.step[0]'),))
-    stopped = loads(dumps(machine.run()))
-    restored = Run.restored(Plan.of(program, cfg), stopped).resume()
+    stopped = loads(dumps(run(program, cfg, (Breakpoint('tank.read_later.step[0]'),))))
+    restored = resume(program, stopped)
     for record in (run(program, cfg), restored):
         assert record.failure is None
         assert read(record, program, [Key('tank', ('positive',))], [3, 0])[0].values == (True, True)

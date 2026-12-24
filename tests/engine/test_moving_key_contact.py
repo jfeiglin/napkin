@@ -5,6 +5,7 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import read
+from napkin.engine import run as engine_run
 from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.record import Key
@@ -107,8 +108,7 @@ def test_two_eligible_member_keys_exchange_rank_through_the_grouped_stage(filter
     model = moving_key_model(filtered, declared, ranked=True)
     oracle, error = run_of(model.program, model.configuration)
     assert error is None
-    run = Run(Plan.of(model.program, model.configuration))
-    record = run.run()
+    record = engine_run(model.program, model.configuration)
     assert record.failure is None
     at = Fraction('0.99999999975')
     names = ['yard.water', 'yard.before', 'yard.afterward', 'yard.again', 'high.level', 'low.level']

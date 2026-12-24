@@ -5,7 +5,8 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads, read
+from napkin.engine import dumps, loads, read, resume, run
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Key
@@ -55,10 +56,9 @@ yard.inspect.start()
     assert actual.values == pytest.approx([rate] * len(times))
     assert measured.values == pytest.approx([rate * t for t in times], abs=2e-13)
     if cut:
-        paused = Run(Plan.of(model.program, model.configuration), (Breakpoint('yard.inspect.step[0]'),))
-        checkpoint = paused.run()
+        checkpoint = run(model.program, model.configuration, (Breakpoint('yard.inspect.step[0]'),))
         assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == 0.25
-        resumed = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(checkpoint))).resume()
+        resumed = resume(model.program, loads(dumps(checkpoint)))
         assert resumed.end == record.end and resumed.failure is None
         books, counts, rates = read(
             resumed, model.program, ['yard.stock', 'yard.measured', 'yard.meter.actual_rate'], times
@@ -176,7 +176,7 @@ yard.inspect.start()
     assert [value_at(oracle, model.program, Key('yard', ('count',)), t) for t in times] == expected
     plan = Plan.of(model.program, model.configuration)
     if cut:
-        stop = Run(plan, (Breakpoint('yard.inspect.step[0]'),)).run()
+        stop = run(model.program, model.configuration, (Breakpoint('yard.inspect.step[0]'),))
         assert isinstance(stop, Checkpoint) and stop.stop.t == 377.25
         machine = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(stop)))
         record = machine.resume()

@@ -63,7 +63,7 @@ try:
 except ImportError:  # no file locks: each process runs what it does not find
     fcntl = None
 
-from .engine.digest import engine_digest
+from .engine import engine_digest
 
 # The folder of the package.
 PACKAGE = Path(__file__).resolve().parent
@@ -431,7 +431,7 @@ def _held(directory, run_key, request):
 
 def _fresh(program, configuration):
     """A new run (`napkin.engine.run`)."""
-    from .engine.timeline import run as fresh
+    from .engine import run as fresh
 
     return fresh(program, configuration)
 

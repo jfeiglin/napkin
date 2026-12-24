@@ -4,6 +4,8 @@ from fractions import Fraction
 
 import pytest
 
+from napkin.engine import run
+from napkin.engine import run as engine_run
 from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.config import Configuration, Request
@@ -104,7 +106,7 @@ def test_a_moment_books_each_group_before_its_stages_and_never_records_past_that
 def test_hidden_circulation_survives_a_serialized_mid_stage_stop(power):
     import math
 
-    from napkin.engine.timeline import dumps, loads
+    from napkin.engine import dumps, loads
     from napkin.program.checkpoint import Breakpoint
 
     rate = '(t / (1 h)) ** 6' if power else '1 / (1 + t / (1 h))'
@@ -126,8 +128,7 @@ plant.pause.start()
     config = Configuration(Request(1), method='sparse')
     straight = Run(Plan.of(program, config))
     assert straight.run().failure is None
-    machine = Run(Plan.of(program, config), (Breakpoint('plant.pause.step[0]'),))
-    checkpoint = machine.run()
+    checkpoint = run(program, config, (Breakpoint('plant.pause.step[0]'),))
     restored = Run.restored(Plan.of(program, config), loads(dumps(checkpoint)))
     names = ['plant.there', 'plant.back']
     # A pipe's amount is as accurate as the levels of its tanks: here the solver's allowance on a tank
@@ -172,7 +173,7 @@ def test_a_signed_route_carries_both_physical_legs_when_it_reverses():
 
 
 def test_held_amounts_follow_rate_changes_through_a_checkpoint():
-    from napkin.engine.timeline import dumps, loads
+    from napkin.engine import dumps, loads
     from napkin.program.checkpoint import Breakpoint
 
     # Three donors empty in succession at .25, .5 and .75 h. Local sharing
@@ -203,14 +204,14 @@ def test_held_amounts_follow_rate_changes_through_a_checkpoint():
     checkpoint = machine.run()
     name = 'tank.tap'
     restored = Run.restored(Plan.of(program, config), loads(dumps(checkpoint)))
-    for run in (machine, restored):
-        way = run.ways.instance_of(name)
+    for each in (machine, restored):
+        way = each.ways.instance_of(name)
         assert way.method == 'lines'
         before = tuple(way.amounts.rows)
         assert way.transferred(name, 0.625) == way.transferred(name, 0.625) == at_pause
         assert tuple(way.amounts.rows) == before
-        assert run.resume().failure is None
-        assert run.ways.instance_of(name).transferred(name, 1) == at_end
+        assert each.resume().failure is None
+        assert each.ways.instance_of(name).transferred(name, 1) == at_end
 
 
 def test_departed_held_connection_keeps_its_terminal_amount(monkeypatch):
@@ -233,8 +234,7 @@ tank.open.start()
         retire(way, key)
 
     monkeypatch.setattr(Lines, 'retire', finish)
-    run = Run(Plan.of(program, Configuration(Request(1))))
-    assert run.run().failure is None
+    assert engine_run(program, Configuration(Request(1))).failure is None
     name = 'tank.open#0.tap'
     old = next(way for way in retired if name in way.flows)
     assert old.transferred(name, 0.25) == old.transferred(name, 1) == 0.05 * 0.25
@@ -242,7 +242,7 @@ tank.open.start()
 
 @pytest.mark.parametrize('polynomial_neighbor', [False, True], ids=['reciprocal-neighbor', 'two-polynomials'])
 def test_individual_clock_legs_preserve_exact_prefixes_in_mixed_groups(polynomial_neighbor, monkeypatch):
-    from napkin.engine.timeline import dumps, loads
+    from napkin.engine import dumps, loads
     from napkin.program.checkpoint import Breakpoint
 
     neighbor = '0.3 L/h * t / (1 h)' if polynomial_neighbor else '1 L/h / (1 + t / (1 h))'
@@ -280,21 +280,21 @@ def test_individual_clock_legs_preserve_exact_prefixes_in_mixed_groups(polynomia
         seen.append(time)
 
     monkeypatch.setattr(Run, 'finish_arrival', observe)
-    straight = Run(Plan.of(program, config)).run()
+    straight = engine_run(program, config)
     assert straight.failure is None and seen == [0.5, 1]
     seen.clear()
     stopped = Run(Plan.of(program, config), (Breakpoint('plant.pause.step[0]'),))
     checkpoint = stopped.run()
     restored = Run.restored(Plan.of(program, config), loads(dumps(checkpoint)))
-    for run in (stopped, restored):
-        way = run.ways.instance_of('plant.delivery')
+    for each in (stopped, restored):
+        way = each.ways.instance_of('plant.delivery')
         assert tuple(way.transferred(name, 0.5) for name in names) == expected[0.5][: len(names)]
-        assert_resume_parity(straight, run.resume())
+        assert_resume_parity(straight, each.resume())
 
 
 @pytest.mark.parametrize('limit', ['source', 'sink', 'pipe'])
 def test_clock_request_yields_to_its_actual_allocation(limit):
-    from napkin.engine.timeline import dumps, loads
+    from napkin.engine import dumps, loads
     from napkin.program.checkpoint import Breakpoint
 
     # A source that empties at 1/4 h thereafter passes through the supply's cap.
@@ -324,10 +324,10 @@ def test_clock_request_yields_to_its_actual_allocation(limit):
     checkpoint = stopped.run()
     restored = Run.restored(Plan.of(program, config), loads(dumps(checkpoint)))
     name = 'plant.delivery'
-    for run in (stopped, restored):
-        way = run.ways.instance_of(name)
+    for each in (stopped, restored):
+        way = each.ways.instance_of(name)
         assert way.method == 'sparse'
         half, full = {'source': (0.109375, 0.171875), 'sink': (0, 0), 'pipe': (0.0625, 0.125)}[limit]
         assert way.transferred(name, 0.5) == pytest.approx(half, abs=1e-9)
-        assert run.resume().failure is None
-        assert run.ways.instance_of(name).transferred(name, 1) == pytest.approx(full, abs=1e-9)
+        assert each.resume().failure is None
+        assert each.ways.instance_of(name).transferred(name, 1) == pytest.approx(full, abs=1e-9)

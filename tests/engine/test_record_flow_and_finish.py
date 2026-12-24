@@ -4,8 +4,9 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read, run
-from napkin.engine.timeline.record import Reader, Recorder, key_of, requested
+from napkin.engine import LiveRun, Reader, key_of, read, requested, run
+from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline.record import Recorder
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.engine.record_history_oracle import check_history_rebuilds
@@ -123,7 +124,7 @@ def test_budget_stop_at_and_after_handoff_matches_both_continuations(cutoff, tmp
     assert straight.failure.detail('budget') == budget
     assert straight == requested(full.within(budget), program)
 
-    live = Run(Plan.of(program, bounded), (HANDOFF,))
+    live = LiveRun(program, bounded, (HANDOFF,))
     checkpoint = live.run()
     assert isinstance(checkpoint, Checkpoint) and checkpoint.stop.t == 2
     assert_resume_parity(straight, live.resume())

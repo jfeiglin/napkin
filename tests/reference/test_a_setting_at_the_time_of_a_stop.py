@@ -7,7 +7,7 @@ stops the run at the time of the stage."""
 
 from fractions import Fraction
 
-from napkin.engine.timeline.record import key_of
+from napkin.engine import key_of
 from napkin.model.compile import compile_text
 from tests.reference.from_program import run_of, value_at
 

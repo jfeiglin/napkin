@@ -6,11 +6,11 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine import read, run
+from napkin.engine import Reader, key_of, read, run
 from napkin.engine.timeline import Run
 from napkin.engine.timeline.collections import Members
 from napkin.engine.timeline.plan import Plan, RunPlan
-from napkin.engine.timeline.record import Reader, Recorder, key_of
+from napkin.engine.timeline.record import Recorder
 from napkin.engine.uncertainty import Sample, _drawn
 from napkin.model.compile import compile_text
 from napkin.program.config import ConfigurationError, InputValue, Quantity

@@ -31,8 +31,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.engine import LiveRun, dumps, loads, read, resume, run
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.program.examples import UNITS
@@ -141,7 +140,7 @@ def records(c, stop):
     state of a stop at the stage."""
     found = [run(c.program, c.configuration)]
     if stop:
-        made = Run(Plan.of(c.program, c.configuration), (Breakpoint('clinic.tick.step[0]'),))
+        made = LiveRun(c.program, c.configuration, (Breakpoint('clinic.tick.step[0]'),))
         stopped = made.run()
         if isinstance(stopped, Checkpoint):
             found += [made.resume(), resume(c.program, loads(dumps(stopped)))]

@@ -3,8 +3,9 @@
 from bisect import bisect_left
 from dataclasses import replace
 
-from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.record import Reader
+from napkin.engine import Reader, dumps, loads, run
+from napkin.engine import run as engine_run
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.record import Key
@@ -70,13 +71,13 @@ def test_budget_cutoff_excludes_a_rate_first_installed_at_that_time():
     key = Key('yard', ('sink',))
     selected = replace(model.configuration.request, everything=False, keys=(key,))
     configuration = replace(model.configuration, request=selected)
-    record = Run(Plan.of(model.program, configuration)).run()
+    record = run(model.program, configuration)
     sink = record.history(key)
     starts = sorted(row.t for row in sink.pieces)
     budget = bisect_left(starts, 1)
     assert starts[budget] == 1 and 1 in record.manifest.check_times
     small = replace(configuration, request=replace(selected, pieces=budget))
-    limited = Run(Plan.of(model.program, small)).run()
+    limited = run(model.program, small)
     assert limited.end == 1 and limited.failure.detail('budget') == budget
     assert limited.manifest.unchecked_time_rates == record.within(budget).manifest.unchecked_time_rates
     assert limited.manifest.unchecked_time_rates == (('yard.tabulated.request', 0),)
@@ -107,7 +108,7 @@ yard.clock.start()
     request = replace(model.configuration.request, everything=False, keys=(ticks,))
 
     def run(request):
-        return Run(Plan.of(model.program, replace(model.configuration, request=request))).run()
+        return engine_run(model.program, replace(model.configuration, request=request))
 
     whole = run(request)
     assert len(whole.manifest.comparison_scales) == 4
@@ -120,10 +121,10 @@ yard.clock.start()
 def test_an_occurrence_rate_starts_using_the_piece_budget_at_its_birth():
     model = compile_text(SCOPE, UNITS)
     config = model.configuration
-    full = Run(Plan.of(model.program, config)).run()
+    full = run(model.program, config)
     assert full.failure is None
     at_birth = replace(config, request=replace(config.request, horizon=1))
-    opening = Run(Plan.of(model.program, at_birth)).run()
+    opening = run(model.program, at_birth)
     # The reader works the request out; the rate that it gives is kept from the occurrence's birth.
     assert Reader(opening, model.program).at('yard.work#0.extra.request', 1) == 2
     assert [piece.t for piece in opening.history(Key('yard.work#0', ('extra', 'actual_rate'))).pieces] == [1]
@@ -133,7 +134,7 @@ def test_an_occurrence_rate_starts_using_the_piece_budget_at_its_birth():
     assert starts[budget] == 1
     trimmed = full.within(budget)
     limited = replace(config, request=replace(config.request, pieces=budget))
-    live = Run(Plan.of(model.program, limited)).run()
+    live = run(model.program, limited)
 
     def charged_starts(record):
         return {history.key: tuple(p.t for p in history.pieces) for history in record.histories}

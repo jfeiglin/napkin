@@ -8,9 +8,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, resume
-from napkin.engine.timeline.record import Reader
+from napkin.engine import LiveRun, Reader, read, resume, run
 from napkin.model.compile import compile_text
 from napkin.program.build import (
     SINK,
@@ -116,7 +114,7 @@ def test_finished_stock_limits_cumulative_computed_transfer(rate, split, against
     assert 'plant.retire#0.batch' in record.failure.detail('message')
     assert error is not None and float(oracle.view.t) == pytest.approx(expected, abs=1e-8, rel=0)
     if split:
-        live = Run(Plan.of(compiled.program, compiled.configuration), (Breakpoint('plant.watch.step[1]'),))
+        live = LiveRun(compiled.program, compiled.configuration, (Breakpoint('plant.watch.step[1]'),))
         stopped = live.run()
         assert isinstance(stopped, Checkpoint)
         assert_resume_parity(record, live.resume())
@@ -444,7 +442,7 @@ def test_seven_moves_empty_their_source_across_a_checkpoint():
     assert read(record, program, ['yard.sink'], [7])[0].values == pytest.approx(
         (10,), abs=7 * math.ulp(10), rel=0
     )
-    live = Run(Plan.of(program, config), (Breakpoint('yard.empty.step[6]'),))
+    live = LiveRun(program, config, (Breakpoint('yard.empty.step[6]'),))
     stopped = live.run()
     assert isinstance(stopped, Checkpoint)
     assert_resume_parity(record, live.resume())

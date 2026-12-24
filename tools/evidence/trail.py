@@ -1,5 +1,5 @@
 """What the values of a model rest on: the records of its declared model, and the evidence of the
-values that a report reads (`napkin/engine/report.py`), resolved in the model's library.
+values that a report reads (`napkin/engine/reports.py`), resolved in the model's library.
 
     python -m tools.evidence.trail MODEL PATH... [--run NAME]
 
@@ -51,9 +51,7 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from napkin.engine.report import report
-from napkin.engine.timeline import run
-from napkin.engine.timeline.record import key_of
+from napkin.engine import key_of, report, run
 from napkin.model import semantic as s
 from napkin.model.compile import library_units, load_scenario, merged
 from napkin.model.evidence import dependencies
@@ -101,7 +99,7 @@ class Reached:
 
 @dataclass(frozen=True)
 class Evidence:
-    """The evidence of one value of a report: its path, each part of its trail (`report.Used`) with the
+    """The evidence of one value of a report: its path, each part of its trail (`reports.Used`) with the
     uses of its records, what the records of the exercised parts reach (`reached`), and what only the
     parts that the run did not exercise reach (`possible`)."""
 
@@ -329,7 +327,7 @@ def reached(found, library):
 
 
 def evidence(found, declared, library, options=()):
-    """The evidence of each value of a report (`napkin.engine.report.Report`) of a run of a declared
+    """The evidence of each value of a report (`reports.Report`) of a run of a declared
     model that takes `options` (the names of the options of a named run; none for the default run), in
     the order of the report: see the module."""
     out = []

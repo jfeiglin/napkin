@@ -29,8 +29,8 @@ from typing import NamedTuple
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads, paused, read, resume, run
-from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
+from napkin.engine import LiveRun, dumps, loads, paused, read, resume, run
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.saved import OBJECTS, decoded
 from napkin.program.artifact import Artifact, value_of
 from napkin.program.build import (
@@ -69,7 +69,16 @@ from napkin.program.build import (
 from napkin.program.build import case as on
 from napkin.program.canonical import value_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint, CheckpointError
-from napkin.program.config import SAMPLED, Configuration, Numerics, Request
+from napkin.program.config import (
+    DECLARED,
+    LINES,
+    MOVING_DECLARED,
+    SAMPLED,
+    SPARSE,
+    Configuration,
+    Numerics,
+    Request,
+)
 from napkin.program.record import Key
 from tests.engine.resume_parity import assert_resume_parity, assert_trace_prefix
 from tests.program.examples import DISPATCH, DISPATCH_SWITCH, EXAMPLES, pump_dispatch
@@ -361,7 +370,7 @@ SCENARIOS = {
 # A fresh process: it loads a program from its artifact and resumes each checkpoint that it is given.
 FRESH = """
 import sys
-from napkin.engine.timeline import dumps, loads, resume
+from napkin.engine import dumps, loads, resume
 from napkin.program.artifact import load
 from napkin.program.canonical import value_bytes
 from napkin.program.checkpoint import Checkpoint
@@ -708,7 +717,7 @@ def test_a_stop_keeps_what_its_moment_committed_before_the_stage_and_holds_the_r
     program, breakpoints = boundary(at)
     configuration = Configuration(Request(4))
     straight = run(program, configuration)
-    made = Run(Plan.of(program, configuration), breakpoints)
+    made = LiveRun(program, configuration, breakpoints)
     checkpoint = made.run()
     assert (checkpoint.stop.t, checkpoint.stop.owner) == (at, 'actor.decide#0')
     assert [checkpoint.state.value(f'actor.{name}') for name in ('value', 'chosen', 'later')] == [7, 0, 0]
@@ -761,7 +770,7 @@ def test_the_file_of_a_checkpoint_holds_what_the_run_ran_and_its_saved_state():
     makes those again from the saved state, and they are the checkpoint's (`timeline/checkpoints.py`,
     "The file of a checkpoint")."""
     case = steady()
-    checkpoint = Run(Plan.of(case.program, case.configuration), case.breakpoints).run()
+    checkpoint = run(case.program, case.configuration, case.breakpoints)
     data = dumps(checkpoint)
     header, engine, program, _ = data.split(b'\n', 3)
     assert header == b'napkin checkpoint 4'
@@ -779,7 +788,7 @@ def test_another_format_or_a_damaged_checkpoint_is_refused_by_name():
     with pytest.raises(CheckpointError, match='not a napkin checkpoint'):
         loads(b'{"$": "Breakpoint"}')
     case = steady()
-    checkpoint = Run(Plan.of(case.program, case.configuration), case.breakpoints).run()
+    checkpoint = run(case.program, case.configuration, case.breakpoints)
     data = dumps(checkpoint)
     engine = data.split(b'\n')[1]
     with pytest.raises(CheckpointError, match='another version of the engine'):
@@ -798,7 +807,7 @@ def test_a_state_of_another_shape_is_refused_by_the_name_of_what_differs():
     """Canonical bytes of a state that lacks a part or a field of the state that `save` gives are
     refused by its name, not by an error of the restore (`saved._parts`)."""
     case = steady()
-    checkpoint = Run(Plan.of(case.program, case.configuration), case.breakpoints).run()
+    checkpoint = run(case.program, case.configuration, case.breakpoints)
     parts = decoded(checkpoint.saved)
 
     def loaded(state):
@@ -817,7 +826,7 @@ def test_a_state_of_another_shape_is_refused_by_the_name_of_what_differs():
 
 def test_a_checkpoint_resumes_only_its_own_run():
     case = steady()
-    checkpoint = Run(Plan.of(case.program, case.configuration), case.breakpoints).run()
+    checkpoint = run(case.program, case.configuration, case.breakpoints)
     other = lines().program
     with pytest.raises(CheckpointError, match='another program'):
         resume(other, checkpoint)

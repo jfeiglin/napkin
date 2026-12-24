@@ -8,11 +8,23 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine import read, run
+from napkin.engine import (
+    Lag,
+    LiveRun,
+    Reader,
+    dumps,
+    key_of,
+    loads,
+    named,
+    read,
+    report,
+    resume,
+    run,
+    stock_ledgers,
+)
 from napkin.engine.failures import NoValue
-from napkin.engine.report import Lag, report
-from napkin.engine.timeline import Plan, Run, dumps, loads
-from napkin.engine.timeline.record import Reader, _Cursor, key_of, named, stock_ledgers
+from napkin.engine.timeline import Plan, Run
+from napkin.engine.timeline.record import _Cursor
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Curve, History, Key, Piece
@@ -175,10 +187,10 @@ def test_a_redefined_rate_keeps_its_exact_key_when_read_back_inside_the_time_ban
     if selective:
         keys = tuple(key_of(program, path) for path in paths)
         cfg = replace(cfg, request=replace(cfg.request, everything=False, keys=keys))
-    machine = Run(Plan.of(program, cfg), (Breakpoint('yard.controls.step[1]'),))
+    machine = LiveRun(program, cfg, (Breakpoint('yard.controls.step[1]'),))
     stop = machine.run()
     assert isinstance(stop, Checkpoint)
-    restored = Run.restored(Plan.of(program, cfg), loads(dumps(stop))).resume()
+    restored = resume(program, loads(dumps(stop)))
     for record in (run(program, cfg), machine.resume(), restored):
         assert record.failure is None
         # The same query times apply to every row, even for a single-pass iterator.

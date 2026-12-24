@@ -39,15 +39,14 @@ import math
 
 import pytest
 
-from napkin.engine import failures, locate, run
+from napkin.engine import InternalFault, failures, locate, run
 from napkin.engine.continuous import dense
 from napkin.engine.continuous.dense import Motion
-from napkin.engine.failures import InternalFault
 from napkin.engine.numerics import ROOT_TOLERANCE
 from napkin.engine.timeline import Plan, Run, triggers
-from napkin.engine.timeline.plan import LINES, SPARSE
 from napkin.model.compile import compile_text
 from napkin.program.canonical import value_bytes
+from napkin.program.config import LINES, SPARSE
 from tests.engine.test_kept_predictions import as_before
 
 UNITS = {'L': {'volume': 1}, 'h': {'time': 1}}

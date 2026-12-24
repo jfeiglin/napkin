@@ -309,7 +309,7 @@ def test_a_comparison_of_a_square_over_a_large_scale_with_a_number_completes(mar
     horizon = round(mark / tick * 1.3 + 100)
     text = SQUARE.format(mark=mark, tick=tick, bar=bar, horizon=horizon)
     compiled = compile_text(text, {'h': {'time': 1}, 'L': {'volume': 1}})
-    record = Run(Plan.of(compiled.program, compiled.configuration)).run()
+    record = run(compiled.program, compiled.configuration)
     assert record.failure is None, record.failure
     a, c = 2 * tick**2 / ((1 - bar) * mark**2), 2 * bar / (1 - bar)
     lag, t1 = 100.0, mark * math.sqrt(bar) / tick

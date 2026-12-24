@@ -4,10 +4,10 @@ from unittest.mock import patch
 
 import pytest
 
-from napkin.engine.report import report
+from napkin.engine import Reader, key_of, report, run
 from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline import record as recording
-from napkin.engine.timeline.record import Reader, key_of, recorded_piece
+from napkin.engine.timeline.record import recorded_piece
 from napkin.model.compile import compile_text
 from napkin.program.record import Entry, History, Key, Piece
 
@@ -72,8 +72,7 @@ yard.write.start()
 """,
         UNITS,
     )
-    machine = Run(Plan.of(model.program, model.configuration))
-    record = machine.run()
+    record = run(model.program, model.configuration)
     reader = Reader.of(record, model.program)
     assert reader.at('yard.x', 1) == 2
     detail = Entry.detail

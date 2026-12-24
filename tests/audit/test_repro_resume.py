@@ -7,8 +7,7 @@ from pathlib import Path
 import pytest
 
 import napkin
-from napkin.engine import run
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.engine import LiveRun, dumps, loads, resume, run
 from napkin.engine.timeline.saved import decoded
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.audit.repro import compiled
@@ -19,7 +18,7 @@ WASHINGTON_DC = Path(__file__).resolve().parents[2] / 'scenarios/water_controls_
 def resumed_records(program, configuration, at):
     """For each stop at the breakpoint `at`: its checkpoint, and the record that the run restored from
     it gives when it goes on to its end, restored again at each later stop."""
-    live = Run(Plan.of(program, configuration), (Breakpoint(at),))
+    live = LiveRun(program, configuration, (Breakpoint(at),))
     found = live.run()
     while isinstance(found, Checkpoint):
         rest = resume(program, loads(dumps(found)))

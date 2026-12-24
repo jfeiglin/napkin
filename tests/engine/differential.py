@@ -51,11 +51,9 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 
 from napkin.core.comparisons import band_width
-from napkin.engine import methods_for, run
-from napkin.engine.failures import Outside
+from napkin.engine import Outside, Reader, methods_for, run
 from napkin.engine.timeline import Plan
 from napkin.engine.timeline.plan import applies
-from napkin.engine.timeline.record import Reader
 from napkin.program.config import METHODS
 from napkin.program.record import Record, Unavailable
 from tests.reference.from_program import KINDS, values_at

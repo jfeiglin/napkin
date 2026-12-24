@@ -17,7 +17,7 @@ import textwrap
 
 import pytest
 
-from napkin.engine.timeline import read, run
+from napkin.engine import read, run
 from napkin.model.compile import compile_text
 from napkin.program.build import Builder, formula, literal, named, this, value
 from napkin.program.config import Configuration, Request

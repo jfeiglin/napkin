@@ -26,9 +26,8 @@ from pathlib import Path
 import pytest
 
 from napkin import store
-from napkin.engine import digest, read
-from napkin.engine.digest import engine_digest
-from napkin.engine.timeline import run as fresh
+from napkin.engine import digest, engine_digest, read
+from napkin.engine import run as fresh
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import SAMPLED, Configuration, ConfigurationError, InputValue, Quantity, Request

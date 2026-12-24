@@ -19,8 +19,7 @@ import random
 
 import pytest
 
-from napkin.engine.report import Lag, report
-from napkin.engine.timeline import run
+from napkin.engine import Lag, report, run
 from napkin.program.build import (
     BOOL,
     SOURCE,

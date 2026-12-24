@@ -5,9 +5,8 @@ from random import Random
 
 import pytest
 
-from napkin.engine.report import report
+from napkin.engine import Reader, key_of, report
 from napkin.engine.timeline import Plan, Run
-from napkin.engine.timeline.record import Reader, key_of
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.proofs import Proofs

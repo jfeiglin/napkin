@@ -8,8 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from napkin import store
-from napkin.engine.report import report
-from napkin.engine.timeline.record import key_of
+from napkin.engine import key_of, report
 from napkin.model.compile import compile_text
 from napkin.program.artifact import loads
 from tests.store_entries import on_disk
@@ -34,8 +33,7 @@ def test_only_the_artifact_is_available_in_a_fresh_process(tmp_path):
     (tmp_path / 'meters.program').write_bytes(model.artifact().data())
     reader = """
 import json
-from napkin.engine import run
-from napkin.engine.report import report
+from napkin.engine import report, run
 from napkin.program.artifact import load
 from napkin.program.config import Configuration, Request
 artifact = load('meters.program')

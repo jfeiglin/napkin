@@ -163,7 +163,7 @@ def test_a_trigger_and_its_near_trace_distinguish_extreme_finite_values(band_siz
     """The actual gap is 3.4e308. The 2e308 band excludes it and the 4e308 band includes it."""
     from decimal import Decimal
 
-    from napkin.engine.report import report
+    from napkin.engine import report
     from napkin.program.artifact import value_of
     from napkin.program.canonical import value_bytes
 

@@ -6,10 +6,11 @@ from dataclasses import replace
 
 import pytest
 
+from napkin.engine import dumps, loads, requested, resume, run
+from napkin.engine import run as engine_run
 from napkin.engine.field import at_start
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume, saved
+from napkin.engine.timeline import Plan, Run, saved
 from napkin.engine.timeline.moment import Tx, _Savepoint
-from napkin.engine.timeline.record import requested
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Request
@@ -142,14 +143,14 @@ def test_disk_checkpoint_exposes_only_the_accepted_stock_prefix(model, tmp_path)
     path.write_bytes(dumps(checkpoint))
     restored = loads(path.read_bytes())
     assert restored.record == checkpoint.record
-    direct = Run(Plan.of(model.program, model.configuration)).run()
+    direct = run(model.program, model.configuration)
     for record in (live.resume(), resume(model.program, restored)):
         assert record == direct
 
 
 def test_latest_eligible_check_on_either_side_of_each_charged_start(model):
     def run(request):
-        return Run(Plan.of(model.program, replace(model.configuration, request=request))).run()
+        return engine_run(model.program, replace(model.configuration, request=request))
 
     request = Request(2, everything=False, keys=(WATER, PULSE))
     whole = run(request)
@@ -185,7 +186,7 @@ tank.tick.start()
     request = Request(2, everything=False, keys=(WATER, PULSE))
 
     def run(request):
-        return Run(Plan.of(model.program, replace(model.configuration, request=request))).run()
+        return engine_run(model.program, replace(model.configuration, request=request))
 
     whole = run(request)
     postings = whole.history(PULSE).pieces
@@ -206,7 +207,7 @@ tank.tick.start()
 
 def test_real_posting_ends_the_moving_step_and_the_new_balance_holds():
     model = on_sparse(SOURCE.replace('this.pulse = 1', 'this.water = 20 L\n            this.on = 0'))
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     assert record.failure is None
     stock = record.history(WATER)
     last_moving = next(p for p in reversed(stock.pieces) if p.curve)
@@ -284,7 +285,7 @@ tank.observe.start()
 
     def run(budget):
         config = replace(model.configuration, request=replace(request, pieces=budget))
-        return Run(Plan.of(model.program, config)).run()
+        return engine_run(model.program, config)
 
     whole = run(1000)
     assert whole.failure is None

@@ -48,8 +48,10 @@ from fractions import Fraction
 
 import pytest
 
+from napkin.engine import dumps, loads, read, resume, run
+from napkin.engine import run as engine_run
 from napkin.engine.numerics import bound_band
-from napkin.engine.timeline import Plan, Run, dumps, loads, read, resume
+from napkin.engine.timeline import Plan, Run
 from napkin.program.canonical import value_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import METHODS
@@ -157,7 +159,7 @@ def runs(made, method):
     """The record of a run, after checking that a run which stops at the stage `mark` (the moment that
     holds the store) or at the stage `later` (12 h) and resumes, from its checkpoint file or in place,
     gives the same record bit for bit."""
-    record = Run(Plan.of(made.program, made.configuration)).run()
+    record = engine_run(made.program, made.configuration)
     assert record.failure is None, record.failure
     straight = value_bytes(record)
     for stage in ('yard.mark.step[0]', 'yard.later.step[0]'):
@@ -261,6 +263,6 @@ def oracle(made, times, levels):
 )
 def test_a_method_that_cannot_hold_a_path_stops_by_name(path, method):
     made = use_method(source(path, 'lower'), method, 'fill')
-    record = Run(Plan.of(made.program, made.configuration)).run()
+    record = run(made.program, made.configuration)
     assert record.failure is not None
     assert record.failure.detail('kind') == 'method_cannot_hold'

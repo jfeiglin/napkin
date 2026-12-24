@@ -7,11 +7,13 @@ import numpy as np
 import pytest
 from scipy.integrate import Radau
 
+from napkin.engine import dumps, loads, run
+from napkin.engine import run as engine_run
 from napkin.engine.continuous import rate_guard
 from napkin.engine.continuous.scipy_adapter import C, fast_reads
 from napkin.engine.continuous.transfers import CollocationRates, radau_amount
 from napkin.engine.field import at_start
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.declared import MovingDeclared
 from napkin.engine.timeline.rate_scope import rate_node
 from napkin.program.checkpoint import Breakpoint, Checkpoint
@@ -224,7 +226,7 @@ yard:
         method,
         'fill',
     )
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     assert record.failure is None and record.end == 4
     assert record.history(Key('yard', ('water',))).at(4) == 0
     assert record.history(Key('yard', ('used',))).at(4) == pytest.approx(40_800_000, rel=1e-9)
@@ -336,8 +338,7 @@ yard:
     )
     key = Key('yard', ('water',))
     request = replace(model.configuration.request, everything=False, keys=(key,))
-    run = Run(Plan.of(model.program, replace(model.configuration, request=request)))
-    record = run.run()
+    record = engine_run(model.program, replace(model.configuration, request=request))
     assert record.failure is None
     expected = 1e-4 * math.sqrt(math.pi)
     assert record.history(key).at(record.end) == pytest.approx(expected, abs=1e-10)
@@ -360,7 +361,7 @@ yard:
     )
     key = Key('yard', ('water',))
     request = replace(model.configuration.request, everything=False, keys=(key,))
-    record = Run(Plan.of(model.program, replace(model.configuration, request=request))).run()
+    record = run(model.program, replace(model.configuration, request=request))
     assert record.failure is None
     assert record.history(key).at(2) == pytest.approx(0.001, abs=1e-10)
 
@@ -414,8 +415,7 @@ yard:
 """)
     key = Key('yard', ('water',))
     request = replace(model.configuration.request, everything=False, keys=(key,))
-    run = Run(Plan.of(model.program, replace(model.configuration, request=request)))
-    record = run.run()
+    record = engine_run(model.program, replace(model.configuration, request=request))
     assert record.failure is None
     assert record.history(key).at(1) == pytest.approx(1e-4 * math.sqrt(math.pi), abs=1e-10)
 
@@ -431,7 +431,7 @@ tank:
     flow fill: SOURCE -> this.level
         request = formula(10 L/h * exp(-t / (1 h)) if (t / (1 h)) ** 2 < 1000 else 10 L/h / this.k)
 """)
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     assert record.failure is None
     assert not [entry for entry in record.trace if entry.kind == 'rate_unresolved']
 
@@ -464,7 +464,7 @@ yard:
         request = formula({rate} * 1 L/h/h)
 """)
         checks.clear()
-        record = Run(Plan.of(model.program, model.configuration)).run()
+        record = run(model.program, model.configuration)
         assert record.failure is None
         assert record.history(Key('yard', ('water',))).at(10) == pytest.approx(total, rel=1e-9)
         counts.append(len(checks))
@@ -526,7 +526,7 @@ yard:
             'fill',
         )
         checks.clear()
-        record = Run(Plan.of(model.program, model.configuration)).run()
+        record = run(model.program, model.configuration)
         assert record.failure is None
         assert record.history(Key('yard', ('water',))).at(1) == pytest.approx(5, rel=1e-12)
         assert not tuple(record.entries('rate_unresolved'))
@@ -553,7 +553,7 @@ yard:
         method,
         'fill',
     )
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     assert record.failure is None and record.end == 6
     water = record.history(Key('yard', ('water',))).at(6)
     assert water == pytest.approx(60 - 9 * np.sqrt(2.81), rel=1e-12)

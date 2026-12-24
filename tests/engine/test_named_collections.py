@@ -26,7 +26,7 @@ import textwrap
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read, run
+from napkin.engine import LiveRun, read, run
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.record import Unavailable
@@ -391,7 +391,7 @@ def test_a_named_collection_of_an_occurrence_stopped_and_resumed_reads_the_same_
     found = compiled(STOPPED)
     straight = run(found.program, found.configuration)
     assert read(straight, found.program, ['boss.seen'], [1.5])[0].values == (21,)
-    made = Run(Plan.of(found.program, found.configuration), (Breakpoint('boss.look.step[0]'),))
+    made = LiveRun(found.program, found.configuration, (Breakpoint('boss.look.step[0]'),))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint) and stopped.stop.t == 1
     assert_resume_parity(straight, in_a_fresh_process(found.program, stopped, tmp_path))

@@ -6,7 +6,8 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import dumps, loads, resume
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.engine.resume_parity import assert_resume_parity
@@ -121,8 +122,7 @@ def test_an_interior_checkpoint_preserves_the_numerical_residual_decision(mean):
     model = reciprocal('sparse', False, mean, pause=True)
     machine, stop = run(model, (Breakpoint('plant.cut.step[0]'),))
     assert isinstance(stop, Checkpoint) and stop.stop.t == 1.25
-    restored = Run.restored(Plan.of(model.program, model.configuration), loads(dumps(stop)))
-    continued = restored.resume()
+    continued = resume(model.program, loads(dumps(stop)))
     assert_resume_parity(machine.resume(), continued)
     assert_amount(continued, mean, False)
 

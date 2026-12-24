@@ -16,9 +16,8 @@ import textwrap
 import numpy as np
 import pytest
 
+from napkin.engine import SamplingSettings, monte_carlo, sample_seed, sampled, stream
 from napkin.engine.numerics import MOST_SAMPLES
-from napkin.engine.sampling import SamplingSettings, sample_seed, sampled, stream
-from napkin.engine.uncertainty import monte_carlo
 from napkin.model.compile import compile_text
 from napkin.program.config import MEDIAN, SAMPLED, Configuration, Request
 from tests.engine import distribution_oracles as oracle

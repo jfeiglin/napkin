@@ -30,10 +30,9 @@ import pytest
 from napkin.core import arrays, evaluation, expr
 from napkin.core.errors import ExpressionError
 from napkin.engine import read, run
-from napkin.engine.timeline.plan import SPARSE
 from napkin.model.compile import compile_text
 from napkin.model.language.problems import LanguageError
-from napkin.program.config import Configuration, Request
+from napkin.program.config import SPARSE, Configuration, Request
 from napkin.program.record import Key
 from tests.comparison_bands import setting
 from tests.core.reference import UNITS as CORE_UNITS

@@ -4,9 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine import run
-from napkin.engine.report import report
-from napkin.engine.timeline.record import key_of
+from napkin.engine import key_of, report, run
 from napkin.model.compile import compile_text
 
 MODEL = """scenario "Two measured limits"

@@ -4,8 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine import run
-from napkin.engine.report import report
+from napkin.engine import report, run
 from napkin.model.compile import compile_text
 from napkin.program.record import Key
 

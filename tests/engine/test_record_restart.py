@@ -5,12 +5,12 @@ from math import exp, nextafter
 import numpy as np
 import pytest
 
-from napkin.engine.failures import SimulationError
+from napkin.engine import Reader, SimulationError, read, run
 from napkin.engine.field import at_start
 from napkin.engine.numerics import FIT_SAMPLED
-from napkin.engine.timeline import Plan, Run, read
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline import record as recording
-from napkin.engine.timeline.record import Reader, Recorder, fitted
+from napkin.engine.timeline.record import Recorder, fitted
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -267,7 +267,7 @@ tank.tick.start()
     request = replace(config.request, everything=False, keys=keys)
 
     def simulate(req):
-        return Run(Plan.of(model.program, replace(config, request=req))).run()
+        return run(model.program, replace(config, request=req))
 
     closed = simulate(replace(request, horizon=1))
     extended = simulate(request)

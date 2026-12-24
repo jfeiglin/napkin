@@ -4,7 +4,9 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads, read
+from napkin.engine import dumps, loads, read
+from napkin.engine import run as engine_run
+from napkin.engine.timeline import Plan, Run
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import METHODS
 from napkin.program.record import Key
@@ -133,8 +135,7 @@ yard:
         capacity = 0.5 L/h
 """
     model = use_method(source, method, 'drain')
-    run = Run(Plan.of(model.program, model.configuration))
-    record = run.run()
+    record = engine_run(model.program, model.configuration)
     assert record.failure is None, record.failure
     stock, rate = read(record, model.program, ['yard.a', 'yard.drain.actual_rate'], [0, 1, 1.25, 1.5])
     assert stock.values == pytest.approx((0.4, 0.2, 0.2, 0.2), rel=0, abs=1e-15)

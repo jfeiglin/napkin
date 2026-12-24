@@ -4,7 +4,7 @@ times (docs/cli.md).
 The run is the model's default run, a median run to the horizon of its scenario line, or the named
 run of `--run NAME`, under the edit document of `--edits FILE` (`Compiled.configure`, which checks
 the document whole). `napkin.engine.run` gives its record, and the report reads it
-(`napkin.engine.report.report`, D10): the value of each path of `--value` (any value that the run
+(`napkin.engine.report`, D10): the value of each path of `--value` (any value that the run
 holds: an endpoint's fields and a distribution's `.mean` and `.std` too; a capacity that the model
 leaves out is `unavailable`, with the reason), or of every named value of the model in the order of
 the file (a status display with its entity's values; a flow's actual rate, request and capacity
@@ -187,12 +187,12 @@ def held(record, program=None, ledgers=True):
     that the record holds or that its reader works out (`Reader.keys`) and, with `ledgers`, each
     planned stock's ledger (zero where no edit changed it); without the program, the histories that the
     record holds."""
-    from ..engine.timeline.plan import name_of
+    from ..engine import name_of
 
     if program is None:
         keys = [history.key for history in record.histories if record.manifest.names(history.key)]
     else:
-        from ..engine.timeline.record import Reader, stock_ledgers
+        from ..engine import Reader, stock_ledgers
 
         keys = Reader.of(record, program).keys()
         if ledgers:
@@ -210,12 +210,12 @@ class Offered:
     def refused(self, path):
         """Why a path names no value that the record reads, or None for one that it does: a path that
         the record holds, or a property that the program leaves out (a capacity), whose read gives the
-        reason (`napkin.engine.timeline.record.absent`). Of any other path, what the reader says of it
+        reason (`napkin.engine.absent`). Of any other path, what the reader says of it
         (`Reader.checked`) where that says more than that the program has no such value; else that it
         names no value, with the closest paths that the record holds."""
         if path in self.held:
             return None
-        from ..engine.timeline.record import Reader, absent, declaration, key_of
+        from ..engine import Reader, absent, declaration, key_of
 
         try:
             key = key_of(self.program, path)
@@ -274,7 +274,7 @@ def listed(program, path):
     endpoint only where its store sets that endpoint (`outflow.capacity = ...`), and the `.mean` and
     `.std` of a distribution not. A run holds every endpoint of a store that a flow meets and every
     description, and `--value` names them."""
-    from ..engine.timeline.record import declaration, key_of
+    from ..engine import declaration, key_of
 
     key = key_of(program, path)
     found = declaration(program, key)
@@ -303,7 +303,7 @@ def lags_of(model, items, known):
     delay to the longer (`2h..6h`), or one delay (`3h`), each a number and a unit of time. A path
     that `known` (`Offered`) refuses, a path given twice and a window that is not one are a
     UsageError."""
-    from ..engine.report import Lag
+    from ..engine import Lag
 
     found = {}
     for item in items:
@@ -334,10 +334,10 @@ def options_of(model, run):
 
 
 def reported(model, record, configuration, paths, times, lags, options=(), *, trails=False):
-    """The report of the paths at the times (`napkin.engine.report.report`), with the texts of the
+    """The report of the paths at the times (`napkin.engine.report`), with the texts of the
     declared model and, with `trails`, the evidence trails of its values under the options that the
     run takes: only the JSON document prints them, and they cost more than the values."""
-    from ..engine.report import report
+    from ..engine import report
 
     return report(
         record,
@@ -369,7 +369,7 @@ def lines(
     full_list='See near_ties in napkin run --json for every entry.',
 ):
     """The table of the report, then what comes under it (see the module)."""
-    from ..engine.report import Shown
+    from ..engine import Shown
 
     shown = []
     if times:
@@ -443,7 +443,7 @@ def floor_of(record, program, value, factor):
     `factor` times the largest magnitude of its history in the record and of its reported numbers,
     in its declared unit. The history's pieces give their values at both ends (a line's end is its
     value plus its rate over the piece)."""
-    from ..engine.timeline.record import key_of, unit_of
+    from ..engine import key_of, unit_of
 
     key = key_of(program, value.path)
     _, scale = unit_of(program, key)
@@ -473,7 +473,7 @@ def unavailable(value):
 
 def cell(value, floor=0.0):
     """A value as the table shows it: a number at most `floor` from 0 as `0` (see the module)."""
-    from ..engine.report import Shown
+    from ..engine import Shown
 
     if isinstance(value, bool):
         return 'true' if value else 'false'
@@ -488,7 +488,7 @@ def cell(value, floor=0.0):
 
 def document(model, entry, args, configuration, times, found, stopped):
     """The JSON document of `--json` (see the module)."""
-    from ..engine.report import Shown
+    from ..engine import Shown
 
     def shown(value):
         if unavailable(value):

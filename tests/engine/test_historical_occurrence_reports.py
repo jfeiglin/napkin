@@ -2,10 +2,8 @@
 
 from dataclasses import replace
 
-from napkin.engine.report import report
-from napkin.engine.timeline import Plan, Run, dumps
-from napkin.engine.timeline import loads as load_checkpoint
-from napkin.engine.timeline.record import key_of
+from napkin.engine import LiveRun, dumps, key_of, report, resume, run
+from napkin.engine import loads as load_checkpoint
 from napkin.model.compile import compile_text
 from napkin.program.artifact import Artifact, loads
 from napkin.program.build import SOURCE, Builder, assign, flow, formula, input_, named, q, this, value
@@ -60,11 +58,11 @@ def test_an_older_occurrence_selected_at_a_tied_start_keeps_its_own_reads_after_
         keys=tuple(key_of(source_model.program, name) for name in paths),
     )
     config = replace(source_model.configuration, request=request)
-    machine = Run(Plan.of(source_model.program, config), (Breakpoint('plant.schedule.step[1]'),))
+    machine = LiveRun(source_model.program, config, (Breakpoint('plant.schedule.step[1]'),))
     stop = machine.run()
     assert isinstance(stop, Checkpoint) and stop.stop.t == 2
     saved = load_checkpoint(dumps(stop))
-    physical = Run.restored(Plan.of(source_model.program, config), saved).resume()
+    physical = resume(source_model.program, saved)
     assert_resume_parity(machine.resume(), physical)
     assert physical.failure is None
 
@@ -97,7 +95,7 @@ def test_a_stage_assigned_request_credits_only_the_inputs_read_by_that_definitio
         model.configuration,
         request=replace(model.configuration.request, everything=False, keys=(key_of(model.program, path),)),
     )
-    result = Run(Plan.of(model.program, cfg)).run()
+    result = run(model.program, cfg)
     assert result.failure is None
     for original in (False, True):
         artifact = loads(model.artifact().data())
@@ -133,7 +131,7 @@ record second: source "Second reading."
 """,
         UNITS,
     )
-    result = Run(Plan.of(model.program, model.configuration)).run()
+    result = run(model.program, model.configuration)
     assert result.failure is None
     for original in (True, False):
         artifact = loads(model.artifact().data())
@@ -164,7 +162,7 @@ def test_each_setup_formula_reads_its_own_source_in_the_program_and_artifact():
     )
     program = b.finish()
     cfg = Configuration(Request(1))
-    result = Run(Plan.of(program, cfg)).run()
+    result = run(program, cfg)
     assert result.failure is None
     for p in (program, loads(Artifact(program).data()).program):
         values = report(result, p, cfg, ['plant.selected', 'plant.pipe.request'], [0, 1]).values

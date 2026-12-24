@@ -6,7 +6,7 @@ from fractions import Fraction
 import pytest
 
 import napkin
-from napkin.engine.study import edits_for
+from napkin.engine import edits_for
 from scenarios.heat_wave_blackout.tests.outage import Blackout, Ledger, interruption_costs
 from scenarios.heat_wave_blackout.tests.support import model, oracle_values, readings, study
 from tests.comparison_bands import clock

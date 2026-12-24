@@ -25,6 +25,8 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+from . import DEFAULT, chosen
+
 # The folder of the package, to which the paths in the digest are relative.
 PACKAGE = Path(__file__).resolve().parents[1]
 FOLDERS = ('engine', 'program', 'core')
@@ -55,5 +57,8 @@ _DIGEST = digest_of(files(), PACKAGE)
 
 
 def engine_digest():
-    """The digest of the engine that this process runs (see the module)."""
-    return _DIGEST
+    """The digest of the engine that this process runs (see the module): of its code, and of its name where
+    `NAPKIN_ENGINE` chooses another engine than the default one (`napkin.engine.chosen`). So the store never
+    gives a run of one engine for a run of another, and no engine goes on with a checkpoint of another."""
+    name = chosen()
+    return _DIGEST if name == DEFAULT else hashlib.sha256(f'{name} {_DIGEST}'.encode()).hexdigest()

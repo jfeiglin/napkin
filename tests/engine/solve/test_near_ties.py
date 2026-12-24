@@ -31,10 +31,10 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 
+from napkin.engine import read, run
 from napkin.engine.solve import FLOW, NUMERICAL, Problem, SolveFailure, Solver, ranked
 from napkin.engine.solve.kept import AT_LOWER, AT_UPPER, BASIC, INF, OPTIMAL, Kept
 from napkin.engine.solve.kept import Run as Numbers
-from napkin.engine.timeline import Plan, Run, read
 from napkin.program.build import (
     SINK,
     Builder,
@@ -139,7 +139,7 @@ def test_a_moving_solver_whose_two_bounds_meet_goes_on_with_the_tighter(water):
     curve is slow: the second takes about ten seconds)."""
     program = tank(water)
     horizon = {2: 1, 3: 1.3}[water]
-    record = Run(Plan.of(program, Configuration(Request(horizon)))).run()
+    record = run(program, Configuration(Request(horizon)))
     assert record.failure is None, record.failure.detail('message')
     times = [t for t in (0.25, 0.5, 0.75, 1, 1.1, 1.25, 1.3) if t <= horizon]
     found = read(record, program, ['plant.w0'], times)[0].values

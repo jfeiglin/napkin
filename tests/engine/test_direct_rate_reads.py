@@ -4,8 +4,7 @@ import math
 
 import pytest
 
-from napkin.engine import read
-from napkin.engine.timeline import dumps, loads
+from napkin.engine import dumps, loads, read
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Configuration, Request
 from napkin.session import Session

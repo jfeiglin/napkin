@@ -11,7 +11,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from napkin.engine.failures import SimulationError
+from napkin.engine import SimulationError
 from napkin.engine.timeline.network import (
     BACKWARD,
     DIRECT,

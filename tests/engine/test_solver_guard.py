@@ -4,7 +4,8 @@ from dataclasses import replace
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.engine import LiveRun, dumps, loads, resume, run
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.moment import Moment
 from napkin.engine.timeline.sparse import Sparse
 from napkin.engine.timeline.triggers import Triggers
@@ -53,7 +54,7 @@ def model():
 
 
 def test_new_capacity_restarts_its_group_and_revises_the_crossing(model, monkeypatch):
-    baseline = Run(Plan.of(model.program, model.configuration)).run()
+    baseline = run(model.program, model.configuration)
     survived = []
     guard = install()
     try:
@@ -64,7 +65,7 @@ def test_new_capacity_restarts_its_group_and_revises_the_crossing(model, monkeyp
 
         with monkeypatch.context() as changes:
             changes.setattr(Ways, 'restart_at_moment', watched(observed))
-            record = Run(Plan.of(model.program, model.configuration)).run()
+            record = LiveRun(model.program, model.configuration).run()
     finally:
         guard.close()
 
@@ -108,7 +109,7 @@ def test_a_changed_capacity_retires_its_group_and_keeps_the_other_group(monkeypa
 
     monkeypatch.setattr(Sparse, 'retire', retiring)
     monkeypatch.setattr(Ways, 'restart_at_moment', watched(lambda way, t: observe(continued, way)))
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     assert 'yard.water' in retired and 'yard.spare' in continued and 'yard.spare' not in retired
     assert record.failure is None
     assert [e.t for e in record.entries('fire')] == pytest.approx([1, 2])
@@ -127,7 +128,7 @@ def test_guard_detects_a_deliberately_missing_capacity_dependency(model, monkeyp
     guard = install()
     try:
         with pytest.raises(AssertionError, match='The rate of a kept group differs'):
-            Run(Plan.of(model.program, model.configuration)).run()
+            LiveRun(model.program, model.configuration).run()
         failed = guard.report()['first_failure']
         assert (failed['time'], failed['store']) == (1, 'yard.water')
         assert (failed['kept_rate'], failed['fresh_rate']) == pytest.approx((2, 0.5))
@@ -237,7 +238,7 @@ tank:
     empty: L = 0 L
 """
     model = compile_text(source, {'L': {'volume': 1}, 'h': {'time': 1}})
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     exact, inside = record.entries('fire')
     assert exact.detail('near') and exact.detail('band_entry') is None
     (tie,) = inside.detail('band_entry')
@@ -281,8 +282,8 @@ tank.clock.start()
         return fire_at(triggers, *args)
 
     monkeypatch.setattr(Triggers, 'fire', capture)
-    direct = Run(Plan.of(model.program, model.configuration)).run()
-    live = Run(Plan.of(model.program, model.configuration), (Breakpoint('tank.clock.step[0]'),))
+    direct = run(model.program, model.configuration)
+    live = LiveRun(model.program, model.configuration, (Breakpoint('tank.clock.step[0]'),))
     stop = live.run()
     assert stop.stop.t == 1.02 and not stop.record.entries('fire')
     for record in (direct, live.resume(), resume(model.program, loads(dumps(stop)))):

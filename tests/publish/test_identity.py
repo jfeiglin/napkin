@@ -5,8 +5,7 @@ import json
 import pytest
 
 from napkin import store
-from napkin.engine import edits_for, read
-from napkin.engine.study import study
+from napkin.engine import edits_for, read, study
 from napkin.model import LanguageError, load_scenario
 from tests.evidence.support import QUEUE, SERVICE, evidence_library, fixture_claim, write_package
 from tools.publish import Context, dossier

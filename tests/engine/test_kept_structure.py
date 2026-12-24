@@ -25,8 +25,7 @@ from collections import Counter
 import pytest
 
 from napkin.core import expr as nodes
-from napkin.engine import failures
-from napkin.engine.failures import InternalFault
+from napkin.engine import InternalFault, failures
 from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline import triggers as triggers_module
 from napkin.engine.timeline.triggers import Triggers

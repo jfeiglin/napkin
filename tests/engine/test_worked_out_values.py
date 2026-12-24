@@ -8,10 +8,9 @@ import textwrap
 import pytest
 
 from napkin.commands.run import held
-from napkin.engine import read, run
-from napkin.engine.report import report
+from napkin.engine import Reader, key_of, read, report, run
 from napkin.engine.timeline.plan import CHANGED, DYNAMIC, FORMULA, LOOKUP, REDUCE, Plan
-from napkin.engine.timeline.record import Reader, Recorder, key_of, stored
+from napkin.engine.timeline.record import Recorder, stored
 from napkin.model.compile import compile_text
 from napkin.program import parts as p
 from napkin.program.config import Configuration, Request

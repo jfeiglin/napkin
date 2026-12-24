@@ -26,9 +26,8 @@ from fractions import Fraction
 import pytest
 
 from napkin.engine import run
-from napkin.engine.timeline.plan import SPARSE
 from napkin.model.compile import compile_text
-from napkin.program.config import Configuration, Request
+from napkin.program.config import SPARSE, Configuration, Request
 from tests.comparison_bands import setting
 from tests.reference.from_program import run_of
 

@@ -3,8 +3,7 @@
 from dataclasses import replace
 
 from napkin import store
-from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine import dumps, loads, read, resume, run
 from napkin.model.compile import compile_text
 from napkin.program.artifact import value_of
 from napkin.program.canonical import value_bytes
@@ -42,13 +41,13 @@ def test_the_clock_survives_checkpoint_resume_and_each_budget_cutoff(tmp_path):
     config = replace(
         model.configuration, request=replace(model.configuration.request, everything=False, keys=(AGE,))
     )
-    stop = Run(Plan.of(program, config), (Breakpoint('meter.work.step[1]'),)).run()
+    stop = run(program, config, (Breakpoint('meter.work.step[1]'),))
     saved = loads(dumps(stop))
     assert saved.stop.t == 2
     assert saved.record.history(AMOUNT).changes == (0, 1, 1)
     assert read(saved.record, program, [AGE], [1.5, 1, 0.5])[0].values == (0.5, 0, 0.5)
 
-    resumed = Run.restored(Plan.of(program, config), saved).resume()
+    resumed = resume(program, saved)
     with store.use(tmp_path):
         fresh = store.run(program, config)
         cached, done = on_disk(tmp_path, lambda: store.run(program, config))

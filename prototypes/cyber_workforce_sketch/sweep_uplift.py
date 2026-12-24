@@ -27,7 +27,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 
 import napkin  # noqa: E402
-from napkin.engine.study import edits_for  # noqa: E402
+from napkin.engine import edits_for  # noqa: E402
 
 YEAR = 8760.0
 # The central ceiling of each profession's AI curve (calibration.md); uplift u gives 1 + u * (ceiling - 1).

@@ -6,7 +6,7 @@ It reads a program (`napkin/program`) under a run configuration and gives the re
 - `run(program, configuration)`: one run to the horizon, as its `Record`.
 - `run(program, configuration, breakpoints)`: a run that a breakpoint stops gives its `Checkpoint`
   (`napkin/program/checkpoint.py`), which holds the record so far, whose last entry is the stop's
-  (`paused`); `Run(plan, breakpoints).run()` then `.edit(...)` and `.resume()` goes on in place, and
+  (`paused`); `LiveRun(program, configuration, breakpoints)` runs, takes edits and goes on in place, and
   `resume(program, checkpoint)` goes on in a fresh process (`checkpoints.py`). Both return the
   completed record or the next checkpoint. `dumps(checkpoint)` gives the bytes of its file, and
   `loads(data)` the checkpoint again (`checkpoints.py`).
@@ -65,7 +65,20 @@ from .record import Reading, read
 from .run import Run, refused
 from .saved import restore
 
-__all__ = ['Plan', 'Reading', 'Run', 'dumps', 'loads', 'methods_for', 'paused', 'read', 'resume', 'run']
+__all__ = [
+    'LiveRun',
+    'Plan',
+    'Reading',
+    'Run',
+    'dumps',
+    'loads',
+    'methods_for',
+    'paused',
+    'read',
+    'resume',
+    'run',
+    'validate_checkpoint',
+]
 
 
 def run(program, configuration, breakpoints=()):
@@ -123,8 +136,46 @@ def resume(program, checkpoint):
     the record of the run that did not stop, bit for bit (`docs/language/numerics.md`,
     "Reproducibility"). A checkpoint of another program or of another version of the engine is refused
     (`CheckpointError`), and so is one whose saved state does not make its state again."""
-    validate_checkpoint(program, checkpoint)
-    return Run.restored(Plan.of(program, checkpoint.configuration), checkpoint).resume()
+    return LiveRun.restored(program, checkpoint).resume()
+
+
+class LiveRun:
+    """One run of a program under a configuration, for a caller that stops it, edits it and goes on in place
+    (`napkin.session`). It gives these operations of the run (`run.Run`) and nothing else of it. A run is
+    made or refused at once: a part that the engine does not run is an `Outside`, a formula that reads
+    itself a `SimulationError` of the kind `reads_itself`, a configuration that the program cannot take a
+    `ConfigurationError`, and a breakpoint that the program cannot take a `CheckpointError`."""
+
+    def __init__(self, program, configuration, breakpoints=()):
+        self._run = Run(Plan.of(program, configuration), tuple(breakpoints))
+
+    @classmethod
+    def restored(cls, program, checkpoint):
+        """The run that a checkpoint stopped, made again from its saved state and waiting at its stop. A
+        checkpoint that this engine cannot go on with is refused (`validate_checkpoint`)."""
+        validate_checkpoint(program, checkpoint)
+        made = cls.__new__(cls)
+        made._run = Run.restored(Plan.of(program, checkpoint.configuration), checkpoint)
+        return made
+
+    @property
+    def configuration(self):
+        """The configuration of the run."""
+        return self._run.plan.configuration
+
+    def run(self):
+        """Run from the start: the record, to the horizon or to the failure that stopped the run, or the
+        checkpoint of the first stop."""
+        return self._run.run()
+
+    def edit(self, target, value):
+        """Give the stored value at a record key a new value at the stop where the run waits. Gives the
+        checkpoint with the edit; `CheckpointError` refuses an edit, with nothing changed."""
+        return self._run.edit(target, value)
+
+    def resume(self):
+        """Go on past the stop where the run waits: the completed record or the next checkpoint."""
+        return self._run.resume()
 
 
 def validate_checkpoint(program, checkpoint):

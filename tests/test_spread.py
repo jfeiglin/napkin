@@ -20,9 +20,7 @@ import pytest
 
 from napkin import spread as spreads
 from napkin import store
-from napkin.engine.sampling import SamplingSettings
-from napkin.engine.study import edits_for
-from napkin.engine.uncertainty import monte_carlo
+from napkin.engine import SamplingSettings, edits_for, monte_carlo
 from napkin.model.compile import load_scenario
 from napkin.model.language.problems import LanguageError
 
@@ -129,7 +127,7 @@ def test_a_spread_in_a_pool_agrees_with_one_process_and_is_the_same_again(path):
 
 PARENT = """
 import os, sys, time
-from napkin.engine.study import run_all
+from napkin.engine import run_all
 from napkin.model.compile import load_scenario
 
 def work(program, configuration, record):

@@ -87,7 +87,7 @@ FILES = (
         'scheduler',
         ('napkin/engine/timeline/',),
     ),
-    ('reporting', ('napkin/engine/report.py',)),
+    ('reporting', ('napkin/engine/reports.py',)),
 )
 # The file of a function of C in a profile's statistics, which has none.
 BUILT_IN = '~'

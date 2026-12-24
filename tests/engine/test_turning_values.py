@@ -33,7 +33,6 @@ from scipy.integrate import Radau
 
 from napkin.engine import run
 from napkin.engine.continuous import dense, loop
-from napkin.engine.timeline.plan import SPARSE
 from napkin.program.build import (
     SINK,
     SOURCE,
@@ -53,7 +52,7 @@ from napkin.program.build import (
     value,
     when,
 )
-from napkin.program.config import Configuration, Request
+from napkin.program.config import SPARSE, Configuration, Request
 from tests.comparison_bands import band_samples
 from tests.engine.resume_parity import assert_resume_parity
 from tests.engine.test_checkpoints import Case, in_a_fresh_process, in_one_process, stages, ticks

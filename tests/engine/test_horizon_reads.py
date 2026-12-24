@@ -29,8 +29,8 @@ import math
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run, read
-from napkin.engine.timeline.plan import DECLARED, LINES, MOVING_DECLARED, SPARSE
+from napkin.engine import read
+from napkin.engine.timeline import Plan, Run
 from napkin.program.build import (
     SINK,
     Builder,
@@ -51,7 +51,7 @@ from napkin.program.build import (
     this,
     value,
 )
-from napkin.program.config import METHODS, Configuration, Request
+from napkin.program.config import DECLARED, LINES, METHODS, MOVING_DECLARED, SPARSE, Configuration, Request
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 TIMES = [0.5, 1, 1.5, 2, 2.5, 3]

@@ -28,8 +28,7 @@ from dataclasses import dataclass, replace
 import pytest
 
 from napkin import store
-from napkin.engine.timeline import read, run
-from napkin.engine.timeline.record import key_of
+from napkin.engine import key_of, read, run
 from napkin.model.compile import compile_text
 from napkin.program.checkpoint import Breakpoint
 from napkin.program.config import Request

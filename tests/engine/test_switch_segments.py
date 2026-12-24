@@ -8,9 +8,9 @@ from fractions import Fraction as F
 
 import pytest
 
-from napkin.engine import read, run
+from napkin.engine import LiveRun, dumps, loads, read, run
 from napkin.engine.field import at_start
-from napkin.engine.timeline import Plan, Run, dumps, loads
+from napkin.engine.timeline import Plan, Run
 from napkin.engine.timeline.ways import Ways
 from napkin.program.build import (
     SINK,
@@ -336,10 +336,10 @@ def test_a_grouped_clock_switch_stays_consumed_through_two_short_subsequent_wait
     )
     builder.setup(start(named('tank').look))
     program, config = builder.finish(), Configuration(Request(3))
-    paused = Run(Plan.of(program, config), [Breakpoint('tank.look.step[2]')])
+    paused = LiveRun(program, config, [Breakpoint('tank.look.step[2]')])
     stop = paused.run()
     assert isinstance(stop, Checkpoint)
-    restored = Run.restored(Plan.of(program, config), loads(dumps(stop)))
+    restored = LiveRun.restored(program, loads(dumps(stop)))
     for record in (run(program, config), paused.resume(), restored.resume()):
         readings = read(record, program, [f'tank.{name}' for name in names], [3])
         assert record.failure is None
@@ -388,11 +388,11 @@ def test_each_moving_set_publishes_one_time_at_each_moment_and_a_stop_keeps_the_
     assert samples == expected
 
     samples.clear()
-    paused = Run(Plan.of(program, config), [Breakpoint('clinic.look.step[1]')])
+    paused = LiveRun(program, config, [Breakpoint('clinic.look.step[1]')])
     stop = paused.run()
     assert isinstance(stop, Checkpoint)
     assert samples == expected[:4]
-    restored = Run.restored(Plan.of(program, config), loads(dumps(stop)))
+    restored = LiveRun.restored(program, loads(dumps(stop)))
     for simulation in (paused, restored):
         samples.clear()
         result = simulation.resume()
@@ -432,10 +432,10 @@ def test_a_departed_moving_flow_counts_in_the_opening_total_and_its_next_delay()
     )
     b.setup(start(named('clinic').extra), start(named('clinic').take))
     program, config = b.finish(), Configuration(Request(5))
-    paused = Run(Plan.of(program, config), [Breakpoint('clinic.take.step[0]')])
+    paused = LiveRun(program, config, [Breakpoint('clinic.take.step[0]')])
     stop = paused.run()
     assert isinstance(stop, Checkpoint)
-    restored = Run.restored(Plan.of(program, config), loads(dumps(stop)))
+    restored = LiveRun.restored(program, loads(dumps(stop)))
     for record in (run(program, config), paused.resume(), restored.resume()):
         assert record.failure is None
         values = read(

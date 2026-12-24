@@ -14,8 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline import Plan, Run, dumps, loads, resume
+from napkin.engine import LiveRun, dumps, loads, read, resume, run
 from napkin.program.build import SINK, Builder, assign, flow, named, q, this, value
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from napkin.program.config import Configuration, Request
@@ -49,7 +48,7 @@ def test_a_stop_in_the_setup_resumes_as_the_run_goes_three_ways(at, mark, tmp_pa
     program, configuration = tank(), Configuration(Request(4))
     straight = values(program, run(program, configuration))
     assert straight == [[8, 6, 4, 2, 0], [1, 1, 1, 1, 1]]
-    made = Run(Plan.of(program, configuration), (Breakpoint(at),))
+    made = LiveRun(program, configuration, (Breakpoint(at),))
     stopped = made.run()
     assert isinstance(stopped, Checkpoint)
     if mark is not None:

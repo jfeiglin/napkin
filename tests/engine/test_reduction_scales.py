@@ -2,8 +2,7 @@
 
 import pytest
 
-from napkin.engine import read, run
-from napkin.engine.timeline.record import Reader
+from napkin.engine import Reader, read, run
 from napkin.program.build import (
     BOOL,
     SINK,

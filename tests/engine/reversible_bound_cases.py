@@ -9,7 +9,8 @@ from random import Random
 
 from numpy.polynomial.chebyshev import chebder, chebroots
 
-from napkin.engine.timeline import Plan, Run, read
+from napkin.engine import read
+from napkin.engine.timeline import Plan, Run
 from napkin.model.compile import compile_text
 from napkin.program.record import Key
 from tests.reference.errors import NotCovered
