@@ -96,6 +96,37 @@ def test_the_scan_finds_each_way_past_the_door():
     )
 
 
+def _of_the_table():
+    """The files that the table of the internal tests lists."""
+    text = (ROOT / 'docs/scoping/engine-core/internal-tests.md').read_text(encoding='utf-8')
+    return set(re.findall(r'^\| `(tests/\S+\.py)` \| [^|]+\| [^|]+\| [^|]+\| \*\*', text, re.MULTILINE))
+
+
+def test_the_table_lists_each_file_of_the_tests_that_imports_a_module_of_the_engine():
+    """docs/scoping/engine-core/internal-tests.md decides at the switch to the new core whether a rule of
+    the language keeps its test, so no file may be missing. `_imported` counts the imports only: a test of
+    the scans writes such names as text."""
+    found = {
+        path.relative_to(ROOT).as_posix()
+        for path in sorted((ROOT / 'tests').rglob('*.py'))
+        if _imported(ast.parse(path.read_text(encoding='utf-8')))
+    }
+    listed = _of_the_table()
+    assert (sorted(found - listed), sorted(listed - found)) == ([], [])
+
+
+def _imported(tree):
+    """Whether a file of the tests imports a module of the engine, or a name that is not of its door."""
+    return any(
+        any(each.name.startswith('napkin.engine.') for each in node.names)
+        if isinstance(node, ast.Import)
+        else (node.module or '').startswith('napkin.engine.')
+        or (node.module == 'napkin.engine' and any(e.name not in engine._EXPORTS for e in node.names))
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+    )
+
+
 def test_the_public_names_of_napkin_come_through_the_door():
     """The names of `napkin` that belong to the engine are the objects of the door."""
     names = [name for name, path in napkin._EXPORTS.items() if path == 'engine']

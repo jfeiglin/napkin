@@ -50,6 +50,13 @@ The owner accepted these changes of what a user sees:
 `napkin/engine/solve/`, the exact search of `napkin/engine/sharing.py`, `chance.py` and `numerics.py`
 stay.
 
+## The switch
+
+`napkin.engine` is the one door of the engine: the commands, the session, the store, the studies, the
+dynamics, the tools and the scenarios take the engine from it, and `NAPKIN_ENGINE` chooses the engine for
+the tests (`napkin/engine/__init__.py`). [internal-tests.md](internal-tests.md) lists the tests that import a
+module of the present engine, what each holds, and what happens to it at the switch.
+
 ## The prototypes
 
 They are dense texts, not engine code, and none holds the whole language. `load.py` runs them.
