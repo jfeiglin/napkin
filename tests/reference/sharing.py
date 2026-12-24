@@ -1455,40 +1455,43 @@ def solve(problem, budget=None):
 @functools.lru_cache(maxsize=SOLVED)
 def _solved(problem, budget):
     """The solution of a problem with a budget (`solve`)."""
-    parts, continua, endless = [], [], []
-    for part in split(problem):
-        names = [flow.name for flow in part.flows if flow.route]
-        searched = {}  # directions -> {values: Fixed}
-        broad = set()  # the directions whose search has a continuum
-        endless_part = False  # a search of the part has a continuum whose values have no end
-        for chosen in product((1, -1), repeat=len(names)):
-            search = _Search(_Model(part, dict(zip(names, chosen))), budget)
-            search.run()
-            searched[chosen] = search.found
-            if search.continuum:
-                broad.add(chosen)
-            endless_part = endless_part or search.endless
-        found, continuum = {}, False
-        for chosen, fixed_points in searched.items():
-            for key, each in fixed_points.items():
-                if key in found:
-                    continue
-                still = [n for n, name in enumerate(names) if each.values[name] == 0]
-                others = []
-                for flips in product((1, -1), repeat=len(still)):
-                    other = list(chosen)
-                    for n, d in zip(still, flips):
-                        other[n] = d
-                    other = tuple(other)
-                    if other != chosen:
-                        others.append(searched[other].get(key))
-                if all(other is not None for other in others):
-                    found[key] = Fixed(each.values, each.states, each.directions, tuple(others))
-                    continuum = continuum or chosen in broad
-        parts.append(list(found.values()))
-        continua.append(continuum)
-        endless.append(endless_part)
-    return Solution(parts, continua, endless)
+    solved = [_solved_part(part, budget) for part in split(problem)]
+    return Solution(*([each[k] for each in solved] for k in range(3)))
+
+
+@functools.lru_cache(maxsize=SOLVED)
+def _solved_part(part, budget):
+    """The fixed points of one part, whether it has a continuum of them, and whether their values have no end.
+    Where one part of a problem changes, the solutions of the others stay."""
+    names = [flow.name for flow in part.flows if flow.route]
+    searched = {}  # directions -> {values: Fixed}
+    broad = set()  # the directions whose search has a continuum
+    endless = False  # a search of the part has a continuum whose values have no end
+    for chosen in product((1, -1), repeat=len(names)):
+        search = _Search(_Model(part, dict(zip(names, chosen))), budget)
+        search.run()
+        searched[chosen] = search.found
+        if search.continuum:
+            broad.add(chosen)
+        endless = endless or search.endless
+    found, continuum = {}, False
+    for chosen, fixed_points in searched.items():
+        for key, each in fixed_points.items():
+            if key in found:
+                continue
+            still = [n for n, name in enumerate(names) if each.values[name] == 0]
+            others = []
+            for flips in product((1, -1), repeat=len(still)):
+                other = list(chosen)
+                for n, d in zip(still, flips):
+                    other[n] = d
+                other = tuple(other)
+                if other != chosen:
+                    others.append(searched[other].get(key))
+            if all(other is not None for other in others):
+                found[key] = Fixed(each.values, each.states, each.directions, tuple(others))
+                continuum = continuum or chosen in broad
+    return list(found.values()), continuum, endless
 
 
 def fixed_points(problem, budget=None):
@@ -1500,82 +1503,37 @@ def fixed_points(problem, budget=None):
 
 
 def problem_at(model, record, t):
-    """The sharing problem of a run of a compiled model (`compile_text`) at time t: its flows, its
-    endpoints and their allocations (`priority(...)` of connections; a projection ranks by the keys
-    that the record holds at t), the requests, capacities and levels that the record holds at t, and
-    the declared constant bounds of its stocks (a level within the comparison band of the run of a
-    bound is on it)."""
+    """The sharing problem of a run of a compiled model (`compile_text`) at time t: its standing flows, its
+    endpoints and their allocations, and its stocks on a bound. The reference's own model of the program
+    gives the structure, and `napkin.engine.read` gives each number that the record holds at t: the
+    requests, the capacities, the levels and the keys that rank members. No flow of an occurrence and no
+    declared solver is in it."""
     from napkin.engine import read
-    from napkin.engine.timeline import Plan
-    from napkin.engine.timeline.plan import DIRECTED, ROUTE
-    from napkin.engine.timeline.record import Reader, declaration, key_of
-    from napkin.expressions import evaluate
+
+    from .errors import NotCovered
+    from .evaluate import label
+    from .from_program import config_of, model_of, scale_at
+    from .network import assemble, structure
+    from .run import Run
 
     program = model.program
-    plan = Plan.of(program, model.configuration)
-    reader = Reader(record, program)
-    cache = {}
-
-    def number(path):
-        if path is None:
-            return None
-        if path not in cache:
-            (reading,) = read(record, program, [path], [float(t)])
-            value = reading.values[0]
-            cache[path] = (
-                exact(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
-            )
-        return cache[path]
-
-    flows, stores = [], set()
-    for name, flow in plan.flows.items():
-        if flow.kind == DIRECTED:
-            flows.append(
-                directed(name, flow.source, flow.sink, number(flow.request) or 0, number(flow.capacity))
-            )
-        elif flow.kind == ROUTE:
-            flows.append(
-                route(name, flow.source, flow.sink, number(flow.request) or 0, number(flow.capacity))
-            )
-        else:
-            parts = []
-            for each in flow.legs:
-                short = each.name[len(name) + 1 :] if each.name.startswith(f'{name}.') else each.name
-                parts.append(
-                    leg(short, each.source, each.sink, number(each.request) or 0, number(each.capacity))
-                )
-            flows.append(legs(name, *parts))
-        for connection in flow.connections:
-            stores.update(store for store in (connection.source, connection.sink) if store is not None)
-    endpoints = []
-    for (store, side), end in plan.ends.items():
-        classes = []
-        for item in plan.rankings.get((store, side), ()):
-            if item[0] == 'one':
-                classes.append((item[1],))
-            else:
-                keyed = defaultdict(list)
-                for key, connection in item[1]:
-                    keyed[number(key) if isinstance(key, str) else key].append(connection)
-                classes.extend(tuple(keyed[key]) for key in sorted(keyed))
-        capacity, request = number(end.capacity), number(end.request) or Fraction(0)
-        if capacity is not None or request > 0 or classes:
-            endpoints.append(endpoint(store, side, capacity, request, classes))
-    factor = Fraction(repr(float(record.manifest.numerics.comparison_factor)))
-    scales = dict(record.manifest.comparison_scales)
-    stocks = []
-    for store in sorted(stores):
-        key = key_of(program, store)
-        level = number(store)
-        declared = declaration(program, key)
-        scale = abs(exact(float(scales.get(str(key)) or reader.checked(key)[1])))
-        on = []
-        for side in (declared.part.lower, declared.part.upper):
-            if side is None or side.reads or level is None:
-                on.append(False)
-                continue
-            bound = exact(float(evaluate(side.node, {}, reader.units)))
-            on.append(abs(level - bound) <= factor * max(scale, abs(level), abs(bound)))
-        if any(on):
-            stocks.append(Stock(store, *on))
-    return Problem(tuple(flows), tuple(stocks), tuple(endpoints))
+    run = Run(model_of(program), config_of(program, model.configuration))
+    for cell, value in run.view.cells.items():
+        if '#' in label(cell):
+            continue
+        try:
+            (found,) = read(record, program, [label(cell).removeprefix('.')], [float(t)])
+        except KeyError:  # a part of a flow that no path names
+            continue
+        (now,) = found.values
+        if isinstance(now, (int, float)) and not isinstance(now, bool) and value is not None:
+            run.view.cells[cell] = exact(now) * scale_at(program, found.key)
+    flows, stocks, endpoints = [], [], []
+    for comp in structure(run):
+        if comp.sols:
+            raise NotCovered('a declared solver')
+        made = assemble(run, comp, run.Ev(run, run.view, None, unknowns=set(comp.vars)))['sharing']
+        flows += made.flows
+        stocks += made.stocks
+        endpoints += made.endpoints
+    return problem(flows, stocks, endpoints)

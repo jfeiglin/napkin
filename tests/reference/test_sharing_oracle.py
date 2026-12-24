@@ -8,7 +8,7 @@ from fractions import Fraction
 
 import pytest
 
-from napkin.engine.timeline import Plan, Run
+from napkin.engine import run
 from tests.audit.repro import compiled
 from tests.reference.sharing import (
     INFLOW,
@@ -90,7 +90,7 @@ def every(made):
 def test_the_models_of_the_audit_have_the_values_worked_by_hand(name, time, expected):
     """docs/audit/repro: each model at an instant, from what it declares and its record holds."""
     model = compiled(name)
-    record = Run(Plan.of(model.program, model.configuration)).run()
+    record = run(model.program, model.configuration)
     assert unique(problem_at(model, record, time)) == expected
 
 
