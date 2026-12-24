@@ -20,6 +20,8 @@ raises `errors.NotCovered` with the reason, and never guesses an answer.
 | `evaluate.py` | Evaluates an expression: at an instant, from a recorded frame, as symbols for a solve, or as a polynomial in time for the search of the next moment. |
 | `network.py` | The rates and the solver results of one instant, by local sharing or by a declared solver. |
 | `order.py` | The selection order on one small problem, by brute force. The linear ranks use `linprog`, and the interpreter turns their optima back into exact fractions. The least distance is calculated in fractions. |
+| `judge.py` | The entry for a compiled program: the exact mode, or else the numerical mode run twice, with an estimate of its error. |
+| `numeric.py`, `curve.py` | The numerical mode: the same timeline with implicit steps between two moments, for rates that move, rests on a switch and orders by a moving key. |
 | `exact.py`, `poly.py` | Exact linear algebra on fractions, and polynomials in time with exact coefficients. |
 | `stocks.py` | Finds the stocks that a declared move or flow can reach before its first transfer. |
 
@@ -107,6 +109,7 @@ roundoff:
 | `tests/engine/solve/test_random.py` | Seeded random problems against exact references: a rational simplex, brute-force fair sharing and the enumeration of active sets. |
 | `tests/engine/test_random_solvers.py` | Small random programs with a declared solver, against the reference interpreter. |
 | `tests/engine/test_methods_agree.py` | Small random programs of stocks, flows, solvers and events (`random_programs.py`), on each method that holds them, against the reference interpreter where it covers them. No run goes past a setting below zero, and each fourth program is also a checked run (`NAPKIN_VERIFY_FAST_PATHS=1`). |
+| `tests/engine/language/` | The inventory of the language (`inventory.py`), a random generator of whole programs that can put any constructs in one program (`programs.py`), and the independent judge of each construct (`judges.py`). The test fails when a construct, or a pair of the main constructs, is not drawn. It compiles the programs and does not run them. |
 | `tests/engine/relations/` | Relations between runs that hold for each legal program, and that need no reference: two programs joined, other names, other units, a longer horizon, a stop and resume, conservation. They read only the public names, on random programs and small texts. Each relation reports an engine that is broken on purpose. A strict `xfail` marks each fault that they found. |
 | `tests/engine/test_restore_is_live.py` | The same random programs on each method: a run that is saved at a stop, or edited there, and loaded again gives the bytes of the live run. |
 | `tests/engine/test_radau_helpers.py` | The helpers of SciPy's Radau that the methods share (`napkin/engine/solvers.py`) against closed forms. |

@@ -12,6 +12,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from napkin.program.config import Configuration, Request
+from tests.engine.language import programs as language
 from tests.engine.networks import HORIZON, network
 from tests.engine.random_programs import UNITS as PLAIN
 from tests.engine.random_programs import random_program
@@ -387,5 +388,9 @@ def network_case(seed):
 SOURCES = {
     'plants': lambda seed: Case(random_program(seed).text, PLAIN),
     'networks': network_case,
+    'language': lambda seed: Case(language.program(seed), language.UNITS),
     'texts': text_case,
 }
+# The random sources of the tests. The programs of `language` draw from the whole language, and the present engine
+# stops on some of them (docs/known-issues.md), so a test asks for them only by name.
+RANDOM = ('plants', 'networks')

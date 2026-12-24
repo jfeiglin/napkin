@@ -18,6 +18,7 @@ from tests.engine.relations.broken import FAULTS, Broken
 from tests.engine.relations.programs import (
     CAPACITY_OF_ONE_TIME,
     MOVING_KEY,
+    RANDOM,
     RANKS_OF_ONE_TIME,
     SHARE_THAT_NO_STOCK_SHOWS,
     SOURCES,
@@ -91,9 +92,8 @@ def shared(count, share):
 
 @pytest.mark.parametrize(('name', 'number'), shared(EVERYDAY, SHARE))
 def test_a_relation_holds_on_a_random_program(name, number):
-    for source in SOURCES:
-        if source != 'texts':
-            assert not apply(name, source, number, engine()), source
+    for source in RANDOM:
+        assert not apply(name, source, number, engine()), source
 
 
 @pytest.mark.parametrize(('name', 'number'), shared(len(TEXTS), 4))
@@ -181,9 +181,8 @@ def test_a_fault_that_the_relations_found(fault, request):
 @pytest.mark.deep
 @pytest.mark.parametrize(('name', 'number'), shared(DEEP, 3))
 def test_a_relation_holds_on_many_programs(name, number):
-    for source in SOURCES:
-        if source != 'texts':
-            assert not apply(name, source, number, Engine()), source
+    for source in RANDOM:
+        assert not apply(name, source, number, Engine()), source
 
 
 @pytest.mark.deep

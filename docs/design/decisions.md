@@ -1641,6 +1641,8 @@ engine keeps the order of the last event ([known issues](../known-issues.md)).
   so that their keys stay equal, as a value rests on a switch ([change 38](#change-38)). A member whose
   request or capacity cannot give the rate that this needs leaves the group.
 - Members whose keys are equal and stay equal without this, such as numbers, share in proportion as before.
+  So do members whose ranks would drive their equal keys apart, as with the fullest first: equal requests keep
+  such a tie, and with other requests the member that gets more leads at once.
 
 **Example.** Two tanks hold 1 L and 4 L, and a source of 3 L/h fills the emptiest first. The first tank gets
 3 L/h until both hold 4 L at 1 h. Then each gets 1.5 L/h. At 10 h each holds 4 + 9 × 1.5 = 17.5 L. The

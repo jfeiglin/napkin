@@ -316,7 +316,11 @@ fractions. Where it cannot calculate a model exactly, it raises `errors.NotCover
 The tests of the engine compare the engine with it. A change of a rule changes the reference
 interpreter and the engine in the same change, and each has its own test.
 
-The exact interpreter covers no feedback: a rate that reads a stock that moves.
+Where the exact mode does not cover a program, such as a rate that reads a stock that moves,
+`tests/reference/judge.py` runs the same interpreter in steps (`judged`). It runs twice, with two step
+sizes, gives an estimate of its error, and raises `NotCovered` where the two runs disagree. The caller
+names the narrowest peak of a rate, because both runs can step over one that is much narrower.
+
 `tests/reference/precise.py` is the reference for that: a small model of stocks, flows and switches,
 calculated to 30 digits with mpmath. It comes from the mathematics of a piecewise smooth system (arcs
 between events, the slide of Filippov on a switch, a stock held on its bound), and it shares no code
