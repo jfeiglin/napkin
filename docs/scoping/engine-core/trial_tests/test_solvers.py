@@ -127,6 +127,93 @@ def test_the_ranks_hold_while_a_coefficient_moves():
     assert level(text, 'p.b', 6.0) == pytest.approx(5 + 6 * (4 - 3.6 - 0.6) + 0.3 * 16 * left, abs=1e-8)
 
 
+KEYS = """scenario "keys that cross at an end of a solver"
+    horizon 1 h
+Place:
+    input at0: L = 1 L
+    input by: L/h = 1 L/h
+    far: L = this.at0 in [0 L, 90 L]
+    got: L = 0 L in [0 L, 90 L]
+    flow drift: SOURCE -> this.far
+        request = this.by
+    flow fill: tank.water -> this.got
+        request = 5 L/h
+tank:
+    water: L = 40 L in [0 L, 60 L]
+        outflow.capacity = 6 L/h
+        outflow.allocation = priority(Place.instances.by({key}).fill)
+p:
+    share = solver:
+        inputs:
+            places = Place.instances
+        solve_for:
+            places.fill.actual_rate
+a: Place
+    at0 = 1 L
+    by = 4 L/h
+b: Place
+    at0 = 2 L
+    by = 2 L/h
+"""
+
+
+def test_the_order_follows_keys_that_the_solver_does_not_move():
+    """`far` of a and of b meet at 0.5 h: the first gets its 5 L/h, the other the 1 L/h that is left."""
+    _, record, model = ran(KEYS.format(key='far'))
+    assert record.failure is None, record.failure
+    found = door.read(record, model.program, ['a.got', 'b.got'], [0.5, 1.0])
+    assert [v for one in found for v in one.values] == pytest.approx([2.5, 3.0, 0.5, 3.0], abs=1e-8)
+
+
+def test_equal_keys_that_the_solver_moves_are_refused_by_name():
+    with pytest.raises(NotCovered, match='equal keys at an end of a declared solver'):
+        ran(KEYS.format(key='got'))
+
+
+def test_two_bounds_that_hold_one_unknown():
+    """`high` is at its upper bound and on a row that keeps it there: the distance presses on one of the two."""
+    extra = """            low: 1 = 1 in [-2, 2]
+            high: 1 = 1 in [0, 2]
+        constraints:
+            p.fa.actual_rate <= p.a / (10 h)
+            p.plan.low <= 0.5 * p.plan.high + 1
+        objective:
+            maximize(p.plan.low)
+"""
+    assert level(TANK.format(a=8, extra=extra), 'p.a', 6.0) == pytest.approx(10 - 2 * math.exp(0.6), abs=1e-8)
+
+
+def test_each_rank_that_ends_costs_one_solve():
+    """Each of three places reaches the limit of its own at another time: one solve a time, and two at the start."""
+    text = """scenario "three limits"
+    horizon 6 h
+Place:
+    input at0: L = 1 L
+    a: L = this.at0 in [0 L, 90 L]
+    flow fill: SOURCE -> this.a
+        request = 3 L/h
+    flow use: this.a -> SINK
+        request = 1 L/h
+    limit = formula(this.fill.actual_rate <= max(0 L/h, (20 L - this.a) / (4 h)))
+{places}
+p:
+    plan = solver:
+        inputs:
+            places = Place.instances
+        solve_for:
+            places.fill.actual_rate
+        constraints:
+            all(places.limit)
+"""
+    starts = 1, 2, 4
+    places = '\n'.join(f'x{n}: Place\n    at0 = {n} L' for n in starts)
+    run, record, model = ran(text.replace('{places}', places))
+    assert record.failure is None and run.count['solves'] <= 5
+    for n in starts:  # a rises by 2 L/h to 8 L, and then goes to 16 L
+        (found,) = door.read(record, model.program, [f'x{n}.a'], [6.0])
+        assert found.values[0] == pytest.approx(16 - 8 * math.exp(-(6 - (8 - n) / 2) / 4), abs=1e-7)
+
+
 def test_answers_that_drive_one_another_back_end_by_name():
     """More of a makes fb the better of the two, and then a falls and fa is the better one again."""
     text = PRICE.format(a=8, aim='maximize(p.fa.actual_rate + 1.05 * p.cost * p.fb.actual_rate)')

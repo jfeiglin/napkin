@@ -52,7 +52,9 @@ factorization, whose values drifted from their rows at 30,000 places, never form
 
 The claims of a tier often fall into parts that share no row: claims and rows join only through
 columns that the face leaves free, and a column that the earlier ranks fixed joins nothing (a route
-that is down splits a network of places). Each part gets its own t, and one program maximizes their
+that is down splits a network of places). The levels that a program holds give columns one value too, so a part
+falls into smaller ones after it, and each round counts the parts again (3,000 places in a chain of
+regions: 16 programs instead of 37). Each part gets its own t, and one program maximizes their
 sum: it is the programs of the parts side by side, so each t* is its part's level, the duals of a
 part's claims sum to one, and each part holds its own claims by the rule above. A round of programs
 advances every part, and the number of programs is that of the part with the most levels, not the
@@ -60,8 +62,9 @@ sum over the parts (30,000 places with 1,000 routes down: 22 programs instead of
 of 174 s, the same levels to 5e-11, prototype P1). A connected face is one part, as before.
 
 After the first program of a tier only the held claims change, and the last answer stays feasible,
-so the later programs run the primal simplex from the last basis (A3: 5 to 40 iterations each at
-3,000 places). The duals decide which claims are held, so a program whose duals have the wrong sign
+so the later programs run the primal simplex from the vertex of the last one: a held claim gives its
+place in the basis to its rows (`_Claims.hold`), and each t starts at the level that its part has
+reached, less START_MARGIN, which is a bound of it (A3: 5 to 40 iterations each at 3,000 places). The duals decide which claims are held, so a program whose duals have the wrong sign
 beyond RANKED_DUAL, or whose basis misses its rows, runs again with tight tolerances, and a basis
 whose vertex breaks a row or a bound in exact terms gives way to one whose vertex meets them
 (`ranked.exact`).
@@ -77,10 +80,10 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.sparse.csgraph import connected_components
 
-from ..numerics import FAIR_DUAL, FAIR_SMALL_GAIN, HIGHS_FEASIBILITY
+from ..numerics import EXACT_MET, FAIR_DUAL, FAIR_SMALL_GAIN, HIGHS_FEASIBILITY, RANKED_DUAL, START_MARGIN
 from . import highs, ranked
 from .failures import FAIR_BUDGET, NUMERICAL, UNBOUNDED, SolveFailure
-from .kept import AT_UPPER, BASIC, INF, PRIMAL_SIMPLEX, Kept
+from .kept import AT_LOWER, AT_UPPER, BASIC, INF, PRIMAL_SIMPLEX, Kept
 from .scaled import power, row_max
 
 
@@ -91,8 +94,7 @@ def share(face, w, budgets, start):
     spent = _Spent(budgets.fair_programs)
     full = _full(w)
     for tier in np.unique(w.tier).tolist():
-        chosen = np.flatnonzero(w.tier == tier)
-        levels[chosen] = _tier(face, sp.csr_array(w.F[chosen]), full[chosen], tier, spent, start)
+        _tier(face, w, full, tier, levels, spent, start)
     return levels
 
 
@@ -117,39 +119,16 @@ class _Spent:
         self.budget, self.programs = budget, 0
 
 
-def _tier(face, F, full, tier, spent, start):
-    """The max-min levels of the claims F of one tier, which the face then holds exactly: one program
-    a round for all the parts of the tier (`_parts`), each with its own t. `full` holds the value at
-    which each claim of one term is served in full (`_full`)."""
+def _tier(face, w, full, tier, levels, spent, start):
+    """The max-min levels of the claims of one tier, into `levels`, which the face then holds exactly:
+    one program a round for all the parts of the claims that are left (`_parts`), each with its own t.
+    `full` holds the value at which each claim of one term is served in full (`_full`)."""
+    F, account = w.F, face.account
     K, n = F.shape
-    levels = np.full(K, np.nan)
-    fixed = face.lower == face.upper
-    constant = np.diff(F.indptr) == np.diff(sp.csr_array(F[:, fixed]).indptr) if K else np.zeros(0, bool)
-    if constant.any():
-        levels[constant] = np.clip(F[constant] @ np.where(fixed, face.lower, 0.0), 0.0, 1.0)
-    gain = row_max(F)
+    mine = w.tier == tier
     # a claim below the precision of HiGHS has no level (see the module text)
-    pending = ~constant & (gain * highs.SMALLEST < 1.0)
-    if not pending.any():
-        return levels
-    step = f'fair sharing, tier {tier}'
-    part = _parts(face, F, pending, ~fixed)
-    count = int(part.max()) + 1
-    # Each independent part can choose its own unit of t without changing its optimum. If a unit
-    # of rate buys a tiny fraction, give that fraction one working unit: both the rate and the
-    # level participate in the row and in the LP's reduced costs. Ordinary parts keep t in fractions.
-    fraction_unit = np.ones(count)
-    small = pending & (gain < FAIR_SMALL_GAIN)
-    if small.any():
-        np.minimum.at(fraction_unit, part[small], gain[small])
-    unit = fraction_unit[part]
-    scale = 1.0 / np.maximum(unit, gain)
-    # Where another claim of this same part gains much faster, normalizing just its rate entry
-    # would vanish its t entry. Balance their magnitudes about one in that row instead.
-    disparate = (unit < 1.0) & (scale * unit < FAIR_SMALL_GAIN)
-    scale[disparate] = np.sqrt(scale[disparate]) / np.sqrt(unit[disparate])
-    claims_of = _Claims(F, full, part, count, scale, scale * unit, fraction_unit)
-    reached = [[] for _ in range(count)]  # t* of each program, part by part
+    pending = mine & (row_max(F) * highs.SMALLEST < 1.0)
+    step, reached = f'fair sharing, tier {tier}', 0  # how many levels the programs reached
 
     def charge():
         if spent.programs >= spent.budget:
@@ -157,12 +136,33 @@ def _tier(face, F, full, tier, spent, start):
         spent.programs += 1
 
     # each t starts at its upper bound: with no shortage the first program needs no iteration
-    first = True
-    t_status, claim_status = [AT_UPPER] * count, dict.fromkeys(range(K), BASIC)
-    while pending.any():
+    first, claim_status = True, np.full(K, BASIC)
+    known = np.zeros(
+        n, dtype=bool
+    )  # the columns that a level holds: one value in every answer, not on a bound
+    floor, above = np.full(K, -INF), np.full(K, -1)  # the level that its part has reached, and its number
+    while True:
+        # A claim whose columns the face has fixed has the same value in every answer.
+        fixed = face.lower == face.upper
+        constant = (np.diff(F.indptr) == np.diff(sp.csr_array(F[:, fixed]).indptr)) & np.isnan(levels)
+        constant &= mine if first else pending
+        if constant.any():
+            value = F[constant] @ np.where(fixed, face.lower, 0.0)
+            levels[constant] = np.clip(value, 0.0, 1.0)
+            pending &= ~constant
+            for c, v in zip(np.flatnonzero(constant).tolist(), value.tolist()) if not first else ():
+                if v >= 1.0:
+                    account.served.append(c)
+                else:
+                    account.held([c], int(above[c]), fixed=True)
+        if not pending.any():
+            return
         charge()
+        claims_of = _Claims(F, full, _parts(face, F, pending, ~(fixed | known)))
+        part, count, unit = claims_of.part, claims_of.count, claims_of.fraction_unit
         claims = np.flatnonzero(pending)
-        kept = claims_of.program(face, claims, start, t_status, claim_status)
+        lead = claims[np.unique(part[claims], return_index=True)[1]]  # the first claim of each part
+        kept = claims_of.program(face, claims, start, floor[lead], claim_status[claims])
         if first:
             run = ranked.solve(kept, step, first=not start.ran)
             first = False
@@ -178,11 +178,10 @@ def _tier(face, F, full, tier, spent, start):
                 run = ranked.solve(kept, step)
         run = ranked.exact(kept, run, step)
         width, m = n + count, face.m
-        found = run.x[n:width] * fraction_unit  # the physical fraction of each part
+        found = run.x[n:width] * unit  # the physical fraction of each part
         dual = np.zeros(K)
         dual[claims] = run.y[m:]  # the duals of the pending claims
-        t_status = run.columns[n:width].tolist()
-        claim_status = dict(zip(claims.tolist(), run.rows[m:].tolist()))
+        claim_status[claims] = run.rows[m:]
         start.keep(run, n, m)
         # A served fraction counts from zero: in a part whose smallest fraction is zero or below, the
         # claims that no answer serves are held at zero and nothing more, and the part shares the
@@ -195,44 +194,71 @@ def _tier(face, F, full, tier, spent, start):
             if len(unserved):
                 levels[unserved] = 0.0
                 pending[unserved] = False
+                floor[pending] = -INF
                 claims_of.hold_zero(face, unserved)
                 continue
         # a part whose t rests on its upper bound (a t* of one) serves each of its claims in full; a
         # t* below one, by however little, holds its claims at its level (see the module text)
-        full = run.x[n:width] >= kept.upper[n:width]
-        for p in np.unique(part[pending]).tolist():
-            reached[p].append(1.0 if full[p] else float(found[p]))
-        served = pending & full[part]
+        whole = run.x[n:width] >= kept.upper[n:width]
+        reached += int(np.count_nonzero(found > floor[lead] + HIGHS_FEASIBILITY))
+        floor[claims] = found[part[claims]]
+        served = pending & whole[part]
         # The dual of an unscaled claim is y_i * t_coefficient_i, with uncertainty
         # FAIR_DUAL * t_coefficient_i. Compare in the library's row units: a positive, resolved
         # dual still proves the level forced if the claim has a very small share of t's cost.
-        held = served | (pending & ~full[part] & (dual > FAIR_DUAL))
+        held = served | (pending & ~whole[part] & (dual > FAIR_DUAL))
         # The claim duals weighted by their t coefficients sum to t's unit cost.
-        short = np.unique(part[pending & ~full[part]])
+        short = np.unique(part[pending & ~whole[part]])
         if not np.isin(short, part[held]).all():
             raise SolveFailure(NUMERICAL, step, 'no claim has a dual', {'programs': spent.programs})
         # the optimal face of the program, which holds each level that it reached (see the module)
+        account.programs += 1
         ranked.pin(face, run)
+        order = claims[np.argsort(part[claims], kind='stable')]
+        members = np.split(order, np.flatnonzero(np.diff(part[order])) + 1)  # the claims of each part
+        for p in short.tolist():
+            here = members[p]
+            above[here] = account.held(here[held[here]].tolist(), int(above[here[0]]))
+        account.served += np.flatnonzero(served).tolist()
         index = np.flatnonzero(held)
         levels[index] = np.where(served, 1.0, found[part])[index]
         pending[index] = False
-        claims_of.hold(face, np.flatnonzero(served), np.flatnonzero(held & ~served))
-    return levels
+        known[F.indices[F.indptr[np.flatnonzero(held & ~served & claims_of.single)]]] = True
+        claims_of.hold(face, np.flatnonzero(served), np.flatnonzero(held & ~served), start, claim_status)
 
 
 class _Claims:
-    """The claims of one tier in their programs: F, the part of each claim, the number of parts, the
-    scale of each claim's row, its level coefficient, and the unit of each part's t."""
+    """The claims of one tier in a program: F, the part of each claim (-1: not pending), the number of
+    parts, the scale of each claim's row, its level coefficient, and the unit of each part's t."""
 
-    def __init__(self, F, full, part, count, scale, t_coefficient, fraction_unit):
-        self.F, self.full, self.part, self.count = F, full, part, count
-        self.scale, self.t_coefficient, self.fraction_unit = scale, t_coefficient, fraction_unit
+    def __init__(self, F, full, part):
+        self.F, self.full, self.part, self.count = F, full, part, int(part.max()) + 1
         self.single = np.diff(F.indptr) == 1
+        gain = row_max(F)
+        # Each independent part can choose its own unit of t without changing its optimum. If a unit
+        # of rate buys a tiny fraction, give that fraction one working unit: both the rate and the
+        # level participate in the row and in the LP's reduced costs. Ordinary parts keep t in fractions.
+        self.fraction_unit = np.ones(self.count)
+        small = (part >= 0) & (gain < FAIR_SMALL_GAIN)
+        if small.any():
+            np.minimum.at(self.fraction_unit, part[small], gain[small])
+        unit = self.fraction_unit[part]
+        scale = 1.0 / np.maximum(unit, gain)
+        # Where another claim of this same part gains much faster, normalizing just its rate entry
+        # would vanish its t entry. Balance their magnitudes about one in that row instead.
+        disparate = (unit < 1.0) & (scale * unit < FAIR_SMALL_GAIN)
+        scale[disparate] = np.sqrt(scale[disparate]) / np.sqrt(unit[disparate])
+        self.scale, self.t_coefficient = scale, scale * unit
 
-    def program(self, face, claims, start, t_status, claim_status):
+    def program(self, face, claims, start, floor, claim_status):
         """A fresh instance of the program `max sum of t` over the face, a t for each part and a row
-        F_i . x >= t for each pending claim (in its working units), from the basis of the last
-        program (`start`), each t and each claim row as the last program left it."""
+        F_i . x >= t for each pending claim (in its working units), from the basis of the last program
+        (`start`), each claim row as that program left it.
+
+        `floor` holds the level that each part has reached (none: -inf). A level never falls, so a t
+        is bounded there, less START_MARGIN, which is no bound of the optimum. It gives the t a bound
+        to start from: with the rows of the claims held since as equalities (`hold`), the start is then
+        the vertex of the last program, and the first pivots raise the levels from there."""
         n, m, count = len(face.lower), face.m, self.count
         own = sp.csr_array(
             (-self.t_coefficient[claims], (np.arange(len(claims)), self.part[claims])),
@@ -240,7 +266,8 @@ class _Claims:
         )
         rows = sp.diags_array(self.scale[claims]) @ self.F[claims]
         A = sp.block_array([[face.A, sp.csr_array((m, count))], [rows, own]], format='csr')
-        lower = np.r_[face.lower, np.full(count, -INF)]
+        floor = floor / self.fraction_unit
+        lower = np.r_[face.lower, floor - START_MARGIN * (1.0 + np.abs(floor))]
         upper = np.r_[face.upper, 1.0 / self.fraction_unit]
         row_lower = np.r_[face.row_lower, np.zeros(len(claims))]
         row_upper = np.r_[face.row_upper, np.full(len(claims), INF)]
@@ -248,15 +275,17 @@ class _Claims:
         basis = start.of(face)
         if basis is not None:
             basis = (
-                [*basis[0], *t_status],
-                [*basis[1], *(claim_status[i] for i in claims.tolist())],
+                [*basis[0], *np.where(floor == -INF, AT_UPPER, AT_LOWER).tolist()],
+                [*basis[1], *claim_status.tolist()],
             )
         return Kept(A, row_lower, row_upper, lower, upper, basis, cost)
 
-    def hold(self, face, served, held):
+    def hold(self, face, served, held, start, claim_status):
         """Hold the claims `served` in full, F_i . x >= 1 (a bound for a claim of one column, else a
         row), and the claims `held` at the level of their part's program: their fractions equal, one
-        row for each held claim of a part but its first (the pins of the program hold the level)."""
+        row for each held claim of a part but its first (the pins of the program hold the level).
+        What rested on the row of a claim then rests on what replaces it (`claim_status`), so the basis
+        of `start` stays that of the vertex of the last program."""
         F, scale = self.F, self.scale
         one = self.single[served]
         if one.any():
@@ -264,11 +293,14 @@ class _Claims:
             columns = F.indices[F.indptr[claims]]
             rising = F.data[F.indptr[claims]] > 0
             # two claims can read one column (a flow and its endpoint): the larger floor wins
-            np.maximum.at(face.lower, columns[rising], self.full[claims][rising])
-            np.minimum.at(face.upper, columns[~rising], self.full[claims][~rising])
+            for c, j, up in zip(claims.tolist(), columns.tolist(), rising.tolist()):
+                face.bound(j, self.full[c], up, ('s', c))
+            start.rest(columns, np.where(rising, AT_LOWER, AT_UPPER), claim_status[claims] != BASIC)
         many = served[~one]
         if len(many):
-            face.add(sp.diags_array(scale[many]) @ F[many], scale[many], np.full(len(many), INF))
+            items = [('s', c) for c in many.tolist()]
+            face.add(sp.diags_array(scale[many]) @ F[many], scale[many], np.full(len(many), INF), items)
+            start.join(claim_status[many])
         if not len(held):
             return
         part = self.part[held]
@@ -281,7 +313,9 @@ class _Claims:
             rows = sp.csr_array(F[others] - F[leads])
             rows.eliminate_zeros()
             rows = sp.diags_array(1.0 / power(row_max(rows))) @ rows
-            face.add(rows, np.zeros(len(others)), np.zeros(len(others)))
+            items = [('t', c, a) for c, a in zip(others.tolist(), leads.tolist())]
+            face.add(rows, np.zeros(len(others)), np.zeros(len(others)), items)
+            start.join(np.full(len(others), AT_LOWER))
 
     def hold_zero(self, face, index):
         """F_i . x <= 0 for the claims `index`, which no answer serves: a bound for a claim of one
@@ -292,11 +326,13 @@ class _Claims:
             claims = index[one]
             columns = F.indices[F.indptr[claims]]
             rising = F.data[F.indptr[claims]] > 0
-            np.minimum.at(face.upper, columns[rising], 0.0)
-            np.maximum.at(face.lower, columns[~rising], 0.0)
+            for c, j, up in zip(claims.tolist(), columns.tolist(), rising.tolist()):
+                face.bound(j, 0.0, not up, ('z', c))
         many = index[~one]
         if len(many):
-            face.add(sp.diags_array(scale[many]) @ F[many], np.full(len(many), -INF), np.zeros(len(many)))
+            items = [('z', c) for c in many.tolist()]
+            rows = sp.diags_array(scale[many]) @ F[many]
+            face.add(rows, np.full(len(many), -INF), np.zeros(len(many)), items)
 
 
 def _parts(face, F, pending, free):
@@ -341,21 +377,15 @@ def _unserved(face, F, claims, step, charge, start):
                 continue  # served without end
             raise
         # The refined objective is minus the service in working units. Its sign survives a change
-        # of units even where one whole unit of service is a billionth of the request.
-        if run.objective >= 0:
+        # of units even where one whole unit of service is a billionth of the request. A service that
+        # is the roundoff of the terms that give it is none.
+        if run.objective >= 0 or -run.objective <= EXACT_MET * probe.objective_size(run):
             found.append(i)
+            face.account.no_service(i, probe, run, RANKED_DUAL)
     return np.array(found, dtype=np.int64)
 
 
-def _distinct(reached):
-    """The number of distinct levels among the t* of a part's programs (t* rises or stays)."""
-    return int(
-        sum(1 for k, level in enumerate(reached) if k == 0 or level > reached[k - 1] + HIGHS_FEASIBILITY)
-    )
-
-
-def _exceeded(step, reached, programs, levels, pending, budget):
-    count = sum(_distinct(each) for each in reached)
+def _exceeded(step, count, programs, levels, pending, budget):
     held = int(np.count_nonzero(~np.isnan(levels)))
     return SolveFailure(
         FAIR_BUDGET,

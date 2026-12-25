@@ -22,7 +22,8 @@ from __future__ import annotations
 
 import functools
 import math
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right, insort
+from operator import itemgetter
 from types import SimpleNamespace
 
 import numpy as np
@@ -39,6 +40,8 @@ from .guards import Node, Quantity, add
 from .jets import INF
 
 HUGE = 1.7e308  # the extreme of no member, and past the size of any value
+LARGE = 1e290  # the largest number in an exact sum: the parts of a sum of any length stay finite
+first = itemgetter(0)
 
 
 class Linked:
@@ -46,6 +49,11 @@ class Linked:
     refers to it by its number (`Cells.linked`)."""
 
     number = None
+
+
+def named(slots, i):
+    """The name of slot i in a generated text, by its order there; `slots` gives the name of each slot."""
+    return slots.setdefault(i, f'i{len(slots)}')
 
 
 # ---- definitions ------------------------------------------------------------------------------------------------
@@ -57,19 +65,19 @@ class Formula(Linked):
 
     def __init__(self, cells, node, kind):
         cells.enter(self)
-        self.cells, self.node, self.made = cells, node, {}
+        self.cells, self.node, self.made, self.slots = cells, node, {}, {}
         names = [n for n in sorted(X.names(node)) if n not in cells.plan.draws]
         self.at = {n: cells.place(n, kind) for n in names}
         inside = any(own for own, _ in self.at.values())
         self.fixed = None if inside else tuple(i for _, i in self.at.values())
         text = Writer(cells.units, cells.tools, self.name).write(node).text
-        self.function = cells.tools.compiled(f'f=lambda V,b: {text}', 'f', DRAW=cells.draw)
+        self.function = cells.tools.compiled('V,b', text, self.slots)
 
     def name(self, n):
         if n not in self.at:
             return f'DRAW({n!r},b)'
         inside, i = self.at[n]
-        return f'V[b+{i}]' if inside else f'V[{i}]'
+        return f'V[b+{i}]' if inside else f'V[{named(self.slots, i)}]'
 
     def reads(self, b):
         """The slots that it reads in a frame."""
@@ -95,7 +103,7 @@ class Formula(Linked):
             reads = [n for n, m in zip(self.at, moves) if m]
             plain = {n for n in reads if self.cells.plain(n)}
             writer = Writer(self.cells.units, self.cells.tools, self.name, reads, True, banded, plain)
-            found = self.made[key] = Held(writer, self.node, self.cells.tools)
+            found = self.made[key] = Held(writer, self.node, self.cells.tools, self.slots)
             found.origin = self.number, moves, banded
         return found
 
@@ -120,13 +128,15 @@ class Described(Linked):
 
 class Member:
     """A member of a collection: the slot that it projects (None: a member alone), its tests, its frame, the slot
-    of its key or its natural key, and the slots that it reads."""
+    of its key or its natural key, the slots that it reads, and those of them that say its place in the group."""
 
-    __slots__ = ('base', 'key', 'key_slot', 'reads', 'slot', 'tests')
+    __slots__ = ('base', 'key', 'key_slot', 'places', 'reads', 'slot', 'tests')
 
-    def __init__(self, slot, tests, base, key_slot, key, reads):
+    def __init__(self, op, slot, tests, base, key_slot, key, reads):
         self.slot, self.tests, self.base, self.key_slot, self.key = slot, tests, base, key_slot, key
-        self.reads = tuple(r for r in (slot, key_slot, *reads) if r is not None)
+        self.reads = tuple(dict.fromkeys(r for r in (slot, key_slot, *reads) if r is not None))
+        mine = {'at': (key_slot,), 'latest': ()}.get(op, (slot,))
+        self.places = tuple(r for r in (*mine, *reads) if r is not None)
 
 
 class Collection(Linked):
@@ -160,6 +170,11 @@ class Collection(Linked):
             for name, tests, key_slot, _ in self.members
         )
 
+    @functools.cached_property
+    def sided(self):
+        """Whether the key that it asks can have a switch."""
+        return self.asked is not None and self.asked.held((True,) * len(self.asked.at)).count > 0
+
     @property
     def framed(self):
         return self.own or self.number in self.cells.framed
@@ -191,7 +206,7 @@ class MemberTest:
     """A `where` for the members of one kind: it reads slots of the frame of the member (`m`) and of the reader."""
 
     def __init__(self, cells, node, kind, member_kind):
-        self.places = {}
+        self.places, self.slots = {}, {}
         self.framed = False  # whether it reads the frame of the reader
         self.origin = None  # (the number of a rule, the place of the test in it, the member, its kind)
         for n in sorted(X.names(node)):
@@ -202,11 +217,11 @@ class MemberTest:
                 self.places[n] = 'b' if inside else '', i
                 self.framed = self.framed or inside
         text = Writer(cells.units, cells.tools, self.name).write(node).text
-        self.function = cells.tools.compiled(f'f=lambda V,b,m: {text}', 'f')
+        self.function = cells.tools.compiled('V,b,m', text, self.slots)
 
     def name(self, n):
         frame, i = self.places[n]
-        return f'V[{frame}+{i}]' if frame else f'V[{i}]'
+        return f'V[{frame}+{i}]' if frame else f'V[{named(self.slots, i)}]'
 
     def value(self, V, b, m):
         return self.function(V, b, m)
@@ -216,22 +231,22 @@ class MemberTest:
 
 
 class Group:
-    """The members of a collection at the moment: a definition of its own slot, whose value is a number that grows
-    with each change. So the reads that share members (`Fold`) read one slot; a member that joins is linked once, and
-    a read in a new frame does not enter the members again.
+    """The members of a collection: a definition of its own slot, whose value is a number that grows with each
+    change. So the reads that share members (`Fold`) read one slot, and a member that joins is linked once.
 
-    `reading` counts the slots that the members read. The members that no longer change are not in it: their part of
-    an answer is in `past`, or, where a key can still select them, in `ordered`, by their key."""
+    It is an index that follows the changes. A write of what a member reads puts the member in `changed`
+    (`Cells.mark`), and only these are read again (`value`): the row of a member, which is its value or its key, goes
+    in the exact sum (`parts`), in the count of the yes (`true`) or in the order (`order`: pairs of a row and the
+    number of the member). So a read costs what changed since the last one, not the number of the members. The
+    members of which a row moves between moments, or has no number, are `apart`: each read looks at them."""
 
     def __init__(self, rule, b, key):
         self.rule, self.b, self.origin, self.source = rule, b, key, key[1]
         self.members, self.count = {}, 0  # {number: member}, in order of creation
-        self.live, self.reading = {}, {}  # the numbers of the members that can change; {slot: its reads}
-        self.past = []  # of the members that no longer change: the parts of their sum, or their one answer
-        self.ordered, self.sorted = (
-            ([], []),
-            None,
-        )  # keys and numbers: of the members that stay; of all that count
+        self.reading, self.hot = {}, {}  # {slot: {the numbers of the members that read it}}; those that move
+        self.changed, self.apart, self.rows = {}, {}, {}  # numbers; numbers; {number: its row in the index}
+        self.parts, self.true, self.order = [], 0, []
+        self.version = 0  # how often the index changed
         self.folds, self.slot = {}, None  # its reads
 
     def open(self):
@@ -252,15 +267,16 @@ class Group:
 
         for name, tests, key_slot, key in rule.members:
             reads = [r for formula in tests for r in formula.reads(b)]
-            self.join(Member(absolute(name), tests, b, absolute(key_slot), key, reads))
+            self.join(Member(rule.op, absolute(name), tests, b, absolute(key_slot), key, reads))
 
     def close(self):
         """No read needs the members of this frame any more."""
         cells = self.rule.cells
+        for number in list(self.members):
+            self.leave(number)
         cells.define(self.slot, None, self.b)
         del cells.groups[self.origin]
         cells.folds.get(self.source, {}).pop(self, None)
-        self.members, self.live, self.reading, self.ordered, self.sorted = {}, {}, {}, ([], []), None
 
     # ---- the members
 
@@ -282,13 +298,12 @@ class Group:
                     return
                 tests.append(test)
                 reads += test.reads(self.b, one.base)
-        started = one.base + one.kind.started if self.source[0] == 'occurrences' else None
+        occurs = self.source[0] == 'occurrences'
+        started = one.base + one.kind.started if occurs else None
         slot = started if c.op == 'latest' else cells.project(one, c.steps) if c.steps else None
         key = cells.project(one, (c.by,)) if c.by else started
-        number = self.join(Member(slot, tuple(reversed(tests)), one.base, key, one.number, reads))
-        if one.folds is None:  # an occurrence that is over
-            self.retire(number, one)
-        else:
+        number = self.join(Member(c.op, slot, tuple(reversed(tests)), one.base, key, one.number, reads))
+        if not occurs:  # an occurrence stays a member, a connection leaves with its flow
             one.folds.append((self, number))
 
     def split(self, one):
@@ -306,132 +321,182 @@ class Group:
         cells, number = self.rule.cells, self.count
         cells.before(self.slot)
         self.members[number] = member
-        self.live[number], self.sorted = None, None
         self.count += 1
         for r in member.reads:
             if r not in self.reading:
+                self.reading[r] = {}
                 cells.link(r, self.slot)
-            self.reading[r] = self.reading.get(r, 0) + 1
+                cells.indexes.setdefault(r, {})[self] = None
+                if cells.moving[r]:
+                    self.hot[r] = None
+            self.reading[r][number] = None
+        self.changed[number] = None
         cells.changed(self.slot)
         return number
 
     def leave(self, number):
-        member = self.members.get(number)
-        if member is not None:
-            self.rule.cells.before(self.slot)
-            self.settle(number, member)
-            del self.members[number]
-            self.sorted = None
-            self.rule.cells.changed(self.slot)
-
-    def settle(self, number, member):
-        """The group does not read the slots of a member any more."""
-        del self.live[number]
-        for r in member.reads:
-            self.reading[r] -= 1
-            if not self.reading[r]:
-                del self.reading[r]
-                self.rule.cells.unlink(r, self.slot)
-
-    def retire(self, number, one):
-        """The occurrence of a member is finished, so its values hold for ever. The member goes where a test that
-        reads only them fails. Where the member reads nothing else, its part of the answer is kept in its place, or
-        its key in the order of the keys. So a read costs little for the occurrences that are over."""
-        member, V, op = self.members.get(number), self.rule.cells.V, self.rule.op
+        member, cells = self.members.get(number), self.rule.cells
         if member is None:
             return
-        frame = range(one.base, one.base + len(one.kind.at))
-        own = [test for test in member.tests if all(r in frame for r in test.reads(self.b, member.base))]
-        try:
-            stays = all(test.value(V, self.b, member.base) for test in own)
-            if stays:
-                if len(own) < len(member.tests) or any(r not in frame for r in member.reads):
-                    return
-                if op in ('at', 'latest'):
-                    if op == 'at' and self.rule.asked is not None:
-                        row = float(self.key(V, member)), number
-                        keys, numbers = self.ordered
-                        at = bisect_right(keys, row[0])
-                        while at and keys[at - 1] == row[0] and numbers[at - 1] > number:
-                            at -= 1
-                        keys.insert(at, row[0])
-                        numbers.insert(at, number)
-                    self.settle(number, member)
-                    self.sorted = None
-                    return
-                if member.slot is not None and V[member.slot] is MISSING:
-                    return
-                self.keep(op, None if member.slot is None else V[member.slot])
-        except FAULTS:
-            return
-        self.settle(number, member)
+        cells.before(self.slot)
+        self.take_out(number)
+        self.changed.pop(number, None)
+        for r in member.reads:
+            del self.reading[r][number]
+            if not self.reading[r]:
+                del self.reading[r]
+                self.hot.pop(r, None)
+                cells.unlink(r, self.slot)
+                del cells.indexes[r][self]
         del self.members[number]
-        self.sorted = None
+        cells.changed(self.slot)
 
-    def keep(self, op, v):
-        """Take the value of a member into the answer of the past."""
-        past = self.past
-        if op == 'count':
-            past[:] = [(past[0] if past else 0) + (1 if v is None or v else 0)]
-        elif op in ('any', 'all'):
-            past[:] = [(any if op == 'any' else all)([*past, bool(v)])]
-        elif op in ('min', 'max'):
-            past[:] = [(min if op == 'min' else max)([*past, v])]
-        else:  # the parts of an exact sum, none of which overlaps another
-            x, parts = float(v), []
-            for y in past:
-                big, small = (x, y) if abs(x) >= abs(y) else (y, x)
-                x = big + small
-                rest = small - (x - big)
-                if rest:
-                    parts.append(rest)
-            past[:] = [*parts, x]
+    def turn(self, r):
+        """The slot r moves between moments from now on, or no longer (`Cells.moves`)."""
+        if self.rule.cells.moving[r]:
+            self.hot[r] = None
+        else:
+            self.hot.pop(r, None)
+        for number in self.reading[r]:
+            self.take_out(number)
+            self.changed[number] = None
+        self.rule.cells.mark(self.slot)
 
-    def kept(self, V, newest=False):
-        """The members that the tests keep: (number, member), in the order of their creation or from the newest."""
-        b, live = self.b, self.live
-        for number, member in reversed(self.members.items()) if newest else self.members.items():
-            if number in live:
-                for test in member.tests:
-                    if not (
-                        test.value(V, b, member.base) if test.__class__ is MemberTest else test.value(V, b)
-                    ):
-                        break
-                else:
-                    yield number, member
-            else:
-                yield number, member
+    # ---- the index
+
+    def row(self, V, member):
+        """What the index holds of a member: its value or its key, a yes/no as 1 or 0; None where a test leaves it
+        out."""
+        op, slot = self.rule.op, member.slot
+        if not self.keeps(V, member):
+            return None
+        if op == 'latest':
+            return 0
+        if op == 'at':
+            return 0 if self.rule.asked is None else float(self.key(V, member))
+        if op in ('count', 'any', 'all'):
+            return 1 if slot is None or V[slot] else 0
+        if V[slot] is MISSING:
+            raise NoValue('a member that has no value')
+        return float(V[slot]) if op == 'sum' else V[slot]
+
+    def keeps(self, V, member):
+        """Whether the tests keep a member."""
+        b = self.b
+        for test in member.tests:
+            if not (test.value(V, b, member.base) if test.__class__ is MemberTest else test.value(V, b)):
+                return False
+        return True
 
     def key(self, V, member):
         return member.key if member.key_slot is None else V[member.key_slot]
 
-    def order(self, V):
-        """(the keys that hold, the numbers of their members), sorted; of equal keys the later one is last."""
-        if self.sorted is None:
-            members = self.members
-            if any(members[number].tests for number in self.live):
-                rows = [(number, member) for number, member in self.kept(V) if number in self.live]
-            else:
-                rows = [(number, members[number]) for number in self.live]
-            rows = [(float(m.key if m.key_slot is None else V[m.key_slot]), number) for number, m in rows]
-            if self.ordered[0]:
-                rows += zip(*self.ordered)  # the sort takes a part that is in order as it is
-            rows.sort()
-            self.sorted = [k for k, _ in rows], [number for _, number in rows]
-        return self.sorted
+    def put_in(self, number, row):
+        """The row of a member enters the index."""
+        op = self.rule.op
+        self.rows[number] = row
+        if op == 'sum':
+            self.parts = summed(self.parts, row)
+        elif op in ('count', 'any', 'all'):
+            self.true += row
+        else:
+            insort(self.order, (row, number))
+
+    def take_out(self, number):
+        """A member is not in the index any more."""
+        op, row = self.rule.op, self.rows.pop(number, None)
+        self.version += 1
+        self.apart.pop(number, None)
+        if row is None:
+            return
+        if op == 'sum':
+            self.parts = summed(self.parts, -row)
+        elif op in ('count', 'any', 'all'):
+            self.true -= row
+        else:
+            del self.order[bisect_left(self.order, (row, number))]
+
+    def ordered(self, V):
+        """The pairs of a key and the number of its member, in their order; of equal keys the later one is last."""
+        if not self.apart:
+            return self.order
+        rows = [(self.row(V, member), number) for number, member in self.loose(V)]
+        return sorted([*self.order, *rows])
+
+    def loose(self, V):
+        """(number, member) of the members that are apart and that the tests keep."""
+        members = self.members
+        return [(n, members[n]) for n in sorted(self.apart) if self.keeps(V, members[n])]
+
+    def newest(self, V):
+        """(number, member) of the newest member that the tests keep, or None."""
+        best = self.order[-1][1] if self.order else -1
+        for number in sorted(self.apart, reverse=True):
+            if number > best and self.keeps(V, self.members[number]):
+                best = number
+                break
+        return None if best < 0 else (best, self.members[best])
+
+    def kept(self, V):
+        """(number, member) of all the members that the tests keep, in the order of their creation."""
+        return [
+            (n, m)
+            for n, m in self.members.items()
+            if n in self.rows or (n in self.apart and self.keeps(V, m))
+        ]
 
     # ---- as a definition
 
     def reads(self, b):
         return self.reading
 
+    def asks(self):
+        """The slots that must be up to date before the group is: those that move, and those of what changed."""
+        return dict.fromkeys((*self.hot, *(r for n in self.changed for r in self.members[n].reads)))
+
+    def renew(self):
+        """Read again the members that changed."""
+        cells, exact = self.rule.cells, self.rule.op == 'sum'
+        changed, self.changed = self.changed, {}
+        for number in changed:
+            member = self.members[number]
+            self.take_out(number)
+            try:
+                if any(map(cells.moving.__getitem__, member.places)):
+                    row = math.nan
+                else:
+                    for r in member.places:
+                        cells.pull(r)
+                    row = self.row(cells.V, member)
+            except FAULTS:
+                row = math.nan  # each read finds again that it has no value
+            if row is None:
+                continue
+            if row != row or (exact and not abs(row) < LARGE):
+                self.apart[number] = None
+            else:
+                self.put_in(number, row)
+
     def value(self, V, b):
         """Another number for each change of what the members read."""
-        self.sorted = None
+        self.renew()
         return V[self.slot] + 1
 
     def held(self, moves, banded=False):
         return HeldGroup()
+
+
+def summed(parts, x):
+    """The parts of an exact sum with one more number: none overlaps another, so `math.fsum` of them is the sum of the
+    numbers, rounded once, in whatever order they came and went."""
+    found = []
+    for y in parts:
+        big, small = (x, y) if abs(x) >= abs(y) else (y, x)
+        x = big + small
+        rest = small - (x - big)
+        if rest:
+            found.append(rest)
+    return [*found, x] if x else found
 
 
 class HeldGroup:
@@ -464,23 +529,56 @@ class HeldGroup:
         return None, []
 
 
+class Asked:
+    """The key that a read asks, where it has a switch: it has a slot and a definition of its own, so its switch is a
+    choice as each other is. For the read it is the value of this slot."""
+
+    count = 0
+
+    def __init__(self, cells, formula, b):
+        free = cells.run.free
+        self.slot = free.pop() if free else cells.add(None, MISSING)
+        cells.V[self.slot] = MISSING
+        cells.define(self.slot, formula, b)
+
+    def drop(self, cells):
+        cells.define(self.slot, None, 0)
+        cells.run.free.append(self.slot)
+
+    def reads(self, _):
+        return (self.slot,)
+
+    def value(self, V, _):
+        if V[self.slot] is MISSING:
+            raise NoValue('the key has no value')
+        return V[self.slot]
+
+    def held(self, _):
+        return self
+
+    def outputs(self, sums, V, b, S, c, slots):
+        return sums.found.get(self.slot) if slots else Quantity({}, float(V[self.slot])), []
+
+
 class Fold:
     """A read of a collection in a frame, over the members of a `Group`. `slot` is the slot that it defines; None for
     the members that a target of a statement selects."""
 
     def __init__(self, rule, b, group):
         self.rule, self.b, self.group, self.slot = rule, b, group, None
+        self.asked = Asked(rule.cells, rule.asked, b) if rule.sided else rule.asked
 
     def drop(self):
         """Nothing reads by it any more."""
         self.slot = None
+        if self.asked.__class__ is Asked:
+            self.asked.drop(self.rule.cells)
         self.group.folds.pop(self, None)
         if not self.group.folds and self.group.origin[2] is not None:
             self.group.close()
 
     def reads(self, b):
-        asked = self.rule.asked
-        return (self.group.slot, *(asked.reads(b) if asked is not None else ()))
+        return (self.group.slot, *(self.asked.reads(b) if self.asked is not None else ()))
 
     # ---- the value
 
@@ -489,35 +587,42 @@ class Fold:
         if op == 'at':
             return V[self.selected(V)[1].slot]
         if op == 'latest':
-            for _, member in group.kept(V, True):
-                return V[member.slot]
-            raise NoValue('no occurrence yet')
-        past, got = group.past, [None if m.slot is None else V[m.slot] for _, m in group.kept(V)]
-        if op == 'count':
-            return (past[0] if past else 0) + sum(1 for v in got if v is None or v)
-        got = [*past, *got]
+            best = group.newest(V)
+            if best is None:
+                raise NoValue('no occurrence yet')
+            return V[best[1].slot]
+        got = [group.row(V, member) for _, member in group.loose(V)]
         if op == 'sum':
-            return math.fsum(got)
-        if op in ('any', 'all'):
-            return (any if op == 'any' else all)([bool(v) for v in got])
+            return math.fsum([*group.parts, *got])
+        if op in ('count', 'any', 'all'):
+            true = group.true + sum(got)
+            return true if op == 'count' else true > 0 if op == 'any' else true == len(group.rows) + len(got)
+        got = [*self.extreme(), *got]
         if not got:
             raise NoValue('an extreme of nothing')
         return (min if op == 'min' else max)(got)
 
+    def extreme(self):
+        """The extreme of the members in the index, or nothing."""
+        order = self.group.order
+        return [order[0 if self.rule.op == 'min' else -1][0]] if order else []
+
     def selected(self, V):
         """(number, member) with the greatest key at or below the key that the read asks, of equal keys the one
         created later; with no key, the newest."""
-        asked, side, group = self.rule.asked, self.rule.cells.tools.side, self.group
+        asked, side, group = self.asked, self.rule.cells.tools.side, self.group
         if asked is None:
-            best = next(group.kept(V, True), None)
+            best = group.newest(V)
         else:
-            x, (keys, numbers) = asked.value(V, self.b), group.order(V)
-            k = bisect_right(keys, x)
-            while k < len(keys) and side(x, keys[k], 0.0) >= 0:
+            x, rows = asked.value(V, self.b), group.ordered(V)
+            k = bisect_right(rows, x, key=first)
+            while k < len(rows) and side(x, rows[k][0], 0.0) >= 0:
                 k += 1
-            while k > 1 and side(keys[k - 2], keys[k - 1], 0.0) == 0 and numbers[k - 2] > numbers[k - 1]:
+            while (
+                k > 1 and side(rows[k - 2][0], rows[k - 1][0], 0.0) == 0 and rows[k - 2][1] > rows[k - 1][1]
+            ):
                 k -= 1
-            best = (numbers[k - 1], group.members[numbers[k - 1]]) if k else None
+            best = (rows[k - 1][1], group.members[rows[k - 1][1]]) if k else None
         if best is None:
             raise NoValue('no member at or below the key')
         return best
@@ -526,19 +631,16 @@ class Fold:
 
     def held(self, moves, banded=False):
         """How a step holds the read (`HeldFold`)."""
-        moving, group = self.rule.cells.moving, self.group
-        live = [group.members[number] for number in group.live]
-        for member in live:
-            projected = {member.slot, member.key_slot}
-            if any(moving[r] for r in member.reads if r not in projected):
-                raise NotCovered('a where that reads what moves between moments')
-        if self.rule.op != 'at':
+        group, race = self.group, False
+        group.renew()
+        for r in group.hot:
+            for member in map(group.members.get, group.reading[r]):
+                if any(r in test.reads(self.b, member.base) for test in member.tests):
+                    raise NotCovered('a where that reads what moves between moments')
+                race = race or member.key_slot == r
+        if self.rule.op != 'at' or self.asked is None:
             return HeldFold(self)
-        if self.rule.asked is None:
-            return HeldFold(self)
-        if any(m.key_slot is not None and moving[m.key_slot] for m in live):
-            return HeldRace(self)
-        return HeldTable(self)
+        return HeldRace(self) if race else HeldTable(self)
 
 
 class HeldFold:
@@ -557,20 +659,20 @@ class HeldFold:
 
     def level(self, V, b, S, c, j):
         """See `emit.Held.level`."""
-        return self.fold.rule.asked.value(V, b)
+        return self.fold.asked.value(V, b)
 
     def many(self, V, b, S, c):
         """See `emit.Held.many`."""
         op, fold = self.fold.rule.op, self.fold
         if op not in ('sum', 'min', 'max') or self.__class__ is not HeldFold:
             return self.value(V, b, S, c)
-        parts = [*(V[member.slot] for _, member in fold.group.kept(V)), *fold.group.past]
+        parts = [V[i] for i in self.moved(V)]
         if op == 'sum':
-            return sum(parts)
-        return functools.reduce(np.minimum if op == 'min' else np.maximum, parts)
+            return sum([*parts, *fold.group.parts])
+        return functools.reduce(np.minimum if op == 'min' else np.maximum, [*parts, *fold.extreme()])
 
     def __init__(self, fold):
-        self.fold = fold
+        self.fold, self.slots, self.seen = fold, (), None
 
     def start(self, V, b, S, c):
         """The choices that hold at a state, where the state alone decides them."""
@@ -583,8 +685,23 @@ class HeldFold:
         """See `emit.Held.place`."""
         return c, S[c]
 
+    def moved(self, V):
+        """The slots of the members that count, of those that a sum or an extreme must read each time. No test reads
+        what moves, so they stay as long as the group does not change."""
+        group = self.fold.group
+        if self.seen != group.version:
+            self.slots, self.seen = [member.slot for _, member in group.loose(V)], group.version
+        return self.slots
+
     def value(self, V, b, S, c):
-        return self.fold.value(V, b)
+        op, fold = self.fold.rule.op, self.fold
+        if op == 'sum':
+            return math.fsum([*fold.group.parts, *map(V.__getitem__, self.moved(V))])
+        if op in ('min', 'max'):
+            got = [*fold.extreme(), *map(V.__getitem__, self.moved(V))]
+            if got:
+                return min(got) if op == 'min' else max(got)
+        return fold.value(V, b)
 
     def gaps(self, V, b, S, c):
         return []
@@ -595,19 +712,20 @@ class HeldFold:
     def outputs(self, sums, V, b, S, c, slots):
         """(the quantity of the value, what each choice compares): see `emit.Held.outputs`."""
         op, fold = self.fold.rule.op, self.fold
-        mine = [member.slot for _, member in fold.group.kept(V)]
         if op in ('any', 'all'):
             return None, []
+        if op in ('latest', 'at'):
+            best = fold.group.newest(V)
+            return self.read(sums, V, best[1].slot) if best else None, []
+        mine = self.moved(V)
         if op == 'count':
             if any(slot is not None and fold.rule.cells.moving[slot] for slot in mine):
                 raise NotCovered('a count of yes/no values that move')
             return Quantity({}, float(fold.value(V, b))), []
-        if op in ('latest', 'at'):
-            return self.read(sums, V, mine[-1]) if mine else None, []
         parts = [self.read(sums, V, slot) for slot in mine]
         if op == 'sum':
-            return add([*parts, Quantity({}, math.fsum(fold.group.past))]), []
-        parts += [Quantity({}, float(v)) for v in fold.group.past]
+            return add([*parts, Quantity({}, math.fsum(fold.group.parts))]), []
+        parts += [Quantity({}, float(v)) for v in fold.extreme()]
         if any(q is None for q in parts) or not parts:
             return None, []
         name = 'smaller' if op == 'min' else 'larger'
@@ -633,21 +751,17 @@ class HeldTable(HeldFold):
     count, tied = 2, True  # its two gaps; `tied`: an equal key counts as passed
 
     def start(self, V, b, S, c):
-        group = self.fold.group
-        if group.rule.cells.moving[group.slot]:  # else a change gives the group another value
-            group.sorted = None
-        x = self.fold.rule.asked.value(V, b)
-        S[c] = bisect_right(self.fold.group.order(V)[0], x) - 1
+        S[c] = bisect_right(self.fold.group.ordered(V), self.fold.asked.value(V, b), key=first) - 1
 
     def value(self, V, b, S, c):
         if S[c] < 0:
             raise NoValue('no member at or below the key')
-        return V[self.fold.group.members[self.fold.group.order(V)[1][S[c]]].slot]
+        return V[self.fold.group.members[self.fold.group.ordered(V)[S[c]][1]].slot]
 
     def gaps(self, V, b, S, c):
-        keys, k = self.fold.group.order(V)[0], S[c]
-        x = self.fold.rule.asked.value(V, b)
-        return [x - keys[k] if k >= 0 else None, x - keys[k + 1] if k + 1 < len(keys) else None]
+        rows, k = self.fold.group.ordered(V), S[c]
+        x = self.fold.asked.value(V, b)
+        return [x - rows[k][0] if k >= 0 else None, x - rows[k + 1][0] if k + 1 < len(rows) else None]
 
     def side_of(self, S, c):
         return 1, -1
@@ -666,22 +780,20 @@ class HeldTable(HeldFold):
 
     def outputs(self, sums, V, b, S, c, slots):
         fold, k = self.fold, S[c]
-        keys, numbers = fold.group.order(V)
-        asked = fold.rule.asked
+        rows = fold.group.ordered(V)
+        asked = fold.asked
         reads = asked.reads(b)
         moves = tuple(fold.rule.cells.moving[r] for r in reads)
         held = asked.held(moves)
-        if held.count:
-            raise NotCovered('a key with a switch')
         x, _ = held.outputs(sums, V, b, S, c, [r for r, m in zip(reads, moves) if m])
         gaps = []
         for place in (k, k + 1):
-            if x is None or not 0 <= place < len(keys):
+            if x is None or not 0 <= place < len(rows):
                 gaps.append((None,))
             else:
-                key = Quantity({}, keys[place])
+                key = Quantity({}, rows[place][0])
                 gaps.append((add([x, key], [1.0, -1.0]), x, key))
-        return self.read(sums, V, fold.group.members[numbers[k]].slot) if k >= 0 else None, gaps
+        return self.read(sums, V, fold.group.members[rows[k][1]].slot) if k >= 0 else None, gaps
 
 
 class HeldRace(HeldFold):
@@ -693,7 +805,7 @@ class HeldRace(HeldFold):
     widths = (0.0, 0.0)
 
     def start(self, V, b, S, c):
-        x, best = self.fold.rule.asked.value(V, b), None
+        x, best = self.fold.asked.value(V, b), None
         for number, member in self.fold.group.kept(V):
             k = self.fold.group.key(V, member)
             if k <= x and (best is None or k >= best[0]):
@@ -717,7 +829,7 @@ class HeldRace(HeldFold):
         return best
 
     def gaps(self, V, b, S, c):
-        x, now = self.fold.rule.asked.value(V, b), S[c]
+        x, now = self.fold.asked.value(V, b), S[c]
         return [
             None if now < 0 else x - self.fold.group.key(V, self.fold.group.members[now]),
             self.ahead(V, x, now)[0],
@@ -739,7 +851,7 @@ class HeldRace(HeldFold):
 
     def turn(self, S, c, j, side):
         V, now = self.fold.rule.cells.V, S[c]
-        x = self.fold.rule.asked.value(V, self.fold.b)
+        x = self.fold.asked.value(V, self.fold.b)
         if j:
             S[c] = self.ahead(V, x, now)[1]
             return
@@ -753,12 +865,10 @@ class HeldRace(HeldFold):
 
     def outputs(self, sums, V, b, S, c, slots):
         fold, now, cells = self.fold, S[c], self.fold.rule.cells
-        asked = fold.rule.asked
+        asked = fold.asked
         reads = asked.reads(b)
         moves = tuple(cells.moving[r] for r in reads)
         held = asked.held(moves)
-        if held.count:
-            raise NotCovered('a key with a switch')
         x, _ = held.outputs(sums, V, b, S, c, [r for r, m in zip(reads, moves) if m])
 
         def key(member):
@@ -838,6 +948,7 @@ class Cells:
             {},
         )  # what the present stage changed (`moment.Run.commit`)
         self.groups = {}  # {(the number of a rule, its source, the frame or None): the members}
+        self.indexes = {}  # {slot: the groups of which a member reads it}
         self.framed = set()  # the rules for which each frame has members of its own, by a test
         self.elapsed = {}  # {slot: the slot of the time of its last change}
         self.changed_at = {}  # {slot: the time of the last commit that changed it}
@@ -845,6 +956,7 @@ class Cells:
         self._bands = {}
         self.frames = {}  # {the id of an occurrence: the id of the first of its kind}, whose names the plan has
         self.drawing = None
+        self.tools.names['DRAW'] = self.draw
         self.add('t', 0.0)
         self.moving[0] = True
 
@@ -898,21 +1010,33 @@ class Cells:
         else:
             raise NotCovered(f'the name {name}')
 
-    def band(self, i):
-        """The width of the comparison of slot i with zero."""
+    def widths(self, i):
+        """(the width of the comparison of slot i with zero, the least size at which it counts as a rate of the steps).
+        The first can be far larger: a formula with a steep factor has the band of its slope, which says how near two
+        values are equal, and not how exact a rate is. The second is that of the size of its unit at most."""
         name = self.names[i]
         if name is None:
-            return 0.0  # a part of a definition: what reads it has the band
+            return 0.0, 0.0  # a part of a definition: what reads it has the band
         if '#' in name:
             at = name.index('.', name.index('#'))
             name = self.frames[name[:at]] + name[at:]
         if name not in self._bands:
+            comparisons, factor = self.units.comparisons, self.tools.factor
             try:
-                floor = float(self.units.comparisons.floor(X.ref(name), X.const(0.0)))
+                floor = float(comparisons.floor(X.ref(name), X.const(0.0)))
+                size = float(self.plan.comparison_quantity(name).unit)
             except Exception:  # a name with no unit of its own has no floor
-                floor = 0.0
-            self._bands[name] = self.tools.factor * floor
+                floor = size = 0.0
+            self._bands[name] = factor * floor, factor * min(floor, size)
         return self._bands[name]
+
+    def band(self, i):
+        """The width of the comparison of slot i with zero."""
+        return self.widths(i)[0]
+
+    def least(self, i):
+        """The least size at which slot i counts as a rate of the steps."""
+        return self.widths(i)[1]
 
     def plain(self, name):
         """Whether a name holds a text or a yes/no, by its definition."""
@@ -1036,6 +1160,22 @@ class Cells:
         self.touched[i] = None
         self.mark(i)
 
+    def moves(self, i, moves):
+        """Slot i moves between moments from now on, or no longer."""
+        if self.moving[i] != moves:
+            self.moving[i] = moves
+            for group in list(self.indexes.get(i, ())):
+                group.turn(i)
+
+    def moved(self, i):
+        """Whether a read of the definition of slot i moves."""
+        definition, _, reads = self.cell[i]
+        return (
+            bool(definition.hot)
+            if definition.__class__ is Group
+            else any(map(self.moving.__getitem__, reads))
+        )
+
     # ---- members
 
     def present(self, source):
@@ -1087,8 +1227,11 @@ class Cells:
         """Slot i, if it has a definition, and all that reads it are out of date. The rate of a leg stays in force until
         the rates are shared again: a change of its request does not reach it, and one of its flow does."""
         waiting, stale, readers, legs = [i], self.stale, self.readers, self.legs
+        indexes = self.indexes
         if i in self.cell and i not in stale:
             stale.add(i)
+            if i in legs:
+                self.unlegged(i)
             if i in self.users:
                 self.before(i)
                 self.polled[i] = None
@@ -1097,16 +1240,28 @@ class Cells:
             self.look[watch] = None
         while waiting:
             r = waiting.pop()
+            for group in indexes.get(r, ()):
+                group.changed.update(group.reading[r])
+                if group.slot in self.users:
+                    self.polled[group.slot] = None
             for j in readers.get(r, ()):
                 if j not in stale and legs.get(j, r) == r:
                     if j in self.users:
                         self.before(j)
                         self.polled[j] = None
                     stale.add(j)
+                    if j in legs:
+                        self.unlegged(j)
                     waiting.append(j)
                     watch = self.watching.get(j)
                     if watch is not None:
                         self.look[watch] = None
+
+    def unlegged(self, i):
+        """The rate of a leg is out of date: its component gives it a value again before the next change."""
+        home = self.home.get(self.legs[i])
+        if home is not None:
+            home.legged_at = None
 
     def old_value(self, i):
         """Whether slot i is out of date."""
@@ -1131,6 +1286,8 @@ class Cells:
                 stack.pop()
                 continue
             definition, b, reads = found
+            if definition.__class__ is Group:
+                reads = definition.asks()
             moving = any(map(self.moving.__getitem__, reads))
             more = (
                 [r for r in reads if self.old_value(r)] if moving or not self.stale.isdisjoint(reads) else ()

@@ -24,11 +24,12 @@ from types import SimpleNamespace
 
 from napkin.core.units import rational
 from napkin.engine.failures import SimulationError
+from napkin.engine.timeline.plan import LATE, OPENED
 from napkin.engine.timeline.run import Run as Start
 from napkin.program import parts as p
 
 from . import NotCovered
-from .cells import Cells, Linked, own_scale
+from .cells import Cells, Group, Linked, own_scale
 from .decide import Decision
 from .emit import MISSING, NoValue
 from .jets import INF
@@ -37,6 +38,11 @@ from .problem import Statement
 from .state import Log
 from .statements import Statements
 from .watch import Watch
+
+
+def latest(names, count):
+    """The names of a table that came after the first `count`, in their order."""
+    return [*islice(reversed(names), len(names) - count)][::-1]
 
 
 class Kind(Linked):
@@ -48,12 +54,16 @@ class Kind(Linked):
         for part in plan.events[member, event][3].locals:
             if isinstance(part, p.Value) and isinstance(part.type, p.OccurrenceType):
                 raise NotCovered('a reference to an occurrence')  # each occurrence has another
-        before = len(plan.values)
+        before = len(plan.values), len(plan.distributions)
         made = plan.occurrence(member, event, index, args, run.now, read_entry=entry)
         self.id, self.member, self.event, self.scope, self.at = made.id, member, made.event, made.scope, {}
         self.selections = []
-        mine = [n for n in islice(plan.values, before, None) if n.startswith((made.id + '.', made.id + '|'))]
-        mine += [n for n in plan.distributions if n.startswith(made.id + '.') and n not in mine]
+        mine = [n for n in latest(plan.values, before[0]) if n.startswith((made.id + '.', made.id + '|'))]
+        mine += [
+            n
+            for n in latest(plan.distributions, before[1])
+            if n.startswith(made.id + '.') and n not in plan.values
+        ]
         self.at = {n: k for k, n in enumerate(mine)}
         self.tails = [n[len(made.id) :] for n in mine]
         self.keys = [plan.values[n].key if n in plan.values else None for n in mine]
@@ -90,21 +100,14 @@ class Kind(Linked):
                     )
                 )
         self.flows = [FlowRule(cells, plan.flows[n], self) for n in made.flows]
-        self.ends = [
-            (
-                SIDE[side],
-                self.at[store],
-                self.at[e.request],
-                None if e.capacity is None else self.at[e.capacity],
-            )
-            for (store, side), e in plan.ends.items()
-            if store in self.at
-        ]
-        self.ranks = [
-            (SIDE[side], self.at[store], items)
-            for (store, side), items in plan.rankings.items()
-            if store in self.at
-        ]
+        self.ends, self.ranks = [], []
+        for end in ((store, side) for store in made.stores for side in SIDE):
+            if end in plan.ends:
+                e = plan.ends[end]
+                capacity = None if e.capacity is None else self.at[e.capacity]
+                self.ends.append((SIDE[end[1]], self.at[end[0]], self.at[e.request], capacity))
+            if end in plan.rankings:
+                self.ranks.append((SIDE[end[1]], self.at[end[0]], plan.rankings[end]))
         self.steps = [self.step(run, step, made.scope) for step in made.event.steps]
 
     def step(self, run, step, scope):
@@ -126,7 +129,7 @@ class Kind(Linked):
 
 class Occurrence:
     """An occurrence: its id, its kind and the base of its frame, its number, the step that it is at and when that
-    is due, the reads of collections that hold it, its flows, and the condition of the gate at which it waits."""
+    is due, its flows, and the condition of the gate at which it waits."""
 
     __slots__ = (
         'args',
@@ -134,7 +137,6 @@ class Occurrence:
         'done',
         'due',
         'flows',
-        'folds',
         'gate',
         'id',
         'kind',
@@ -187,7 +189,7 @@ class Run:
         self.statements = Statements(self)
         self.stages, self.steps, self.hits, self.timers = [], [], [], []  # the agenda
         self.kinds, self.occurrences, self.framed, self.active = {}, {}, {}, Counter()
-        self.waiting, self.over, self.made, self.selecting = [], [], 0, {}
+        self.waiting, self.made, self.selecting = [], 0, {}
         self.watches, self.free, self.todo, self.retry, self.searched = 0, [], {}, {}, 0
         self.moves, self.starting, self.story, self.telling = [], [], [], False
         self.kind = None
@@ -210,7 +212,8 @@ class Run:
         for rule in triggers:
             for name, _ in rule.captures:
                 cells.add(name, MISSING)
-        self.sync()
+        for end in plan.ends:
+            self.endpoint(*end)
         for (store, side), items in rankings.items():
             network.ranks[SIDE[side], cells.slot[store]] = network.ranking(items, None, 0, '')
         self.flows = {
@@ -242,15 +245,26 @@ class Run:
                 self.log.trace.append((e.t, e.round, e.kind, e.part, e.owner, e.details))
         self.telling = True
 
+    def endpoint(self, store, side):
+        """The network gets an endpoint of a stock of the program as the plan has it."""
+        cells, e = self.cells, self.plan.ends[store, side]
+        if store in cells.slot:
+            capacity = None if e.capacity is None else cells.place(e.capacity, None)[1]
+            self.network.ends[SIDE[side], cells.slot[store]] = cells.place(e.request, None)[1], capacity
+
     def sync(self):
-        """The endpoints, and the capacities of the flows of the program, that the plan has by now."""
+        """The endpoints, and the capacities of the flows, of the program that the plan made since the last call:
+        a statement of an event can open one."""
         cells, plan = self.cells, self.plan
-        for (store, side), e in plan.ends.items():
-            if store in cells.slot:
-                capacity = None if e.capacity is None else cells.place(e.capacity, None)[1]
-                self.network.ends[SIDE[side], cells.slot[store]] = cells.place(e.request, None)[1], capacity
-        for name, flow in getattr(self, 'flows', {}).items():  # a statement of an event can open one
-            for c, one in zip(plan.flows[name].connections, flow.connections):
+        changes, plan.structure = plan.structure, []
+        for what, about in changes:
+            if what not in (OPENED, LATE):
+                continue
+            if not isinstance(about, str):
+                self.endpoint(*about)
+                continue
+            flow = self.flows[about if about in self.flows else about.rsplit('.', 1)[0]]
+            for c, one in zip(plan.flows[flow.name].connections, flow.connections):
                 if c.capacity is not None and one.capacity is None:
                     one.capacity = cells.place(c.capacity, None)[1]
                     cells.touched[flow.primary] = None
@@ -295,16 +309,8 @@ class Run:
         self.made += 1
         o = Occurrence()
         o.id, o.kind, o.base, o.number = f'{member}.{event}#{len(mine)}', kind, len(cells.V), self.made
-        o.point, o.folds, o.flows, o.gate, o.done, o.step, o.due = (
-            ('occurrence', kind.id),
-            [],
-            [],
-            None,
-            False,
-            0,
-            None,
-        )
-        o.args = tuple(args)
+        o.point, o.args, o.flows = ('occurrence', kind.id), tuple(args), []
+        o.gate, o.done, o.step, o.due = None, False, 0, None
         V, b, now = cells.V, o.base, self.now
         cells.frames[o.id], self.framed[b] = kind.id, o
         for tail in kind.tails:
@@ -447,7 +453,6 @@ class Run:
             fold = self.selecting.pop((rule.number, b), None)
             if fold is not None:
                 fold.drop()
-        self.over.append(o)
         self.entry('finish', kind.event.origin, o.id)
         self.record()
         self.again = True
@@ -596,11 +601,15 @@ class Run:
         """Share again the rates of the components that a change of the round reaches; at the opening of a moment also
         of those whose step ends there."""
         cells, network, hit = self.cells, self.network, {}
+        network.written(cells.dirty)
         while cells.polled or cells.touched or network.new or network.left:
             polled, cells.polled = cells.polled, {}
             for i in polled:
-                if i in cells.cell and i in cells.users and not cells.moving[i]:
-                    cells.pull(i)
+                if i in cells.cell and i in cells.users:
+                    if not cells.moving[i]:
+                        cells.pull(i)
+                    elif cells.cell[i][0].__class__ is Group:
+                        cells.cell[i][0].renew()
             if cells.touched or network.new or network.left:
                 hit.update(dict.fromkeys(network.relink()))
         self.record()  # the rates of the flows that left
@@ -624,11 +633,6 @@ class Run:
             self.plan_step(component)
         cells.V[0] = self.now
         cells.dirty, cells.polled = {}, {}
-        over, self.over = self.over, []
-        for o in over:
-            for fold, number in o.folds:
-                fold.retire(number, o)
-            o.folds = None
         waiting, self.waiting = self.waiting, []
         for o, others in waiting:
             if self.reads_of(o.kind.steps[o.step].reads(o.base))[1] != others:
@@ -791,7 +795,7 @@ class Run:
 
     def found(self, known, held):
         """The time of the next moment, where `known` is that of the first that the agenda gives."""
-        now, crossing = self.now, self.numerics.crossing
+        now, crossing, network = self.now, self.numerics.crossing, self.network
         steps, hits = self.steps, self.hits
         while True:
             while steps and steps[0][2] != steps[0][3].version:
@@ -802,6 +806,8 @@ class Run:
             if now < end < known and steps[0][3].joins(known):
                 held.append(heapq.heappop(steps))
             elif end <= now:
+                if network.spent(steps[0][3]):
+                    return now
                 self.integrate(heapq.heappop(steps)[3])
             elif self.todo:
                 todo, self.todo = self.todo, {}
@@ -809,7 +815,10 @@ class Run:
                     if watch.version >= 0:
                         self.seek(watch)
             elif end < min(change, known):
-                self.integrate(heapq.heappop(steps)[3])
+                if network.spent(steps[0][3]):
+                    known = end
+                else:
+                    self.integrate(heapq.heappop(steps)[3])
             elif change > known:
                 return known
             else:

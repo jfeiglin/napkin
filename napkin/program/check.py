@@ -56,7 +56,8 @@ The codes:
 - `local_order`: a plain initializer of an event local, or a plain property of an event's flow,
   that reads a local declared below it (D14).
 - `solve_for`, `nonlinear`: an entry of `solve_for` that a solver cannot determine (a leg, which
-  follows its route's rate or its flow's fraction; an endpoint's total, which follows its flows;
+  follows its route's rate or its flow's fraction; an endpoint's total, which follows its flows; a
+  flow of an event, which begins and ends in the run;
   anything but a stored number, the actual rate of a directed flow or of a route and the served
   fraction of a flow with legs); a yes/no or a member of an enum that a solver would choose, as an
   unknown or as an entry of `solve_for` (`nonlinear`, the yes-or-no problem). A model text gives
@@ -1189,6 +1190,11 @@ SOLVER_PARTS = {
     'endpoint': (
         'solve_for',
         '{entry} is the total of an endpoint, which follows its flows: name the actual_rate of each flow',
+    ),
+    'event_flow': (
+        'solve_for',
+        '{entry} is of a flow of an event, which begins and ends with an occurrence: a solver determines '
+        'the flows of entities',
     ),
     'determined': (
         'solve_for',
@@ -2756,7 +2762,8 @@ class _Checker(Resolver):
         elif found.kind == 'property' and found.of.kind == 'flow' and found.of.part is not None:
             flow, parent = found.of.part, found.of.of
             names = ('served_fraction',) if flow.kind == p.LEGS else ('actual_rate',)
-            if found.name in names and not (parent is not None and parent.kind == 'flow'):
+            mine = isinstance(found.of.owner, p.Template)  # a flow of an event has the event
+            if found.name in names and mine and not (parent is not None and parent.kind == 'flow'):
                 key = ('rate', owner_key(found.of.owner), flow.name)
         if key is None:
             code, message = self.undetermined(entry, found)
@@ -2783,6 +2790,8 @@ class _Checker(Resolver):
             return solver_part('leg', entry=written, parent=parent or of.of.part.name)
         if of is not None and of.kind == 'endpoint':
             return solver_part('endpoint', entry=written)
+        if of is not None and of.kind == 'flow' and isinstance(of.owner, p.Event):
+            return solver_part('event_flow', entry=written)
         value_type = found.part.type if found.kind == 'value' and found.part.kind == p.STATE else None
         if isinstance(value_type, (p.Bool, p.EnumType)):
             return solver_part('chosen', subject=written, kind=chosen_kind(getattr(value_type, 'enum', None)))

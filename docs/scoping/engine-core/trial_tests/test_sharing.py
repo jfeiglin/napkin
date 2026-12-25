@@ -9,11 +9,12 @@ from napkin.engine import SimulationError, read
 from napkin.model.compile import compile_text
 from tests.engine.random_programs import UNITS
 from trial import door
-from trial.allocate import Sharing, Unproved
+from trial.allocate import Sharing
 
 
-def instant(seed):
-    """A set of a few flows of each kind between a few stocks, with bounds, capacities, requests and ranks."""
+def instant(seed, together=False):
+    """A set of a few flows of each kind between a few stocks, with bounds, capacities, requests and ranks. The legs
+    of a flow are `together` where most of them are at one end."""
     r = random.Random(seed)
     n, small = r.randint(1, 4), r.random() < 0.4
 
@@ -33,7 +34,7 @@ def instant(seed):
         return len(source) - 1
 
     for _ in range(r.randint(2, 7)):
-        kind = r.choices(['route', 'legs', 'directed'], [0.15, 0.2, 0.65])[0]
+        kind = r.choices(['route', 'legs', 'directed'], [0.15, 0.4 if together else 0.2, 0.65])[0]
         if kind == 'route' and n > 1:
             (a, b), q, c = (
                 r.sample(range(n), 2),
@@ -43,8 +44,11 @@ def instant(seed):
             js = [add(a, b, max(q, 0.0), c), add(b, a, max(-q, 0.0), c)]
         else:
             kind, js = ('directed' if kind == 'route' else kind), []
+            at_one = r.randrange(n)
             for _ in range(r.randint(1, 3) if kind == 'legs' else 1):
                 a, b = end(), end()
+                if together and kind == 'legs' and r.random() < 0.8:
+                    a, b = at_one, -1
                 b = -1 if a == b else b
                 js.append(
                     add(a, b, amount() if r.random() < 0.9 else 0.0, r.choice([math.inf, math.inf, amount()]))
@@ -75,15 +79,12 @@ def instant(seed):
     )
 
 
-def test_a_state_with_a_proof_is_the_only_one_that_the_exact_search_finds():
+@pytest.mark.parametrize('together', [False, True])
+def test_a_state_with_a_proof_is_the_only_one_that_the_exact_search_finds(together):
     proved = 0
     for seed in range(500):
-        made, amounts = instant(seed)
-        ways = made.ways(*amounts)
-        try:
-            found = made.local(*amounts, ways) if ways is not None else None
-        except Unproved:
-            found = None
+        made, amounts = instant(seed, together)
+        found = made.known(*amounts)
         if found is None:
             continue
         proved += 1
@@ -215,3 +216,44 @@ def test_a_route_that_an_empty_stock_pulls_against_its_request(counted):
     assert end == pytest.approx(4.0, rel=1e-8)
     assert full == pytest.approx(96.0, rel=1e-8)
     assert not counted
+
+
+def test_a_route_that_its_ends_could_turn(counted):
+    """An empty stock gets 1 L/h and sends 1 L/h on. A pump takes t from it, and it asks its ways in for that. The
+    pump is one of them if it turns, but then the stock lacks nothing. So the pump does not turn."""
+    body = """a:
+    low: L = 0 L in [0 L,]
+    side: L = 50 L in [0 L,]
+    out: L = 0 L
+    flow in_: SOURCE -> this.low
+        request = 1 L/h
+    flow pump: this.low <-> this.side
+        request = formula(t * 1 L/h / (1 h))
+    flow use: this.low -> this.out
+        request = 1 L/h
+"""
+    side, out = levels(body, [1.0, 2.0], ['a.side', 'a.out'])
+    assert side == pytest.approx([50.5, 52.0], rel=1e-9)
+    assert out == pytest.approx([1.0, 2.0], rel=1e-9)
+
+
+def test_a_stock_that_leaves_its_bound_leaves_the_rates_as_they_are():
+    """The pump asks for 1.2 L/h out of `side`, which is empty, so it waits. When `tank` is full, its three ways out
+    share the 2 L/h: 8/15, 14/15 and 8/15. So `side` fills. With water there the pump could also turn and carry its
+    1.2 L/h into the full tank. But nothing asks it to: the motion goes on in the state that it has."""
+    body = """a:
+    tank: L = 0 L in [0 L, 4 L]
+    side: L = 0 L in [0 L, 50 L]
+    flow come: SOURCE -> this.tank
+        request = 2 L/h
+    flow drain: this.tank -> SINK
+        request = 0 L/h
+        capacity = 3 L/h
+    flow use: this.tank -> SINK
+        request = 0.4 L/h
+    flow pump: this.tank <-> this.side
+        request = -1.2 L/h
+        capacity = 2.3 L/h
+"""
+    (side,) = levels(body, [3.5, 8.0], ['a.side'], horizon=10)
+    assert side == pytest.approx([8 / 15, 8 / 15 * 5.5], rel=1e-9)

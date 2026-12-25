@@ -50,6 +50,7 @@ from ...core.errors import digits
 from ...program.config import Budgets
 from ..numerics import ANSWER_CHECK
 from . import distance, fair, ranked
+from .account import Account
 from .failures import DROPPED, INFEASIBLE, NUMERICAL, SolveFailure
 from .kept import AT_LOWER, AT_UPPER, AT_ZERO, BASIC, resting
 from .problem import FLOW
@@ -58,11 +59,11 @@ from .scaled import Scaled, dropped
 
 class Answer:
     """The answer of one solve: the value of each unknown in author units and in the order of the
-    problem, and each claim's fair level (its served fraction, at most one; NaN for a claim below the
-    precision of HiGHS, which has none, `fair`)."""
+    problem, each claim's fair level (its served fraction, at most one; NaN for a claim below the
+    precision of HiGHS, which has none, `fair`), and what the answer rests on (`account.Account`)."""
 
-    def __init__(self, keys, x, levels):
-        self.keys, self.x, self.levels = keys, x, levels
+    def __init__(self, keys, x, levels, account):
+        self.keys, self.x, self.levels, self.account = keys, x, levels, account
         self._at = {key: i for i, key in enumerate(keys)}
 
     def __getitem__(self, key):
@@ -142,7 +143,9 @@ class Solver:
                 {'term': share},
             )
         if not arrays.m and _fully_served_targets(arrays, w):
-            return _answer(arrays, w, arrays.target.copy(), (), np.ones(len(arrays.request)))
+            account = Account(w)
+            account.served = list(range(len(arrays.request)))
+            return _answer(arrays, w, arrays.target.copy(), (), np.ones(len(arrays.request)), account)
         start = ranked.Start(None if self.basis is None else self.basis.on(w))
         face = ranked.Face(w)
         optima = ranked.optimize(face, w, start)
@@ -150,7 +153,7 @@ class Solver:
         if not start.ran:
             ranked.feasible(face, start)
         xi = distance.select(face, w, self.budgets)
-        answer = _answer(arrays, w, arrays.positive_parts(w.author(xi)), optima, levels)
+        answer = _answer(arrays, w, arrays.positive_parts(w.author(xi)), optima, levels, face.account)
         self.basis = Basis.of(arrays, start.basis)
         return answer
 
@@ -198,13 +201,13 @@ def _check_hard(arrays):
         )
 
 
-def _answer(arrays, w, x, optima, levels):
+def _answer(arrays, w, x, optima, levels, account):
     """The checked answer in author units and in the order of the problem; `optima` are the kept
     optima of the written objectives, in working units."""
     failure = _end_checks(arrays, w, optima, levels, x)
     if failure is not None:
         raise failure
-    return Answer(arrays.keys, x, levels)
+    return Answer(arrays.keys, x, levels, account)
 
 
 def _end_checks(arrays, w, optima, levels, x):

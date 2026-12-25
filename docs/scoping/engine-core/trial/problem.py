@@ -477,8 +477,9 @@ def chosen(fold, V):
         if fold.rule.op == 'at':
             return (fold.selected(V)[0],), ()
         if fold.rule.op == 'latest':
-            return next(((k,) for k, _ in group.kept(V, True)), ()), ()
-        return tuple(k for k, _ in group.kept(V)), tuple(group.past)
+            best = group.newest(V)
+            return ((best[0],) if best else ()), ()
+        return tuple(k for k, _ in group.kept(V)), ()
     except FAULTS as error:
         raise NoValue(str(error)) from None
 
@@ -681,6 +682,9 @@ class Layout:
             edge = poly_product(form.get(REST, number(0.0)), minus)
             low.append(edge if op == '==' else number(-INF))
             high.append(edge)
+        # The columns and the rows whose two sides are one number in every state, by their items (`decide.Active`).
+        self.equal = [('l', j) for j, (a, b) in enumerate(self.bounds) if a == b]
+        self.equal += [('L', r) for r, (a, b) in enumerate(zip(low, high)) if a == b]
         self.row_keys = [('positive part', parts[-1 - c][0]) for c in order]
         self.row_keys += [key for key, _, _ in self.rows]
         self.part_keys = [parts[-1 - c][0] for c in order]
@@ -748,11 +752,7 @@ class Layout:
         n, m = self.n, self.m
         base = {'l': 0, 'u': n, 'L': 2 * n, 'U': 2 * n + m, 's': 2 * n + 2 * m}
         zero = 2 * n + 2 * m + len(self.claims)
-        one = {'1': zero + 1}
-        return np.array(
-            [base[item[0]] + item[1] if item[0] in base else one.get(item[0], zero) for item in items],
-            dtype=int,
-        )
+        return np.array([base[item[0]] + item[1] if item[0] in base else zero for item in items], dtype=int)
 
     def places(self, polys):
         return np.array([self.number(p) for p in polys], dtype=int)
@@ -815,7 +815,7 @@ class Point:
         self.A, self.F = layout.A.of(numbers), layout.F.of(numbers)
         self.A_size, self.F_size = layout.A.size, layout.F.size
         self.edges = np.concatenate(  # the number on which an item of an answer rests (`Layout.edges_of`)
-            [self.lower, self.upper, self.row_lower, self.row_upper, self.request, [0.0, 1.0]]
+            [self.lower, self.upper, self.row_lower, self.row_upper, self.request, [0.0]]
         )
 
     def fixed(self):

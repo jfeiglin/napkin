@@ -7,13 +7,24 @@ surface moves (`Rests.solve`).
 
 - `Rest`: a switch or a bound, with two sides. Its share is the weight of its lower side (change 38). A **corner** is
   one choice of a side for each rest. The rates of a sharing are the average of its rates at the corners, each with
-  the product of the weights of its sides. Only the rests that a sharing reads count for it, and what reads a rate
-  of another set reads its average.
+  the product of the weights of its sides (change 53). What reads a rate of another set reads its average.
 - `Block`: members of a `priority(...)` whose keys are equal (change 52). Each member gets its share of what an end has
   for them (`allocate.Rank`). So a block of n members has n shares, whose sum is one, and n - 1 keys that stay equal to
   the first.
 
 A rest ends where a share leaves its range: 0 to 1 for a rest, and for a member what it can carry.
+
+**The corners that count.** n rests have 2ⁿ corners, and two rules leave out those that say nothing:
+
+- The sides of two rests matter together only for flows that a limit joins, where the limit can bind at one of their
+  corners. An end that no corner brings to its limit joins no flows (`Rests.uncoupled`).
+- A sharing does not see which of its flows is which. So of rests that change alike flows it sees only how many are on
+  each side (a `Wheel`): n of them have n + 1 corners. Their shares can differ.
+
+What is left needs its corners. n flows with n different requests meet one capacity C, and the others get what is
+left. Their average holds the chance that the sum of the requests that are on is at most C. To count the choices of n
+things whose sum is at most C is #P-complete: the work of every known exact way grows as a power of 2 in n. So past
+`CORNERS` the core refuses.
 """
 
 from __future__ import annotations
@@ -29,10 +40,10 @@ from . import NotCovered
 from .allocate import LEGS, ROUTE
 from .guards import Program, Quantity
 
-TURNS = 14  # of the solution of the shares
+TURNS = 30  # of the solution of the shares
 CLOSED = 1e-13  # the part of the gross motion of a surface that is the rounding of its motion
 SINGULAR = 1e6  # the condition number past which shares are not determined (docs/language/numerics.md)
-COLORS = 8  # the most rests that one sharing can read: it has two corners for each
+CORNERS = 256  # the most corners of the rests that one sharing reads: eight rests of which no two are alike
 
 
 class Rest:
@@ -40,12 +51,14 @@ class Rest:
 
     A side: `choices` holds (item, number of the gap, place in S, the value there on the lower side, on the upper
     side) of each choice that turns on this surface. A bound: `stock` is held by the sides `held` on the lower side
-    of the rest, and free on the upper. `color` is the bit of its side in the number of a corner (set: upper)."""
+    of the rest, and free on the upper. `share` is that of the last decision, from which a
+    solution starts. `label` tells it apart from other rests of its wheel, where their flows are not alike."""
 
-    __slots__ = ('choices', 'color', 'held', 'stock', 'what')
+    __slots__ = ('choices', 'held', 'label', 'share', 'stock', 'what')
 
     def __init__(self, what, choices=(), stock=None, held=0):
-        self.what, self.choices, self.stock, self.held, self.color = what, list(choices), stock, held, 0
+        self.what, self.choices, self.stock, self.held = what, list(choices), stock, held
+        self.label, self.share = (), 0.5
 
     @property
     def key(self):
@@ -56,13 +69,13 @@ class Rest:
 
 class Block:
     """Members with one rank: `members` are their entries (a slot of a key, or a tuple of a number). `shares` is None
-    where they share in proportion, else the share of each while they rest. `ranks`: (number of a set of flows, the
-    `allocate.Rank` there)."""
+    where they share in proportion, else the share of each while they rest, and `start` those of the last decision.
+    `ranks`: (number of a set of flows, the `allocate.Rank` there)."""
 
-    __slots__ = ('members', 'ranks', 'shares')
+    __slots__ = ('members', 'ranks', 'shares', 'start')
 
     def __init__(self, members, shares=None):
-        self.members, self.shares, self.ranks = list(members), shares, []
+        self.members, self.shares, self.start, self.ranks = list(members), shares, shares and dict(shares), []
 
 
 class Ladder:
@@ -75,11 +88,152 @@ class Ladder:
         self.entries, self.blocks, self.instant = list(entries), [], False
 
 
-class Mix:
-    """The corners of one set of flows. `chain`: the items to evaluate at each. `classes`: (the flows, the rests that
-    they read together, for each corner that counts its number and the side of each of these rests)."""
+class Wheel:
+    """Rests of which a sharing sees only how many are on each side. A corner turns the first of them to their upper
+    side, as many as the digit of the wheel in its number says: `radix` is the base of the digit, `stride` its worth."""
 
-    __slots__ = ('chain', 'classes', 'corners')
+    __slots__ = ('radix', 'rests', 'stride')
+
+    def __init__(self, rests):
+        self.rests, self.stride, self.radix = rests, 1, 0
+
+    def uppers(self, number):
+        """How many of the rests are on their upper side at a corner."""
+        return min(number // self.stride % self.radix, len(self.rests))
+
+
+class Mix:
+    """The corners of one set of flows (their numbers). `chain`: the items to evaluate at each. `joints`: its flows, by
+    the rests that they read together."""
+
+    __slots__ = ('chain', 'corners', 'joints')
+
+
+class Joint:
+    """Flows that a sharing joins, and the `wheels` of the rests that they read. `rows` gives the row of each choice of
+    the digits of the wheels among the corners of the set. The columns are the connections of the set and then its
+    flows: `columns` those of the joint, `own` (the number of a wheel, the columns of each of its rests) of a wheel of
+    several rests, and `plain` all the others."""
+
+    def __init__(self, made, flows, wheels, reads):
+        self.flows, self.wheels = flows, wheels
+        self.js = [j for k in flows for j in made.groups[k]]
+        wide = len(made.requests)
+        self.columns, self.own = [*self.js, *(wide + k for k in flows)], []
+        self.slots = {}  # {the number of a wheel of several rests: the slots of the amounts of each}
+        for w, wheel in enumerate(wheels):
+            if len(wheel.rests) > 1:
+                mine = [[k for k in flows if n in reads[k]] for n in wheel.rests]
+                self.slots[w] = [
+                    [made.requests[j] for k in ks for j in made.groups[k]]
+                    + [made.capacities[j] for k in ks for j in made.groups[k]]
+                    for ks in mine
+                ]
+                self.own.append(
+                    (
+                        w,
+                        np.array(
+                            [
+                                [*(j for k in ks for j in made.groups[k]), *(wide + k for k in ks)]
+                                for ks in mine
+                            ]
+                        ),
+                    )
+                )
+        owned = {c for _, columns in self.own for c in columns.ravel().tolist()}
+        self.plain = np.array([c for c in self.columns if c not in owned], dtype=int)
+
+    def numbers(self):
+        """The number of the corner of each choice of the digits."""
+        found = np.zeros([len(wheel.rests) + 1 for wheel in self.wheels], dtype=int)
+        for w, wheel in enumerate(self.wheels):
+            found += (
+                np.arange(found.shape[w]).reshape([-1 if v == w else 1 for v in range(found.ndim)])
+                * wheel.stride
+            )
+        return found
+
+    def average(self, table, shares):
+        """(the columns, the average of each over the corners, {a rest: how its share pushes each average}, the weight
+        of each corner) for a table with a row for each corner of the set."""
+        lower = [shares[wheel.rests] for wheel in self.wheels]
+        chances = [chance(a) for a in lower]
+        less = [without(p, a) for p, a in zip(chances, lower)]
+        turned = [q - after(q) for q in less]  # how the share of each rest changes the chances
+        table = table[self.rows]
+        found, pushes = [], [[] for _ in range(sum(len(a) for a in lower))]
+        starts = np.cumsum([0, *map(len, lower)]).tolist()
+        # The flows that see each rest by its side alone.
+        found.append(contracted(table[..., self.plain], chances))
+        for w, turns in enumerate(turned):
+            rest = contracted(table[..., self.plain], chances, w)
+            for m, row in enumerate(turns @ rest):
+                pushes[starts[w] + m].append(row)
+        # Those of a rest of a wheel: at a corner they are as those of another of its rests on the same side.
+        for w, columns in self.own:
+            a, q = lower[w][:, None], less[w]
+            on, off = after(q) * (1 - a), q * a
+            up, low = table[..., columns[0]], table[..., columns[-1]]
+            each = contracted(low, chances, w), contracted(up, chances, w)
+            found.append((off @ each[0] + on @ each[1]).ravel())
+            both = without(q, lower[w])  # without this rest and without that
+            both = both - after(both)
+            for m in range(len(q)):
+                push = (both[:, m] * a) @ each[0] + (after(both[:, m]) * (1 - a)) @ each[1]
+                push[m] = q[m] @ each[0] - after(q[m]) @ each[1]
+                pushes[starts[w] + m].append(push.ravel())
+            for v, turns in enumerate(turned):
+                if v != w:
+                    ways = [turns if u == v else p for u, p in enumerate(chances)]
+                    parts = (contracted(some, ways, w, v) for some in (low, up))
+                    for m, (one, other) in enumerate(zip(*parts)):
+                        pushes[starts[v] + m].append((off @ one + on @ other).ravel())
+        columns = np.concatenate([self.plain, *(columns.ravel() for _, columns in self.own)])
+        weights = chances[0]
+        for p in chances[1:]:
+            weights = np.multiply.outer(weights, p)
+        rests = [n for wheel in self.wheels for n in wheel.rests]
+        return columns, np.concatenate(found), dict(zip(rests, map(np.concatenate, pushes))), weights
+
+
+def chance(lower):
+    """The chance of each number of rests on their upper side, for the share of each on its lower side."""
+    found = np.ones(1)
+    for a in lower.tolist():
+        found = np.convolve(found, (a, 1.0 - a))
+    return found
+
+
+def without(found, lower):
+    """A row for each rest: `chance` without it, with a zero at the end; or such rows for each row of chances. The
+    larger of the two parts of the rest divides, so an error does not grow."""
+    found, size, down = found[..., None], found.shape[-1], lower < 0.5
+    big, small = np.where(down, 1.0 - lower, lower), np.where(down, lower, 1.0 - lower)
+    rows = np.zeros((*found.shape[:-2], len(lower), size))
+    for way in (False, True):  # from the first number of rests on, or from the last back
+        last = 0.0
+        for k in range(size - 1):
+            last = (found[..., size - 1 - k if way else k, :] - small * last) / big
+            rows[..., size - 2 - k if way else k] += np.where(down == way, last, 0.0)
+    return rows
+
+
+def after(rows):
+    """The chances where one more rest is on its upper side."""
+    found = np.zeros_like(rows)
+    found[..., 1:] = rows[..., :-1]
+    return found
+
+
+def contracted(table, chances, *kept):
+    """The sum of a table over the digits of its wheels by their chances, but over those that are `kept`, which come
+    first. The second of two has a row of chances for each of its rests, and its rests come first of all."""
+    for w in reversed(range(len(chances))):
+        if w not in kept:
+            table = np.tensordot(chances[w], table, (0, w))
+    if len(kept) == 2:
+        table = np.tensordot(chances[kept[1]], table, (1, 1 if kept[0] < kept[1] else 0))
+    return table
 
 
 class Slope:
@@ -188,7 +342,7 @@ def together(rows, levels):
 
 class Rests:
     """The rests of one component: the shares, the corners and the equations. The component holds what a stop
-    saves (`rests`, `ladders`, `corners`, `shares`, `coupled`); all here follows from it."""
+    saves (`rests`, `ladders`, `corners`, `coupled`); all here follows from it."""
 
     def __init__(self, component):
         self.c = c = component
@@ -201,13 +355,15 @@ class Rests:
         self.moves = {item.slot: item.moves for item in c.items}
         self.slopes = None
         self.arranged()
-        if len(c.shares) != len(self.unknowns):
-            c.shares = [0.5 if u[0] == 'rest' else u[2].shares[u[3]] for u in self.unknowns]
+        self.shares = [u[1].share if u[0] == 'rest' else u[2].start[u[3]] for u in self.unknowns]
         blended = {i for made in self.mixes for i in made.outputs}
         self.linked = (
             any(u[0] == 'member' for u in self.unknowns)
             or any(blended.intersection(item.moves) for item in c.items if item.slot not in c.ranking)
             or any(blended.intersection(made.more()) for made in c.deciders)
+        )
+        self.curved = self.linked or any(
+            len(joint.wheels) > 1 or joint.own for mix in self.mixes.values() for joint in mix.joints
         )
         self.cached, self.pushes, self.found = {}, [], None
 
@@ -228,88 +384,63 @@ class Rests:
         return found
 
     def arranged(self):
-        """The corners of each set, and the color of each rest: two rests that one sharing reads have two colors, so
-        the rates at a corner are those of every sharing at once. An end whose limit no corner reaches does not
-        join the flows that meet it. The component notes the ends that do (`coupled`)."""
+        """The corners of each set: the wheels of its rests, and the digit of each in the number of a corner. Two wheels
+        that one sharing reads have two digits, so the rates at a corner are those of every sharing at once. An end
+        whose limit no corner reaches does not join the flows that meet it. The component notes those that do
+        (`coupled`)."""
         c = self.c
         self.varied = self.reads_of()
         if not c.rests:
             return
         if any(i in self.varied for i in c.ranking):
             raise NotCovered('a key that a rest on a switch moves')
-        bounds = {rest.stock: n for n, rest in enumerate(c.rests) if rest.what == 'bound'}
-        sharings, everything = [], len(c.rests) <= 3  # three rests have few corners, whatever they join
-        for made in c.sets:
-            if made.decides and (
-                any(i in self.varied for i in (*made.settings(), *made.more()))
-                or any(s in bounds for s in made.stocks)
-            ):
-                raise NotCovered('a rest that a declared solver reads')
-            joined, reads = UnionFind(), [set() for _ in made.flows]
-            for k, js in enumerate(made.groups):
-                joined.join(k, k)
-                for j in js:
-                    for i in (made.requests[j], made.capacities[j]):
-                        reads[k] |= self.varied.get(i, set())
-            owner = made.sharing.owner
-            for (side, s), i, js in (*made.limits, *made.wants):
-                if everything or (side, s) in c.coupled:
-                    for j in js:
-                        joined.join(owner[js[0]], owner[j])
-                    reads[owner[js[0]]] |= self.varied.get(i, set())
-            for s in made.stocks:
-                if c.H[s]:
-                    js = [j for side in (0, 1) for j in made.sharing.at.get((side, s), ())]
-                    for j in js:
-                        joined.join(owner[js[0]], owner[j])
-                    if s in bounds:
-                        reads[owner[js[0]]].add(bounds[s])
-            groups = {}
-            for k in range(len(made.flows)):
-                flows, mine = groups.setdefault(joined.find(k), ([], set()))
-                flows.append(k)
-                mine |= reads[k]
-            sharings.append((made, [(flows, sorted(mine)) for flows, mine in groups.values()]))
-        colors = {}
-        for n in range(len(c.rests)):
-            taken = {
-                colors[m]
-                for _, groups in sharings
-                for _, mine in groups
-                if n in mine
-                for m in mine
-                if m in colors
-            }
-            colors[n] = next(color for color in range(len(c.rests)) if color not in taken)
-            if colors[n] >= COLORS:
-                raise NotCovered(f'more than {COLORS} rests that one sharing reads')
-            c.rests[n].color = colors[n]
-        wanted = 1 << (1 + max(colors.values()))
+        groups = [(made, *one) for made in c.sets for one in self.joined(made)]
+        meet = [0] * len(c.rests)  # how many groups read each rest
+        for _, _, mine, *_ in groups:
+            for n in mine:
+                meet[n] += 1
+        alone, turning = [Wheel([n]) for n in range(len(c.rests))], []
+        for made, flows, mine, reads, *ends in groups:
+            alike = {}
+            for n in mine:
+                seen = self.seen_as(made, n, flows, reads, *ends) if meet[n] == 1 else None
+                alike.setdefault(('alone', n) if seen is None else seen, []).append(n)
+            wheels = [alone[some[0]] if len(some) == 1 else Wheel(some) for some in alike.values()]
+            turning.append((made, flows, wheels, reads))
+        # The digits: a wheel takes the first that no other wheel of its groups has.
+        near, digits = {}, []
+        for _, _, wheels, _ in turning:
+            for wheel in wheels:
+                near.setdefault(wheel, set()).update(wheels)
+        place = {}
+        for wheel, others in near.items():
+            taken = {place[other] for other in others if other in place}
+            place[wheel] = d = next(d for d in range(len(near)) if d not in taken)
+            digits += [1] * (d + 1 - len(digits))
+            digits[d] = max(digits[d], len(wheel.rests) + 1)
+        wanted = math.prod(digits)
+        if wanted > CORNERS:
+            raise NotCovered(f'more than {CORNERS} corners of the rests that one sharing reads')
+        for wheel, d in place.items():
+            wheel.radix, wheel.stride = digits[d], math.prod(digits[:d])
         if len(c.corners) != wanted:
             c.corners = [(list(c.S), list(c.H)) for _ in range(wanted)]
         for number, (S, H) in enumerate(c.corners):
-            for rest in c.rests:
-                upper = number >> rest.color & 1
-                for _, _, place, low, high in rest.choices:
-                    S[place] = high if upper else low
-                if rest.what == 'bound':
-                    H[rest.stock] = 0 if upper else rest.held
+            for wheel in near:
+                uppers = wheel.uppers(number)
+                for k, n in enumerate(wheel.rests):
+                    rest, upper = c.rests[n], k < uppers
+                    for _, _, spot, low, high in rest.choices:
+                        S[spot] = high if upper else low
+                    if rest.what == 'bound':
+                        H[rest.stock] = 0 if upper else rest.held
         self.seen = [{} for _ in c.corners]
-        for made, groups in sharings:
-            if not any(mine for _, mine in groups):
-                continue
+        for made in dict.fromkeys(made for made, _, wheels, _ in turning if wheels):
             mix = self.mixes[made] = Mix()
-            mix.classes, numbers = [], {0}
-            for flows, mine in groups:
-                ways = []
-                for sides in range(1 << len(mine)):
-                    bits = [sides >> k & 1 for k in range(len(mine))]
-                    number = sum(bit << c.rests[n].color for bit, n in zip(bits, mine))
-                    ways.append((number, bits))
-                    numbers.add(number)
-                js = [j for k in flows for j in made.groups[k]]
-                mix.classes.append((flows, js, mine, ways))
-            mix.corners = sorted(numbers)
+            mix.joints = [Joint(*one) for one in turning if one[0] is made]
+            mix.corners = sorted({0}.union(*(joint.numbers().ravel().tolist() for joint in mix.joints)))
+            for joint in mix.joints:
+                joint.rows = np.searchsorted(mix.corners, joint.numbers())
             slots, waiting = set(), list(made.settings())
             while waiting:
                 i = waiting.pop()
@@ -317,6 +448,100 @@ class Rests:
                     slots.add(i)
                     waiting += self.moves[i]
             mix.chain = [item for item in c.items if item.slot in slots]
+
+    def joined(self, made):
+        """The groups of the flows of a set that its sharing joins: (the flows, the rests that they read, those that
+        each flow of the set reads by its own settings, the ends that join flows, the rests that an end reads)."""
+        c, joined, owner, sides = (
+            self.c,
+            UnionFind(range(len(made.flows))),
+            made.sharing.owner,
+            made.sharing.at,
+        )
+        bounds = {rest.stock: n for n, rest in enumerate(c.rests) if rest.what == 'bound'}
+        if made.decides and (
+            any(i in self.varied for i in (*made.settings(), *made.more()))
+            or any(s in bounds for s in made.stocks)
+        ):
+            raise NotCovered('a rest that a declared solver reads')
+        reads = [
+            set().union(*(self.varied.get(i, ()) for j in js for i in (made.requests[j], made.capacities[j])))
+            for js in made.groups
+        ]
+        points = [
+            ((end,), js, self.varied.get(i, ()))
+            for end, i, js in (*made.limits, *made.wants)
+            if end in c.coupled
+        ]
+        for s in made.stocks:
+            if c.H[s]:
+                ends = [end for end in ((0, s), (1, s)) if end in sides]
+                points.append(
+                    (ends, [j for end in ends for j in sides[end]], [bounds[s]] if s in bounds else ())
+                )
+        for _, js, _ in points:
+            for j in js:
+                joined.join(owner[js[0]], owner[j])
+        groups = {}
+        for k in range(len(made.flows)):
+            flows, mine = groups.setdefault(joined.find(k), ([], set()))
+            flows.append(k)
+            mine |= reads[k]
+        fixed, meeting = set(), set()
+        for ends, js, some in points:
+            meeting.update(ends)
+            fixed.update(some)
+            groups[joined.find(owner[js[0]])][1].update(some)
+        return [(flows, sorted(mine), reads, meeting, fixed) for flows, mine in groups.values()]
+
+    def seen_as(self, made, n, flows, reads, meeting, fixed):
+        """What a sharing sees of a rest, but for the amounts of its flows (`apart`): the kinds of its flows and the
+        ends that join them to others. None where an end or another rest makes it a rest of its own."""
+        found = [self.c.rests[n].label]
+        for k in flows if n not in fixed else ():
+            if n not in reads[k]:
+                continue
+            if len(reads[k]) > 1:
+                return None
+            for j in made.groups[k]:
+                ends = [end for end in ((0, made.source[j]), (1, made.sink[j])) if end in meeting]
+                tiers = [
+                    next((m for m, tier in enumerate(made.sharing.tiers.get(end, ())) if j in tier), -1)
+                    for end in ends
+                ]
+                if any(rank.end in ends for rank in made.sharing.ranks):
+                    return None
+                found.append((made.kinds[k], made.backward[j], made.capacities[j] is None, *ends, *tiers))
+            found.append(None)
+        return tuple(found) if len(found) > 1 else None
+
+    def apart(self, part, mix, number):
+        """Whether two rests of a wheel do not change alike flows here: the amounts of their flows on one side are not
+        the same numbers. Then the rests get labels, and the corners are found again."""
+        c, V, seen = self.c, self.c.cells.V, self.seen[number]
+        for joint in mix.joints:
+            for w, _ in joint.own:
+                wheel, turned = joint.wheels[w], False
+                rows = [tuple(seen.get(i, V[i]) for i in slots if i is not None) for slots in joint.slots[w]]
+                k = wheel.uppers(number)
+                for some in (range(k), range(k, len(rows))):
+                    if len({rows[p] for p in some}) > 1:
+                        turned = True
+                        for p in some:
+                            rest = c.rests[wheel.rests[p]]
+                            rest.label = (*rest.label, rows[p])
+                if turned:
+                    return True
+        return False
+
+    def keep(self):
+        """The shares found last are those of a decision, from which the steps start."""
+        self.shares = self.found.tolist()
+        for (what, *where), share in zip(self.unknowns, self.shares):
+            if what == 'rest':
+                where[0].share = share
+            else:
+                where[1].start[where[2]] = share
 
     def show(self, number):
         """Write the values of the items at a corner in V."""
@@ -327,8 +552,6 @@ class Rests:
     def uncoupled(self, made, rows):
         """Whether an end that joins no flows here can reach its limit at a corner of its flows."""
         c, V = self.c, self.c.cells.V
-        if len(c.rests) <= 3:
-            return False
         for ends, limits in ((made.limits, True), (made.wants, False)):
             extreme = [(max if limits else min)(column) for column in zip(*rows)] if ends else ()
             for end, i, js in ends:
@@ -347,8 +570,8 @@ class Rests:
         flows are in V. `fresh`: evaluate the corners, and not only their averages."""
         c = self.c
         for (_, *what), share in zip(self.unknowns, shares):
-            if len(what) == 3:
-                what[1].shares[what[2]] = share
+            if len(what) == 3:  # the rounding of a share of nothing can be below zero, and a rate is not
+                what[1].shares[what[2]] = share if abs(share) > CLOSED else 0.0
         x, first, members = [], 0, {}
         self.pushes, self.values = ([{} for _ in shares] for _ in range(2))
         for n, u in enumerate(self.unknowns):
@@ -366,7 +589,7 @@ class Rests:
                         return None
                     self.cached[part] = [found]
                 ((rates, values),) = self.cached[part]
-                weights = [1.0]
+                weights = [{0: 1.0}] * len(part.outputs)
                 self.write(part, values)
             else:
                 mix = self.mixes[part]
@@ -378,7 +601,9 @@ class Rests:
                             return None
                         rows.append(found)
                     self.cached[part] = rows
-                    if self.uncoupled(part, [rates for rates, _ in rows]):
+                    if any(self.apart(part, mix, number) for number in mix.corners) or self.uncoupled(
+                        part, [rates for rates, _ in rows]
+                    ):
                         c.again = True
                         return None
                 rates, weights = self.average(part, mix, shares, first)
@@ -410,53 +635,55 @@ class Rests:
         return None if found is None else (found, [c.cells.V[i] for i in part.outputs])
 
     def average(self, part, mix, shares, first):
-        """The averages of a set over its corners, and how each share of a rest pushes the rates."""
+        """The averages of a set over its corners, and how each share of a rest pushes the rates. The weight of each
+        corner for each flow."""
         rows = dict(zip(mix.corners, self.cached[part]))
         x, values = list(rows[0][0]), list(rows[0][1])
-        weights = dict.fromkeys(mix.corners, 0.0)
-        for flows, js, mine, ways in mix.classes:
-            if not mine:
-                continue
-            if len(mine) == 1:  # the sum below, for one rest
-                ((lower, _), (upper, _)), n = ways, mine[0]
+        wide, weights, table = len(x), [None] * len(values), None
+        for joint in mix.joints:
+            if not joint.wheels:
+                mine = {0: 1.0}
+            elif len(joint.wheels) == 1 and not joint.own:  # the sum below, for one rest
+                (wheel,) = joint.wheels
+                (n,), upper = wheel.rests, wheel.stride
                 a, push, seen = shares[n], self.pushes[n], self.values[n]
-                weights[lower] = max(weights[lower], abs(a))
-                weights[upper] = max(weights[upper], abs(1.0 - a))
-                (one, seen_one), (other, seen_other) = rows[lower], rows[upper]
-                for j in js:
+                mine = {0: abs(a), upper: abs(1.0 - a)}
+                (one, seen_one), (other, seen_other) = rows[0], rows[upper]
+                for j in joint.js:
                     u, v = one[j], other[j]
                     x[j], push[first + j] = u * a + v * (1.0 - a), u - v
-                for k in flows:
+                for k in joint.flows:
                     u, v = seen_one[k], seen_other[k]
                     values[k], seen[part.outputs[k]] = u * a + v * (1.0 - a), u - v
-                continue
-            parts = []
-            for number, bits in ways:
-                each = [1.0 - shares[n] if bit else shares[n] for n, bit in zip(mine, bits)]
-                parts.append((rows[number], bits, each, math.prod(each)))
-                weights[number] = max(weights[number], abs(parts[-1][3]))
-            for j in js:
-                x[j] = sum(row[0][j] * w for row, _, _, w in parts)
-            for k in flows:
-                values[k] = sum(row[1][k] * w for row, _, _, w in parts)
-            for a, n in enumerate(mine):
-                push, seen = self.pushes[n], self.values[n]
-                for row, bits, each, _ in parts:
-                    w = math.prod(each[:a] + each[a + 1 :]) * (-1 if bits[a] else 1)
-                    for j in js:
-                        push[first + j] = push.get(first + j, 0.0) + w * row[0][j]
-                    for k in flows:
-                        i = part.outputs[k]
-                        seen[i] = seen.get(i, 0.0) + w * row[1][k]
+            else:
+                if table is None:
+                    table = np.array([[*rates, *seen] for rates, seen in self.cached[part]])
+                columns, found, pushes, chances = joint.average(table, np.array(shares))
+                mine = dict(zip(joint.numbers().ravel().tolist(), np.abs(chances).ravel().tolist()))
+                places = columns.tolist()
+                for at, v in zip(places, found.tolist()):
+                    if at < wide:
+                        x[at] = v
+                    else:
+                        values[at - wide] = v
+                for n, row in pushes.items():
+                    push, seen = self.pushes[n], self.values[n]
+                    for at, v in zip(places, row.tolist()):
+                        if at < wide:
+                            push[first + at] = v
+                        else:
+                            seen[part.outputs[at - wide]] = v
+            for k in joint.flows:
+                weights[k] = mine
         self.write(part, values)
-        return x, [weights[number] for number in mix.corners]
+        return x, weights
 
     def push_members(self, part, first, weights, members):
         """How the share of each member of a block pushes the rates: at each end that limits the block, by what the end
         has for them. What an end divides is the whole of it, so more for one is less for the others there."""
-        corners = self.mixes[part].corners if part in self.mixes else [0]
         for rank in part.sharing.ranks:
-            for number, w in zip(corners, weights) if rank.block.shares is not None else ():
+            here = weights[part.sharing.owner[rank.js[0]]]
+            for number, w in here.items() if rank.block.shares is not None else ():
                 if not rank.pinned.get(number) or not w or number not in rank.levels:
                     continue
                 self.c.show(number)
@@ -607,8 +834,8 @@ class Rests:
 
     def solve(self, instant):
         """The rates with the shares that hold each surface, or None where a rate has no value or no shares do."""
-        c, shares = self.c, np.array(self.c.shares)
-        last = None
+        c, shares = self.c, np.array(self.shares)
+        last, inside = None, self.curved
         self.failed, self.moved, checked = None, None, not instant
         for turn in range(TURNS):
             c.cells.run.count['mixes'] += 1
@@ -629,18 +856,36 @@ class Rests:
                 ):  # other shares hold the surfaces too
                     return None
                 return x
+            if last is not None and not off.max() <= last[3]:
+                # The shares meet their surfaces by a curve that can be flat, as where a limit binds at most corners.
+                step, before, was, best = last
+                step = 0.5 * step
+                shares, last = shares - step, (step, before, was, best)
+                continue
             if last is not None and self.linked:  # what the matrix leaves out is in the last step (Broyden)
-                step, before, was = last
+                step, before, was, _ = last
                 matrix = was + np.outer(F - before - was @ step, step) / (step @ step)
             step = self.stepped(matrix, F, size)
             if step is None:
                 self.found = shares
                 return None
-            last = step, F, matrix
+            if inside:  # a sum of products can be zero outside the range of the shares too
+                part = self.within(shares, step)
+                inside = part > 0
+                step = part * step if inside else step
+            last = step, F, matrix, off.max()
             shares = shares + step
         self.failed = 'their shares have no solution'
         self.found = shares
         return None
+
+    def within(self, shares, step):
+        """The part of a step that leaves the share of each rest in its range."""
+        n = len(self.c.rests)
+        now, more = shares[:n], step[:n]
+        with np.errstate(divide='ignore', invalid='ignore'):
+            room = np.where(more > 0, (1.0 - now) / more, np.where(more < 0, -now / more, 1.0))
+        return float(min(1.0, room.min(initial=1.0)))
 
     def stepped(self, matrix, F, size):
         """The step of Newton, or None where the shares are not determined."""
@@ -652,7 +897,7 @@ class Rests:
             self.failed = 'no share moves one of the surfaces'
             n = int(np.argmax(np.where(top <= 1e-12 * size, np.abs(F) / size, 0.0)))
             if n < len(self.c.rests) and abs(F[n]) > CLOSED * size[n]:
-                self.moved = n, F[n] > 0
+                self.moved = [(n, F[n] > 0)]
             return None
         own = matrix.diagonal()
         if (
@@ -663,6 +908,11 @@ class Rests:
         condition = np.linalg.cond(a)
         if not condition <= SINGULAR * 10:
             self.failed = f'the condition number of the matrix of their shares is {condition:.3g}'
+            # No share moves this sum of the surfaces. Where it moves, no shares hold them, and they are left together.
+            whole = np.linalg.svd(a)[0][:, -1]
+            drift, some = whole @ (F / top), np.flatnonzero(np.abs(whole) > 1 / SINGULAR)
+            if abs(drift) > 100 * CLOSED * (np.abs(whole) @ (size / top)) and some[-1] < len(self.c.rests):
+                self.moved = [(int(n), whole[n] * drift > 0) for n in some]
             return None
         return np.linalg.solve(a, -F / top)
 

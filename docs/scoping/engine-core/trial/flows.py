@@ -70,6 +70,7 @@ class FlowSet:
         # `held`: at each corner of the rests (`rests.py`) what a step holds, an arm or (the rates, the values of the
         # flows) that hold. `corner` is the present one, and `state` the last state of the rule with its corner.
         self.held, self.state, self.corner = {}, (0, None), 0
+        self.asked = None  # what the set asks while its rates hold, for `turned`
         self.sharing = Sharing(
             [flow.name for flow in flows], names, self.kinds, self.groups, self.source, self.sink, {}
         )
@@ -98,7 +99,8 @@ class FlowSet:
         capacities = [INF if i is None else V[i] for i in self.capacities]
         requests = [-V[i] if backward else V[i] for i, backward in zip(self.requests, self.backward)]
         if instant:
-            x, values = self.now(V, H, [v if v > 0 else 0.0 for v in requests], capacities)
+            requests, capacities = ([v if v > 0 else 0.0 for v in some] for some in (requests, capacities))
+            x, values = self.now(V, H, requests, capacities)
         else:
             amounts = [V[i] for i in self.amounts]
             sum(requests) + sum(capacities) + sum(amounts)  # each has a value, or this has none
@@ -141,16 +143,48 @@ class FlowSet:
         ):
             state = self.sharing.solve(requests, capacities, *self.bounds(V, H))
             values = state.values
-            for v, kind, js in zip(values, self.kinds, self.groups):
-                if kind == LEGS:
-                    for j in js:
-                        x[j] = v * requests[j]
-                elif kind == ROUTE:
-                    x[js[0]], x[js[1]] = max(v, 0.0), max(-v, 0.0)
-                else:
-                    x[js[0]] = v
+            for k, v in enumerate(values):
+                self.carry(x, k, v, requests)
+        else:
+            self.sharing.settings = None  # its last solution is not that of these bounds
         self.state = self.corner, state
         return x, values
+
+    def carry(self, x, k, v, requests):
+        """Write the rates of the connections of a flow with the value v."""
+        kind, js = self.kinds[k], self.groups[k]
+        if kind == LEGS:
+            for j in js:
+                x[j] = v * requests[j]
+        elif kind == ROUTE:
+            x[js[0]], x[js[1]] = max(v, 0.0), max(-v, 0.0)
+        else:
+            x[js[0]] = v
+
+    def turned(self, V, H, stocks):
+        """Share again the rates that hold, where only the bounds of some stocks are others; the flows that change."""
+        x, values = self.held[0]
+        if self.asked is None:
+            requests = [
+                max(-V[i] if backward else V[i], 0.0) for i, backward in zip(self.requests, self.backward)
+            ]
+            capacities = [INF if i is None else V[i] for i in self.capacities]
+            self.asked = requests, capacities, *self.bounds(V, H)[:2]
+        requests, capacities, *_ = self.asked
+        found = self.sharing.turn(self.asked, {s: H[s] for s in stocks})
+        if found is None:
+            _, new = self.now(V, H, requests, capacities)
+            found = {k: v for k, (v, old) in enumerate(zip(new, values)) if v != old}
+        for k, v in found.items():
+            values[k] = v
+            self.carry(x, k, v, requests)
+        return found
+
+    def net(self, s):
+        """(the net rate, the gross rate) of a stock by the rates that hold."""
+        x = self.held[0][0]
+        out, into = (sum([x[j] for j in self.sharing.at.get((side, s), ())]) for side in (0, 1))
+        return into - out, into + out
 
     def bounds(self, V, H):
         """The amounts of the endpoints that have one, and the stocks on each bound."""
@@ -179,10 +213,18 @@ class FlowSet:
             corner != self.corner or state is None or state.islands is None
         ):  # nothing binds, or a part was solved
             state = self.sharing.solve([max(v, 0.0) for v in requests], capacities, *bounds, whole=True)
+            self.state = self.corner, state  # what is solved now takes the parts of the last state
         if state.islands is None:
             raise NotCovered(Unproved.what)
         factors = self.sharing.shares(requests) if self.sharing.ranks else {}
-        return Arm(self.sharing, state, requests, capacities, *bounds, factors)
+        settings, (turns, ways) = (requests, capacities, *bounds, factors), state.turns
+        others, share = [], self.sharing.local
+        asked = [max(v, 0.0) for v in requests]
+        for how in ways[1:]:
+            others.append(Arm(self.sharing, share(asked, capacities, *bounds, how), *settings, turns))
+        if others:  # the units say what they said last
+            state = share(asked, capacities, *bounds, ways[0])
+        return Arm(self.sharing, state, *settings, turns, others)
 
     def turn(self, number):
         """The set is at another corner of the rests from now on."""

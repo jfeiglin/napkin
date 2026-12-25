@@ -7,6 +7,8 @@ plan refuses gives a record that failed at 0 h, as the present engine gives one.
 
 from __future__ import annotations
 
+import gc
+
 from napkin.engine import read
 from napkin.engine.failures import InternalFault, Outside, SimulationError
 from napkin.engine.timeline import Plan
@@ -36,8 +38,17 @@ def run(program, configuration, breakpoints=()):
 
 
 def started(program, configuration, breaks=None):
-    """A run with its link, at 0 h."""
-    made = Run(Plan.of(program, configuration), breaks)
+    """A run with its link, at 0 h. What the link makes lives as long as the run, and the search for garbage in
+    it took a quarter of the time of a program with 3,000 places. So it waits until the link is made, and then
+    leaves these objects out (`gc.freeze`) until the run ends."""
+    collects = gc.isenabled()
+    gc.disable()
+    try:
+        made = Run(Plan.of(program, configuration), breaks)
+        gc.freeze()
+    finally:
+        if collects:
+            gc.enable()
     if breaks is not None:
         breaks.run = made
     return made
@@ -53,9 +64,11 @@ def finished(made):
     """Run to the end, or to the next stop."""
     try:
         made.go()
+        return record(made)
     except Paused as pause:
         return paused(made, pause)
-    return record(made)
+    finally:
+        gc.unfreeze()
 
 
 def paused(made, pause):
@@ -108,7 +121,7 @@ def record(made, pause=None):
         for k, tail in enumerate(o.kind.tails):
             key = o.kind.keys[k]
             keys[o.base + k] = Key(o.id, key.steps if key else tuple(tail[1:].split('.')))
-    for i, rows in log.pieces.items():
+    for i, rows in log.whole().items():
         name, key = cells.names[i], keys.get(i)
         if key is None:
             value = plan.values.get(name)

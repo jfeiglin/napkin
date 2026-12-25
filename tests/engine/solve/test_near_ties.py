@@ -21,6 +21,8 @@ gap between two rows, the answer is that of the tighter, and each later rank has
    of a use that asks 1e-12 more than a supply of 0.1 gives (tests/engine/test_allocation_bound_band.py)
    on the basis with its level on its upper bound: the row of the store broken by 1e-12. One pivot of
    the dual simplex gives the exact optimum; where no pivot can, the run is no answer.
+4. By roundoff: a zero that rows give is right to the roundoff of their terms, not of itself, so it
+   breaks no bound (`kept.Kept._roundoff`; a feasible solver of 300 places stopped there).
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ import pytest
 import scipy.sparse as sp
 
 from napkin.engine import read, run
-from napkin.engine.solve import FLOW, NUMERICAL, Problem, SolveFailure, Solver, ranked
+from napkin.engine.solve import FLOW, NUMERICAL, OTHER, Problem, SolveFailure, Solver, ranked
 from napkin.engine.solve.kept import AT_LOWER, AT_UPPER, BASIC, INF, OPTIMAL, Kept
 from napkin.engine.solve.kept import Run as Numbers
 from napkin.program.build import (
@@ -55,7 +57,7 @@ from napkin.program.build import (
     value,
 )
 from napkin.program.config import Configuration, Request
-from tests.engine.solve.forms import at_most
+from tests.engine.solve.forms import at_most, equal
 
 UNITS = {'h': {'time': 1}, 'L': {'volume': 1}}
 # Several gaps a decade from 1e-12 to 1e-6, and at the tight tolerance of HiGHS (1e-10). Gaps of 1.5
@@ -202,3 +204,32 @@ def test_a_vertex_that_no_pivot_can_mend_is_no_answer():
         ranked.exact(kept, numbers, 'objective 1')
     assert (caught.value.name, caught.value.step) == (NUMERICAL, 'objective 1')
     assert 'no pivot of the dual simplex mends it' in str(caught.value)
+
+
+def passed_on(count, fair):
+    """`count` flows in a row that each pass on what the first gets, which is 0.3 - 0.1 * 3: zero but for the
+    roundoff of 0.3. An objective maximizes the last one, or fair sharing serves it (`fair`)."""
+    problem = Problem()
+    a = problem.unknown('a', 0.0, 9.0, OTHER, 0.0, 1.0)
+    first = problem.unknown(('flow', 0), -INF, INF, FLOW, 1.0, 1.0)
+    equal(problem, 'a', {a: 1.0}, 3.0)
+    equal(problem, 'first', {first: 1.0, a: 0.1}, 0.3)
+    for k in range(1, count):
+        here = problem.unknown(('flow', k), 0.0, INF, FLOW, 1.0, 1.0)
+        equal(problem, ('pass', k), {here: 1.0, here - 1: -1.0}, 0.0)
+    if fair:
+        problem.claim({here: 1.0}, 1.0, 0)
+    else:
+        problem.minimize({here: -1.0})
+    return problem
+
+
+@pytest.mark.parametrize('fair', [False, True], ids=['objective', 'fair sharing'])
+@pytest.mark.parametrize('count', [2, 5, 100])
+def test_a_zero_is_right_to_the_roundoff_of_what_gives_it(count, fair):
+    """Each flow of the row is zero to 3e-17, which is far more than a part of its own size: the roundoff of a sum
+    is that of its terms, so no bound is broken, and the solve does not stop."""
+    answer = Solver().solve(passed_on(count, fair))
+    assert np.abs(answer.x[1:]).max() < 1e-9  # the precision of the distance steps
+    if fair:
+        assert answer.levels.tolist() == [0.0]

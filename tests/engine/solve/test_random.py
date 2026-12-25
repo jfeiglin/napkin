@@ -128,6 +128,37 @@ def test_the_whole_order_against_the_exact_reference(seed):
     assert answer.levels == pytest.approx([float(v) for v in levels], abs=1e-6)
 
 
+def held(arrays, item, x):
+    """How far an answer is from holding an item of an account (`solve/account.py`)."""
+    what, i, *lead = item
+    served = (arrays.F @ x) / np.where(arrays.request > 0, arrays.request, 1.0)
+    value, edge = {
+        'l': lambda: (x[i], arrays.lower[i]), 'u': lambda: (x[i], arrays.upper[i]),
+        'L': lambda: ((arrays.A @ x)[i], arrays.row_lower[i]), 'U': lambda: ((arrays.A @ x)[i], arrays.row_upper[i]),
+        's': lambda: (served[i], 1.0), 'z': lambda: (served[i], 0.0), 't': lambda: (served[i], served[lead[0]]),
+    }[what]()  # fmt: skip
+    return abs(value - edge)
+
+
+@pytest.mark.parametrize('seed', range(60))
+def test_the_answer_rests_on_what_its_account_says(seed):
+    """Each equality holds in the answer, no claim is in two places, and a level is above the one before it."""
+    problem = library(tiny(np.random.default_rng(seed)))
+    answer, arrays = Solver().solve(problem), problem.arrays()
+    account, x = answer.account, answer.x
+    assert all(held(arrays, item, x) < 1e-6 for item, _ in account.pins)
+    named = [*(c for level in account.levels for c in level.claims), *account.served, *account.unserved]
+    assert len(set(named)) == len(named)
+    assert answer.levels[account.served] == pytest.approx(1.0, abs=1e-6)
+    assert answer.levels[list(account.unserved)] == pytest.approx(0.0, abs=1e-6)
+    for level in account.levels:
+        assert answer.levels[level.claims] == pytest.approx(answer.levels[level.claims[0]], abs=1e-6)
+        if level.above >= 0 and not level.fixed:
+            before = account.levels[level.above]
+            assert before.program < level.program
+            assert answer.levels[before.claims[0]] <= answer.levels[level.claims[0]] + 1e-6
+
+
 def nearest_problem(rng):
     """2 or 3 other unknowns with unequal scales, 1 to 3 rows of every kind through a point, boxes
     open on either side or both."""

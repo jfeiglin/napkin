@@ -30,6 +30,7 @@ from napkin.program.record import Key
 
 from . import jets
 from .emit import MISSING, Held
+from .pools import summed
 
 
 class Log:
@@ -61,19 +62,16 @@ class Log:
     def step(self, component, a, b):
         """The levels and the rates of a component moved from a to b by its present step."""
         if component.line is not None:
-            for i, y, d in zip(component.stocks, component.line.y, component.line.d):
-                self.put(i, (a, y, d) if d else (a, y))
-            told = component.told or [None] * len(
-                component.rate
-            )  # what it wrote last: no other writes its rates
-            for i, v, last in zip(component.outputs, component.rate, told):
-                if v is not last:
-                    self.put(i, (a, v))
-            component.told = component.rate
+            line = component.line
+            for k in line.new:
+                y, d = line.y[k], line.d[k]
+                self.put(component.logged[k], (line.since[k], y, d) if d else (line.since[k], y))
+            for i in line.turned:
+                self.put(i, (a, line.rates[i]))
+            line.new, line.turned = {}, {}
             return
-        component.told = None
         length = component.full - component.start
-        for slots, c in ((component.stocks, component.levels), (component.outputs, component.values)):
+        for slots, c in ((component.logged, component.levels), (component.outputs, component.values)):
             flat = np.ptp(c, axis=0) <= 1e-14 * np.maximum(np.abs(c[0]), 1e-300)
             series = (jets.SERIES @ c).T.tolist()
             for i, still, row, v in zip(slots, flat.tolist(), series, c[0].tolist()):
@@ -82,9 +80,21 @@ class Log:
     def last(self, component):
         """The levels and the rates at the end of the run."""
         cells = self.run.cells
-        for i in (*component.stocks, *component.outputs):
+        for i in (*component.own, *component.outputs):
             if cells.stamp[i] == cells.epoch:
                 self.write(i, self.run.now, cells.V[i])
+
+    def whole(self):
+        """The pieces of each slot, those of a pool (`pools.py`) from those of its parts."""
+        found, parts = {}, {}
+        for i, rows in self.pieces.items():
+            if i.__class__ is tuple:
+                parts.setdefault(i[0], []).append(rows)
+            else:
+                found[i] = rows
+        for i, some in parts.items():
+            found[i] = summed(found[i], some, self.run.now)
+        return found
 
 
 def same(a, b):
@@ -186,15 +196,15 @@ class Breaks:
 PARTS = {
     'run': (
         'now', 'again', 'owner', 'phase', 'begun', 'stages', 'steps', 'hits', 'timers', 'kinds', 'occurrences',
-        'framed', 'active', 'waiting', 'over', 'made', 'selecting', 'watches', 'free', 'todo', 'retry', 'count',
+        'framed', 'active', 'waiting', 'made', 'selecting', 'watches', 'free', 'todo', 'retry', 'count',
         'flows', 'story',
     ),
     'cells': (
         'V', 'names', 'bounds', 'scales', 'moving', 'stamp', 'slot', 'cell', 'readers', 'stale', 'epoch', 'now',
         'home', 'rates', 'legs', 'users', 'watching', 'look', 'dirty', 'touched', 'polled', 'folds', 'members', 'meet',
-        'elapsed', 'changed_at', 'frames', 'groups', 'framed',
+        'elapsed', 'changed_at', 'frames', 'groups', 'framed', 'indexes',
     ),
-    'network': ('ends', 'ranks', 'met', 'components', 'made', 'new', 'left', 'count'),
+    'network': ('ends', 'ranks', 'met', 'components', 'made', 'new', 'left', 'count', 'pools', 'whole'),
     'log': ('pieces', 'trace', 'changes', 'external'),
 }  # fmt: skip
 # What a restored object makes again when it needs it: {its class: {the field: its value until then}}.
@@ -214,27 +224,20 @@ AGAIN = {
         'shown': None,
         'reaching': None,
         'legged': None,
-        'loud_at': None,
+        'columns': None,
+        'gapped': None,
+        'gapping': None,
+        'models': None,
         'far': None,
         'fits': None,
-        'least': None,
-        'told': None,
+        'legged_at': None,
         'margins': None,
         'moved': None,
         'ready': None,
     },
     'Arm': {'arrays': None, 'last': None},
     'FlowSet': {'state': lambda: (0, None)},
-    'Sharing': {
-        'plans': dict,
-        'islands': dict,
-        'proofs': dict,
-        'units': dict,
-        'network': None,
-        'before': None,
-        'coupled': None,
-        'parts': dict,
-    },
+    'Sharing': {'plans': dict, 'islands': dict, 'proofs': dict, 'units': dict, 'network': None, 'last': None},
     'Watch': {'checks': None},
     'DecidedSet': {'layouts': dict, 'walks': list, 'follows': None, 'last': None, 'margin': None},
 }
@@ -248,14 +251,14 @@ DENSE = Dop853DenseOutput, RadauDenseOutput, ConstantDenseOutput
 
 def classes():
     """The classes of the objects that a state holds, by name."""
-    from . import allocate, arms, cells, component, decide, flows, moment, rests, steps, watch
+    from . import allocate, arms, cells, component, decide, flows, lines, moment, pools, rests, watch
 
     found = (
-        cells.Member, cells.Group, cells.Fold, cells.HeldGroup, cells.HeldFold, cells.HeldTable, cells.HeldRace, flows.Connection,
-        flows.Flow, flows.FlowSet, flows.Item, steps.Line, component.Component, allocate.Sharing,
-        arms.Arm,
+        cells.Member, cells.Group, cells.Asked, cells.Fold, cells.HeldGroup, cells.HeldFold, cells.HeldTable, cells.HeldRace, flows.Connection,
+        flows.Flow, flows.FlowSet, flows.Item, lines.Lines, component.Component, allocate.Sharing,
+        allocate.Web, allocate.Unit, allocate.Members, arms.Arm,
         moment.Occurrence, moment.Phase, watch.Watch, decide.Decision, decide.DecidedSet, decide.Active,
-        allocate.Rank, rests.Rest, rests.Block, rests.Ladder,
+        allocate.Rank, pools.Pool, rests.Rest, rests.Block, rests.Ladder,
     )  # fmt: skip
     return {kind.__name__: kind for kind in found}
 

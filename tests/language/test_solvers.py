@@ -789,6 +789,10 @@ PARTS = """
                 request = 2 crew_h/h
             flow work: tank.water -> SINK
                 request = 1 L/h
+        job = event():
+            flow use: tank.water -> SINK
+                request = 1 L/h
+            after 1 h
 
     provider:
         plan = solver:
@@ -822,6 +826,11 @@ def built_refusals(part):
             'restore',
             build.flow('labor', east.crew, build.SINK, request=build.q(2, 'crew_h/h')),
             build.flow('work', tank.water, build.SINK, request=build.q(1, 'L/h')),
+        ),
+        build.event(
+            'job',
+            build.flow('use', tank.water, build.SINK, request=build.q(1, 'L/h')),
+            build.after(build.q(1, 'h')),
         ),
     )
     inputs = (
@@ -859,6 +868,10 @@ def built_refusals(part):
             lambda: build.solve_for(build.named('channel').restore.labor.actual_rate),
         ),
         ('labor.actual_rate', lambda: build.solve_for(build.local.labor.actual_rate)),
+        (
+            'channel.job.occurrences.use.actual_rate',
+            lambda: build.solve_for(build.named('channel').job.occurrences.use.actual_rate),
+        ),
     ],
 )
 def test_a_part_of_a_solver_is_refused_with_one_code_and_one_message_in_both_front_ends(entry, part):

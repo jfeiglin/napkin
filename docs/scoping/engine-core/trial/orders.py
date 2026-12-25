@@ -27,6 +27,7 @@ from .jets import INF
 from .rests import Block, Ladder, Slope, key_of, leaves, push
 
 EQUAL = 1e-9  # the part of its size by which two speeds, or a share and what a member can carry, differ and are equal
+UNSHARED = 'equal keys at an end of a declared solver, which its rates can move'
 MET = 1e-6  # the same after a step that ended where a member left: its polynomials say the rates to `ROUGH`
 
 
@@ -80,11 +81,11 @@ def give_tiers(c):
                         some = mine.get(id(block))
                         if some is None:
                             continue
-                        if len({k for k, _ in some}) == 1:
+                        if len({k for k, _ in some}) == 1 or made.decides:
+                            if block.shares is not None and len({k for k, _ in some}) > 1:
+                                raise NotCovered(UNSHARED)
                             tiers.append([j for _, j in some])
                             continue
-                        if made.decides:
-                            raise NotCovered('a priority by a key that moves, at an end of a declared solver')
                         pinned = before.get((id(block), number, some[0][1]), {})
                         rank = Rank(
                             at[some[0][0]][0],
@@ -98,6 +99,8 @@ def give_tiers(c):
                         tiers.append(rank)
             if any(len(tier) for tier in tiers):
                 found[end] = tiers
+        if found != made.sharing.tiers:
+            made.ranked()
         made.sharing.rank(found)
     c.ready = None
 
@@ -228,7 +231,6 @@ class Order:
                 block for part in parts for block in (part.blocks if isinstance(part, Meeting) else [part])
             ]
         give_tiers(c)
-        c.shares = []
         for meeting in self.meetings:
             for block in meeting.blocks:
                 if block.shares is not None:
@@ -408,6 +410,7 @@ class Order:
                     if rank.most[corner][j] > 0:
                         push(c, c.sets[n], starts[n], j, 1.0, *pushes[entry])
         c.show(0)
+        self.unmoved(meeting, slopes)
         for m, (rates, values) in pushes.items():
             up = size = 0.0
             nets = c.net_of(rates)
@@ -418,6 +421,28 @@ class Order:
                 up, size = up + w * more, size + abs(w * more)
             found[m] = 0 if abs(up) <= 1e-12 * size else 1 if up > 0 else -1
         return found
+
+    def unmoved(self, meeting, slopes):
+        """A declared solver divides no share that would hold equal keys. So where they meet at an end of one, they must
+        not follow from what it gives, or from what reads that; their speeds then say the order."""
+        c, members = self.c, set(meeting.members)
+        for made, ends in zip(c.sets, c.ordered):
+            meet = set()
+            for items in ends.values():
+                for how, rows in items:
+                    mine = members & {k for k, _ in rows} if how == 'keyed' and made.decides else ()
+                    meet.update(mine if len(mine) > 1 else ())
+            if not meet:
+                continue
+            given = {*made.outputs, *(c.stocks[s] for s in made.stocks)}
+            for part in c.parts[c.parts.index(made) + 1 :]:
+                if part not in c.sets:
+                    if not given.isdisjoint(part.moves):
+                        given.add(part.slot)
+                elif not given.isdisjoint((*part.settings(), *part.more())):
+                    given.update(part.outputs, (c.stocks[s] for s in part.stocks))
+            if any(given & set(slopes[m].at(c.cells.V)) for m in meet):
+                raise NotCovered(UNSHARED)
 
     def step(self, meeting):
         """One step of the search of a meeting: whether its blocks changed."""
@@ -492,6 +517,12 @@ class Order:
 
     def relieved(self):
         """No shares hold the equal keys: where another end holds a member back from its share, the member leaves."""
+        for number, parts in enumerate(self.parts):  # one that was equal up to now meets again
+            for part in parts:
+                if not isinstance(part, Meeting) and part.shares is not None:
+                    self.meet(number, part.members, [part])
+                    self.renew()
+                    return True
         for meeting in self.meetings:
             block = next((b for b in meeting.blocks if b.shares is not None), None)
             if meeting.phase != 'rest' or block is None:

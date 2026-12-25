@@ -394,7 +394,7 @@ class Comparisons:
     def factor(self, factor):
         # Even a scale can depend on a comparison selecting a literal multiplier.
         self._factor = factor
-        self._floors, self._possible, self._rows = {}, {}, {}
+        self._floors, self._scales, self._possible, self._rows = {}, {}, {}, {}
         self._used_rows = []
         self._constants, self._constant_gaps = {}, {}
         self.invalidate_definitions()
@@ -419,7 +419,8 @@ class Comparisons:
 
         view = Comparisons(units, self.factor, named)
         view._operand_walks = keep(self._operand_walks)
-        view._floors, view._possible = keep(self._floors), keep(self._possible)
+        view._floors, view._scales = keep(self._floors), keep(self._scales)
+        view._possible = keep(self._possible)
         view._constants, view._constant_gaps = keep(self._constants), keep(self._constant_gaps)
         view.concrete_definitions = self.concrete_definitions
         return view
@@ -503,9 +504,9 @@ class Comparisons:
         return binding
 
     def operands(self, roots):
-        """Each operand's scale, from the bindings alone."""
+        """Each operand's scale, from the bindings alone: that of each node is found once."""
         roots = tuple(roots)
-        found = {}
+        found = self._scales
         walks = self._operand_walks
         pending = [(iter(_operand_walk(roots, walks)), None)]
         while pending:

@@ -15,6 +15,7 @@
 - `settle.py`: the mode of a component just after a time.
 - `margins.py`: the numbers whose zero ends what the mode rests on.
 - `holds.py`: what must hold in the present mode, and up to where a step is right.
+- `lines.py`: rates that hold, and their contacts.
 - `steps.py`: the start of a mode, and the steps from there.
 - `component.py`: the flows that integrate together: what these three share.
 - `network.py`: the flows and endpoints of a run, and which of them integrate together.

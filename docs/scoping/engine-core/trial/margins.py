@@ -31,12 +31,13 @@ from .jets import INF
 class Holder:
     """What holds while its margins do. `state()` is what they need of the state last read; `margins(states)` gives a
     row for each state and a column for each margin, and the two sizes of each column. `met` is what the component is
-    told of the end of a column: {column: [(what, key)]}."""
+    told of the end of a column: {column: [(what, key)]}. `known`: the state is made of the margins already, so to look
+    at them at each read costs nothing."""
 
-    __slots__ = ('margins', 'met', 'state')
+    __slots__ = ('known', 'margins', 'met', 'state')
 
-    def __init__(self, state, margins, met=()):
-        self.state, self.margins, self.met = state, margins, dict(met)
+    def __init__(self, state, margins, met=(), known=False):
+        self.state, self.margins, self.met, self.known = state, margins, dict(met), known
 
 
 class Margins:
@@ -49,6 +50,16 @@ class Margins:
         """Read the state of each holder."""
         for holder, states in zip(self.holders, self.states):
             states.append(holder.state())
+
+    def passed(self):
+        """Whether a margin that is known, and that held at the first read, is past its edge at the last one, however
+        near to it the polynomial is: then it ends before, and what comes later says nothing of the step."""
+        for holder, states in zip(self.holders, self.states):
+            if holder.known and len(states) > 1:
+                (first, last), _, rough = holder.margins([states[0], states[-1]])
+                if (last < np.minimum(-rough, 2 * first)).any():
+                    return True
+        return False
 
     def clear(self):
         """Fit the polynomials. Whether each of them says where its margin ends."""

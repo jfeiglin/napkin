@@ -15,6 +15,10 @@ finds the next arm.
 its factor, whatever it can carry. The rows that say that it can carry this, and that it gets something, name the
 member and the side on which it leaves the tie (`members`).
 
+**A route that could go both ways** (`Sharing.turned`). The arm holds the arms of the `others`, one for each other
+choice of the ways, whose rows are rows of the arm too. In each of them such a route goes on to carry nothing, or
+to carry, so that none of them is a state.
+
 **Why one arm is enough.** `Sharing.single` proves that the set has one state for all amounts with the same points,
 so a state whose rows hold is the state. Where the proof needs that a point cannot bind at all, or that a flow
 cannot be raised, the arm gets a row for that too.
@@ -49,7 +53,10 @@ class Arm:
     connection; then those that `derived` makes from them. A `row` is (greater, less, the sign of the less, another
     number that gives its size)."""
 
-    def __init__(self, sharing, state, requests, capacities, limits, wants, lower, upper, factors):
+    def __init__(
+        self, sharing, state, requests, capacities, limits, wants, lower, upper, factors, turns=(), others=()
+    ):
+        self.others = others
         self.kinds, self.groups, self.free = sharing.kinds, sharing.connections, []
         self.m, self.count = len(requests), len(sharing.kinds)
         self.held = {*lower, *upper}
@@ -81,6 +88,9 @@ class Arm:
             self.derived.append((FORM, tuple(d for d, _ in form), tuple(js for _, js in form)))
             here = self.width + len(self.derived) - 1
             self.rows.append((here, ZERO, 1.0, here))
+        for k in turns:
+            here = self.v0 + k
+            self.rows.append((here, ZERO, 1.0, here) if state.values[k] else (ZERO, here, 1.0, ZERO))
         self.levels = len(self.units)
         self.divided = {k: self.factors[j] for k, j in self.divided.items()}
         # The numbers of the ranks that shares divide, and of the levels that they have.
@@ -409,9 +419,14 @@ class Arm:
         """(the rate of each connection, the value of each flow). `NoValue` where the arm has none, as past its end: a
         step does not go there."""
         try:
-            return self.found_rates(requests, capacities, amounts, factors)
+            others = [
+                arm.rates(list(requests), capacities, amounts, factors) and arm.last for arm in self.others
+            ]
+            found = self.found_rates(requests, capacities, amounts, factors)
         except ZeroDivisionError:
             raise NoValue('the levels of an arm have no value here') from None
+        self.last = *self.last, others
+        return found
 
     def found_rates(self, requests, capacities, amounts, factors):
         for j in self.mute:
@@ -516,7 +531,7 @@ class Arm:
             rows = np.array([row[:2] + row[3:] for row in self.rows], dtype=int).reshape(-1, 3)
             self.arrays = pairs, where, matrix, rows, np.array([row[2] for row in self.rows])
         pairs, where, matrix, rows, signs = self.arrays
-        base = np.array([[*z, *levels, *values, *x] for z, levels, values, x in states], dtype=float)
+        base = np.array([[*z, *levels, *values, *x] for z, levels, values, x, _ in states], dtype=float)
         more = np.zeros((len(base), len(self.derived)))
         with np.errstate(all='ignore'):
             for what, function in ((TIMES, np.multiply), (PLUS, np.add), (PART, np.divide)):
@@ -535,6 +550,9 @@ class Arm:
         endless = ~np.isfinite(size)
         if endless.any():
             off[:, endless], size[endless] = 1.0, 1.0
+        more = [arm.differences([state[-1][n] for state in states]) for n, arm in enumerate(self.others)]
+        if more:
+            off, size = np.hstack([off, *(a for a, _ in more)]), np.hstack([size, *(b for _, b in more)])
         return off, size
 
     def holds(self, state, part):

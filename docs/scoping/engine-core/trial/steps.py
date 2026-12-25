@@ -11,30 +11,22 @@ import math
 
 import numpy as np
 from scipy.integrate import DOP853, Radau
+from scipy.integrate._ivp.base import ConstantDenseOutput
 
 from napkin.engine.failures import SimulationError
 
 from . import NotCovered, jets
-from .allocate import LEGS, ROUTE
+from .allocate import LEGS, ROUTE, Unproved
 from .arms import Arm
-from .guards import ULP
-from .holds import AGAIN, APART, ROUGH
+from .emit import FAULTS
+from .holds import AGAIN, APART, BENT, ROUGH
 from .jets import INF
+from .lines import Lines
 from .margins import Margins
 
 LATER = 1e-11, 1e-9, 1e-8  # of the size of a time: how far after a time its arm is read, the last a crossing
 STIFF_EACH = 20  # steps between two looks at the stiffness
 PARTS = 12  # the times in a row that a step is cut for the polynomials of its rates
-
-
-class Line:
-    """The step of rates that hold."""
-
-    def __init__(self, t, y, d):
-        self.t, self.y, self.d = t, y, d
-
-    def __call__(self, t):
-        return np.array([a + b * (t - self.t) for a, b in zip(self.y, self.d)])
 
 
 class Stepping:
@@ -46,6 +38,8 @@ class Stepping:
         if self.kept < t:
             self.record(t)
         y, d = self.decide(t, y, going)
+        for made in self.sets:
+            made.sharing.decided()
         self.y0, self.begun, self.decided, self.pending = y, t, True, False
         self.start = self.end = self.full = self.reach = self.kept = t
         m = self.solver
@@ -69,8 +63,8 @@ class Stepping:
             first = min([horizon - t, self.stride, *reach])
             self.solver = self.integrator(t, y or [0.0], max(first, 1e-6))
         else:
-            self.solver, self.line = None, Line(t, y, d)
-            self.rate = [self.cells.V[i] for i in self.outputs]
+            rates = {i: self.cells.V[i] for i in self.outputs}
+            self.solver, self.line = None, Lines(t, y, d, rates, self.low, self.high)
 
     def arms(self, t, y, d):
         """What each set holds during the steps from t, at each corner of the rests that it reads: its rates, where its
@@ -82,7 +76,7 @@ class Stepping:
         self.unproved, curved, unproved = None, [], None
         bending, V = {*map(id, self.bending)}, self.cells.V
         for made in self.sets:
-            made.held = {}
+            made.held, made.asked = {}, None
             if made in self.deciders:
                 continue
             for n, (found, values) in self.corners_of(made):
@@ -120,8 +114,8 @@ class Stepping:
                 continue
             if all(made.held[n].holds(made.held[n].last, 1e-7) for made, n in curved):
                 break
-        if unproved is not None and any(n not in made.held for made, n in curved):
-            raise unproved
+        if any(n not in made.held for made, n in curved):
+            raise unproved or NotCovered(Unproved.what)
 
     def corners_of(self, made):
         """(the number of a corner, (the rate of each connection or None, the value of each flow)) of each corner of the
@@ -158,7 +152,7 @@ class Stepping:
         if self.guards is None:  # a resumed run finds them again
             self.evaluate(self.begun, self.y0)
             self.hold(self.y0)
-        if self.pending:
+        if self.pending and (self.line is None or not self.contact()):
             self.begin(self.end, self.at(self.end), going=self.decided)
         self.version += 1
         run.count['steps'] += 1
@@ -184,7 +178,7 @@ class Stepping:
             found = AGAIN
             while found is AGAIN and self.sample():
                 found = self.checked()
-            if found is not AGAIN and found is not APART:
+            if found not in (AGAIN, APART, BENT):
                 break
             if self.reach == self.sol.t:  # a rate has no value inside a step whose ends have one
                 self.reach = 0.5 * (self.start + self.reach)
@@ -202,20 +196,6 @@ class Stepping:
             self.end, self.pending = found, True
             if self.short > 1000:
                 raise SimulationError(f'the rates switch without end at {found}', kind='chattering')
-
-    def straight(self, horizon):
-        """The step of rates that hold: to the first bound, which its stock reaches exactly."""
-        line, end, hits = self.line, horizon, []
-        for k, v in enumerate(line.d):
-            edge = self.low[k] if v < 0 else self.high[k] if v > 0 else INF
-            if abs(edge) < INF:
-                hits.append((max(line.t + (edge - line.y[k]) / v, math.nextafter(line.t, INF)), k))
-        if hits:
-            end = min(end, min(hits)[0])
-            self.landed = tuple(k for t, k in hits if t <= end + ULP * (1 + end))
-        self.start, self.end, self.full, self.reach, self.sol = line.t, end, end, end, line
-        self.levels = None
-        self.pending = end < horizon
 
     def end_of_field(self, t, y):
         """The solver has no step from t: a rate has no value past it, or no step is short enough. Where a branch
@@ -236,13 +216,13 @@ class Stepping:
                 if gap is not None and abs(gap) <= width:
                     self.turned += (guard.key,)
         self.start = self.end = self.full = self.reach = t
-        self.sol = Line(t, y, [0.0] * len(y))
+        self.sol = ConstantDenseOutput(t, t, np.array(y, dtype=float))
         self.levels, self.pending = None, True
 
     def sample(self, cuts=PARTS):
         """The polynomials of the step: of the levels from the solver, and of the rates from reads. False where a
         rate has no value at a read. They are those of a shorter part of the step where they are not near the
-        rates, or where the ends of the arms are not clear: this changes no level."""
+        rates, or where the ends of the margins are not clear or one lies in the first half: this changes no level."""
         length = self.full - self.start
         if length <= 1e-13 * (1 + self.full):
             cuts = 0
@@ -260,13 +240,16 @@ class Stepping:
             if self.rests:
                 values[-1] += self.ready.found[: len(self.rests)].tolist()
                 seen = self.ready.seen
-            heard.append([seen[n].get(i, V[i]) if n else V[i] for n, i in self.loud])
+            heard.append([seen[n].get(i, V[i]) if n else V[i] for n, i in self.loud] + self.gaps_now())
             for one in seen if self.shown else ():
                 np.maximum(
                     self.legged[:-1], [abs(one.get(i, V[i])) for i in self.shown], out=self.legged[:-1]
                 )
             self.moved = self.net(x)
             self.margins.read()
+            if self.moves and cuts > 1 and part < 0.5 and self.margins.passed():
+                self.full = t
+                return self.sample(cuts - 1)
             nets.append([0.0 if h else v for h, v in zip(self.still, self.moved[0])])
         values = np.array(values, dtype=float)
         clear = self.margins.clear()
@@ -282,6 +265,17 @@ class Stepping:
                 self.levels = jets.restricted(self.levels, (self.start - t) / whole, (self.full - t) / whole)
         self.nets = jets.fitted(np.array(nets, dtype=float).reshape(len(jets.READS), -1))
         return True
+
+    def gaps_now(self):
+        """The gaps that are not affine at the state last read; NaN for one that has no value."""
+        V, found = self.cells.V, []
+        for item, j in self.gapping:
+            try:
+                gap = item.held.gaps(V, item.b, self.S, item.c)[j]
+            except FAULTS:
+                gap = None
+            found.append(math.nan if gap is None else gap)
+        return found
 
     def leaves(self):
         """The coefficients of each leaf over the step, by its slot."""
@@ -315,7 +309,7 @@ class Stepping:
             v = 1e-7 * v / (np.linalg.norm(v) + 1e-300)
             w = (self.field(m.t, m.y + v * self.scale) - m.f) / self.scale
             growth, v = np.linalg.norm(w) / 1e-7, w
-        if (m.t - m.t_old) * growth > 3 if refused is None else refused * growth > 1:
+        if (refused or m.t - m.t_old) * growth > 3:
             self.cells.run.count['stiff'] += 1
             self.stiff = True
             if refused is None:

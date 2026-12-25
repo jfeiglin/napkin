@@ -1,8 +1,7 @@
 """A declared solver as the allocation of a set of flows.
 
 **A whole solve.** At an instant the solve library (`napkin/engine/solve/`) gives the answer of the selection order,
-with its own exact search (`searched`). The library is as it is: the search here calls its steps one by one, and
-keeps what they say of the answer.
+with its own exact search, and says what the answer rests on (`solve/account.py`).
 
 **Between two solves.** The answer rests on some bounds, rows and claims. While these stay the same, the unknowns
 follow from the settings by linear equations (`Active`, `Follow`): the conditions of the least distance on the rows
@@ -12,8 +11,12 @@ and bounds that hold with equality. A step uses this and never solves a program.
 hold too, so each rank keeps its optimum while the answer is on every pin of the rank. So what is left to ask is that
 each other bound, row and claim holds, that the levels of fair sharing keep their order, that a claim that nothing
 serves stays so, and that the multipliers of the two distances keep their signs. Each is a number that must stay
-above zero (`Follow.margins`), and the component watches them as it watches its other guards. Where one ends, the
-component decides again with a whole solve.
+above zero (`Follow.margins`), and the component watches them as it watches its other guards.
+
+**Where a number ends**, the component decides again. A bound, a row or a claim that the answer passes joins what it
+rests on, and one whose multiplier has the wrong sign leaves it (`turned`): the ranks stay as they are. The
+certificate proves what is found, as it proves the answer of a whole solve. Only where it does not hold, as where the
+ranks themselves change, is there a whole solve.
 """
 
 from __future__ import annotations
@@ -26,20 +29,8 @@ import scipy.sparse as sp
 from napkin.core.errors import digits
 from napkin.engine.failures import SimulationError
 from napkin.engine.numerics import DISTANCE_REGULARIZATION
-from napkin.engine.solve import (
-    FLOW,
-    INFEASIBLE,
-    OTHER,
-    SolveFailure,
-    Solver,
-    distance,
-    exact,
-    fair,
-    ranked,
-    solver,
-)
-from napkin.engine.solve.kept import Kept
-from napkin.engine.solve.scaled import Scaled, dropped
+from napkin.engine.solve import FLOW, INFEASIBLE, OTHER, SolveFailure, Solver, exact
+from napkin.engine.solve.solver import Basis
 from napkin.engine.timeline import network as engine
 from napkin.engine.timeline.network import CLAIM_FLOOR
 
@@ -55,8 +46,8 @@ LEAST = 1e-12  # the same, as a part of the largest rate of the set
 EXACT = (
     100  # the weight of an equation in the certificate: it holds or it does not, so it is never near its edge
 )
+PAST = 10  # the sizes by which a margin is clear of zero: a step ends where one is just past its own size
 KEPT = 8  # the answers, and the patterns, that a set keeps
-ROUND = 8 * 2.2e-16  # of the largest value of a program: what the exact solve of a basis leaves
 ROUNDS = 30  # the systems that the search for the multipliers of one answer may solve
 SOFT = 1e-10  # the weight of an unknown that a distance does not weigh, in the first solve of its system
 
@@ -105,136 +96,6 @@ def allocated(cells, flows, place, network, names):
     return [*found, DecidedSet(cells, decision, flows, place, network.ends, names)]
 
 
-# ---- a whole solve ----------------------------------------------------------------------------------------------
-
-
-class _Probed(Kept):
-    """An instance of HiGHS that keeps the last optimum of each cost: (the cost, its run, its number among the
-    `stamps` of the face)."""
-
-    face = None
-
-    def set_cost(self, cost):
-        super().set_cost(cost)
-        self.costs = getattr(self, 'costs', [])
-        self.costs.append((np.array(cost), None, None))
-
-    def mend(self, run):
-        self.rounded(run)
-        found = super().mend(run)
-        if found is not None and getattr(self, 'costs', None):
-            self.costs[-1] = self.costs[-1][0], found, len(self.face.stamps)
-            self.face.stamp(None)
-        return found
-
-    def rounded(self, run):
-        """Put each value of a run that passes its bound by no more than the rounding of the largest value on it. The
-        library measures a value against its own size, so a zero that is off by 1e-17 breaks its bound for it, and no
-        pivot mends that."""
-        if run.columns is None:
-            return
-        most = ROUND * np.abs(run.x).max(initial=0.0)
-        for values, low, high in (
-            (run.x, self.lower, self.upper), (run.row_value, self.row_lower, self.row_upper),
-        ):  # fmt: skip
-            near = np.clip(values, low, high)
-            values[:] = np.where(np.abs(near - values) <= most, near, values)
-
-
-class _Face(ranked.Face):
-    """A face whose instances are kept for their optima (`_Probed`). `stamps` holds which columns and rows were
-    equalities at each program of the ranks, and the run of a program of fair sharing."""
-
-    def __init__(self, w):
-        super().__init__(w)
-        self.made, self.stamps = [], []
-
-    def instance(self, start):
-        made = _Probed(self.A, self.row_lower, self.row_upper, self.lower, self.upper, start.of(self))
-        made.face = self
-        self.made.append(made)
-        return made
-
-    def stamp(self, run):
-        self.stamps.append((self.lower == self.upper, self.row_lower == self.row_upper, run))
-
-    def born(self):
-        """For each column and for each row, the number of the first stamp at which it was an equality."""
-        columns, rows = np.zeros(len(self.lower), dtype=int), np.zeros(self.m, dtype=int)
-        for column, row, _ in self.stamps:
-            columns += ~column
-            rows[: len(row)] += ~row
-            rows[len(row) :] += 1
-        return columns, rows
-
-
-class _Start(ranked.Start):
-    """A start that stamps the face at each program that it keeps."""
-
-    def __init__(self, basis, face):
-        super().__init__(basis)
-        self.face = face
-
-    def keep(self, run, n, m):
-        super().keep(run, n, m)
-        self.face.stamp(run)
-
-
-class Search:
-    """What a whole solve found: the answer `x`, the level of each claim, the last `face` of the ranks, and for each
-    claim whether it could not change (`still`), the part of its tier in which it shares (`part`), and for one that
-    nothing serves the optimum that says so (`probes`)."""
-
-    def __init__(self, problem, basis, budgets):
-        arrays = self.arrays = problem.arrays()
-        count = len(arrays.request)
-        self.levels, self.still = np.ones(count), np.zeros(count, dtype=bool)
-        self.part, self.probes, self.face, self.basis = np.zeros(count, dtype=int), {}, None, basis
-        solver._check_hard(arrays)
-        w = self.w = Scaled(arrays)
-        share = dropped(w.A)
-        if share or (not arrays.m and solver._fully_served_targets(arrays, w)):
-            self.x = Solver(budgets).solve(problem).x  # the library says it
-            return
-        face = self.face = _Face(w)
-        start = _Start(None if basis is None else solver.Basis(*basis).on(w), face)
-        optima = ranked.optimize(face, w, start)
-        self.costs = [at for made in face.made for _, _, at in made.costs]  # the stamp of each objective
-        self.rounds = {}  # {a tier: the numbers of the stamps of its programs}
-        spent, full = fair._Spent(budgets.fair_programs), fair._full(w)
-        for tier in np.unique(w.tier).tolist():
-            chosen = np.flatnonzero(w.tier == tier)
-            F, fixed = sp.csr_array(w.F[chosen]), face.lower == face.upper
-            still = np.diff(F.indptr) == np.diff(sp.csr_array(F[:, fixed]).indptr)
-            self.still[chosen] = still
-            if not still.all():
-                self.part[chosen] = fair._parts(face, F, ~still, ~fixed)
-            face.made, first = [], len(face.stamps)
-            self.levels[chosen] = fair._tier(face, F, full[chosen], tier, spent, start)
-            self.rounds[tier] = [k for k in range(first, len(face.stamps)) if face.stamps[k][2] is not None]
-            self.probed(chosen, F, face.made)
-        if not start.ran:
-            ranked.feasible(face, start)
-        xi = distance.select(face, w, budgets)
-        self.x = solver._answer(arrays, w, arrays.positive_parts(w.author(xi)), optima, self.levels).x
-        kept = solver.Basis.of(arrays, start.basis)
-        self.basis = None if kept is None else (kept.columns, kept.rows)
-
-    def probed(self, chosen, F, made):
-        """Keep the optimum that says that nothing serves a claim: the instance, and its duals."""
-        for kept in made:
-            for cost, run, at in getattr(kept, 'costs', ()):
-                if run is None or run.objective < 0:
-                    continue
-                columns = np.flatnonzero(cost)
-                for k in np.flatnonzero(self.levels[chosen] == 0).tolist():
-                    a, b = F.indptr[k], F.indptr[k + 1]
-                    if b - a == len(columns) and (F.indices[a:b] == columns).all():
-                        ratio = -cost[columns] / F.data[a:b]
-                        if np.ptp(ratio) <= 1e-12 * abs(ratio[0]):
-                            self.probes[int(chosen[k])] = kept, run, at
-
-
 # ---- the answer while its bounds, rows and claims hold ------------------------------------------------------------
 
 
@@ -244,14 +105,21 @@ class Active:
     `('t', a claim, another)` for two claims with one level.
 
     `pins` hold for every answer of the ranks. `ones` and `twos` hold with equality by the distance of the flows, and
-    of the others. `floors` and `zeros` are the claims served in full and not at all, `order` the leading claims of
-    the levels of each part, the lowest level first, and `probes` the terms of the optimum of each claim that nothing
-    serves. `pattern` and `fixed` say for which problem all this holds. Where the numbers that multiply the unknowns
-    move, `fixed` is None, and `ranks` says for each rank what gives its duals: `(what, number, claims, before, new)`,
-    with the items that were equalities before the rank and those that it made so. `what` is an objective ('C'), a
-    claim that nothing serves ('z') or the `claims` of one level ('t')."""
+    of the others. `floors` and `zeros` are the claims served in full and not at all, `order` pairs of the leading
+    claims of a level and of the one that its part had reached before (-1: none), and `probes` the optimum of each
+    claim that nothing serves, as a sum over items. `pattern` and `fixed` say for which problem all this holds. Where
+    the numbers that multiply the unknowns move, `fixed` is None, and `ranks` says for each rank what gives its duals:
+    `(what, number, claims, before, new)`, with the items that were equalities before the rank and those that it made
+    so. `what` is an objective ('C'), a claim that nothing serves ('z') or the `claims` of one level ('t')."""
 
     __slots__ = ('fixed', 'floors', 'ones', 'order', 'pattern', 'pins', 'probes', 'ranks', 'twos', 'zeros')
+
+    def copy(self):
+        """One that can rest on others by the distances."""
+        made = Active()
+        for name in self.__slots__:
+            setattr(made, name, getattr(self, name))
+        return made
 
     def key(self):
         """What says that two of them are the same."""
@@ -260,7 +128,7 @@ class Active:
             tuple(self.pins),
             tuple(self.ones),
             tuple(self.twos),
-            tuple(map(tuple, self.order)),
+            tuple(self.order),
         )
 
 
@@ -492,7 +360,7 @@ class Follow:
         reach = NEAR * there + LEAST * each
         if self.places is None:
             self.watch(point)
-        low, high, row_low, row_high = self.places
+        low, high, row_low, row_high, floors, zeros = self.places
         ax, ar = A @ x, point.A_size @ reach
         fx, fr = F @ x, point.F_size @ reach
         parts = [
@@ -503,22 +371,17 @@ class Follow:
                 point.row_upper[row_high] - ax[row_high],
                 ar[row_high] + NEAR * np.abs(point.row_upper[row_high]),
             ),
-            (
-                fx[active.floors] - point.request[active.floors],
-                fr[active.floors] + NEAR * point.request[active.floors],
-            ),
-            (-fx[active.zeros], fr[active.zeros]),
+            (fx[floors] - point.request[floors], fr[floors] + NEAR * point.request[floors]),
+            (-fx[zeros], fr[zeros]),
         ]
-        for claims in active.order:
-            served, asked, near = fx[claims], point.request[claims], fr[claims]
-            a, b = slice(None, -1), slice(1, None)
-            parts.append(
-                (served[b] * asked[a] - served[a] * asked[b], near[b] * asked[a] + near[a] * asked[b])
-            )
-            parts.append((asked[-1:] - served[-1:], near[-1:] + NEAR * asked[-1:]))
+        a, b, asked = *self.order, point.request
+        parts.append((fx[b] * asked[a] - fx[a] * asked[b], fr[b] * asked[a] + fr[a] * asked[b]))
+        leads = self.leads
+        parts.append((asked[leads] - fx[leads], fr[leads] + NEAR * asked[leads]))
         for ways, multipliers, size in zip(self.ways, (first, second), (most, 1.0)):
             values = ways * multipliers
             parts.append((values, NEAR * np.abs(values) + 1e-10 * size))
+        before = len(parts)
         parts.append(self.rested(point, x, ax, fx, ar, fr))
         if active.probes and active.fixed is not None:
             parts.append(self.unserved(point, most))
@@ -529,6 +392,7 @@ class Follow:
         parts.append(
             (np.array([V[i] for i in slots], dtype=float) * ways, np.full(len(slots), LEAST * most + 1e-300))
         )
+        self.after = sum(len(m) for m, _ in parts[before:])  # how many come after the multipliers
         return np.concatenate([m for m, _ in parts]), np.concatenate([t for _, t in parts]) + 1e-300
 
     def watch(self, point):
@@ -536,7 +400,7 @@ class Follow:
         on, the items on which it rests, and the optimum of each claim that nothing serves."""
         active, layout = self.active, self.layout
         items = [*active.pins, *active.ones, *active.twos]
-        held = {what: [i for w, i, *_ in items if w == what] for what in 'luLU'}
+        held = {what: [i for w, i, *_ in items if w == what] for what in 'luLUsz'}
         same = point.row_lower == point.row_upper
         self.places = []
         for what, edge in (
@@ -545,24 +409,23 @@ class Follow:
             there = np.isfinite(edge)
             there[held[what]] = False
             self.places.append(np.flatnonzero(there & ~same if what in 'LU' else there))
+        for what, claims in (('s', active.floors), ('z', active.zeros)):
+            self.places.append(np.setdiff1d(np.array(claims, dtype=int), held[what]))
+        self.names = [(what, i) for what, there in zip('luLUsz', self.places) for i in there.tolist()]
         n, m = layout.n, layout.m
         base = {'l': 0, 'u': 0, 'L': n, 'U': n, 's': n + m, 'z': n + m}
         plain = [k for k, item in enumerate(items) if item[0] != 't']
         self.rests = np.array([base[items[k][0]] + items[k][1] for k in plain], dtype=int)
         self.rest_edges = layout.edges_of([items[k] for k in plain])
         self.ties = np.array([item[1:] for item in items if item[0] == 't'], dtype=int).reshape(-1, 2).T
+        self.leads = np.array([c for c, _ in active.order], dtype=int)
+        self.order = np.array([(a, c) for c, a in active.order if a >= 0], dtype=int).reshape(-1, 2).T
         self.ways = [np.array([SIGNS[item[0]] for item in part]) for part in (active.ones, active.twos)]
-        terms = [(k, w, item) for k, probe in enumerate(active.probes) for w, item in probe]
+        terms = [(k, w, item) for k, probe in enumerate(active.probes) for item, w in probe]
         self.probes = np.array([k for k, _, _ in terms], dtype=int)
         self.ranks = [Rank(layout, active, *rank) for rank in active.ranks]
         self.probe_by = np.array([w for _, w, _ in terms], dtype=float)
         self.probe_edges = layout.edges_of([item for _, _, item in terms])
-        single = np.diff(layout.F.indptr) == 1
-        places = [
-            layout.F.at[layout.F.indptr[item[1]]] if item and item[0] == 's' and single[item[1]] else -1
-            for _, _, item in terms
-        ]
-        self.probe_places = np.array(places, dtype=int)
 
     def rested(self, point, x, ax, fx, ar, fr):
         """How far each item that the answer rests on is from holding, as a margin: a system whose rows contradict
@@ -578,9 +441,7 @@ class Follow:
 
     def unserved(self, point, most):
         """The optimum of each claim that nothing serves, as a sum over bounds: it must stay at zero or above."""
-        edges = point.edges[self.probe_edges]
-        by = np.where(self.probe_places < 0, 1.0, point.numbers[self.probe_places])
-        values, count = self.probe_by * edges / by, len(self.active.probes)
+        values, count = self.probe_by * point.edges[self.probe_edges], len(self.active.probes)
         size = NEAR * np.bincount(self.probes, np.abs(values), count) + LEAST * most
         return np.bincount(self.probes, values, count), size
 
@@ -614,17 +475,18 @@ class Follow:
             ]
         return found
 
-    def weigh(self, point, x, tight):
+    def weigh(self, point, target, tight):
         """Find which of the items `tight` the two distances press on: those whose multiplier has the sign of its side.
-        An item with none, or with the other sign, is let go. Whether the answer is still `x`."""
-        active = self.active
-        first = None
+        An item with none, or with the other sign, is let go. `target` gives the size of the unknowns. Whether they
+        are found."""
+        active, first = self.active, None
+        active.ones, active.twos = [], []
         for stage in ('ones', 'twos'):
             if stage == 'twos' and not self.other.any():
                 break
             kept = [item for item in tight if item not in active.ones]
             weighed = self.flow if stage == 'ones' else self.other
-            size = max(np.abs((x - point.target) / point.scale)[weighed].max(initial=0.0), 0.0)
+            size = np.abs((target - point.target) / point.scale)[weighed].max(initial=0.0)
             for _ in range(ROUNDS):
                 items = [*active.pins, *active.ones, *kept]
                 found, multipliers = self.solved(items, point, first)
@@ -633,207 +495,90 @@ class Follow:
                 if worst >= -1e-10 * size - 1e-300:
                     kept = [item for item, v in zip(kept, mine) if v > 1e-10 * size + 1e-300]
                     break
-                kept = [item for item, v in zip(kept, mine) if v > 0.5 * worst and v != 0]
+                kept = [item for item, v in zip(kept, mine) if v > 0.5 * worst]
             else:
                 return False
             setattr(active, stage, kept)
             if first is None:
                 first = found
         self.first = self.second = self.places = None  # they are of other items
-        found = self.answer(point)[0]
-        off = np.abs(found - x) / point.scale
-        return bool(
-            (off <= 1e-6 * (1.0 + np.abs(x / point.scale).max(initial=0.0)))[self.flow | self.other].all()
-        )
+        return True
+
+    def turned(self, point, V):
+        """(the `Active` with the same ranks that gives the answer at a point, its `Follow`, the answer), or None where
+        they do not give it: what the answer passes joins the items on which it rests, until the certificate holds."""
+        made, seen = self, set()
+        while True:
+            found = made.answer(point)
+            m, near = made.margins(point, V, found)
+            passed = np.flatnonzero(~(m >= -PAST * near))
+            if not len(passed):
+                return made.active, made, found[0]
+            ones, twos = made.active.ones, made.active.twos
+            a = len(m) - made.after - len(ones) - len(twos)  # where the multipliers begin
+            if ((passed >= len(made.names)) & ((passed < a) | (passed >= len(m) - made.after))).any():
+                return None
+            tight = [*ones, *twos, *(made.names[k] for k in passed.tolist() if k < len(made.names))]
+            if (key := frozenset(tight)) in seen or len(seen) > ROUNDS:
+                return None
+            seen.add(key)
+            made = Follow(self.layout, made.active.copy(), self.count)
+            if not made.weigh(point, found[0], tight):
+                return None
 
 
-def follow(layout, point, V, search, count, loose):
-    """(the `Active` of an answer, its `Follow`), or None where no certificate is found within `ROUNDS`. `loose`: a
-    number that multiplies an unknown moves, so the certificate finds the duals of the ranks at each state."""
-    if np.isnan(search.levels).any():
-        return None  # a claim that is too small for the programs has no level
-    w, face, x, levels = search.w, search.face, search.x, search.levels
-    active = Active()
-    active.pattern, active.fixed = layout.pattern, signature(point.fixed())
-    active.pins, active.ones, active.twos, active.order, active.probes = [], [], [], [], []
-    active.ranks = []
-    live = ~search.still
-    if loose:
-        active.fixed = None
-    if search.face is None:
-        active.floors, active.zeros = list(range(len(levels))), []
-        active.pins = [('l', j) for j in np.flatnonzero(point.lower == point.upper).tolist()]
-    else:
-        zero = np.array([k in search.probes for k in range(len(levels))], dtype=bool)
-        active.zeros = np.flatnonzero(zero).tolist()
-        active.floors = np.flatnonzero(live & ~zero & (levels == 1.0)).tolist()
-        shared = {}
-        for c in np.flatnonzero(live & ~zero & (levels != 1.0)).tolist():
-            key = int(w.tier[c]), int(search.part[c])
-            shared.setdefault(key, {}).setdefault(float(levels[c]), []).append(c)
-        for groups in shared.values():
-            active.order.append([groups[level][0] for level in sorted(groups)])
-            active.pins += [('t', c, mine[0]) for mine in groups.values() for c in mine[1:]]
-        owners = _Owners(w, active)
-        active.pins += owners.pins(face, point)
-        for c in active.zeros:
-            terms = owners.terms(*search.probes[c][:2])
-            if terms is None:
-                return None
-            active.probes.append(terms)
-        if loose:
-            active.fixed, active.ranks = None, owners.ranks(search, active, shared)
-            if active.ranks is None:
-                return None
+def follow(layout, point, V, answer, count, loose):
+    """(the `Active` of an answer of the library, its `Follow`), or None where no certificate is found within
+    `ROUNDS`. `loose`: a number that multiplies an unknown moves, so the certificate finds the duals of the ranks at
+    each state."""
+    account, active = answer.account, Active()
+    ties = [(('t', c, level.claims[0]), level.program) for level in account.levels for c in level.claims[1:]]
+    # What is an equality in every state is a pin, and it has duals of either sign.
+    pins = {item: 0 for item in layout.equal}
+    side = {'u': 'l', 'U': 'L'}
+    pins.update((item, n) for item, n in account.pins if (side.get(item[0], item[0]), item[1]) not in pins)
+    pins.update(ties)
+    active.pattern, active.fixed = layout.pattern, None if loose else signature(point.fixed())
+    active.pins = list(pins)
+    active.floors, active.zeros = account.served, list(account.unserved)
+    active.order = [
+        (level.claims[0], account.levels[level.above].claims[0] if level.above >= 0 else -1)
+        for level in account.levels
+    ]
+    active.probes = [terms for _, terms in account.unserved.values()]
+    active.ranks = ranks(account, pins) if loose else []
     made = Follow(layout, active, count)
-    pinned = {item[:2] for item in active.pins}
-    tight = made.tight(point, x, pinned)
     try:
-        if not made.weigh(point, x, tight):
+        x = answer.x
+        if not made.weigh(point, x, made.tight(point, x, {item[:2] for item in active.pins})):
             return None
-        m, near = made.margins(point, V, made.answer(point))
+        found = made.answer(point)
+        off, size = np.abs(found[0] - x) / point.scale, np.abs(x / point.scale).max(initial=0.0)
+        if (off > 1e-6 * (1.0 + size))[made.flow | made.other].any():
+            return None
+        m, near = made.margins(point, V, found)
     except exact.Singular:
         return None
-    return (active, made) if (m >= -10 * near).all() else None
+    return (active, made) if (m >= -PAST * near).all() else None
 
 
-class _Owners:
-    """Which bound, row or claim of a problem gave a number of the last face."""
+def ranks(account, pins):
+    """What gives the duals of each rank (`Active.ranks`). `pins` gives the program of each."""
 
-    def __init__(self, w, active):
-        self.w, F = w, w.F
-        self.floor = {}  # {column: [(the value at which a claim of this column is served in full, the claim)]}
-        full = fair._full(w)
-        for c in active.floors:
-            if not np.isnan(full[c]):
-                self.floor.setdefault(int(F.indices[F.indptr[c]]), []).append((full[c], c))
-        self.zero = {}
-        for c in active.zeros:
-            if not np.isnan(full[c]):
-                self.zero.setdefault(int(F.indices[F.indptr[c]]), []).append(c)
-        self.rows = {}  # {the columns of a claim of more columns: [the claim]}
-        for what, claims in (('s', active.floors), ('z', active.zeros)):
-            for c in claims:
-                if np.isnan(full[c]):
-                    a, b = F.indptr[c], F.indptr[c + 1]
-                    self.rows.setdefault(F.indices[a:b].tobytes(), []).append((what, c, F.data[a:b]))
+    def rank(what, number, claims, program, new=None):
+        """The rank of a program; with `new`, of one after it that gives no equalities."""
+        before = [item for item, n in pins.items() if n < program or (new is not None and n == program)]
+        if new is None:
+            new = [item for item, n in pins.items() if n == program and item[0] != 't']
+        return what, number, tuple(claims), before, new
 
-    def column(self, j, v):
-        """The item that gave column j the number v."""
-        w = self.w
-        if v == w.lower[j]:
-            return 'l', j
-        if v == w.upper[j]:
-            return 'u', j
-        for full, c in self.floor.get(j, ()):
-            if v == full:
-                return 's', c
-        return ('z', self.zero[j][0]) if v == 0 and j in self.zero else None
-
-    def row(self, face, i, v):
-        """The item that gave row i the number v; a tie of two levels gives None."""
-        w = self.w
-        if i < w.m:
-            return ('L', i) if v == w.row_lower[i] else ('U', i)
-        a, b = face.A.indptr[i], face.A.indptr[i + 1]
-        for what, c, data in self.rows.get(face.A.indices[a:b].tobytes(), ()):
-            ratio = face.A.data[a:b] / data
-            if np.ptp(ratio) <= 1e-12 * abs(ratio[0]) and (what == 's') == (v != 0):
-                return what, c
-        return None
-
-    def pins(self, face, point):
-        """The items that every answer of the ranks meets."""
-        found = []
-        for j in np.flatnonzero(face.lower == face.upper).tolist():
-            found.append(('l', j) if point.lower[j] == point.upper[j] else self.column(j, face.lower[j]))
-        for i in np.flatnonzero(face.row_lower == face.row_upper).tolist():
-            found.append(('L', i) if i < self.w.m and point.row_lower[i] == point.row_upper[i] else None)
-            if found[-1] is None:
-                found[-1] = self.row(face, i, face.row_lower[i])
-        return [item for item in found if item is not None]
-
-    def ranks(self, search, active, shared):
-        """What gives the duals of each rank (`Active.ranks`), or None where the programs do not say it."""
-        face = search.face
-        columns, rows = face.born()
-        born = {}
-        for item in active.pins:
-            if item[0] in 'lu':
-                born[item] = columns[item[1]]
-            elif item[0] in 'LU':
-                born[item] = rows[item[1]]
-        for j in np.flatnonzero(face.lower == face.upper).tolist():
-            item = self.column(j, face.lower[j])
-            if item is not None and item not in born:
-                born[item] = columns[j]
-        for i in range(self.w.m, face.m):
-            item = self.row(face, i, face.row_lower[i]) if face.row_lower[i] == face.row_upper[i] else None
-            if item is not None:
-                born[item] = rows[i]
-        found = []
-        for (tier, part), groups in shared.items():
-            for level, claims in groups.items():
-                n = len(face.lower) + part
-                at = [k for k in search.rounds[tier] if face.stamps[k][2].x[n] == level]
-                if not at:
-                    return None
-                born.update((('t', c, claims[0]), at[-1] + 1) for c in claims[1:])
-                found.append(('t', 0, tuple(claims), at[0], at[-1] + 1))
-        found += [('C', k, (), at, at + 1) for k, at in enumerate(search.costs)]
-        there = set(active.pins)
-        pins = {item: b for item, b in born.items() if item in there}
-        made = [
-            (
-                what, number, claims,
-                [item for item, b in pins.items() if b <= first],
-                [item for item, b in pins.items() if first < b <= last and item[0] != 't'],
-            )
-            for what, number, claims, first, last in found
-        ]  # fmt: skip
-        for c in active.zeros:
-            kept, run, at = search.probes[c]
-            before = [item for item, b in pins.items() if b <= at]
-            new = self.support(kept, run)
-            if new is None:
-                return None
-            there = set(before)
-            made.append(('z', c, (), before, [item for item in new if item not in there]))
-        return made
-
-    def support(self, kept, run):
-        """The items on which the optimum of a program rests, or None where a number has no item."""
-        found = []
-        for j in np.flatnonzero(np.abs(run.d) > 1e-12).tolist():
-            found.append(self.column(j, (kept.lower if run.d[j] > 0 else kept.upper)[j]))
-        for i in np.flatnonzero(np.abs(run.y) > 1e-12).tolist():
-            v = (kept.row_lower if run.y[i] > 0 else kept.row_upper)[i]
-            item = self.row(kept, i, v)
-            if item is not None or v != 0:  # none: two claims with one level, an equality before
-                found.append(item)
-        return None if None in found else found
-
-    def terms(self, kept, run):
-        """The optimum of a program as a sum over bounds: pairs of a weight and an item, or None for a number."""
-        w, found = self.w, []
-        for j in np.flatnonzero(run.d != 0).tolist():
-            v = (kept.lower if run.d[j] > 0 else kept.upper)[j]
-            if abs(run.d[j]) <= 1e-12 or not np.isfinite(v):
-                continue
-            item = self.column(j, v)
-            if item is None:
-                return None
-            if item[0] != 'z':
-                found.append((float(run.d[j] / w.scale[j]), item))
-        for i in np.flatnonzero(run.y != 0).tolist():
-            v = (kept.row_lower if run.y[i] > 0 else kept.row_upper)[i]
-            if abs(run.y[i]) <= 1e-12 or not np.isfinite(v):
-                continue
-            if i < w.m:
-                found.append((float(run.y[i] * w.row_scale[i]), self.row(kept, i, v)))
-            elif v:
-                found.append((float(run.y[i] * v), ('1',)))
-        return found
+    found = [
+        rank('t', 0, level.claims, level.program, [] if level.fixed else None) for level in account.levels
+    ]
+    found += [rank('C', k, (), n) for k, n in enumerate(account.objectives)]
+    for c, (n, terms) in account.unserved.items():
+        found.append(rank('z', c, (), n, [i for i, _ in terms if i[0] != 't' and pins.get(i, n + 1) > n]))
+    return found
 
 
 class Unsolved(Unproved):
@@ -918,17 +663,14 @@ class DecidedSet(FlowSet):
 
     def rates(self, V, H, instant):
         """See `FlowSet.rates`."""
-        if instant and self.way != 'keep':
-            layout, x = self.decided(V, H)
-            self.values = [float(x[c]) for c in layout.out]
-        elif not self.still:
-            layout, x = self.followed(V)
-            self.values = [float(x[c]) for c in layout.out]
+        fresh = instant and self.way != 'keep'
+        if fresh or not self.still:
+            layout, x = self.decided(V, H) if fresh else self.followed(V)
+            self.values = np.asarray(x)[layout.out].tolist()
         for i, v in zip(self.outputs, self.values):
             V[i] = v
         rates = []
-        for i, kind, js in zip(self.outputs, self.kinds, self.groups):
-            v = V[i]
+        for v, kind, js in zip(self.values, self.kinds, self.groups):
             if kind == ROUTE:
                 rates += [max(v, 0.0), max(-v, 0.0)]
             elif kind == LEGS:
@@ -965,28 +707,40 @@ class DecidedSet(FlowSet):
         self.margin = lambda: follower.margins(point, V, found)
         return layout, found[0]
 
-    def covers(self, layout, point, V, clear=-1.0):
-        """The answer by the active set where its certificate holds at a point, or None. Each number of the
-        certificate must be above `clear` times what it may be off."""
+    def follower_at(self, layout, point):
+        """The equations of the present `active` where they are for the problem at a point, or None."""
         active = self.active
         if active is None or active.pattern != layout.pattern:
             return None
         if active.fixed != (None if self.loose(layout) else signature(point.fixed())):
             return None
-        follower = self.follower(layout)
+        return self.follower(layout)
+
+    def covers(self, layout, point, V):
+        """The answer at a point by the active set, or by one with the same ranks, which is then the active one; or
+        None."""
+        follower = self.follower_at(layout, point)
         try:
-            found = follower.answer(point)
+            made = follower and follower.turned(point, V)
         except exact.Singular:
             return None
-        m, near = follower.margins(point, V, found)
-        return found[0] if (m >= clear * near).all() else None
+        if made is None:
+            return None
+        self.active, self.follows, x = made
+        return x
 
     def steady(self, V, H):
         """Whether the present `active` gives the answer at a state, with nothing on its edge."""
-        if self.active is None:
-            return False
         layout = self.layout(V, H)
-        return self.covers(layout, layout.at(V), V, 10.0) is not None
+        point = layout.at(V)
+        follower = self.follower_at(layout, point)
+        try:
+            m, near = (
+                follower.margins(point, V, follower.answer(point)) if follower else (np.full(1, -1.0), 0.0)
+            )
+        except exact.Singular:
+            return False
+        return bool((m >= PAST * near).all())
 
     def decided(self, V, H):
         """The answer at an instant: a kept one of the same problem, one whose certificate holds, or a new one."""
@@ -1007,14 +761,14 @@ class DecidedSet(FlowSet):
             count['solves'] += 1
             self.solved += 1
             self.origin, self.last = (key, self.decision.basis), None
-            self.last = self.search(point)
-            self.decision.basis = self.last.basis
+            self.last, basis = self.search(point)
+            self.decision.basis = basis and (basis.columns, basis.rows)
             x = self.found[key] = self.last.x.tolist()
             while len(self.found) > KEPT:
                 del self.found[next(iter(self.found))]
         if self.way:
             if self.last is None:  # after a resume: the same solve again, from the same basis
-                self.last = self.search(point)
+                self.last, _ = self.search(point)
             made = follow(layout, point, V, self.last, count, self.loose(layout))
             if made is None:
                 raise NotCovered('a moving solver whose answer has no certificate')
@@ -1022,11 +776,13 @@ class DecidedSet(FlowSet):
         return layout, x
 
     def search(self, point):
-        """The whole solve of the last problem (`origin`)."""
-        run, name = self.cells.run, self.statement.declared.id
+        """The whole solve of the last problem (`origin`): its answer, and the basis for the next one."""
+        name, basis = self.statement.declared.id, self.origin[1]
+        solver = Solver(self.cells.run.configuration.budgets)
+        solver.start_from(basis and Basis(*basis))
         problem = point.problem()
         try:
-            return Search(problem, self.origin[1], run.configuration.budgets)
+            return solver.solve(problem), solver.basis
         except SolveFailure as failure:
             words = ''
             if failure.name == INFEASIBLE and self.undecided:

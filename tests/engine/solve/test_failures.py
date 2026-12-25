@@ -94,6 +94,27 @@ def test_an_objective_unbounded_on_the_face_of_the_earlier_one():
     assert (stopped.name, stopped.step) == (UNBOUNDED, 'objective 2')
 
 
+def test_a_level_that_splits_a_part_lets_the_rest_go_on_together():
+    """A pair of claims on one supply joins eight chains of supplies, each with levels of its own. The first level
+    fixes the pair, and the eight are parts from then on: their levels take the programs of one, not of eight."""
+    p = Problem()
+    joint = [p.unknown(('joint', k), 0.0, math.inf, FLOW, 10.0) for k in range(8)]
+    at_most(p, 'joint', dict.fromkeys(joint, 1.0), 8.0)
+    for flow in joint:
+        p.claim({flow: 1.0}, 10.0)
+    for k, flow in enumerate(joint):
+        for n in range(1, 4):  # one supply for each of the next levels, which the joint flow also takes from
+            x = p.unknown(('own', k, n), 0.0, math.inf, FLOW, 10.0)
+            at_most(p, ('supply', k, n), {flow: 1.0, x: 1.0}, 1.0 + 2.0 * n + 0.1 * k)
+            p.claim({x: 1.0}, 10.0)
+    answer = Solver(Budgets(fair_programs=4)).solve(p)
+    assert answer.account.programs <= 4
+    for k in range(8):
+        assert [answer['own', k, n] for n in range(1, 4)] == pytest.approx(
+            [2.0 * n + 0.1 * k for n in range(1, 4)]
+        )
+
+
 def test_fair_sharing_stops_by_name_at_its_budget():
     # the two bottlenecks need two programs: 1/3 for a and b, then 1/2 for c
     stopped = failure(cases.bottlenecks(objective=False), fair_programs=1)

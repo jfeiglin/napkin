@@ -67,7 +67,7 @@ writes the engine anew from it.
 | --- | --- |
 | Slots, state, moments and the log | `cells.py`, `state.py`, `moment.py`, `statements.py`, `watch.py`, `door.py` |
 | From an expression to Python | `emit.py`, `jets.py` |
-| One component: its mode, its steps | `component.py`, `flows.py`, `settle.py`, `holds.py`, `steps.py`, `network.py` |
+| One component: its mode, its steps | `component.py`, `flows.py`, `settle.py`, `holds.py`, `steps.py`, `lines.py`, `network.py`, `pools.py` |
 | The one guard, and the proof that no peak is missed | `guards.py`, `margins.py`, `quiet.py` |
 | Sharing | `allocate.py`, `arms.py` |
 | Declared solvers | `problem.py`, `decide.py` |

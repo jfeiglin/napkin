@@ -253,6 +253,8 @@ RANKED_DUAL = 1e-9
 """A reduced cost or a dual above this is not zero (`solve.ranked`)."""
 FAIR_DUAL = 1e-9
 """A dual above this holds its claim (`solve.fair`)."""
+START_MARGIN = 1e-8
+"""How far below the level that a part has reached its next program may start (`solve.fair`)."""
 FAIR_SMALL_GAIN = np.sqrt(HIGHS_TIGHT)
 """Below this, a tight fractional tolerance loses over half its digits in a rate (`solve.fair`)."""
 DISTANCE_FIRST_WEIGHT = 1.0

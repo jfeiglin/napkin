@@ -23,8 +23,8 @@ from .quiet import Quiet, Walk
 
 OFF = 1e-12  # the part of the gross rate of a held stock that is the roundoff of its net rate
 ROUGH = 1e-7  # the part of its size that the polynomial of a rate may differ from it
-BETWEEN = 100.0  # the tolerances of a step that a level may be off between its ends
-AGAIN, APART = 'again', 'apart'  # what `Component.checked` says of a step that does not stand
+BETWEEN = 10.0  # the tolerances of a step that a level may be off between its ends: 1e-8 of it by the default
+AGAIN, APART, BENT = 'again', 'apart', 'bent'  # what `Component.checked` says of a step that does not stand
 
 
 class Holding:
@@ -68,6 +68,16 @@ class Holding:
         self.show(0)
         guards += order_guards(self)
         self.guards = Guards(guards)
+        # Of each guard that is not affine, the column of its polynomial (`bounded`): its setting's, or one of its own.
+        self.columns, self.gapped = {}, {}
+        for guard in guards:
+            if guard.what == 'sign' and guard.key in self.loud:
+                self.columns[guard] = self.loud.index(guard.key)
+            elif guard.what == 'side' and not guard.key[2] and guard.quantity.reaching:
+                self.columns[guard] = len(self.loud) + len(self.gapped)
+                self.gapped[guard.key[:2]] = guard.quantity
+        at = {item.slot: item for item in self.choosing}
+        self.gapping = [(at[i], j) for i, j in self.gapped]
         self.proof, count = None, [0] * len(self.stocks)
         for i in dict.fromkeys(i for _, i in self.loud):
             for k in {k for k, *_ in self.touched[i]}:
@@ -86,10 +96,9 @@ class Holding:
                 [place.get(b, -1) for *_, b in rows],
             )
         ]
-        self.floors = np.array([cells.band(i) for _, i in self.loud])
+        self.floors = np.array([cells.least(i) for _, i in self.loud])
         at = {i: k for k, i in enumerate(self.settings)}
         self.louds = [at[i] for _, i in self.loud]
-        self.loud_at = {key: k for k, key in enumerate(self.loud)}
 
     def holders(self):
         """What holds of the present mode while numbers are not below zero (`margins.py`)."""
@@ -123,7 +132,7 @@ class Holding:
             }
             holders.append(Holder(lambda: list(self.ready.found[:count]), shares, ends))
         if self.deciders:
-            holders.append(Holder(lambda: [made.margin() for made in self.deciders], certified))
+            holders.append(Holder(lambda: [made.margin() for made in self.deciders], certified, known=True))
         return holders
 
     def quantities(self, number):
@@ -159,7 +168,7 @@ class Holding:
     def checked(self):
         """The first time at which a guard is passed in the step, or None. It counts where the step has seen its settings
         up to there, and its levels are those of its rates. Else `AGAIN`: the step ends before the place that it did not
-        see; or `APART`: the solver takes a shorter step."""
+        see; or `APART` or `BENT` (`refused`): the solver takes a shorter step."""
         self.bounded()
         try:
             found, error = self.passed(), None
@@ -171,8 +180,9 @@ class Holding:
             self.cells.run.count['cuts'] += 1
             self.full = cut
             return AGAIN
-        if not self.agrees(end):
-            return APART
+        refused = self.refused(end)
+        if refused is not None:
+            return refused
         if error is not None:
             raise error
         return found
@@ -183,10 +193,11 @@ class Holding:
         near, last = 1e-6 * (self.full - self.start), INF
         more, leaves = self.margins.guards()
         hull = Hull(self.leaves() | leaves, self.full - self.start)
-        for guard in (*self.guards.near(hull.leaves), *more):
-            if guard.what == 'sign' and self.clears(guard):
-                continue
-            t = guard.passed(hull, self.start, self.full, last)
+        # Those that come first by their polynomials go first: the others then count only up to there.
+        close = [(guard.doubt(self.models.get(guard)), guard) for guard in self.guards.near(hull.leaves)]
+        close = sorted((row for row in close if row[0] is not None), key=lambda row: row[0])
+        for guard in (*(guard for _, guard in close), *more):
+            t = guard.passed(hull, self.start, self.full, last, self.models.get(guard))
             if t is not None:
                 hits.append((t, guard))
                 last = min(last, t + near + ULP * (1 + t))
@@ -206,11 +217,6 @@ class Holding:
         self.turned = tuple(key for what, key in now if what == 'side')
         self.met = (*((what, key) for what, key in now if what == 'order'), *self.met)
         return t
-
-    def clears(self, guard):
-        """Whether the bounds of the step (`bounded`) keep a setting above the low edge of its guard."""
-        k = self.loud_at.get(guard.key)
-        return k is not None and self.least[k] > guard.low
 
     def placed(self, t, columns):
         """The first time near t at which one of some margins is at its end, by the state there and not by the polynomial
@@ -256,45 +262,54 @@ class Holding:
             line = over >= 0 and (high - low <= 0.5 * length or not line)
         return max(high, math.nextafter(self.start, INF))
 
-    def agrees(self, end):
-        """Whether the levels of the step move by the integral of its rates: within its tolerance at the end of the
-        step, and within `BETWEEN` of it at each time up to `end`, where the order of a dense step is lower. Else the
-        solver takes a shorter step from its start. A solver can pass over a peak, or meet one that this part of its
-        step does not have: then its levels are wrong here, and nothing else says so."""
+    def refused(self, end):
+        """None where the levels of the step move by the integral of its rates: within its tolerance at the end of the
+        step and at `end`, the state from which the run goes on, and within `BETWEEN` of it at each time before, where
+        the order of a dense step is lower. Else the solver takes a shorter step from its start, to `reach`: `APART`
+        where the end of the step is off (a solver can pass over a peak, or meet one that this part of its step does not
+        have, and nothing else says so), `BENT` where only a time inside is. The next step is one that this error
+        bears."""
         if not self.stocks:
-            return True
+            return None
         length, part = self.full - self.start, (end - self.start) / (self.full - self.start)
-        levels, rates = self.levels, self.nets
-        off = np.abs(levels[-1] - levels[0] - rates.mean(axis=0) * length)
-        n = self.numerics
+        levels, rates, n = self.levels, self.nets, self.numerics
         tolerance = n.atol_factor * self.scale + n.rtol * np.maximum(np.abs(levels[0]), np.abs(levels[-1]))
-        good = part < 1 or bool((off <= tolerance).all())
-        if good:
-            if part < 1:
-                levels, rates = jets.restricted(levels, 0.0, part), jets.restricted(rates, 0.0, part)
-            moved = np.vstack(
-                (levels[:1], levels[0] + np.cumsum(rates, axis=0) * (length * part / len(rates)))
-            )
-            good = bool((np.abs(jets.raised(levels) - moved) <= BETWEEN * tolerance).all())
-        if not good:
-            whole = self.start == self.sol.t_old and self.full == self.sol.t
-            self.cells.run.count['apart'] += 1
-            self.reach = self.start + length * (min(part, 0.5) if whole else 1.0)
-        return good
+        off = np.abs(levels[-1] - levels[0] - rates.mean(axis=0) * length) / tolerance
+        apart = part == 1 and not (off <= 1).all()
+        if part < 1:
+            levels, rates = jets.restricted(levels, 0.0, part), jets.restricted(rates, 0.0, part)
+        moved = np.vstack((levels[:1], levels[0] + np.cumsum(rates, axis=0) * (length * part / len(rates))))
+        bent = (np.abs(jets.raised(levels) - moved) / tolerance).max(axis=1)
+        worst, cut = float(bent.max()) / BETWEEN, bool(bent[-1] > 1)
+        room = 0.9 * max(worst, 1e-9) ** (-1 / (4 if self.stiff else 8))  # by the order of a dense step
+        whole = self.start == self.sol.t_old and self.full == self.sol.t
+        if not apart and not cut and worst <= 1:
+            if whole and length * room < self.solver.h_abs:
+                self.solver.h_abs = length * room
+                if self.stiff:  # the matrices are those of the longer step
+                    self.solver.LU_real = self.solver.LU_complex = None
+            return None
+        self.cells.run.count['apart'] += 1
+        if whole:
+            length *= max(room, 0.1) if worst > 1 else min(1.001 * part, 0.9) if part < 1 else 0.5
+            length = min(length, 0.5 * (self.full - self.start)) if apart else length
+        self.reach = self.start + length
+        return APART if apart else BENT
 
     def bounded(self):
-        """Bound how far each setting that is not affine can be from the polynomial of its reads, over the whole step:
-        `far`, and the polynomials `fits`."""
-        self.far = ()
-        if not self.loud:
+        """Bound how far each setting and each gap that is not affine can be from the polynomial of its reads, over the
+        whole step: `far`, and the polynomials `fits` (of the settings) and `models` (of the guards)."""
+        self.far, self.models = (), {}
+        if not self.columns and not self.loud:
             return
         if self.proof is None:
             bounds = {i: (low, high) for i, low, high in zip(self.stocks, self.low, self.high)}
-            self.proof = Quiet([self.found[n][i] for n, i in self.loud], bounds)
+            settings = [self.found[n][i] for n, i in self.loud]
+            self.proof = Quiet([*settings, *self.gapped.values()], bounds)
         self.cells.run.count['pieces'] += 1
-        self.fits = jets.fitted(self.heard)
-        self.far = self.proof.far(self.leaves())
-        self.least = (self.fits.min(axis=0) - self.far).tolist()
+        fits, far, count = jets.fitted(self.heard), self.proof.far(self.leaves()), len(self.loud)
+        self.models = {guard: (fits[:, k].tolist(), far[k]) for guard, k in self.columns.items()}
+        self.heard, self.fits, self.far = self.heard[:, :count], fits[:, :count], far[:count]
 
     def unseen(self, end):
         """The time before which the step must end, so that it sees each of its settings up to there; None where it does

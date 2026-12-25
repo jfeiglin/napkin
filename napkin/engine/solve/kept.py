@@ -31,8 +31,8 @@ HiGHS ends on a basis whose values meet the program to its tolerance, 1e-10 at i
 vertex of that basis can break a row or a bound by less: with two requests 1e-12 apart
 (`tests/engine/test_allocation_bound_band.py`), a fair level t rested on its upper bound and the row
 of a held store was basic, broken by 1e-12, the numbers of no answer. `Kept.mend` takes a vertex that
-breaks a row or a bound by more than EXACT_MET of the size of its terms (a row's terms and its bound,
-a column's value and its bound) to a basis whose vertex meets the program, by the pivots of the dual
+breaks a row or a bound by more than EXACT_MET of the size of its terms (those that give it from the
+bounds of what rests, `Kept._roundoff`) to a basis whose vertex meets the program, by the pivots of the dual
 simplex, each with the exact numbers of its basis. The value that breaks its bound by the most leaves
 the basis, onto that bound. Of the columns and rows that rest and can move it toward the bound, the
 one whose dual reaches zero first enters (the ratio test, with Harris's tolerance RANKED_DUAL), so
@@ -68,6 +68,7 @@ STEP = 'the instance of HiGHS'
 # The statuses that say something of the program. Any other (kUnknown, an error of HiGHS) says nothing
 # of it: the run is no answer (`Kept.run`).
 STATED = (OPTIMAL, EMPTY, Status.kInfeasible, Status.kUnbounded, Status.kUnboundedOrInfeasible)
+SOLVED = 64  # the right sides that one solve with a basis matrix takes (`Kept._roundoff`)
 PRIMAL_SIMPLEX = 4  # HiGHS's simplex_strategy for the primal simplex
 
 
@@ -266,17 +267,24 @@ class Kept:
         columns, rows = np.array(run.columns), np.array(run.rows)
         n, basis = self.n, None
         for pivots in range(EXACT_PIVOTS + 1):
-            leaving, rise = self._breach(run)
-            if leaving < 0:
+            broken, rises, parts = self._broken(run)
+            if len(broken):
+                try:
+                    basis = basis or self._vertex(run, columns, rows)
+                    wrong = ~self._roundoff(run, broken, rises, basis)
+                except exact.Singular:
+                    return None
+                broken, rises, parts = broken[wrong], rises[wrong], parts[wrong]
+            if not len(broken):
                 if pivots:
                     self._set_basis(columns.tolist(), rows.tolist())
                     run.missed, run.missed_by = self._missed(run.x, run.row_value)
                 return run
             if pivots == EXACT_PIVOTS:
                 return None
+            worst = int(np.argmax(parts))
+            leaving, rise = int(broken[worst]), bool(rises[worst])
             try:
-                if basis is None:
-                    basis = self._vertex(run, columns, rows)
                 entering = self._entering(run, leaving, rise, basis)
                 if entering < 0:
                     return None
@@ -289,11 +297,10 @@ class Kept:
             except exact.Singular:
                 return None
 
-    def _breach(self, run):
-        """The column or the row (an index over the columns, then the rows) whose value on `run` breaks
-        a bound by the most, relative to the size of its terms (a row's terms and its bound, a column's
-        value and its bound), where that is more than EXACT_MET, and whether it is below its lower
-        bound; -1 where each value meets its bounds."""
+    def _broken(self, run):
+        """The columns and the rows (indices over the columns, then the rows) whose value on `run` breaks a
+        bound by more than EXACT_MET of its size (a row's terms and its bound, a column's value and its
+        bound), whether each is below its lower bound, and the part of that size by which it is off."""
         value = np.r_[run.x, run.row_value]
         size = np.r_[np.abs(run.x), abs(self.A) @ np.abs(run.x)]
         lower, upper = np.r_[self.lower, self.row_lower], np.r_[self.upper, self.row_upper]
@@ -302,11 +309,31 @@ class Kept:
             above = (value - upper) / (size + np.abs(upper))
         below[~(lower - value > EXACT_MET * (size + np.abs(lower)))] = 0.0
         above[~(value - upper > EXACT_MET * (size + np.abs(upper)))] = 0.0
-        worst = np.maximum(below, above)
-        if not len(worst) or worst.max() <= 0.0:
-            return -1, False
-        index = int(np.argmax(worst))
-        return index, bool(below[index] > 0.0)
+        broken = np.flatnonzero((below > 0.0) | (above > 0.0))
+        return broken, below[broken] > 0.0, np.maximum(below, above)[broken]
+
+    def _roundoff(self, run, broken, rises, basis):
+        """Whether each of the basic values `broken` is on its bound but for the roundoff of what gives it.
+        A basic value is a sum over the rows that rest, g . (their bounds less their other terms), and its
+        size is the sum of the sizes of these: so a zero that rows of size one give is right to EXACT_MET
+        of one, and not of itself."""
+        B, T, rest, factor = basis
+        own = sp.csr_array(sp.vstack([sp.eye_array(self.n), self.A], format='csr')[broken])[:, B]
+        terms, given = abs(rest) @ np.abs(run.x) + np.abs(run.row_value[T]), []
+        for first in range(0, len(broken), SOLVED):
+            g = factor.solve(own[first : first + SOLVED].toarray().T, transposed=True)
+            given.append(np.abs(g).T @ terms)
+        value = np.r_[run.x, run.row_value][broken]
+        edge = np.where(
+            rises, np.r_[self.lower, self.row_lower][broken], np.r_[self.upper, self.row_upper][broken]
+        )
+        return np.abs(value - edge) <= EXACT_MET * np.concatenate(given)
+
+    def objective_size(self, run):
+        """The size of the terms of the objective of `run`: a sum over the bounds of what rests, by their
+        duals."""
+        there = np.abs(run.x)
+        return float(np.abs(run.d) @ there + np.abs(run.y) @ (abs(self.A) @ there))
 
     def _entering(self, run, leaving, rise, basis):
         """The column or the row that enters the basis where the basic value `leaving` goes onto the

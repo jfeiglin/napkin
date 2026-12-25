@@ -3,16 +3,18 @@ from the shares that keep a surface at its place (docs/design/decisions.md, chan
 
 from __future__ import annotations
 
+import itertools
 import math
 
 import pytest
+from scipy.optimize import brentq, fsolve
 
 from napkin.model.compile import compile_text
 from napkin.program.canonical import value_bytes
 from napkin.program.checkpoint import Breakpoint, Checkpoint
 from tests.engine.random_programs import UNITS
 from tests.engine.relations.running import stages
-from trial import door
+from trial import NotCovered, door
 
 
 def readings(text, paths, times, failure=None):
@@ -331,6 +333,92 @@ flow sell_b: this.b -> SINK
     assert c == near([want, 10 * want])
 
 
+def pumps(asks, losses, most):
+    """Tanks that each pump fills below 10 L from one pipe that carries `most` L/h, with another user of 4 L/h."""
+    lines = ['w: L = 100000 L in [0 L,]', f'    outflow.capacity = {most} L/h', 'c: L = 0 L']
+    lines += ['flow other: this.w -> this.c', '    request = 4 L/h']
+    for k, (ask, loss) in enumerate(zip(asks, losses)):
+        lines += [f'a{k}: L = 10 L', f'flow p{k}: this.w -> this.a{k}']
+        lines += [f'    request = formula({ask} if this.a{k} <= 10 L else 0 L/h)']
+        lines += [f'flow sell{k}: this.a{k} -> SINK', f'    request = {loss} L/h']
+    return plant('\n'.join(lines))
+
+
+def averages(asks, chances, most):
+    """The average of the rate of each pump, and of the other user, over all sides of the pumps, for the chance that
+    each is on. The pipe serves all in proportion to what they ask."""
+    found = [0.0] * (len(asks) + 1)
+    for sides in itertools.product((0, 1), repeat=len(asks)):
+        weight = math.prod(p if on else 1 - p for p, on in zip(chances, sides))
+        there = [*(ask * on for ask, on in zip(asks, sides)), 4.0]
+        part = min(1.0, most / sum(there))
+        found = [v + weight * part * ask for v, ask in zip(found, there)]
+    return found
+
+
+@pytest.mark.parametrize(
+    ('asks', 'most'),
+    [((4, 4, 4, 4, 4), 8), ((4, 3, 4, 3, 4, 3), 9), ((5, 4, 3, 2), 6)],
+    ids=['alike', 'two kinds', 'all different'],
+)
+def test_the_average_over_the_sides_of_many_rests(asks, most):
+    """Each pump is on for the part of the time that gives its tank what it loses: the sides of all pumps are
+    independent (change 53). The other user gets the average over all of them, which are counted one by one here."""
+    losses = [0.4 + 0.1 * k for k in range(len(asks))]
+    chances = fsolve(
+        lambda p: [a - b for a, b in zip(averages(asks, p, most), losses)], [0.3] * len(asks), xtol=1e-14
+    )
+    want = averages(asks, chances, most)[-1]
+    ((c,), *levels) = readings(
+        pumps([f'{ask} L/h' for ask in asks], losses, most),
+        ['plant.c', *(f'plant.a{k}' for k in range(len(asks)))],
+        [10],
+    )
+    assert c == pytest.approx(10 * want, abs=1e-8)
+    assert levels == [near([10])] * len(asks)
+
+
+def test_thirty_rests_that_are_alike_in_one_sharing():
+    """The number of pumps that are on has a binomial distribution, and only this number matters for the rates."""
+    n, most = 30, 40
+    chances = [math.comb(n - 1, k) for k in range(n)]
+
+    def got(p):
+        return sum(
+            c * p ** (k + 1) * (1 - p) ** (n - 1 - k) * min(4.0, 4 * most / (4 * (k + 2)))
+            for k, c in enumerate(chances)
+        )
+
+    p = brentq(lambda p: got(p) - 1, 0, 1, xtol=1e-15)
+    want = sum(
+        math.comb(n, k) * p**k * (1 - p) ** (n - k) * min(4.0, 4 * most / (4 * (k + 1))) for k in range(n + 1)
+    )
+    ((c,),) = readings(pumps(['4 L/h'] * n, [1] * n, most), ['plant.c'], [10])
+    assert c == near(10 * want)
+
+
+def test_rests_that_stop_being_alike():
+    """Two pumps ask for the same until 5 h, when the one starts to ask for less and less."""
+    asks = ['4 L/h', '4 L/h - max(0 h, t - 5 h) * (0.2 L/h/h)']
+    text = pumps(asks, [1, 1], 6)
+    ((early, late),) = readings(text, ['plant.other.actual_rate'], [4, 10])
+
+    def want(second):
+        p = fsolve(lambda p: [v - 1 for v in averages((4, second), p, 6)[:2]], [0.4, 0.4], xtol=1e-14)
+        return averages((4, second), p, 6)[-1]
+
+    assert early == near(want(4))
+    assert late == near(want(3))
+
+
+def test_more_sides_than_the_core_counts():
+    """Nine pumps that all ask for another rate have 512 corners, and no way is known that needs fewer."""
+    asks = [f'{4 + k / 10} L/h' for k in range(9)]
+    model = compile_text(pumps(asks, [1] * 9, 20), UNITS)
+    with pytest.raises(NotCovered, match='corners'):
+        door.run(model.program, model.configuration)
+
+
 def test_a_bound_and_a_switch_hold_at_once():
     """An empty buffer gets 1 L/h, and gives up to 3 L/h to a tank that asks below 10 L and sells 1 L/h. The tank
     would rest at 10 L with a third of 3 L/h; the buffer gives what it gets, so it stays empty: 1 L/h, and the tank
@@ -541,21 +629,109 @@ def test_many_equal_keys(count):
     assert levels(text, names, [100]) == [near([want])] * count
 
 
+def test_equal_keys_part_when_one_member_asks_nothing_more():
+    """a and b meet at 1.75 L at 0.25 h and rise at 1 L/h. From 2 h on a asks nothing: it falls at 1 L/h, b rises at 3."""
+    text = """scenario "x"
+    horizon 4 h
+Tank:
+    level: L = 0 L in [0 L,]
+    last = 9 h
+    flow fill: plant.s -> this.level
+        request = formula(20 L/h if t < this.last else 0 L/h)
+    flow use: this.level -> SINK
+        request = 1 L/h
+plant:
+    s: L = 100 L in [0 L,]
+        outflow.allocation = priority(Tank.instances.by(level).fill)
+        outflow.capacity = 4 L/h
+a: Tank
+    level = 1 L
+    last = 2 h
+b: Tank
+    level = 2 L
+"""
+    a, b = readings(text, ['a.level', 'b.level'], [0.25, 2, 3, 4])
+    assert a == near([1.75, 3.5, 2.5, 1.5])
+    assert b == near([1.75, 3.5, 6.5, 9.5])
+
+
+# ---- keyed reads
+
+TABLE = """scenario "x"
+    horizon 2 h
+Entry:
+    key = 0 in [0,]
+    v = 1
+low: Entry
+high: Entry
+    key = {key}
+    v = 2
+"""
+
+
+@pytest.mark.parametrize('hidden', [False, True])
+def test_a_key_with_a_switch(hidden):
+    """w falls at 2 L/h to the key 0.3 at 0.35 h, then at 1 L/h also below zero, where the key stays zero."""
+    key = 'max(0, this.w / (1 L))'
+    if hidden:
+        key = 'this.w / (1 L) if this.w > 0 L else 0'
+    body = f"""
+w: L = 1 L in [, 5 L]
+flow live: plant.w -> SINK
+    request = formula(Entry.instances.by(key).at({key}).v * (1 L/h))
+"""
+    text = TABLE.format(key=0.3) + plant(body).split('h\n', 1)[1]
+    assert readings(text, ['plant.w'], [0.2, 0.35, 0.5, 1, 1.5]) == [near([0.6, 0.3, 0.15, -0.35, -0.85])]
+
+
+def test_a_rest_on_the_last_key_that_a_choice_reads():
+    """x starts on the last key. Above it the drain asks 3 L/h, below it nothing, so it carries the 0.6 L/h that come
+    in. The sides of `max` differ from corner to corner."""
+    body = """
+x: L = 4 L in [0 L,]
+flow come: SOURCE -> this.x
+    request = 0.6 L/h
+flow drain: this.x -> SINK
+    request = formula(max(0, Entry.instances.by(key).at(this.x / (1 L)).v - 1.4) * (5 L/h))
+"""
+    text = TABLE.format(key=4) + plant(body).split('h\n', 1)[1]
+    x, drain = readings(text, ['plant.x', 'plant.drain.actual_rate'], [0.5, 1, 2])
+    assert x == near([4, 4, 4])
+    assert drain == near([0.6, 0.6, 0.6])
+
+
+FULL = """
+w: L = 190 L in [0 L, 200 L]
+flow feed: SOURCE -> this.w
+    request = 16 L/h
+a: L = 5 L in [0 L,]
+b: L = 5 L in [0 L,]
+flow one: plant.w -> plant.a
+    request = formula(6 L/h if this.a < 8 L else 0 L/h)
+flow two: plant.w -> plant.b
+    request = formula(6 L/h if this.b < 8 L else 0 L/h)
+flow leak_a: this.a -> SINK
+    request = 2 L/h
+flow leak_b: this.b -> SINK
+    request = 2 L/h
+"""
+
+
+def test_rests_that_a_full_stock_pushes_off_their_switches():
+    """a and b rise at 4 L/h to 8 L at 0.75 h and rest there, while w fills at 12 L/h from 193 L to 200 L at 4/3 h. From
+    then on the push gives each 8 L/h whatever its switch says: no shares hold them, and both leave together."""
+    w, a, b = readings(plant(FULL), ['plant.w', 'plant.a', 'plant.b'], [0.75, 1, 4 / 3, 2, 10])
+    assert w == near([193, 196, 200, 200, 200])
+    assert a == b == near([8, 8, 8, 12, 60])
+
+
 # ---- a rest and a stop
 
 IDLE = '        after 3.5 h:\n            this.seen += 1\n'
 
 
-@pytest.mark.parametrize(
-    'text',
-    [
-        plant(RELAY),
-        tanks({'a': 1, 'b': 4, 'c': 7}),
-        plant(RELAY.replace('10 L else', '10 L - t * (1 L/h) else')),
-    ],
-    ids=['a switch', 'equal keys', 'a switch that moves'],
-)
-def test_a_run_that_stops_in_a_rest_goes_on_with_the_same_bytes(text):
+def resumed(text):
+    """Stop the model at two stages, go on, and compare the bytes with those of the whole run."""
     text += 'plant.idle.start()\n'
     text = text.replace('plant:\n', 'plant:\n    seen = 0\n    idle = event():\n' + 2 * IDLE)
     model = compile_text(text, UNITS)
@@ -569,3 +745,17 @@ def test_a_run_that_stops_in_a_rest_goes_on_with_the_same_bytes(text):
         found, count = door.resume(model.program, found), count + 1
     assert count
     assert value_bytes(found) == whole
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        plant(RELAY),
+        tanks({'a': 1, 'b': 4, 'c': 7}),
+        plant(RELAY.replace('10 L else', '10 L - t * (1 L/h) else')),
+        pumps(['4 L/h', '3 L/h', '4 L/h', '4 L/h - t * (0.1 L/h/h)'], [1, 0.9, 0.8, 0.7], 6),
+    ],
+    ids=['a switch', 'equal keys', 'a switch that moves', 'many in one sharing'],
+)
+def test_a_run_that_stops_in_a_rest_goes_on_with_the_same_bytes(text):
+    resumed(text)

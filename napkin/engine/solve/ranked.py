@@ -34,6 +34,7 @@ import scipy.sparse as sp
 
 from ...core.errors import digits
 from ..numerics import HIGHS_FEASIBILITY, HIGHS_TIGHT, RANKED_DUAL
+from .account import Account
 from .failures import INFEASIBLE, NUMERICAL, UNBOUNDED, SolveFailure
 from .kept import AT_LOWER, AT_UPPER, AT_ZERO, BASIC, OPTIMAL, Kept, Status
 
@@ -46,16 +47,26 @@ class Face:
         self.lower, self.upper = w.lower.copy(), w.upper.copy()
         self.A = w.A
         self.row_lower, self.row_upper = w.row_lower.copy(), w.row_upper.copy()
+        self.account = Account(w)  # what gave each of its equalities
 
     @property
     def m(self):
         return self.A.shape[0]
 
-    def add(self, rows, lower, upper):
-        """New rows at the end, each a sparse row over the columns, with their bounds."""
+    def bound(self, j, value, lower, item):
+        """Column j is at least (`lower`), or at most, a value that an item gives (`account`)."""
+        if lower and value > self.lower[j]:
+            self.lower[j], self.account.low[j] = value, item
+        elif not lower and value < self.upper[j]:
+            self.upper[j], self.account.high[j] = value, item
+
+    def add(self, rows, lower, upper, items):
+        """New rows at the end, each a sparse row over the columns, with their bounds and their items
+        (`account`)."""
         self.A = sp.csr_array(sp.vstack([self.A, sp.csr_array(rows)]))
         self.row_lower = np.r_[self.row_lower, lower]
         self.row_upper = np.r_[self.row_upper, upper]
+        self.account.join(items)
 
     def instance(self, start):
         """A fresh instance of the face's program, with no cost, that starts where `start` says."""
@@ -77,6 +88,17 @@ class Start:
             return None
         columns, rows = self.basis
         return list(columns), [*rows, *([BASIC] * (face.m - len(rows)))]
+
+    def join(self, statuses):
+        """The statuses of the rows that the face has just added, after a program that left a basis."""
+        if self.basis is not None:
+            self.basis[1].extend(statuses.tolist())
+
+    def rest(self, columns, statuses, moved):
+        """The columns that rest on a bound from now on, where `moved` says so."""
+        if self.basis is not None:
+            for j, status in zip(columns[moved].tolist(), statuses[moved].tolist()):
+                self.basis[0][j] = status
 
     def keep(self, run, n, m):
         """The basis of `run` over the face's first n columns and m rows, for the next program (none
@@ -189,6 +211,7 @@ def pin(face, run):
     with a dual of that bound's sign above RANKED_DUAL becomes an equality there. Gives the columns
     and the rows pinned."""
     n, m = len(face.lower), face.m
+    face.account.pin(run, RANKED_DUAL)
     status, d = run.columns[:n], run.d[:n]
     up = (status == AT_LOWER) & (d > RANKED_DUAL) & (face.lower < face.upper)
     down = (status == AT_UPPER) & (d < -RANKED_DUAL) & (face.lower < face.upper)
@@ -215,6 +238,8 @@ def optimize(face, w, start):
         run = solve(kept, step, first=not start.ran and k == 0)
         run = exact(kept, run, step)
         optima.append(float(run.objective))
+        face.account.programs += 1
+        face.account.objectives.append(face.account.programs)
         columns, rows = pin(face, run)
         kept.set_bounds(columns, face.lower[columns], face.upper[columns])
         kept.set_row_bounds(rows, face.row_lower[rows], face.row_upper[rows])

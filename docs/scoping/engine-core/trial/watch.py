@@ -46,7 +46,7 @@ class Watch:
         cells = self.cells
         self.leaves, self.items = {}, []
         self.items = needed(cells, [self.slot], {0}, {}, leaves=self.leaves)
-        self.components = {cells.home[i]: None for i in self.leaves}
+        self.components = {c: None for i in self.leaves for c in cells.home[i].components}
         for component in self.components:
             component.watches[self] = None
         self.S = [0] * sum(item.held.count for item in self.items)

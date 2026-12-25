@@ -17,6 +17,7 @@ The code:
 | `napkin/engine/solve/ranked.py` | The hard constraints and the written objectives, each optimum kept by pinning. |
 | `napkin/engine/solve/fair.py` | Fair sharing, tier by tier. |
 | `napkin/engine/solve/distance.py` | The two distance steps. |
+| `napkin/engine/solve/account.py` | What the answer rests on, as data of its problem (`Answer.account`): the equalities of each rank, the levels of fair sharing and the claims that no answer serves. |
 | `napkin/engine/solve/kept.py` | The HiGHS instance of a program, the numbers of its final basis, and the QP of HiGHS. |
 | `napkin/engine/solve/exact.py` | One refined linear solve: the exact numbers of a basis and of an active set. |
 | `napkin/engine/solve/highs.py` | The engine's one access to HiGHS (`highspy`): the names of the library that the solve library reads. |
@@ -179,7 +180,8 @@ quadratic problem. Its criterion is strictly convex in the coordinates of each s
 
 **Fair sharing in parts.** The claims of a tier often fall into parts that share no row through the
 columns that the face leaves free. Each part gets its own level in one linear program, so one round
-advances all the parts together.
+advances all the parts together. A level that a round holds fixes columns, so the parts are counted
+again before each round.
 
 **A small served fraction.** Where a part reaches a level at or below `HIGHS_FEASIBILITY`, the
 solver probes each pending claim in that part. It maximizes the service of the claim alone and
@@ -273,6 +275,7 @@ engine.
 | `RANKED_DUAL` | 1e-9 | `solve/ranked.py` | A reduced cost or a dual above this is not zero. |
 | `HIGHS_TIGHT` | 1e-10 | `solve/kept.py`, `solve/ranked.py` | The tight primal tolerance of HiGHS, and the most by which the numbers of a basis can miss its program before a run with it. |
 | `HIGHS_MISS` | 10 | `solve/kept.py` | A run that misses its program by more than this times the primal tolerance, relative to the magnitude of its terms, is no answer: the solve stops with `numerical`. |
+| `START_MARGIN` | 1e-8 | `solve/fair.py` | How far below the level that a part has reached its next program may start. |
 | `FAIR_DUAL` | 1e-9 | `solve/fair.py` | A claim whose dual is above this is held at its level. |
 | `DISTANCE_MET` | 1e-9 | `solve/distance.py` | A row is met when its residual is below this times one plus the magnitude of its terms. |
 | `DISTANCE_EXACT_ROUNDS` | 8 | `solve/distance.py` | The most active sets that the exact answer of a distance stage tries. |

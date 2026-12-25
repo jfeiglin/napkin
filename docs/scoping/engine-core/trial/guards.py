@@ -47,6 +47,11 @@ class Quantity:
         """Whether it is a number."""
         return not self.weights and not self.nodes
 
+    @property
+    def reaching(self):
+        """Whether it is not affine, and `quiet.py` can bound it."""
+        return bool(self.nodes) and all(node.reaches for (node, _), _ in self.nodes)
+
     def polynomial(self, leaves):
         """The coefficients of its affine part over the piece of `leaves` ({slot: coefficients})."""
         found = [self.rest] * (jets.DEGREE + 1)
@@ -382,29 +387,99 @@ class Guard:
         self.what, self.key, self.quantity, self.low, self.high = what, key, quantity, low, high
         self.back, self.root, self.strict = back, root, strict
 
-    def passed(self, hull, start, end, last=INF):
+    def doubt(self, model):
+        """The first part of the step at which the quantity can be past an edge by its `model` (`passed`), or None."""
+        if model is None or not model[1] < INF:
+            return 0.0
+        strict = self.strict or self.back != 0
+        return next((u for u, _ in doubts(padded(model), 0.0, self.low, self.high, strict)), None)
+
+    def passed(self, hull, start, end, last=INF, model=None):
         """The first time in (start, end] at which the quantity is past an edge, or None. `hull` is that of the
-        step. A time after `last` does not count: the step ends there."""
-        whole, leaves = hull(self.quantity), hull.leaves
-        if whole is not None and whole[0] > -INF and whole[1] < INF:
-            pad = 1e-15 * max(abs(whole[0]), abs(whole[1]))
-            if whole[0] - pad > self.low and whole[1] + pad < self.high:
-                return None
-        program = Program([self.quantity])
-        read, pieces = simple(program), program.polynomials(leaves)
-        tolerance = ULP * (1 + end)
+        step. A time after `last` does not count: the step ends there. `model` is a polynomial of a quantity that is not
+        affine, and how far the quantity can be from it (`quiet.py`)."""
+        if model is None or not model[1] < INF:
+            model, whole = None, hull(self.quantity)
+            if whole is not None and whole[0] > -INF and whole[1] < INF:
+                pad = 1e-15 * max(abs(whole[0]), abs(whole[1]))
+                if whole[0] - pad > self.low and whole[1] + pad < self.high:
+                    return None
+        else:
+            model = padded(model)
         low = None if self.low == -INF else self.low
         high = None if self.high == INF else self.high
-        found = first(read, pieces, start, end, low, high, self.strict or self.back != 0, tolerance, last)
+        search = Search(self.quantity, hull.leaves, model, start, end, last)
+        found = None
+        if self.back and model and (model[0][0] - (high if self.back > 0 else low)) * self.back > model[1]:
+            found = start, self.back
+        found = found or search(0.0, low, high, self.strict or self.back != 0)
         if found is None or found[1] != self.back or not self.back:
             return found and found[0]
         part = (found[0] - start) / (end - start)
         if part >= 1:
             return None
-        rest = jets.restricted(np.array(pieces).T, part, 1.0).T.tolist()
         low, high = (self.root, None) if self.back > 0 else (None, self.root)
-        found = first(read, rest, found[0], end, low, high, False, tolerance, last)
+        found = search(part, low, high, False)
         return found and found[0]
+
+
+class Search:
+    """The search of a quantity over one step for its first time past an edge. The `model` (a polynomial and how far the
+    quantity can be from it) clears what it can, and the walk looks at the formulas only where it does not."""
+
+    def __init__(self, quantity, leaves, model, start, end, last):
+        program = Program([quantity])
+        self.read, self.pieces, self.model = simple(program), program.polynomials(leaves), model
+        self.start, self.end, self.last = start, end, last
+
+    def __call__(self, part, low, high, strict):
+        """What `first` finds from a part of the step on."""
+        length, tolerance = self.end - self.start, ULP * (1 + self.end)
+        for u, v in doubts(self.model, part, low, high, strict) if self.model else ((part, 1.0),):
+            pieces = self.pieces
+            if (u, v) != (0.0, 1.0):
+                pieces = jets.restricted(np.array(pieces).T, u, v).T.tolist()
+            a, b = self.start + u * length, self.end if v == 1 else self.start + v * length
+            if a > self.last:
+                return None
+            found = first(self.read, pieces, a, b, low, high, strict, tolerance, self.last)
+            if found is not None:
+                return found
+        return None
+
+
+def padded(model):
+    """A model with the rounding of its reads."""
+    return model[0], model[1] + 1e-14 * max(map(abs, model[0]))
+
+
+def doubts(model, part, low, high, strict):
+    """The parts of the step, from `part` on, in which a quantity can be past an edge, or come to it. On its edge it is
+    past it unless `strict`."""
+    c, miss = model
+    low, high = -INF if low is None else low, INF if high is None else high
+    if part > 0:
+        c = jets.restricted(np.array([c]).T, part, 1.0)[:, 0].tolist()
+    stack, open_ = [(c, part, 1.0)], None
+    while stack:
+        c, u, v = stack.pop()
+        least, most = min(c), max(c)
+        below, above = low - (least - miss), most + miss - high  # how far past each edge it can be
+        if (below <= 0 and above <= 0) if strict else (below < 0 and above < 0):
+            if open_ is not None:
+                yield open_, u
+                open_ = None
+        elif v - u < 1e-3 or most - least <= miss or most + miss < low or least - miss > high:
+            open_ = u if open_ is None else open_
+            if most + miss < low or least - miss > high:  # it is past an edge
+                yield open_, v
+                return
+        else:
+            middle = 0.5 * (u + v)
+            left, right = jets.halves(c)
+            stack += [(right, middle, v), (left, u, middle)]
+    if open_ is not None:
+        yield open_, 1.0
 
 
 def toward(what, key, quantity, now, side, width, root=0.0):
@@ -472,6 +547,14 @@ class Guards:
 
     def __iter__(self):
         return iter([*self.one, *self.others])
+
+    def move(self, name, bound):
+        """The guard of a bound, by what it is and its key, is at another place from now on."""
+        for n, guard in enumerate(self.one):
+            if (guard.what, guard.key) == name:
+                guard.root = bound
+                guard.low, guard.high = (bound, INF) if guard.key[1] > 0 else (-INF, bound)
+                self.lows[n], self.highs[n] = guard.low, guard.high
 
     def near(self, leaves):
         """The guards that the coefficients of the leaves do not clear for the whole step."""

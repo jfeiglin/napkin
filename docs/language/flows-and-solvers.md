@@ -530,7 +530,8 @@ time.
   bound value of 8 W with a range `[0 W, 10 W]` gives 8 W. Its range does not let the solver select
   10 W.
 - `solve_for:` names stored numbers, actual rates of flows and routes, and served fractions. A
-  projection names a field on each member: `routes.carried.actual_rate`.
+  projection names a field on each member: `routes.carried.actual_rate`. The flow of an event cannot
+  be named: it begins and ends with an occurrence.
 - A new unknown is `name: type`, with an optional preferred value (`= v`), domain (`in [lo, hi]`) and
   scale. It is a number. A Boolean unknown is an error.
 - A caller reads an unknown by its path, `this.staffing.care`. No statement assigns it.

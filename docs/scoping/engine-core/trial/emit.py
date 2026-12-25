@@ -22,6 +22,8 @@ go on past the switch. So a step can go past a switch, and the walk of `guards.p
 from __future__ import annotations
 
 import math
+from functools import lru_cache
+from types import FunctionType
 
 import numpy as np
 from scipy.special import erf
@@ -114,19 +116,38 @@ class Comparisons:
             return b() if held > 0 else a() if held else tie(a(), b())
 
         self.names.update(max_of=max_of, min_of=min_of)
-        self.arrays = {
+        self.functions = {}  # {(arguments, text, how): its function}
+        arrays = {
             'max_of': lambda held, a, b: max_of(held, a, b, np.maximum),
             'min_of': lambda held, a, b: min_of(held, a, b, np.minimum),
             'exp': np.exp, 'expm1': np.expm1, 'ln': np.log, 'log1p': np.log1p, 'sqrt': np.sqrt, 'erf': erf,
             'pow': np.power,
             'float': lambda v: v if isinstance(v, np.ndarray) else float(v),
         }  # fmt: skip
+        self.spaces = {
+            'values': self.names, 'arrays': {**self.names, **arrays},
+            'jets': {**self.names, **jets.OPERATIONS}, 'reaches': {**self.names, **quiet.OPERATIONS},
+        }  # fmt: skip
 
-    def compiled(self, text, name, **more):
-        """The function `name` of a generated text."""
-        space = {**self.names, **more}
-        exec(compile(text, '<trial>', 'exec'), space)
-        return space[name]
+    def compiled(self, args, text, slots=None, how='values'):
+        """The function of a generated text: an expression, or the lines of a body that ends with a return. `slots` gives
+        the name of each slot that it reads, and these names are its last arguments. So the same formula of the members of a
+        template is compiled once, and each member has the slots of its own. `how` names the functions that it uses."""
+        key = args, text, how, len(slots or ())
+        found = self.functions.get(key)
+        if found is None:
+            args = ','.join((args, *(slots or {}).values()))
+            text = f'def f({args}):{text}' if text[:1] == '\n' else f'f=lambda {args}: {text}'
+            space = dict(self.spaces[how])
+            exec(code(text), space)
+            found = self.functions[key] = space['f']
+        return FunctionType(found.__code__, found.__globals__, 'f', tuple(slots)) if slots else found
+
+
+@lru_cache(4096)
+def code(text):
+    """The code of a generated text, which many runs of a process can use."""
+    return compile(text, '<trial>', 'exec')
 
 
 class Term:
@@ -495,12 +516,13 @@ class Held:
     outputs, or None for a yes/no.
     `out` is the output of the value; `side_out` of each side: its gap, and with `banded` its two operands."""
 
-    def __init__(self, writer, node, tools):
+    def __init__(self, writer, node, tools, slots):
         term = writer.write(node)
         sides = [side for _, side in writer.sides.values()]
         self.text, self.count, self.sides, self.sizes, self.tools = term.text, len(sides), sides, {}, tools
+        self.slots = slots
         self.widths, self.array = [float(side.width) for side in sides], None
-        self.value = tools.compiled(f'f=lambda V,b,S,c: {term.text}', 'f')
+        self.value = tools.compiled('V,b,S,c', term.text, slots)
         gaps, places, seen = [], [], {}
 
         def output(term):
@@ -524,9 +546,7 @@ class Held:
         for k, side in enumerate(sides):
             path = f' if {" and ".join(side.path)} else None' if side.path else ''
             gaps.append(f'\n  try: g[{k}]={side.gap.text}{path}\n  except FAULTS: pass')
-        self.gaps = tools.compiled(
-            f'def f(V,b,S,c):\n  g=[None]*{len(sides)}{"".join(gaps)}\n  return g', 'f'
-        )
+        self.gaps = tools.compiled('V,b,S,c', f'\n  g=[None]*{len(sides)}{"".join(gaps)}\n  return g', slots)
         kept = ''.join(f'\n  try: {name}={text}\n  except FAULTS: {name}=NAN' for name, text in writer.kept)
         rows = ''.join(
             f'\n  try: R[{k}]=(({"".join(w + "," for w in weights)}),{rest})\n  except FAULTS: pass'
@@ -537,15 +557,15 @@ class Held:
         )
         self.row_reads = [reads for reads, _, _ in writer.rows]
         self.forms = tools.compiled(
-            f'def f(V,b,S,c):{kept}\n  R=[None]*{len(writer.rows)}{rows}\n  T=[False]*{len(writer.tests)}{tests}'
-            '\n  return R,T',
-            'f',
+            'V,b,S,c',
+            f'{kept}\n  R=[None]*{len(writer.rows)}{rows}\n  T=[False]*{len(writer.tests)}{tests}\n  return R,T',
+            slots,
         )
         self.curved = len(places)
         lines = ''.join(f'\n  {line}' for line in writer.lines)
-        text = f'def f(L,T):{lines}\n  return [{",".join(places)}]'
-        self.jets = tools.compiled(text, 'f', **jets.OPERATIONS)
-        self.reaches = tools.compiled(text, 'f', **quiet.OPERATIONS)
+        text = f'{lines}\n  return [{",".join(places)}]'
+        self.jets = tools.compiled('L,T', text, how='jets')
+        self.reaches = tools.compiled('L,T', text, how='reaches')
 
     tied = False  # an equal gap is a side of its own, or stays where it is
 
@@ -553,7 +573,7 @@ class Held:
         """The values at many states at once: each slot that moves holds an array. The branches are held, so the
         text of the value is right for arrays too."""
         if self.array is None:
-            self.array = self.tools.compiled(f'f=lambda V,b,S,c: {self.text}', 'f', **self.tools.arrays)
+            self.array = self.tools.compiled('V,b,S,c', self.text, self.slots, 'arrays')
         return self.array(V, b, S, c)
 
     def meets(self, j):
@@ -568,8 +588,7 @@ class Held:
     def level(self, V, b, S, c, j):
         """The first operand of gap j. On the surface of the gap, the second is equal to it."""
         if j not in self.sizes:
-            text = f'f=lambda V,b,S,c: {self.sides[j].operands[0].text}'
-            self.sizes[j] = self.tools.compiled(text, 'f')
+            self.sizes[j] = self.tools.compiled('V,b,S,c', self.sides[j].operands[0].text, self.slots)
         return self.sizes[j](V, b, S, c)
 
     def start(self, V, b, S, c):

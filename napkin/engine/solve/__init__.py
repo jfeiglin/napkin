@@ -10,6 +10,7 @@ forms the problems from programs.
 - `Solver` (`solver`): the selection order on a fresh HiGHS instance for each solve (`kept`), which
   starts from the basis of the solver's last answer, in working units (`scaled`), with its steps in
   `ranked`, `fair` and `distance`.
+- `Account` (`account`): what an answer rests on, as data of its problem.
 - `highs`: the engine's one access to HiGHS, which the instance of a solve and the working units read.
 - The budgets of fair sharing and of the distance steps, in deterministic work, are the
   configuration's (`napkin.program.config.Budgets`), which a `Solver` takes as they are.

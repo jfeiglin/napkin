@@ -3589,6 +3589,9 @@ class Resolver:
         if isinstance(node, n.Member) and node.name in ('actual_rate', 'served_fraction'):
             base = self.path(node.base, scope)
             of = base.type.of if isinstance(base.type, Many) else base.type
+            flow = self.syntax.get(of.flow) if isinstance(of, (RouteOf, LegsOf, FlowOf)) else None
+            if flow is not None and isinstance(self.syntax.get(flow[0], (None, None))[1], n.Event):
+                self.fail(*solver_part('event_flow', entry=written), node)
             if isinstance(of, RouteOf) and node.name == 'actual_rate':
                 return found
             if isinstance(of, LegsOf) and node.name == 'served_fraction':
