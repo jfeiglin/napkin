@@ -3,7 +3,7 @@
 The programs come from `programs.SOURCES`. Each random program meets some of the relations, and each relation
 some of the programs: a few in the everyday tests, and many in the deep tests. A model with a draw also runs with
 a seed. The faults that the relations found have a small text each in `programs.py`, and a strict `xfail` here:
-the repair of the engine makes that test pass, and then the mark goes.
+the repair of the engine makes that test pass, and then the mark goes (`REPAIRED`).
 """
 
 from __future__ import annotations
@@ -155,15 +155,18 @@ def test_another_process_with_another_order_of_its_texts_is_reported():
 FOUND = {
     'a priority by a moving key keeps its order until a write changes a key': (running.restarted, MOVING_KEY),
     'a step does not meet a switch that a reduction reads': (writing.expanded, SWITCH_IN_A_SUM),
+    'a step does not meet the bend of a rate that no stock shows': (
+        balance.limited,
+        SHARE_THAT_NO_STOCK_SHOWS,
+    ),
+}
+# The faults that the engine had, in the same form.
+REPAIRED = {
     'a stop between two writes of a rank keeps the first order': (running.resumed, RANKS_OF_ONE_TIME),
     'a stop between two writes of a capacity raises': (running.resumed, CAPACITY_OF_ONE_TIME),
     'a request that reads a constant rate beside one that reads a moving rate': (
         balance.served,
         TWO_READERS_OF_RATES,
-    ),
-    'a step does not meet the bend of a rate that no stock shows': (
-        balance.limited,
-        SHARE_THAT_NO_STOCK_SHOWS,
     ),
 }
 
@@ -172,6 +175,12 @@ FOUND = {
 def test_a_fault_that_the_relations_found(fault, request):
     request.applymarker(pytest.mark.xfail(strict=True, reason=fault))
     relation, text = FOUND[fault]
+    assert not relation(Case(text, UNITS), engine())
+
+
+@pytest.mark.parametrize('fault', REPAIRED)
+def test_a_fault_that_the_engine_had_stays_away(fault):
+    relation, text = REPAIRED[fault]
     assert not relation(Case(text, UNITS), engine())
 
 

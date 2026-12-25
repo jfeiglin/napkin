@@ -484,7 +484,9 @@ def restore(run, saved):
         # segment (`Moment.settle`): it decides it again from its saved state, at its door
         # (`Ways.decide`), before a read. At a stop before that cut, the ways stand as they arrived,
         # the cut makes them again (`Ways.replace`), and the settling decides.
-        run.ways.decide()
+        # The next settling builds each set that the round has changed again (`Ways.unsettled`): it takes no
+        # step, and its definitions are no more those that it decided with.
+        run.ways.decide(run.ways.unsettled())
     # Last: what each kept prediction read holds from here, as this process gives it.
     run.triggers.load(parts['predictions'])
 

@@ -297,7 +297,7 @@ class Way(ABC):
     # its constructor (`arguments`), its course and the value of each path of `saved` (a dotted path
     # reaches into a member); at load the constructor makes the instance from the arguments, each path
     # takes its value again, and `restored` makes what derives from those values.
-    saved = ('course',)
+    saved = ('course', 'net.classes')
     # The course of each set of the instance, by the id of the set: a count that grows where what a
     # read of the set gives for a time at or after the time of the instance can change, or its next
     # event (`next_course`, `peek_of`). A change that reaches one set of an instance leaves the course
