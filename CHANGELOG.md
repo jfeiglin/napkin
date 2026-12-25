@@ -11,6 +11,8 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 settings of each run. Recompile from the model text and revalidate edits against its new hash.
 Use the original engine to resume a checkpoint from an older build.
 
+- Full stocks in a row now pass their inflow on for each request. The last digit of a request, or a first
+  stock that got empty, could stop the run with `sharing_undetermined`.
 - `napkin.engine` is the one public door of the engine. Import `run`, `read`, `resume`, `dumps`, `loads`,
   `report`, `study` and the other names from it ([docs/python-api.md](docs/python-api.md)). The modules
   `napkin.engine.report` and `napkin.engine.study` are now `reports` and `studies`: take their names from

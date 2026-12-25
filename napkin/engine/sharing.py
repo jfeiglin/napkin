@@ -1199,7 +1199,8 @@ class _Model:
     def _raise(self, p, target):
         """The response of a raising point p that raises its members to `target`: inactive where their
         flows carry that, saturated where they cannot carry it at their limits, else progressive
-        filling of its excess tiers up to the target (`_level`). A flow with legs is not raised."""
+        filling of its excess tiers up to the target (`_level`). A flow with legs is not raised. Whether
+        the target is met: False where the point is saturated."""
         point = self.points[p]
         flows = []
         for k, mine in point.shares:
@@ -1207,13 +1208,13 @@ class _Model:
             flows.append((sum(point.scale[i] for i in mine), limit, demand, self.want[k] is None, mine))
         if target >= math.inf:
             point.response = [math.inf] * len(point.flow)
-            return
+            return False
         if sum(s * min(limit, demand) for s, limit, demand, _, _ in flows) >= target:
             point.response = list(point.weight)
-            return
+            return True
         if sum(s * limit for s, limit, _, _, _ in flows) <= target:
             point.response = [math.inf] * len(point.flow)
-            return
+            return False
         weight, cls = point.weight, point.cls
         for j in range(point.classes):
             regime = ('excess', j)
@@ -1230,14 +1231,20 @@ class _Model:
                     terms.append((s, offset, slope, demand, limit))
             if j == point.classes - 1 or base + sum(s * hi for s, _, _, _, hi in terms) >= target:
                 point.respond(regime, _level(terms, base, target, math.inf))
-                return
+                return True
+        return False
 
     def _stock(self, empty, full, pull, push):
         """The responses of the points of one store as one: the pull before the share of the outflows,
         so that the inflows bring what the outflows want within their limits, and the push before the
         share of the inflows. A store on both bounds with both sides passes what the side that wants
         more asks, within what the other side can carry: the other face is free and the other raising
-        point inactive."""
+        point inactive.
+
+        A raise that meets its target brings (or takes) all that the other side wants, by its condition
+        (9), so the face that shares it is free. The sum of the raised flows is off from the target by its
+        roundoff: compared again, the face could cut its flows by that roundoff, and the raise of the next
+        stock of a chain would then find them at a limit, where it asks without end."""
         points = self.points
         if pull is not None and push is not None:
             wanted = self._total(points[pull].other, (empty, push))
@@ -1250,14 +1257,12 @@ class _Model:
                 points[empty].response = [math.inf] * len(points[empty].flow)
                 points[pull].response = list(points[pull].weight)
                 pull = empty = None
-        if pull is not None:
-            self._raise(pull, self._total(points[pull].other, (empty,)))
-        if empty is not None:
-            self._limit(empty, self._total(points[empty].other))
-        if push is not None:
-            self._raise(push, self._total(points[push].other, (full,)))
-        if full is not None:
-            self._limit(full, self._total(points[full].other))
+        for raising, face in ((pull, empty), (push, full)):
+            met = raising is not None and self._raise(raising, self._total(points[raising].other, (face,)))
+            if face is not None and met:
+                points[face].response = [math.inf] * len(points[face].flow)
+            elif face is not None:
+                self._limit(face, self._total(points[face].other))
 
     def _respond(self, unit):
         if len(unit) == 4:

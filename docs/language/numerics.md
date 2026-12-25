@@ -315,6 +315,9 @@ which the run continues ([change 38](../design/decisions.md#change-38)):
   equivalent control is well conditioned (its condition number is at most 10⁶) and each α is from 0
   to 1. Else the run stops (`sliding_undetermined`): the engine does not choose one of several
   answers. Change the model so that the switches rest one at a time.
+- Switches at rest that share a supply are independent: each combination of their sides has the product
+  of their parts as its weight ([change 53](../design/decisions.md#change-53)). The present engine does not
+  apply this yet ([known issues](../known-issues.md)).
 - A moving declared solver does not average its answers: where its state would rest on a switch, the
   run stops (`method_cannot_hold`).
 

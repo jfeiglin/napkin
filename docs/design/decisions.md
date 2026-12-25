@@ -20,6 +20,7 @@ the entry says what replaced it.
 | Change 50 | The ruling of the owner on a question of package W38 of [the repair of the engine](../progress.md) | 2026-12-17 |
 | Change 51 | The owner's decision on negative settings of a direct flow from `SOURCE` to `SINK` | 2026-12-19 |
 | Change 52 | The ruling of the owner on a question of [the new engine core](../progress.md#a-new-engine-core-2026-12-24) | 2026-12-24 |
+| Change 53 | The ruling of the owner on a question of [the new engine core](../progress.md#a-new-engine-core-2026-12-24) | 2026-12-25 |
 
 Each change from 36 through 50 names the package of work that applies it, in
 [the repair of the engine](../progress.md). Until that package merges, the code follows the earlier
@@ -1647,3 +1648,24 @@ engine keeps the order of the last event ([known issues](../known-issues.md)).
 **Example.** Two tanks hold 1 L and 4 L, and a source of 3 L/h fills the emptiest first. The first tank gets
 3 L/h until both hold 4 L at 1 h. Then each gets 1.5 L/h. At 10 h each holds 4 + 9 × 1.5 = 17.5 L. The
 present engine gives 31 L and 4 L.
+
+### Change 53
+
+**Switches that rest at the same time on one supply switch independently.** The owner, 2026-12-25, on a
+question of the trial of [the new engine core](../progress.md#a-new-engine-core-2026-12-24). The new core
+applies it. The present engine gives another average ([known issues](../known-issues.md)).
+
+[Change 38](#change-38) gives each switch at rest its part α of the time on each side. It does not say how
+often two of them are on the same side at once, and that decides what the others get where they share a
+supply that is too small.
+
+- The switches are independent: a combination of sides has the product of their parts as its weight.
+- Each rate of the sharing is the average of its rates at the combinations, with these weights. The parts are
+  those that keep each switch at its threshold.
+
+**Example.** A pipe carries 6 L/h. Two pumps ask 4 L/h each while their tank is at or below 10 L, and each
+tank loses 1 L/h. A third user asks 4 L/h. With both pumps on, each of the three gets 2 L/h. With one on, it
+and the third user get 3 L/h each. With both off, the third user gets 4 L/h. Let p be the part of the time that
+a pump is on. Its tank holds 10 L where p (2p + 3 (1 − p)) = 1, so p = (3 − √5) / 2 = 0.382. The third user
+gets 2p² + 6p (1 − p) + 4 (1 − p)² = 3.236 L/h. The present engine gives 3.333 L/h, as if the pumps took
+turns.

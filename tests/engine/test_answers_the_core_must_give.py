@@ -116,26 +116,6 @@ a:
         'a flow with no request makes no claim: 0.25 - 0.6 * 0.375',
         'bad_setting at 0.21 h, for a capacity that the engine reads at 1 h, after the tank is empty',
     ),
-    'a chain whose first tank empties': Answer(
-        """scenario "x"
-    horizon 3 h
-a:
-    b: L = 0.01 L in [0 L,]
-    c: L = 2 L in [0 L, 2 L]
-    d: L = 0 L in [0 L,]
-    flow f: SOURCE -> this.b
-        request = 0.005952 L/h
-    flow g: this.b -> this.c
-        request = 0.02083 L/h
-    flow h: this.c -> this.d
-        capacity = 0.014192172 L/h
-""",
-        'a.b',
-        3.0,
-        0.0,
-        'it empties at 0.01 / (0.02083 - 0.005952) = 0.67 h, and then passes its inflow on',
-        'sharing_undetermined when the first tank gets empty',
-    ),
     'a rate read through one leg': Answer(
         """scenario "x"
     horizon 1 h
@@ -196,26 +176,6 @@ a:
         math.sqrt(math.pi),
         'the integral of the rate over the level: 100 * 0.001 / 0.1 * sqrt(pi)',
         'silent: the step passes over the range',
-    ),
-    'a request at one roundoff from a round number': Answer(
-        """scenario "x"
-    horizon 1 h
-a:
-    upper: L = 12 L in [0 L, 12 L]
-    lower: L = 8 L in [0 L, 8 L]
-    out: L = 0 L in [0 L,]
-    flow fill: SOURCE -> this.upper
-        request = 1.773 L/h
-    flow pass_on: this.upper -> this.lower
-        request = 1.2 L/h
-    flow leave: this.lower -> this.out
-        request = 0.53189999999999993 L/h
-""",
-        'a.out',
-        1.0,
-        1.773,
-        'a full stock passes its inflow on: 1.773 L/h for 1 h',
-        'sharing_undetermined for the last digit of a request',
     ),
 }
 
