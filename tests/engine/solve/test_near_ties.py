@@ -233,3 +233,16 @@ def test_a_zero_is_right_to_the_roundoff_of_what_gives_it(count, fair):
     assert np.abs(answer.x[1:]).max() < 1e-9  # the precision of the distance steps
     if fair:
         assert answer.levels.tolist() == [0.0]
+
+
+@pytest.mark.parametrize('count', [1, 3])
+@pytest.mark.parametrize('request_', [1e-7, 2e-9, 1e-9])
+def test_a_request_at_the_tolerance_of_its_limit_is_served(request_, count):
+    """A request far below the capacity of 1 is served in full. At 1e-9 of it, a row of a program breaks its bound at a
+    basis that holds no column: the size of its roundoff is then a sum of no terms."""
+    problem = Problem()
+    for k in range(count):
+        flow = problem.unknown(('flow', k), 0.0, INF, FLOW, 1.0, 1.0)
+        at_most(problem, ('limit', k), {flow: 1.0}, 1.0)
+        problem.claim({flow: 1.0}, request_)
+    assert Solver().solve(problem).levels == pytest.approx(1.0)

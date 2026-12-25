@@ -63,7 +63,7 @@ class Factor:
         a right side in `np.longdouble` keeps the digits of the sums that made it."""
         right = np.asarray(rhs, dtype=np.longdouble)
         if not self.k:
-            return np.zeros(0)
+            return np.zeros(right.shape)
         M = self.wide.T if transposed else self.wide
         wide = self._once(right.astype(float), transposed).astype(np.longdouble)
         for _ in range(EXACT_REFINEMENTS):
