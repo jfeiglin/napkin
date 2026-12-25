@@ -1222,7 +1222,8 @@ class Triggers:
                 self.witnesses.pop(key, None)
             if math.isfinite(at):
                 heapq.heappush(self.contacts, (at, key, version))
-            elif math.isfinite(until):
+            # Past the end of a window, a comparison can change its answer before the contact of another.
+            if math.isfinite(until) and self.run.clock.reach(until) < at:
                 heapq.heappush(self.windows, (until, key, version))
         self._settled([(key, forecast) for key, _, _, _, forecast, made, *_ in found if made])
 
