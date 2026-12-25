@@ -68,6 +68,25 @@ Use the original engine to resume a checkpoint from an older build.
   - A request of a pipe that jumps over its capacity at a switch on the clock no longer stops the run
     with `contact_uncertified`. The pipe switches at the time of the clock, where it could switch up to the
     band of the time (1e-9 of it) before.
+- A condition of several comparisons now changes its answer at the first of them. The engine could pass over
+  it where a stock that the condition does not read filled or emptied before, and another comparison of
+  the condition had a later time. So `when this.a <= 4 L or t >= 9 h` could fire hours late.
+  This held for a trigger, a gate, a reset and an assertion.
+- A flow that reads a rate now gets the rate in force where another flow of its set reads a rate that moves.
+  It got zero for a rate that holds, with no message: a flow that asks `warm.actual_rate + 1 L/h` carried
+  1 L/h beside a `warm` of 1 L/h. This held for a request, a capacity, a setting of an endpoint, a leg
+  and a formula between them. Where the rate came from a declared solver, the run stopped with
+  `read_too_early`.
+- A stock now follows the served fraction of legs that touch no stock while a rate or a level that the legs
+  read moves. The fraction kept its first value. A pipe that reads a declared solver that follows
+  another set now moves with it too. A run that needs a declared solver that moves between two such sets
+  stops with `moving_read`, where it could give a wrong record.
+- A stage that writes a rank of a priority now orders its flows again at that time. The order
+  stayed until something else changed the same flows.
+- A run that stops between two stages of one time, which write a setting or a rank, now resumes to the record
+  of the run that does not stop. It could raise a `KeyError`, or rank the flows by one new rank and one old.
+- A flow that reads the rate of a flow whose capacity turns at a time, such as `abs(t - 1 h)`, no longer stops
+  the program with a Python `RecursionError`.
 
 **Four general methods.** The engine has no code for a shape of a model
 ([the plan](docs/progress.md#four-general-methods-2026-12-23)).

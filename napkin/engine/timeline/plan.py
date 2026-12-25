@@ -3262,13 +3262,37 @@ class Plan:
                     tuple(sorted(found.stepped)),
                     None,
                     frozenset(rates),
-                    self._connection_reads(found, own),
+                    self._connection_reads(found, own) | self._ranking_reads(stores),
                     sid,
                     results,
                     moves,
                 )
             )
         return made
+
+    def _ranking_reads(self, stores):
+        """The names of the plan that the keys of the priorities at the endpoints of `stores` read and that
+        hold until a commit: a stage that writes one of them ranks the flows again (`Run.classes_of`). A
+        level or a rate that a key reads moves between commits, and the order of the last settling holds
+        there (docs/known-issues.md)."""
+        if not self.rankings:
+            return frozenset()
+        keys = {
+            key
+            for store in stores
+            for side in SIDES
+            for kind, item in self.rankings.get((store, side), ())
+            if kind == 'keyed'
+            for key, _ in item
+            if isinstance(key, str)
+        }
+        return frozenset(
+            name
+            for name in self._connection_reads(self.expansion_of(keys), frozenset())
+            if not (
+                name in self.moving or name in self.results or self._is_rate(name) or self._settling(name)
+            )
+        )
 
     def _connection_reads(self, found, own):
         """The full dependency list, including selection fields fixed for the run.

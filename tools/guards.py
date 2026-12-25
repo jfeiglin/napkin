@@ -876,6 +876,7 @@ GUARDS = {
         'tests/engine/test_membership_conditions.py',
     ],
     'napkin/engine/timeline/saved.py': [
+        'tests/engine/test_a_stage_that_changes_a_set_of_flows.py',
         'tests/engine/test_method_lifecycle.py',
         'tests/engine/test_checkpoints.py',
         'tests/engine/test_edits.py',
@@ -929,6 +930,7 @@ GUARDS = {
     ],
     'napkin/engine/timeline/trees.py': ['tests/engine/test_timeline_trees.py'],
     'napkin/engine/timeline/triggers.py': [
+        'tests/engine/test_a_contact_after_an_event_of_another_stock.py',
         'tests/engine/test_kept_answers_of_each_method.py',
         'tests/engine/test_key_selection_rules.py',
         'tests/engine/test_writable_dependencies.py',
@@ -954,6 +956,7 @@ GUARDS = {
         'tests/engine/test_instances_of_a_method.py',
     ],
     'napkin/engine/timeline/ways.py': [
+        'tests/engine/test_a_rate_that_holds_reaches_each_reader.py',
         'tests/engine/test_method_lifecycle.py',
         'tests/engine/test_setting_reads.py',
         'tests/engine/test_methods.py',

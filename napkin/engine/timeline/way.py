@@ -297,7 +297,7 @@ class Way(ABC):
     # its constructor (`arguments`), its course and the value of each path of `saved` (a dotted path
     # reaches into a member); at load the constructor makes the instance from the arguments, each path
     # takes its value again, and `restored` makes what derives from those values.
-    saved = ('course',)
+    saved = ('course', 'net.classes')
     # The course of each set of the instance, by the id of the set: a count that grows where what a
     # read of the set gives for a time at or after the time of the instance can change, or its next
     # event (`next_course`, `peek_of`). A change that reaches one set of an instance leaves the course
@@ -544,12 +544,16 @@ class MovingTransfers(Way):
         self.atol = np.array([self.run.amount_tolerance(name) for name in self.stores])
 
     def _followed_until(self, until):
-        """Prepare each producer once, in rate order, before reading any endpoint."""
+        """Prepare each producer once, in rate order, before reading any endpoint. A producer that moves
+        and has no next step waits for one that it follows itself (`holds_peek`): its rates have no
+        trajectory yet, so this way waits at its own time too."""
         if not self.following:
             return until
         producers = dict.fromkeys(self.following.values())
         for way in producers:
             way.make_next()
+        if not all(way.holds_peek for way in producers):
+            return self.t
         return min(until, *(way.peek() for way in producers))
 
     def _opening(self, field, t, y):
