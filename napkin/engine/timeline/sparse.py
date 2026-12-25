@@ -1203,7 +1203,7 @@ class Sparse(MovingTransfers):
                 # Continue a held branch past a switch only if the written setting is valid.
                 nonlocal sides, evaluation
                 if sides is None:
-                    sides = self._clocks_at(t, y)
+                    sides = self._clocks_at(t, y, rates)
                 with self._authored(sides):
                     if evaluation is None:
                         evaluation = _Evaluation(self.vector, t, y, rates)
@@ -1211,16 +1211,17 @@ class Sparse(MovingTransfers):
 
         return self.layout.checked(found, t, trial=None if accepted else self, authored=authored)
 
-    def _clocks_at(self, t, y):
+    def _clocks_at(self, t, y, rates=None):
         """The sides that the program writes at the time t: those of the switches at a fixed time, which a
         rate reads with no band (`integrate.fixed_sides`). Each other switch reads its band. Nothing is
-        evaluated where no switch has a fixed time."""
+        evaluated where no switch has a fixed time. `rates`: those of the earlier levels that a probe has
+        settled up to here (`_prefix`): a level that asks for these sides then does not settle again."""
         side = None
 
         def read(node):
             nonlocal side
             if side is None:
-                side = self._side(t, y, eager=False)
+                side = self._side(t, y, eager=False, rates=rates)
             return side(node)
 
         return integrate.fixed_sides(self.surfaces, t, read, self.node_moves, self.contact_clocks)
@@ -1688,13 +1689,14 @@ class Sparse(MovingTransfers):
         keeps its accepted coordinate, including any remainder inside the bound's band."""
         return t, self.faces.trial(y)
 
-    def _side(self, t, y, steady=None, eager=True):
+    def _side(self, t, y, steady=None, eager=True, rates=None):
         """A function: the value of a side of a switch (a node of `surfaces`), or of its derivative, at
         time t and state y. A large part of a derivative is read by its name (`surfaces.Parts`): its
         value at t and y, the first time that one is asked for. `steady` (`_Steady`, `_steady_sides`)
         holds the values of the sides that do not move in a step. With `eager`, the sides that the rates
-        read are read together at the start (`_sides_of`); else each name as it is asked for."""
-        trial = self._probe(t, y)
+        read are read together at the start (`_sides_of`); else each name as it is asked for. `rates`: the
+        rates of the earlier levels at t and y, where they are found (`_probe`)."""
+        trial = self._probe(t, y) if rates is None else _Evaluation(self.vector, t, y, rates)
         sides = self._sides_of if eager else None
         found = dict(zip(self.sided, sides(t, y, trial.rates, steady))) if sides else {}
         units, parts = self.plan.units, self.parts.nodes

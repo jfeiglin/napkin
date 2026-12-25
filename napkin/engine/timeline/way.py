@@ -544,12 +544,16 @@ class MovingTransfers(Way):
         self.atol = np.array([self.run.amount_tolerance(name) for name in self.stores])
 
     def _followed_until(self, until):
-        """Prepare each producer once, in rate order, before reading any endpoint."""
+        """Prepare each producer once, in rate order, before reading any endpoint. A producer that moves
+        and has no next step waits for one that it follows itself (`holds_peek`): its rates have no
+        trajectory yet, so this way waits at its own time too."""
         if not self.following:
             return until
         producers = dict.fromkeys(self.following.values())
         for way in producers:
             way.make_next()
+        if not all(way.holds_peek for way in producers):
+            return self.t
         return min(until, *(way.peek() for way in producers))
 
     def _opening(self, field, t, y):

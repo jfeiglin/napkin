@@ -96,6 +96,8 @@ def test_a_follower_prepares_distinct_producers_before_reading_the_earliest_endp
     seen = []
 
     class Producer:
+        holds_peek = True
+
         def __init__(self, end):
             self.end = end
 
