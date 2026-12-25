@@ -1,0 +1,171 @@
+"""Declared solvers in the trial core: closed forms where the answer follows its settings, the kind and the time of a
+solver that has no answer, agreement with the present engine, and the same bytes after a stop at each stage."""
+
+from __future__ import annotations
+
+import math
+from collections import Counter
+
+import pytest
+
+from napkin.engine import run as engine_run
+from napkin.model.compile import compile_text
+from napkin.program.canonical import value_bytes
+from napkin.program.checkpoint import Breakpoint
+from tests.engine.language import programs
+from tests.engine.random_programs import UNITS
+from tests.engine.relations.running import stages, stopped
+from tests.engine.relations.runs import Answer, Case, Engine, differences
+from trial import NotCovered, door
+
+# Where the present engine gives no answer.
+ENGINE_ONLY = 'contact_uncertified', 'moving_read', 'chattering', 'method_cannot_hold'
+FOLLOWED = (400,)  # its order follows keys that move (change 52), which the present engine does not do
+
+TANK = """scenario "a solver that fills a tank"
+    horizon 6 h
+p:
+    a: L = {a} L in [0 L, 40 L]
+    b: L = 0 L in [0 L,]
+    flow fa: SOURCE -> this.a
+        request = 3 L/h
+    flow ua: this.a -> SINK
+        request = 1 L/h
+    flow fb: SOURCE -> this.b
+        request = formula(p.fa.actual_rate / 2)
+    plan = solver:
+        solve_for:
+            p.fa.actual_rate
+{extra}"""
+
+
+def ran(text):
+    """The run of a program, its record and its model."""
+    model = compile_text(text, UNITS)
+    run = door.started(model.program, model.configuration)
+    run.go()
+    return run, door.record(run), model
+
+
+def level(text, path, t):
+    _, record, model = ran(text)
+    assert record.failure is None, record.failure
+    (found,) = door.read(record, model.program, [path], [t])
+    return found.values[0]
+
+
+def test_a_rate_reads_a_result_that_moves():
+    """The solver gives fa = a / 10, so a' = a / 10 - 1 from 8, and fb is half of fa."""
+    text = TANK.format(a=8, extra='        constraints:\n            p.fa.actual_rate <= p.a / (10 h)\n')
+    grown = math.exp(0.6)
+    assert level(text, 'p.a', 6.0) == pytest.approx(10 - 2 * grown, abs=1e-8)
+    assert level(text, 'p.b', 6.0) == pytest.approx(0.5 * (6 - 2 * (grown - 1)), abs=1e-8)
+
+
+def test_a_whole_solve_only_where_a_certificate_ends():
+    """fa is the request up to a = 15 at 3.5 h, and a / 5 after it: two answers, and no solve inside a step."""
+    text = TANK.format(a=8, extra='        constraints:\n            p.fa.actual_rate >= p.a / (5 h)\n')
+    run, record, model = ran(text)
+    (found,) = door.read(record, model.program, ['p.a'], [3.0, 6.0])
+    assert found.values == pytest.approx([14.0, 5 + 10 * math.exp(0.5)], abs=1e-8)
+    assert run.count['solves'] <= 6 < run.count['followed']
+
+
+@pytest.mark.parametrize(
+    'low, high, at, name',
+    [('p.a / (5 h)', '3.2 L/h', 3.5 + 5 * math.log(1.1), None), ('9 L/h', '8 L/h', 0.0, 'infeasible')],
+)
+def test_a_solver_with_no_answer_stops_where_it_begins(low, high, at, name):
+    rows = f'        constraints:\n            p.fa.actual_rate >= {low}\n            p.fa.actual_rate <= {high}\n'
+    failure = ran(TANK.format(a=8, extra=rows))[1].failure
+    assert failure.detail('kind') == 'solve_failed'
+    assert float(failure.t) == pytest.approx(at, abs=1e-6)
+    assert name in (None, failure.detail('solve'))
+
+
+def test_an_objective_with_no_end_stops_where_it_begins():
+    """The limit of `more` is gone once a is 12, at 2 h."""
+    text = TANK.format(
+        a=8,
+        extra='            more: L/h = 0 L/h scale 1 L/h\n        constraints:\n'
+        '            p.plan.more * max(0, (12 L - p.a) / (1 L)) <= 1 L/h\n'
+        '        objective:\n            maximize(p.plan.more)\n',
+    )
+    failure = ran(text)[1].failure
+    assert (failure.detail('kind'), failure.detail('solve')) == ('solve_failed', 'unbounded')
+    assert float(failure.t) == pytest.approx(2.0, abs=1e-6)
+
+
+PRICE = """scenario "a coefficient that moves"
+    horizon 6 h
+p:
+    a: L = {a} L in [0 L, 20 L]
+    b: L = 5 L in [0 L, 20 L]
+    flow fa: SOURCE -> this.a
+        request = 3 L/h
+    flow fb: SOURCE -> this.b
+        request = 4 L/h
+    flow ua: this.a -> SINK
+        request = formula(this.a / (4 h))
+    cost = formula(this.a / (10 L) + 0.2)
+    plan = solver:
+        solve_for:
+            p.fa.actual_rate
+            p.fb.actual_rate
+        constraints:
+            p.fa.actual_rate * p.cost + p.fb.actual_rate <= 4 L/h
+        objective:
+            {aim}
+"""
+
+
+def test_the_ranks_hold_while_a_coefficient_moves():
+    """fa is served in full, so a = 12 - 4 exp(-t / 4), and fb gets what is left: 4 - 3 (a / 10 + 0.2)."""
+    text = PRICE.format(a=8, aim='minimize(max(0 L/h, p.fa.request - p.fa.actual_rate))')
+    left = 1 - math.exp(-1.5)
+    assert level(text, 'p.a', 6.0) == pytest.approx(12 - 4 * math.exp(-1.5), abs=1e-8)
+    assert level(text, 'p.b', 6.0) == pytest.approx(5 + 6 * (4 - 3.6 - 0.6) + 0.3 * 16 * left, abs=1e-8)
+
+
+def test_answers_that_drive_one_another_back_end_by_name():
+    """More of a makes fb the better of the two, and then a falls and fa is the better one again."""
+    text = PRICE.format(a=8, aim='maximize(p.fa.actual_rate + 1.05 * p.cost * p.fb.actual_rate)')
+    run, record, _ = ran(text)
+    assert record.failure.detail('kind') == 'chattering'
+    assert run.count['solves'] < 30
+
+
+@pytest.mark.parametrize('seed', [seed for seed in range(400, 430) if seed not in FOLLOWED])
+def test_agrees_with_the_present_engine(seed):
+    text = programs.program(seed, want=['solver'])
+    model = programs.compiled(text, None)
+    case = Case(text, {}, made=model)
+    try:
+        record = door.run(model.program, model.configuration)
+    except NotCovered:
+        pytest.skip('refused by name')
+    other = engine_run(model.program, model.configuration)
+    if other.failure is not None and other.failure.detail('kind') in ENGINE_ONLY:
+        pytest.skip('the present engine gives no answer')
+    engine = Engine()
+    assert not differences(Answer(engine, case, other), Answer(engine, case, record))
+
+
+def test_the_same_bytes_after_a_stop_at_each_stage():
+    found = Counter()
+    for seed in range(430, 460):
+        text = programs.program(seed, want=['solver', 'solver that moves'])
+        model = programs.compiled(text, None)
+        case = Case(text, {}, made=model)
+        origins = stages(model.program)
+        if not origins:
+            continue
+        try:
+            whole = door.run(model.program, model.configuration)
+            stops, record = stopped(case, Engine(door), [Breakpoint(origin) for origin in origins])
+        except NotCovered:
+            continue
+        found[bool(stops)] += 1
+        if stops:
+            assert value_bytes(record) == value_bytes(whole)
+    assert found[True] >= 5

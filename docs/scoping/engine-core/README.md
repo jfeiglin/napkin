@@ -57,6 +57,25 @@ dynamics, the tools and the scenarios take the engine from it, and `NAPKIN_ENGIN
 the tests (`napkin/engine/__init__.py`). [internal-tests.md](internal-tests.md) lists the tests that import a
 module of the present engine, what each holds, and what happens to it at the switch.
 
+## The trial
+
+`trial/` is one core made of the ideas below, for stage 2. It runs programs of the whole language, and what
+it cannot do yet it refuses by name (`NotCovered`). Its purpose is the numbers that decide "go" or "stop". Stage 3
+writes the engine anew from it.
+
+| Part | Modules |
+| --- | --- |
+| Slots, state, moments and the log | `cells.py`, `state.py`, `moment.py`, `statements.py`, `watch.py`, `door.py` |
+| From an expression to Python | `emit.py`, `jets.py` |
+| One component: its mode, its steps | `component.py`, `flows.py`, `settle.py`, `holds.py`, `steps.py`, `network.py` |
+| The one guard, and the proof that no peak is missed | `guards.py`, `margins.py`, `quiet.py` |
+| Sharing | `allocate.py`, `arms.py` |
+| Declared solvers | `problem.py`, `decide.py` |
+| Rests on a switch, and orders that move | `rests.py`, `orders.py` |
+
+Its tests are in `trial_tests/`. Run them with this folder and the root of the repository on `PYTHONPATH`. The tests of
+the repository do not collect them.
+
 ## The prototypes
 
 They are dense texts, not engine code, and none holds the whole language. `load.py` runs them.

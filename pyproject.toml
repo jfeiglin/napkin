@@ -74,4 +74,4 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["napkin", "tools", "tests", "scenarios"]
+known-first-party = ["napkin", "tools", "tests", "scenarios", "trial"]
