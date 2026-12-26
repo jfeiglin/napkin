@@ -1,0 +1,21 @@
+scenario "s"
+    horizon 0.1 h
+l:
+    w: kg = 0 kg in [0 kg, 0 kg]
+m:
+    w: kg = 0 kg in [0 kg,]
+x:
+    w: kg = 0.582 kg in [0 kg,]
+    flow kazo: m.w -> SINK
+        request = formula(max(1.75 kg - m.w, 0 kg) / (5.25 h))
+    flow gava: m.w -> l.w
+        request = formula(min(m.w / (0.2335 day), 22 kg/day))
+        capacity = 1.75 kg/h
+    flow susa: l.w <-> m.w
+        request = -0.37 kg/h
+        capacity = formula(max(1.5 kg - m.w, 0 kg) / (96.552 min))
+    flow lemu: m.w -> SINK
+        request = 0.46875 kg/h
+        capacity = 1.583 kg/h
+    flow kedi: l.w <-> x.w
+        request = formula((min(max(0, 1.25 * (1.161 * (m.w / (2 kg)))), 3) - 0.6121) * (1.583 kg/h))

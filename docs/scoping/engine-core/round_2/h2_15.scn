@@ -1,0 +1,10 @@
+scenario "own"
+    horizon 20 h
+tank:
+    w: L = 20 L in [0,]
+    flow fill: SOURCE -> this.w
+        request = formula(3 L/h if this.w <= 10 L else 0 L/h)
+    flow use: this.w -> SINK
+        request = 2 L/h
+    flow drain: this.w -> SINK
+        request = formula(1 L/h if 2 * this.w > 20 L else 0 L/h)

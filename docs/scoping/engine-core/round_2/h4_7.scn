@@ -1,0 +1,21 @@
+scenario "x"
+    horizon 10 h
+m:
+    y: L = 5 in [0,]
+    n = 0
+    e = event():
+        b: L = 0 in [0,]
+        c: L = 3
+        flow q: SOURCE -> b
+            request = 0 L/h
+        after 1 h:  @fixture
+            move 1 L from this.y to b
+            move 1 L from b to this.y
+    k = event(d: L):
+        after 2 h:  @fixture
+            move d from this.y to m.e.occurrences.at(t).b
+            this.n += 1
+m.e.start()
+m.k.start(0 L)
+
+record fixture: assumption "x"

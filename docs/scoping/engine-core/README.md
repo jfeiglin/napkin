@@ -73,6 +73,8 @@ writes the engine anew from it.
 | Declared solvers | `problem.py`, `decide.py` |
 | Rests on a switch, and orders that move | `rests.py`, `orders.py` |
 
+**It gives wrong answers.** [round_2/](round_2/README.md) lists the faults that are known and not repaired.
+
 Its tests are in `trial_tests/`. Run them with this folder and the root of the repository on `PYTHONPATH`. The tests of
 the repository do not collect them.
 

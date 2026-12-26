@@ -1,0 +1,17 @@
+scenario "x"
+    horizon 10 h
+m:
+    x: L = 0 in [0,]
+    y: L = 1000000000 in [0,]
+    n = 0
+    e = event():
+        after 1 h:  @fixture
+            move 100000000.1 L from this.y to this.x
+        after 1 h:  @fixture
+            move 200000000.2 L from this.y to this.x
+        after 1 h:  @fixture
+            move 300000000.3 L from this.x to this.y
+            this.n = 1
+m.e.start()
+
+record fixture: assumption "x"

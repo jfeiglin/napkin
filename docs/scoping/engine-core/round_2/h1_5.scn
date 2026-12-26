@@ -1,0 +1,20 @@
+scenario "x"
+    horizon 4 h
+k0:
+    w: L = 20 L in [0 L, 200 L]
+        outflow.capacity = 2.5 L/h
+k1:
+    w: L = 0 L in [0 L, 100 L]
+        outflow.capacity = formula(CAP)
+        inflow.capacity = 5 L/h
+p:
+    flow f0: SOURCE -> k0.w
+        request = REQ
+    flow f1: k1.w <-> k0.w
+        request = 15 L/h
+    plan = solver:
+        solve_for:
+            p.f0.actual_rate
+            p.f1.actual_rate
+        constraints:
+            0.5 * p.f1.actual_rate + 0.5 * p.f0.actual_rate <= LIM

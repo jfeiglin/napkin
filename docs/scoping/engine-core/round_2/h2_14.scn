@@ -1,0 +1,19 @@
+scenario "own"
+    horizon 8 h
+Tank:
+    input start: L = 0 L
+    input no = 0
+    w: L = this.start in [0 L,]
+    flow fill: SOURCE -> this.w
+        request = 1 L/h
+    flow drain: this.w -> SINK
+        request = formula(2.5 L/h if Tank.instances.by(w).at(1000 L).no == this.no else 0 L/h)
+a: Tank
+    start = 5 L
+    no = 1
+b: Tank
+    start = 8 L
+    no = 2
+c: Tank
+    start = 5 L
+    no = 3

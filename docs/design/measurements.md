@@ -1087,7 +1087,54 @@ The speed gate (`python -m tools.bench.gate`,
 [verification.md](../engine/verification.md#the-speed-gate-by-kind-of-work)) measures the CPU time of
 each kind of work at a small and a large size. The sizes are in `FAMILIES` of
 `tools/bench/families.py`. The large size takes about 4 s to 34 s on the engine of commit `e078c98`.
-The baseline of that engine is not measured yet.
+
+**The baseline**, taken on 2026-12-26 with three repeats, one process at a time and one thread: the median CPU
+seconds of the engine at `79a1759`, and of the trial core of the same commit
+([engine-core](../scoping/engine-core/README.md#the-trial)). The trial is not an engine for use: it has
+[known wrong answers](../scoping/engine-core/round_2/README.md).
+
+| Kind | Sizes | Engine | Trial core |
+| --- | --- | ---: | ---: |
+| `smooth` | 50, 500 | 0.57, 5.26 | 0.03, 0.26 |
+| `stiff` | 10, 60 | 2.14, 3.81 | 0.43, 0.79 |
+| `compartments` | 20, 100 | 0.80, 3.54 | 0.14, 0.27 |
+| `formulas` | 10, 150 | 0.47, 2.26 | 0.05, 0.18 |
+| `dense` | 5, 24 | 0.50, 8.69 | 0.10, 2.43 |
+| `coupled` | 5, 25 | 1.06, 4.58 | 0.06, 0.39 |
+| `independent` | 2, 10 | 1.65, 11.04 | 0.10, 0.46 |
+| `conditions` | 3, 15 | 1.48, 8.56 | 0.10, 0.54 |
+| `members` | 100, 400 | 0.66, 7.62 | 0.05, 0.21 |
+| `events` | 50, 300 | 0.77, 7.26 | 0.11, 0.61 |
+| `occurrences` | 100, 500 | 0.41, 8.69 | 0.03, 0.14 |
+| `structure` | 20, 300 | 0.43, 8.58 | 0.11, 1.98 |
+| `network` | 150, 1000 | 0.44, 2.98 | 0.09, 0.53 |
+| `sharing` | 10, 100 | 0.66, 6.67 | 0.08, 0.84 |
+| `held_routes` | 5, 8 | 0.46, 6.53 | 0.01, 0.02 |
+| `moving_routes` | 10, 60 | 1.25, 7.04 | 0.16, 1.11 |
+| `buffers` | 120, 600 | 0.31, 2.47 | 0.07, 0.41 |
+| `time_table` | 20, 150 | 1.10, 12.77 | 0.20, 1.50 |
+| `clock` | 4, 80 | 0.38, 4.26 | 0.02, 0.28 |
+| `quiet` | 2000, 30000 | 1.04, 7.49 | 0.02, 0.10 |
+| `rest` | 400, 3000 | 0.35, 2.71 | 0.03, 0.03 |
+| `held_solver` | 10, 300, 3000 | 0.05, 0.66, 11.05 | 0.04, 0.46, 7.21 |
+| `moving_solver` | 10, 60 | 2.77, 14.07 | 0.09, 0.21 |
+| `short_runs` | 4, 60 | 0.53, 8.45 | 0.08, 1.10 |
+| `reading` | 200, 2000 | 0.45, 4.41 | 0.41, 4.44 |
+
+The geometric mean of the ratios is 0.092. The trial passes the limit of the growth in 23 of the 25 kinds:
+`held_solver` grows with the power 1.20 and `held_routes` with 1.23, where the limit is 1.15.
+
+| Large model | Engine | Trial core |
+| --- | ---: | ---: |
+| `heat_wave` | 5.15 | 0.96 |
+| `washington_dc` | 12.33 | stops at 0 h |
+| `juneau` | 1.66 | stops at 0 h |
+| `cyber_wartime` | 0.36 | 0.07 |
+| `prototype_0.5y` | 1.16 | 0.34 |
+| `prototype_1y` | 1.65 | 0.54 |
+| `prototype_5y` | 6.15 | 1.92 |
+
+The two stops are one fault of the trial (h4.1).
 
 **What did not finish on that engine.** These sizes were tried on 2026-12-24, on a machine with other
 work, so the times are rough:

@@ -1,0 +1,23 @@
+scenario "own"
+    horizon 10 h
+sup:
+    s: L = 1000 L in [0,]
+        outflow.capacity = 3 L/h
+        outflow.allocation = priority(Tank.instances.by(w).fill)
+city:
+    people: L = 10 L in [0,]
+    flow grow: SOURCE -> this.people
+        request = formula(this.people / (20 h))
+Tank:
+    input use: L/h = 1 L/h
+    w: L = 0 L in [0 L,]
+    need = formula(this.use * (1 + t / (10 h)))
+    days = formula(this.w / this.need)
+    flow fill: sup.s -> this.w
+        request = 9 L/h
+    flow drain: this.w -> SINK
+        request = formula(this.need)
+a: Tank
+    use = 1 L/h
+b: Tank
+    use = 4 L/h

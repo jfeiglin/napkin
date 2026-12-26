@@ -1,0 +1,13 @@
+scenario "x"
+    horizon 10 h
+m:
+    x: L = 5 L in [0 L,]
+    y: L = 3 L in [0 L,]
+    n = 0
+    flow f: this.x -> this.y
+        request = 1 L/h
+    e = event():
+        when this.x < 8 L - this.y or this.x <= 1 L:
+            this.e.start()
+        after 0 h:
+            this.n += 1

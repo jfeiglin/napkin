@@ -1,0 +1,20 @@
+scenario "x"
+    horizon 4 h
+Box:
+    input k = 0
+    input v = 1
+low: Box
+    k = 0.1
+    v = 1
+two: Box
+    k = 0.5
+    v = 0.2
+three: Box
+    k = 0.5
+    v = 3
+a:
+    tank: L = 1 L in [0 L, 10 L]
+    flow feed: SOURCE -> this.tank
+        request = 0.5 L/h
+    flow out: this.tank -> SINK
+        request = formula(Box.instances.by(k).at(this.tank / (1 L)).v * (1 L/h))

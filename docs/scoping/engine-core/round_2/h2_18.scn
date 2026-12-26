@@ -1,0 +1,8 @@
+scenario "own"
+    horizon 6 h
+tk:
+    w: L = 3 L in [0 L,]
+    flow fill: SOURCE -> this.w
+        request = formula(clip((5 L - this.w) * 1000000000 / (1 h), 0 L/h, 4 L/h))
+    flow use: this.w -> SINK
+        request = 1 L/h

@@ -1,0 +1,12 @@
+scenario "own"
+    horizon 6 h
+sup:
+    s: L = 1000 L in [0,]
+        outflow.capacity = formula(6 L/h if tk.w <= 5 L else 0 L/h)
+tk:
+    w: L = 3 L in [0 L,]
+    flow fill: sup.s -> this.w
+        request = 9 L/h
+    flow use: this.w -> SINK
+        request = 1 L/h
+        capacity = 1 L/h

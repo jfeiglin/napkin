@@ -1,0 +1,15 @@
+scenario "x"
+    horizon 3 h
+a:
+    w: L = 40 L in [0 L,]
+p:
+    flow f: a.w -> SINK
+        request = formula((3 L/h) - (1 L/h/h) * t)
+    flow g: a.w -> SINK
+        request = formula((3 L/h) - (1 L/h/h) * t)
+    plan = solver:
+        solve_for:
+            p.f.actual_rate
+            p.g.actual_rate
+        constraints:
+            (1 + t / (6 h)) * p.f.actual_rate + p.g.actual_rate <= (3 L/h) - (1 L/h/h) * t

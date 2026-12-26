@@ -1,0 +1,12 @@
+scenario "x"
+    horizon 10 h
+m:
+    x: L = 3 in [0,]
+    flow f: m.x -> SINK
+        request = 1 L/h
+    e = event(r: L/h):
+        after 0 h:  @fixture
+            this.x += 1 L
+m.e.start(m.f.actual_rate)
+
+record fixture: assumption "x"

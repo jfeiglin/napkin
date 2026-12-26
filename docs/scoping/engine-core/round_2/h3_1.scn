@@ -1,0 +1,32 @@
+scenario "x"
+    horizon 2 h
+store:
+    s0: L = 14 L in [0 L, 14 L]
+    s1: L = 0 L in [0 L, 8 L]
+    e: kg = 0 kg in [0 kg, 5 kg]
+    flow raw: SOURCE -> store.s0
+        request = 2 L/h
+    flow sale: store.s1 -> SINK
+        request = 3 L/h
+    flow power: SOURCE -> store.e
+        capacity = formula(1 kg/h * max(0, t / (1 h) - 1) ** 2)
+m0:
+    flow run:
+        flow take: store.s0 -> SINK
+            request = 4 L/h
+        flow use: store.e -> SINK
+            request = 3 kg/h
+m1:
+    flow run:
+        flow give: SOURCE -> store.s1
+            request = 4 L/h
+        flow use: store.e -> SINK
+            request = 1 kg/h
+m2:
+    flow run:
+        flow take: store.s1 -> SINK
+            request = 7 L/h
+        flow give: SOURCE -> store.s0
+            request = 5 L/h
+        flow use: store.e -> SINK
+            request = 2 kg/h

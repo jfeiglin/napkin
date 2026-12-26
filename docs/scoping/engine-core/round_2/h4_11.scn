@@ -1,0 +1,9 @@
+scenario "f"
+    horizon 10 h
+m:
+    x: L = 1 in [0,] scale 1 L
+    y: L = 0 in [0,]
+    flow fx: SOURCE -> m.x
+        request = 1 L/h
+    flow f: SOURCE -> m.y
+        request = formula(1 L/h * (max(5 * exp(-((((m.x / (1 L)) - 4.517) / 0.0000277) ** 2)), 0)))

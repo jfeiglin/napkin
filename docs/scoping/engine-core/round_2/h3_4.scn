@@ -1,0 +1,15 @@
+scenario "x"
+    horizon 1 h
+a:
+    s0: L = 900 L in [0 L, 900 L]
+    s1: L = 0 L in [0 L, 900 L]
+        outflow.allocation = priority(this.f2)
+        inflow.capacity = formula(max(0 L/h, 3 L/h + -2 L/h * (t / (1 h))))
+        inflow.allocation = priority(this.f1.backward, this.f0.backward)
+    s2: L = 900 L in [0 L, 900 L]
+        outflow.capacity = 2 L/h
+    flow f0: this.s1 <-> this.s2
+    flow f1: this.s1 <-> this.s0
+        request = formula(0.5 L/h + 0.5 L/h * (t / (1 h)))
+    flow f2: this.s1 -> SINK
+        request = formula(max(0 L/h, 2 L/h + -1 L/h * (t / (1 h)) * (t / (1 h))))

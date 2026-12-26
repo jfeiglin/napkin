@@ -1,0 +1,22 @@
+scenario "x"
+    horizon 8 h
+a:
+    w: L = 0 L in [0 L, 6 L]
+p:
+    flow i: SOURCE -> a.w
+        request = 0.3 L/h
+    flow j: SOURCE -> a.w
+        request = formula((2.4 L/h) * (0.2 + exp(-((t - 5 h) / (1 h)) ** 2)))
+    flow o: a.w -> SINK
+        request = 1.7 L/h
+    flow q: a.w -> SINK
+        request = 1 L/h
+    plan = solver:
+        solve_for:
+            p.i.actual_rate
+            p.j.actual_rate
+            p.o.actual_rate
+            p.q.actual_rate
+        constraints:
+            p.i.actual_rate + p.j.actual_rate <= 2 L/h
+            p.o.actual_rate + p.q.actual_rate <= 2 L/h

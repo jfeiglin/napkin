@@ -1,0 +1,14 @@
+scenario "x"
+    horizon 10 h
+m:
+    x: L = 5 in [0,]
+    y: L = 1 in [0,]
+    z: L = 0 in [0,]
+    n = 0
+    lo: L = 1
+    hi: L = 3
+
+    flow f: m.x -> m.y
+        request = 0.5 L/h
+    flow g: SOURCE -> m.z
+        request = formula(1 L/h * (clip(2 L, this.y, this.x) / (1 L)))

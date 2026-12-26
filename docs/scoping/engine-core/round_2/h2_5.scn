@@ -1,0 +1,26 @@
+scenario "own"
+    horizon 4 h
+Tank:
+    input start: L = 0 L
+    input zone = 1
+    input rank = 1
+    w: L = this.start in [0 L,]
+    flow up: SOURCE -> this.w
+        request = 1 L/h
+a: Tank
+    start = 2 L
+b: Tank
+    start = 4 L
+    rank = 3
+c: Tank
+    start = 1 L
+    zone = 2
+    rank = 2
+d: Tank
+    start = 3 L
+    zone = 2
+    rank = 4
+got:
+    g: L = 0 L in [0,]
+    flow f: SOURCE -> this.g
+        request = formula(Tank.instances.where(zone == 2).by(w).at(100 L).start / (1 h))

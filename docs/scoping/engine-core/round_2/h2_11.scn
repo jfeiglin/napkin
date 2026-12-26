@@ -1,0 +1,22 @@
+scenario "own"
+    horizon 6 h
+Band:
+    input lo: L = 0 L
+    input rate: L/h = 0 L/h
+    input fall: L/h = 0 L/h
+    e: L = this.lo in [0 L,]
+    flow f: this.e -> SINK
+        request = formula(this.fall if t < 1 h else 0 L/h)
+low: Band
+    rate = 5 L/h
+top: Band
+    lo = 3 L
+    fall = 1.5 L/h
+tk:
+    w: L = 4 L in [0 L,]
+    flow fill: SOURCE -> this.w
+        request = formula(Band.instances.by(e).at(this.w).rate)
+        capacity = formula(this.fill.request)
+    flow loss: this.w -> SINK
+        request = 1 L/h
+        capacity = 1 L/h

@@ -1,0 +1,16 @@
+scenario "x"
+    horizon 10 h
+m:
+    x: L = 4 in [0,]
+    n = 0
+    flow f: m.x -> SINK
+        request = 1 L/h
+    e = event():
+        when this.x > 2 L:  @fixture
+            this.e.start()
+            reset when false
+
+        after 0 h:  @fixture
+            this.n += 1
+
+record fixture: assumption "x"

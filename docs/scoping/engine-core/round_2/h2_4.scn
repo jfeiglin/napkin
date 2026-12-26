@@ -1,0 +1,25 @@
+scenario "own"
+    horizon 6 h
+Tank:
+    input start: L = 0 L
+    input use: L/h = 0 L/h
+    input price = 1
+    w: L = this.start in [0 L,]
+    flow loss: this.w -> SINK
+        request = formula(this.use)
+a: Tank
+    start = 2 L
+    use = 1 L/h
+    price = 1
+b: Tank
+    start = 3 L
+    use = 1 L/h
+    price = 2
+c: Tank
+    start = 10 L
+    use = 1 L/h
+    price = 3
+got:
+    g: L = 0 L in [0,]
+    flow f: SOURCE -> this.g
+        request = formula(Tank.instances.by(w).at(5 L).price * (1 L/h))

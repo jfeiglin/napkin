@@ -1,0 +1,135 @@
+scenario "x"
+    horizon 10 h
+C:
+    input k = 0
+    input v: L = 1 L
+    s: L = this.v in [0 L,]
+    hi = formula(this.s >= 2 L)
+    flow o: this.s -> bin.b
+        request = formula(this.s / (2 h))
+bin:
+    b: L = 0 L in [0 L,]
+c0: C
+    k = 0
+    v = 1 L
+c1: C
+    k = 1
+    v = 5 L
+c2: C
+    k = 2
+    v = 9 L
+c3: C
+    k = 3
+    v = 2 L
+c4: C
+    k = 4
+    v = 6 L
+c5: C
+    k = 5
+    v = 10 L
+c6: C
+    k = 6
+    v = 3 L
+c7: C
+    k = 0
+    v = 7 L
+c8: C
+    k = 1
+    v = 11 L
+c9: C
+    k = 2
+    v = 4 L
+c10: C
+    k = 3
+    v = 8 L
+c11: C
+    k = 4
+    v = 1 L
+c12: C
+    k = 5
+    v = 5 L
+c13: C
+    k = 6
+    v = 9 L
+c14: C
+    k = 0
+    v = 2 L
+c15: C
+    k = 1
+    v = 6 L
+c16: C
+    k = 2
+    v = 10 L
+c17: C
+    k = 3
+    v = 3 L
+c18: C
+    k = 4
+    v = 7 L
+c19: C
+    k = 5
+    v = 11 L
+c20: C
+    k = 6
+    v = 4 L
+c21: C
+    k = 0
+    v = 8 L
+c22: C
+    k = 1
+    v = 1 L
+c23: C
+    k = 2
+    v = 5 L
+c24: C
+    k = 3
+    v = 9 L
+c25: C
+    k = 4
+    v = 2 L
+c26: C
+    k = 5
+    v = 6 L
+c27: C
+    k = 6
+    v = 10 L
+c28: C
+    k = 0
+    v = 3 L
+c29: C
+    k = 1
+    v = 7 L
+c30: C
+    k = 2
+    v = 11 L
+c31: C
+    k = 3
+    v = 4 L
+c32: C
+    k = 4
+    v = 8 L
+c33: C
+    k = 5
+    v = 1 L
+c34: C
+    k = 6
+    v = 5 L
+c35: C
+    k = 0
+    v = 9 L
+c36: C
+    k = 1
+    v = 2 L
+c37: C
+    k = 2
+    v = 6 L
+c38: C
+    k = 3
+    v = 10 L
+c39: C
+    k = 4
+    v = 3 L
+m:
+    q: L = 0 L in [0 L,]
+    flow f: SOURCE -> m.q
+        request = formula(max(C.instances.s) / (2 h))

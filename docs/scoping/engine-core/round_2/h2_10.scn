@@ -1,0 +1,40 @@
+scenario "own"
+    horizon 2 h
+sup:
+    s: L = 900 L in [0 L,]
+        outflow.capacity = formula(7.71 L/h)
+        outflow.allocation = priority(Tank.instances.by(ks).fill)
+dem:
+    s: L = 4.8 L in [0 L,]
+        inflow.capacity = formula(4.7 L/h)
+        inflow.allocation = priority(Tank.instances.by(kd).drain)
+Tank:
+    input size: 1 = 1
+    input start: L = 0 L
+    input top: L = 99 L
+    w: L = this.start in [0 L, this.top]
+    ks = formula(this.w / this.size)
+    kd = formula(0 L - this.w)
+    ask = formula(1 L/h)
+    out = formula(1 L/h)
+    flow fill: sup.s -> this.w
+        request = formula(this.ask)
+    flow drain: this.w -> dem.s
+        request = formula(this.out)
+m0: Tank
+    size = 0.59
+    start = 12.6030194 L
+    ask = formula(4.63 L/h * (2 + 0.1 * (t / (1 h))))
+    out = formula(0.7 L/h * (2 + 0.1 * (t / (1 h))))
+m2: Tank
+    size = 0.51
+    start = 10.8941354 L
+    ask = formula(4.31 L/h)
+    out = formula(2.37 L/h)
+m3: Tank
+    start = 11.3 L
+    top = 11.3 L
+m4: Tank
+    size = 0.51
+    start = 10.8941354 L
+    ask = formula(2.95 L/h)

@@ -1,0 +1,11 @@
+scenario "x"
+    horizon 4 h
+a:
+    p: L = 1000000000 L in [0 L,]
+        outflow.capacity = 1000000 L/h
+        outflow.allocation = priority(this.big, this.small)
+    s: L = 0 L in [0 L, 0.000002 L]
+    flow big: this.p -> SINK
+        request = formula(1000000 L/h * (1 - 0.1 * (t / (1 h))))
+    flow small: this.p -> this.s
+        request = 0.000001 L/h

@@ -1,0 +1,34 @@
+scenario "x"
+    horizon 4 h
+Tank:
+    input size: L = 5 L
+    input d: L/h = 1 L/h
+    input tau: h = 1 h
+    level: L = 0 L in [0 L, this.size]
+    minus = formula(0 L - this.level)
+    flow fill: hub.water -> this.level
+        request = formula((this.size - this.level) / this.tau)
+        capacity = formula((this.size - this.level) / this.tau)
+    flow drain: this.level -> pool.water
+        request = this.d
+        capacity = this.d
+hub:
+    water: L = 0 L in [0 L,]
+        outflow.allocation = priority(Tank.instances.by(minus).fill)
+    flow feed: SOURCE -> hub.water
+        request = 1 L/h
+        capacity = 1 L/h
+pool:
+    water: L = 0 L in [0 L,]
+        inflow.allocation = priority(Tank.instances.by(minus).drain)
+        inflow.capacity = 2 L/h
+t0: Tank
+    size = 5 L
+    d = 2 L/h
+    tau = 1 h
+    level = 4 L
+t1: Tank
+    size = 4 L
+    d = 1.1 L/h
+    tau = 2 h
+    level = 4 L

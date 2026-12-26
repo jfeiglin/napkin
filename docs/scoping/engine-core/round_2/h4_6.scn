@@ -1,0 +1,6 @@
+scenario "x"
+    horizon 5 h
+m:
+    y: L = 0 in [0,]
+    flow f: SOURCE -> m.y
+        request = formula(min(1 L/h * max(0, 1 - t / (3 h)), max(0.002 L/h, 300 L/h * exp(-(((t - 6 h) / (0.005 h)) ** 2)))))

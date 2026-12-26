@@ -1,0 +1,12 @@
+scenario "own"
+    horizon 8 h
+a:
+    w: L = 2 L in [0 L,]
+    flow up: SOURCE -> this.w
+        request = 2 L/h
+c:
+    w: L = 8 L in [0 L,]
+    flow fill: SOURCE -> this.w
+        request = formula(3 L/h if this.w < a.w + 1 L else 0 L/h)
+    flow use: this.w -> SINK
+        request = 1 L/h

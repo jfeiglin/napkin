@@ -1,0 +1,10 @@
+scenario "x"
+    horizon 10 h
+m:
+    x: L = 3 in [0,]
+    y: L = 0 in [0,]
+    a = 1
+    flow f: m.x -> SINK
+        request = 1 L/h
+    flow g: SOURCE -> m.y
+        request = formula((clip(1 L / this.x, 0, 2) * (1 L/h) if this.x > 0 L else 0 L/h))

@@ -1,0 +1,13 @@
+scenario "own"
+    horizon 6 h
+site:
+    crew: L = 0 L in [0,]
+    todo: L = 40 L in [0,]
+    done: L = 0 L in [0,]
+    flow restore:
+        flow labor: SOURCE -> this.crew
+            request = 4 L/h
+        flow work: this.todo -> this.done
+            request = formula(8 L/h if this.done <= 10 L else 0 L/h)
+    flow use: this.done -> SINK
+        request = 2 L/h

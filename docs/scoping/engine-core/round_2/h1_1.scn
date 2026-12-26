@@ -1,0 +1,20 @@
+scenario "x"
+    horizon 8 h
+j:
+    w: L = 0 L in [0 L, 0 L]
+house:
+    w: L = 0 L in [0 L,]
+p:
+    flow s1: SOURCE -> j.w
+        capacity = 2 L/h
+    flow s2: SOURCE -> j.w
+        capacity = 4 L/h
+    flow u1: j.w -> house.w
+        request = formula((0.5 L/h/h) * t)
+    plan = solver:
+        solve_for:
+            p.s1.actual_rate
+            p.s2.actual_rate
+            p.u1.actual_rate
+        constraints:
+            p.s1.actual_rate + p.s2.actual_rate <= 1.5 L/h

@@ -1,0 +1,22 @@
+scenario "x"
+    horizon 12 h
+a:
+    w: L = 10 L in [0 L,]
+b:
+    w: L = 8 L in [0 L, 10 L]
+p:
+    flow m: b.w <-> a.w
+        request = -0.01 L/h
+    flow u: b.w -> SINK
+        request = 0.5 L/h
+    flow s: SOURCE -> b.w
+        request = 0.8 L/h
+    flow g: a.w -> SINK
+        request = 0.3 L/h
+    plan = solver:
+        solve_for:
+            p.m.actual_rate
+            p.u.actual_rate
+            p.s.actual_rate
+        constraints:
+            p.u.actual_rate + p.s.actual_rate <= 9 L/h

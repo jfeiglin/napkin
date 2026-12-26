@@ -1,0 +1,30 @@
+scenario "own"
+    horizon 4 h
+sup:
+    s: L = 1000 L in [0,]
+        outflow.capacity = 3 L/h
+        outflow.allocation = priority(Tank.instances.by(key).fill)
+Tank:
+    input start: L = 0 L
+    input use: L/h = 0 L/h
+    input ask: L/h = 0 L/h
+    input goal: L = 7 L
+    w: L = this.start in [0 L,]
+    key = formula(abs(this.w - 7 L))
+    flow fill: sup.s -> this.w
+        request = formula(this.ask)
+        capacity = formula(this.ask)
+    flow loss: this.w -> SINK
+        request = formula(this.use)
+a: Tank
+    start = 9 L
+    use = 0.8 L/h
+    ask = 3 L/h
+b: Tank
+    start = 9 L
+    use = 1.2 L/h
+    ask = 3 L/h
+c: Tank
+    start = 4.5 L
+    use = 0 L/h
+    ask = 2 L/h

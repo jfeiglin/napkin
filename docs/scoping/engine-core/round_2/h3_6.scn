@@ -1,0 +1,10 @@
+scenario "x"
+    horizon 3 h
+a:
+    p: L = 50 L in [0 L,]
+        outflow.request = formula(6 L/h - 2 L/h * (t / (1 h)))
+    flow a: this.p -> SINK
+        request = 1 L/h
+    flow b: this.p -> SINK
+        request = 2 L/h
+    flow c: this.p -> SINK
