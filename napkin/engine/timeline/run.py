@@ -92,7 +92,7 @@ from ..failures import InternalFault, NeedsSettlement, Outside, Pending, Simulat
 from .books import Books
 from .chance import Chance
 from .checkpoints import Breaks, Stopped
-from .collections import Members, band_entry, key_node, none_selected, selected
+from .collections import Members, band_entry, kept, key_node, none_selected, selected
 from .contacts import Placements, contact_batch
 from .moment import Arrival, Clock, Defined, Moment, quantity, span
 from .occurrences import Delay, Occurrences
@@ -408,7 +408,8 @@ class Run:
     def classes_of(self, store, side, items, number):
         """The priority classes of an endpoint as the numbers of its flows (`number`): a flow that an
         item names is a class, a keyed projection gives a class for each distinct key, lower keys
-        first, and the flows that no item names are the last class. The flows are those of `number`
+        first (of the members that its where keeps, if it has one), and the flows that no item names are
+        the last class. The flows are those of `number`
         that are present: a set made again from a checkpoint saved after a flow joined its endpoint
         has the flows that it was built with, which the settling then builds again (`saved.py`)."""
         mine = [flow for flow in self.plan.ends[(store, side)].flows if flow in number]
@@ -417,8 +418,12 @@ class Run:
             if kind == 'one':
                 found = [[item]]
             else:
+                rows = item
+                if kind == 'kept':  # what its where tests keep
+                    places = kept([test for _, _, test in item], self.value_of, self.plan.units)
+                    rows = [item[k][:2] for k in places]
                 keyed = {}
-                for key, flow in item:
+                for key, flow in rows:
                     keyed.setdefault(float(self.value_of(key) if isinstance(key, str) else key), []).append(
                         flow
                     )

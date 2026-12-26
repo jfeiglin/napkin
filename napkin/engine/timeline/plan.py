@@ -1654,7 +1654,9 @@ class Plan:
 
     def _ranking(self, store, side, allocation, scope, origin):
         """The items of a `priority(...)`, which name connections: ('one', connection) or ('keyed',
-        ((key, connection), ...)), where a key is the engine name of a value or a creation number."""
+        ((key, connection), ...)), where a key is the engine name of a value or a creation number. Where
+        the projection has a where, it is ('kept', ((key, connection, test), ...)), with the test of each
+        member or None: the run ranks those that pass (`Run.classes_of`)."""
         points = ((path, self.resolve(path, scope, origin)) for path in allocation.items)
         self.rankings[store, side] = self.priority(store, side, points, origin)
         self._names_change(RANKED, (store, side))
@@ -1667,7 +1669,11 @@ class Plan:
                 items.append(('one', point[1]))
             elif point[0] == 'many' and all(each[0] == 'flow' for each in point[1].points):
                 entries = point[1]
-                items.append(('keyed', tuple(zip(entries.keys, (each[1] for each in entries.points)))))
+                rows = zip(entries.keys, (each[1] for each in entries.points))
+                if any(test is not None for test in entries.tests):
+                    items.append(('kept', tuple((*row, test) for row, test in zip(rows, entries.tests))))
+                else:
+                    items.append(('keyed', tuple(rows)))
             else:
                 raise InternalFault(
                     f'{origin}: priority({quoted(path)}) names no flow, and the check passed it'
@@ -1675,7 +1681,7 @@ class Plan:
         mine = set(self.ends[(store, side)].flows)
         mine.update(self.end_flows.get((store, side), ()))
         for item in items:
-            named = [item[1]] if item[0] == 'one' else [flow for _, flow in item[1]]
+            named = [item[1]] if item[0] == 'one' else [row[1] for row in item[1]]
             for flow in named:
                 if flow not in mine:
                     whole = self._parts[flow][0] in (ROUTE, LEGS)
@@ -3278,13 +3284,13 @@ class Plan:
         if not self.rankings:
             return frozenset()
         keys = {
-            key
+            row[0]
             for store in stores
             for side in SIDES
             for kind, item in self.rankings.get((store, side), ())
-            if kind == 'keyed'
-            for key, _ in item
-            if isinstance(key, str)
+            if kind != 'one'
+            for row in item
+            if isinstance(row[0], str)
         }
         return frozenset(
             name

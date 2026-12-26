@@ -11,6 +11,9 @@ word and form, and what replaced it. The catalogue and the examples are in the n
 settings of each run. Recompile from the model text and revalidate edits against its new hash.
 Use the original engine to resume a checkpoint from an older build.
 
+- `priority(...)` of a projection with a `where` ranks only the members that the `where` keeps, as in
+  `priority(tanks.where(zone == 1).by(level).fill)`. The run ignored the `where` and ranked every member,
+  without a message. A model that ranks this way has other results now.
 - A declared solver no longer stops with `solve_failed` where a zero is right but for its roundoff: 0.3 less
   three times 0.1 is 3e-17, and the solver took it for a broken bound. The same holds for a zero that an exact
   solve leaves with no digit.

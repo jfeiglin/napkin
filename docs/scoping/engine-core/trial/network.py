@@ -10,7 +10,7 @@ from __future__ import annotations
 from napkin.core.union_find import UnionFind
 from napkin.engine.timeline.network import _cycles as cycles
 
-from . import Mutual
+from . import Mutual, NotCovered
 from .allocate import LEGS
 from .cells import Linked
 from .component import Component
@@ -128,6 +128,8 @@ class Network:
         for how, what in items:
             if how == 'one':
                 found.append(('one', named(what)))
+            elif how == 'kept':
+                raise NotCovered('a priority of the members that a where keeps')
             else:
                 found.append(
                     (
