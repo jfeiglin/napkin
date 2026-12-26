@@ -12,7 +12,8 @@ settings of each run. Recompile from the model text and revalidate edits against
 Use the original engine to resume a checkpoint from an older build.
 
 - A declared solver no longer stops with `solve_failed` where a zero is right but for its roundoff: 0.3 less
-  three times 0.1 is 3e-17, and the solver took it for a broken bound.
+  three times 0.1 is 3e-17, and the solver took it for a broken bound. The same holds for a zero that an exact
+  solve leaves with no digit.
 - A `solve_for:` that names a flow of an event is refused at compile time, with the reason. It ended with a
   Python error when the run started.
 - Fair sharing in a large declared solver runs fewer programs: 32 in place of 75 at 3,000 places.

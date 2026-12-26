@@ -25,7 +25,7 @@ import pytest
 import scipy.sparse as sp
 
 from napkin.engine import run
-from napkin.engine.solve import FLOW, OTHER, Problem, SolveFailure, Solver
+from napkin.engine.solve import FLOW, OTHER, Problem, SolveFailure, Solver, exact
 from napkin.program.config import Configuration, Request
 from tests.engine.solve.forms import at_most, equal, maximize
 from tests.engine.solve.test_random import library, tiny
@@ -282,3 +282,10 @@ def test_a_target_certificate_yields_to_caps_and_nontrivial_claims(
     found = Solver().solve(p)
     assert tuple(found.x) == pytest.approx(expected, rel=0, abs=2e-6)
     assert tuple(found.levels) == pytest.approx((level,))
+
+
+def test_a_value_with_no_digit_is_zero():
+    """x + y = c, a x = 0, x = c z: what the refinement leaves of the others is no value of x or z."""
+    for c, a in ((0.13, 0.15), (1.1, 0.41), (2.55, 0.52), (2.89, 0.31), (1.03, 0.79)):
+        rows = np.array([[1.0, 1.0, 0.0], [a, 0.0, 0.0], [1.0, 0.0, -c]])
+        assert exact.Factor(rows).solve(np.array([c, 0.0, 0.0])).tolist() == [0.0, c, 0.0]

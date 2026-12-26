@@ -47,6 +47,7 @@ class Account:
         self.w, self.programs, self.objectives, self.levels, self.served, self.unserved = w, 0, [], [], [], {}
         self.pins, self.rows = [], []  # `rows`: the item of each row that fair sharing added
         self.low, self.high = {}, {}  # what gave a bound of a column of the face
+        self.sides = {}  # the item of each row that a pin made an equality
         self.columns_done, self.rows_done = np.zeros(w.n, dtype=bool), np.zeros(w.m, dtype=bool)
 
     def column(self, j, upper):
@@ -55,6 +56,8 @@ class Account:
 
     def row(self, i, upper):
         """The item of row i of the face."""
+        if i in self.sides:
+            return self.sides[i]
         return self.rows[i - self.w.m] if i >= self.w.m else ('U' if upper else 'L', i)
 
     def join(self, items):
@@ -64,13 +67,17 @@ class Account:
 
     def pin(self, run, least):
         """The columns and the rows of the face that rest with a dual above `least` in `run` are equalities from now
-        on, on the side of the sign of the dual."""
-        for done, status, dual, item in (
-            (self.columns_done, run.columns, run.d, self.column), (self.rows_done, run.rows, run.y, self.row),
-        ):  # fmt: skip
+        on, on the side of the sign of the dual. A later dual of either sign is one of that side."""
+        for done, status, dual, item, sides in (
+            (self.columns_done, run.columns, run.d, self.column, (self.low, self.high)),
+            (self.rows_done, run.rows, run.y, self.row, (self.sides,)),
+        ):
             n = len(done)
             there = np.flatnonzero((status[:n] != BASIC) & (np.abs(dual[:n]) > least) & ~done)
-            self.pins += [(item(i, dual[i] < 0), self.programs) for i in there.tolist()]
+            items = {i: item(i, dual[i] < 0) for i in there.tolist()}
+            self.pins += [(one, self.programs) for one in items.values()]
+            for side in sides:
+                side.update(items)
             done[there] = True
 
     def held(self, claims, above, fixed=False):

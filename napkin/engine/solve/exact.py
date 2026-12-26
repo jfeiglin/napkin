@@ -50,7 +50,8 @@ class Factor:
             except RuntimeError as failure:  # a zero pivot
                 raise Singular(str(failure)) from None
 
-    def _once(self, rhs, transposed):
+    def once(self, rhs, transposed=False):
+        """The solution with no refinement; `rhs` can have many columns."""
         if not self.dense:
             return self.lu.solve(rhs, trans='T' if transposed else 'N')
         try:
@@ -65,11 +66,11 @@ class Factor:
         if not self.k:
             return np.zeros(right.shape)
         M = self.wide.T if transposed else self.wide
-        wide = self._once(right.astype(float), transposed).astype(np.longdouble)
+        wide = self.once(right.astype(float), transposed).astype(np.longdouble)
         for _ in range(EXACT_REFINEMENTS):
-            residual = (right - M @ wide).astype(float)
-            wide = wide + self._once(residual, transposed).astype(np.longdouble)
-        z = wide.astype(float)
+            change = self.once((right - M @ wide).astype(float), transposed).astype(np.longdouble)
+            wide = wide + change
+        z = np.where(np.abs(wide) <= np.abs(change), 0.0, wide).astype(float)  # a value with no digit is zero
         if not np.isfinite(z).all():
             raise Singular('the solution is not finite')
         return z
