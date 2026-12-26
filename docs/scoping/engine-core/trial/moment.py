@@ -23,12 +23,12 @@ from itertools import islice
 from types import SimpleNamespace
 
 from napkin.core.units import rational
-from napkin.engine.failures import SimulationError
+from napkin.engine.failures import SimulationError, kind_of
 from napkin.engine.timeline.plan import LATE, OPENED
 from napkin.engine.timeline.run import Run as Start
 from napkin.program import parts as p
 
-from . import NotCovered
+from . import Mutual, NotCovered
 from .cells import Cells, Group, Linked, own_scale
 from .decide import Decision
 from .emit import MISSING, NoValue
@@ -170,8 +170,12 @@ class Run:
     def __init__(self, plan, breaks=None):
         self.started = Start(plan)  # the start of the present engine: its values, its bounds and its draws
         self.started.start()
-        self.started.check()
         self.plan, self.breaks = self.started.plan, breaks
+        # A request that reads a rate of the set of its own flow in the plan. The core joins fewer flows to one set, and
+        # finds itself which of them read each other (`Mutual`).
+        self.related = [error for error in self.plan.failures if kind_of(error) == 'rate_relation']
+        self.plan.failures = [error for error in self.plan.failures if kind_of(error) != 'rate_relation']
+        self.started.check()
         plan, self.configuration = self.plan, plan.configuration
         self.count, self.log = Counter(), Log(self)
         n = plan.numerics
@@ -753,8 +757,14 @@ class Run:
             t = watch.search(limit, self.numerics.crossing)
             if t is None:
                 return
+            if watch.halts and t <= self.now:
+                raise SimulationError(
+                    f'{self.cells.names[watch.slot] or "a condition"}: a strict threshold on a value that moves has no '
+                    'first instant',
+                    kind='strict_threshold',
+                )
             t, v = self.peek(watch, t)
-            if v is MISSING or bool(v) is want:
+            if watch.halts or v is MISSING or bool(v) is want:
                 watch.hit = t
                 heapq.heappush(self.hits, (t, watch.number, watch.version, watch))
                 return
@@ -869,7 +879,11 @@ class Run:
                     if version == watch.version:
                         cells.look[watch] = None
                 self.moment()
-        except (SimulationError, NoValue) as error:
+        except (SimulationError, NoValue, Mutual) as error:
+            if isinstance(error, Mutual):
+                if not self.related:
+                    raise
+                error = self.related[0]
             details = tuple((getattr(error, 'details', None) or {}).items())
             self.log.failure = str(error), getattr(error, 'kind', 'evaluation'), details
         for component in self.network.components:

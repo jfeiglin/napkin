@@ -28,3 +28,11 @@
 
 class NotCovered(Exception):
     """The core does not hold a construct of the language: its name. Never an answer."""
+
+
+class Mutual(NotCovered):
+    """Sets of flows that read the rates of each other. Where the plan found such a relation too, it is the failure of
+    the run, by its name."""
+
+    def __init__(self):
+        super().__init__('rates of sets that read each other')

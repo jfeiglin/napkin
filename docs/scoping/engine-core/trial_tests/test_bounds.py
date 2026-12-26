@@ -6,6 +6,10 @@ import math
 
 import pytest
 
+from napkin.model.compile import compile_text
+from tests.engine.random_programs import UNITS
+from trial import door
+
 from .test_rests import near, plant, readings
 
 
@@ -151,3 +155,33 @@ tick = event():
     )
     (seen,) = readings(text, ['plant.seen'], [2.0])
     assert seen == near([want])
+
+
+@pytest.mark.parametrize(
+    ('asked', 'at'),
+    [
+        # 3 L falls at 1 L/h: x is 0 at 3 h, where `1 L / x` has no value, and no other part of the formula hides it.
+        ('min(1, 1 L / this.x)', 5.0),
+        ('1 if 1 L / this.x > 0.1 else 0', 3.0),
+        ('max(0, min(1, 1 - ln(this.x / (3 L))))', 3.0),
+        # A short circuit does not ask for it.
+        ('1 if this.x <= 1 L or 1 L / this.x > 0.1 else 0', math.inf),
+    ],
+)
+def test_a_request_that_loses_its_value_at_a_bound_stops_the_run(asked, at):
+    """A stock that is held on its bound does not keep a request without a value. The first one falls at 1 / x from
+    3 L to 1 L, so that x ** 2 = 9 - 2 t up to 4 h, and at 1 L/h from there: x is 0 at 5 h."""
+    text = f"""scenario "a value that a bound ends"
+    horizon 10 h
+m:
+    x: L = 3 L in [0 L,]
+    flow f: this.x -> SINK
+        request = formula(1 L/h * ({asked}))
+"""
+    model = compile_text(text, UNITS)
+    record = door.run(model.program, model.configuration)
+    if at == math.inf:
+        assert record.failure is None
+    else:
+        assert record.failure.detail('kind') == 'evaluation'
+        assert float(record.failure.t) == pytest.approx(at, abs=1e-8)

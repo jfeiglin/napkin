@@ -27,6 +27,9 @@ from . import jets
 from .guards import Guard, Quantity
 from .jets import INF
 
+PAST = 10  # the sizes by which a margin is clear of zero: a step ends where one is just past its own size
+ROUGH = 1e-7  # the part of its size that the polynomial of a rate may differ from it
+
 
 class Holder:
     """What holds while its margins do. `state()` is what they need of the state last read; `margins(states)` gives a
@@ -68,9 +71,14 @@ class Margins:
         if not self.firsts[-1]:
             return True
         values, near, rough = (np.hstack(part) for part in zip(*found))
-        self.fits, self.loose = jets.fitted(values), 4 * np.abs(jets.LAST @ values)
-        # What is past its edge at the start is on its way back.
-        self.edges = np.maximum(near, -2 * values[0]) + 1e-300
+        self.fits, self.loose = jets.fitted(values), 4 * jets.missed(values)
+        # What is past its edge at the start is on its way back, or stays so. A margin that is known held when it was
+        # made, but for `PAST` sizes: past by more, and never back at its edge, it was lost before the first read.
+        first = np.minimum(values[0], self.fits[0])
+        known = np.repeat([holder.known for holder in self.holders], np.diff(self.firsts))
+        lost = known & (values.max(axis=0) < -near)
+        back = np.where(lost, np.minimum(-2 * first, 2 * PAST * near), -2 * first)
+        self.edges = np.maximum(near, back) + 1e-300
         return not ((self.fits.min(axis=0) <= self.loose) & (self.loose > rough)).any()
 
     def guards(self):

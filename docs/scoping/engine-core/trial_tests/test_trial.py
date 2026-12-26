@@ -344,3 +344,38 @@ y: K
     record = door.run(model.program, model.configuration)
     (fire,) = [entry for entry in record.trace if entry.kind == 'fire']
     assert float(fire.t) == pytest.approx(want, abs=1e-9)
+
+
+@pytest.mark.parametrize('second', ['0.5', '0.5000000002', '0.4999999998'])
+@pytest.mark.parametrize(
+    ('start', 'feed', 'above', 'at', 'want'),
+    [
+        # Falls by 3 - 0.5 to 0.5 L at 0.2 h, then by 1 - 0.5: 0.5 - 0.3 * 0.5.
+        (1.0, 0.5, 3.0, 0.5, 0.35),
+        # Rises by 2 - 1 to 0.5 L at 0.2 h, then by 2 - 1.5: 0.5 + 0.8 * 0.5.
+        (0.3, 2.0, 1.5, 1.0, 0.9),
+    ],
+)
+def test_equal_keys_are_one_key_where_the_asked_one_crosses_them(start, feed, above, at, want, second):
+    """Of two members with one key a read finds the one that is created later, on each side of the crossing. The other,
+    whose value would turn the level back, is not in force at any time."""
+    text = f"""scenario "equal keys"
+    horizon 1 h
+Box:
+    input k = 0
+    input v = 1
+low: Box
+two: Box
+    k = 0.5
+    v = 0.2
+three: Box
+    k = {second}
+    v = {above}
+a:
+    tank: L = {start} L in [0 L, 10 L]
+    flow feed: SOURCE -> this.tank
+        request = {feed} L/h
+    flow out: this.tank -> SINK
+        request = formula(Box.instances.by(k).at(this.tank / (1 L)).v * (1 L/h))
+"""
+    assert reading(text, 'a.tank', [at])[0] == pytest.approx(want, abs=1e-8)

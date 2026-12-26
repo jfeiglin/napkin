@@ -12,7 +12,17 @@ surface moves (`Rests.solve`).
   for them (`allocate.Rank`). So a block of n members has n shares, whose sum is one, and n - 1 keys that stay equal to
   the first.
 
-A rest ends where a share leaves its range: 0 to 1 for a rest, and for a member what it can carry.
+**One search.** At an instant all these surfaces are one problem (`System`): each share is inside its range and its
+surface does not move, or it is at an end and its surface moves to that side. So the search says at once what the state
+rests on, which surfaces it leaves and to which side, and which members go before or after the others. It is a turn of
+Newton in which each linear problem has these sides too: they are first taken from the present motion, and where this is
+no solution the pivots of Lemke find them.
+
+- Whether a surface moves is measured against the terms of its motion, not against their sum, which is zero at the answer.
+- Shares that are not unique are no fault. Only where other shares give other rates does the run stop (`System.loose`).
+
+In a step nothing is left: a rest ends where a share leaves its range, which is 0 to 1 for a rest, and for a member what
+it can carry.
 
 **The corners that count.** n rests have 2ⁿ corners, and two rules leave out those that say nothing:
 
@@ -29,9 +39,11 @@ things whose sum is at most C is #P-complete: the work of every known exact way 
 
 from __future__ import annotations
 
+import itertools
 import math
 
 import numpy as np
+from scipy.optimize import linprog
 
 from napkin.core.union_find import UnionFind
 from napkin.engine.failures import SimulationError
@@ -40,9 +52,14 @@ from . import NotCovered
 from .allocate import LEGS, ROUTE
 from .guards import Program, Quantity
 
-TURNS = 30  # of the solution of the shares
+TURNS = 60  # of the solution of the shares
+WHOLE = 10  # the turns of an instant that go the whole way, however far
+HALVES = 6  # the most halves of a turn after them
 CLOSED = 1e-13  # the part of the gross motion of a surface that is the rounding of its motion
 SINGULAR = 1e6  # the condition number past which shares are not determined (docs/language/numerics.md)
+ENDS = 8  # the most surfaces without motion whose shares are at an end, where the shares can be others
+FEW = 1e-6  # the least share of a member in the first turns: beside a smaller one the terms of the others are lost
+LAST = 1e-200  # the share of a member that comes after all those with a share
 CORNERS = 256  # the most corners of the rests that one sharing reads: eight rests of which no two are alike
 
 
@@ -70,12 +87,16 @@ class Rest:
 class Block:
     """Members with one rank: `members` are their entries (a slot of a key, or a tuple of a number). `shares` is None
     where they share in proportion, else the share of each while they rest, and `start` those of the last decision.
-    `ranks`: (number of a set of flows, the `allocate.Rank` there)."""
+    Members whose keys other surfaces keep equal have one share, in proportion: that of their `lead` ({a member: the
+    first of them}). `ranks`: (number of a set of flows, the `allocate.Rank` there)."""
 
-    __slots__ = ('members', 'ranks', 'shares', 'start')
+    __slots__ = ('lead', 'members', 'ranks', 'shares', 'start')
 
-    def __init__(self, members, shares=None):
-        self.members, self.shares, self.start, self.ranks = list(members), shares, shares and dict(shares), []
+    def __init__(self, members, rest=False, lead=()):
+        self.members, self.ranks, self.lead = list(members), [], {m: m for m in members} | dict(lead)
+        first = dict.fromkeys(self.lead[m] for m in members)
+        self.shares = dict.fromkeys(first, 1 / len(first)) if rest and len(first) > 1 else None
+        self.start = self.shares and dict(self.shares)
 
 
 class Ladder:
@@ -322,6 +343,14 @@ def alike(row, other, level, size):
     return all(abs(row.get(i, 0.0) - k * other.get(i, 0.0)) <= 1e-9 * abs(row[top]) for i in {**row, **other})
 
 
+def parallel(row, other):
+    """Whether two gaps move alike but for a factor, by their weights: with both at zero they are one surface."""
+    top = max(row, key=lambda i: abs(row[i]), default=None)
+    k = other.get(top, 0.0) / row[top] if top is not None else 0.0
+    near = 1e-9 * abs(k * row[top]) if k else 0.0
+    return k != 0 and all(abs(other.get(i, 0.0) - k * row.get(i, 0.0)) <= near for i in {**row, **other})
+
+
 def together(rows, levels):
     """The groups of gaps that are one switch: [(their numbers, the sign of each)]. Other comparisons of one surface
     are switches of their own, and their shares are not determined (change 38)."""
@@ -350,21 +379,27 @@ class Rests:
         for ladder in c.ladders:
             for block in ladder.blocks:
                 if block.shares is not None:
-                    self.unknowns += [('member', ladder, block, m) for m in block.members]
+                    self.unknowns += [('member', ladder, block, m) for m in block.shares]
         self.varied, self.mixes, self.seen = {}, {}, [{} for _ in c.corners]
         self.moves = {item.slot: item.moves for item in c.items}
         self.slopes = None
         self.arranged()
         self.shares = [u[1].share if u[0] == 'rest' else u[2].start[u[3]] for u in self.unknowns]
+        self.same = (
+            set()
+        )  # the other gaps of a keyed read that are its surface: (its slot, the gap, the corner)
+        self.floor = np.array([u[0] == 'member' for u in self.unknowns], dtype=bool)
+        count, self.blocks = len(c.rests), []  # the places of the members of each block among the unknowns
+        for ladder in c.ladders:
+            for block in ladder.blocks:
+                if block.shares is not None:
+                    self.blocks.append(list(range(count, count + len(block.shares))))
+                    count += len(block.shares)
+        self.tied = bool(self.blocks)
         blended = {i for made in self.mixes for i in made.outputs}
-        self.linked = (
-            any(u[0] == 'member' for u in self.unknowns)
-            or any(blended.intersection(item.moves) for item in c.items if item.slot not in c.ranking)
-            or any(blended.intersection(made.more()) for made in c.deciders)
-        )
-        self.curved = self.linked or any(
-            len(joint.wheels) > 1 or joint.own for mix in self.mixes.values() for joint in mix.joints
-        )
+        self.linked = any(
+            blended.intersection(item.moves) for item in c.items if item.slot not in c.ranking
+        ) or any(blended.intersection(made.more()) for made in c.deciders)
         self.cached, self.pushes, self.found = {}, [], None
 
     # ---- the corners
@@ -568,12 +603,15 @@ class Rests:
     def rates(self, shares, fresh, instant):
         """The average rate of each connection for these shares, or None where one has no value; the averages of the
         flows are in V. `fresh`: evaluate the corners, and not only their averages."""
-        c = self.c
+        c, self.now, shares = self.c, shares, shares.tolist()
         for (_, *what), share in zip(self.unknowns, shares):
-            if len(what) == 3:  # the rounding of a share of nothing can be below zero, and a rate is not
-                what[1].shares[what[2]] = share if abs(share) > CLOSED else 0.0
+            if len(what) == 3:
+                what[1].shares[what[2]] = share
         x, first, members = [], 0, {}
         self.pushes, self.values = ([{} for _ in shares] for _ in range(2))
+        # Of each member, the part of its share from which on it carries all that it can at each corner; and the members
+        # that could carry more at a corner.
+        self.edge, self.needy = [0.0] * len(shares), set()
         for n, u in enumerate(self.unknowns):
             if u[0] == 'member':
                 members[id(u[2]), u[3]] = n
@@ -581,7 +619,7 @@ class Rests:
             if part not in self.mixes:
                 if not hasattr(part, 'sharing'):
                     if fresh and part.slot not in self.varied:
-                        c.evaluate_item(part, c.S)
+                        c.evaluate_item(part, c.S, instant)
                     continue
                 if fresh:
                     found = self.corner(part, 0, (), instant)
@@ -614,7 +652,7 @@ class Rests:
         if fresh:
             for item in c.items:
                 if item.slot in c.ranking:
-                    c.evaluate_item(item, c.S)
+                    c.evaluate_item(item, c.S, instant)
         self.show(0)
         return x
 
@@ -629,7 +667,7 @@ class Rests:
         S, H = c.corners[number]
         seen = self.seen[number]
         for item in chain:
-            c.evaluate_item(item, S)
+            c.evaluate_item(item, S, instant)
             seen[item.slot] = c.cells.V[item.slot]
         found = c.shared(part, H, instant, number)
         return None if found is None else (found, [c.cells.V[i] for i in part.outputs])
@@ -679,25 +717,33 @@ class Rests:
         return x, weights
 
     def push_members(self, part, first, weights, members):
-        """How the share of each member of a block pushes the rates: at each end that limits the block, by what the end
-        has for them. What an end divides is the whole of it, so more for one is less for the others there."""
+        """How the share of each member of a block pushes the rates: at each end and corner that limits the block, the
+        members that carry what their shares give them divide what the others leave."""
         for rank in part.sharing.ranks:
             here = weights[part.sharing.owner[rank.js[0]]]
             for number, w in here.items() if rank.block.shares is not None else ():
-                if not rank.pinned.get(number) or not w or number not in rank.levels:
+                given = rank.given(number)
+                if given is None or not w:
                     continue
                 self.c.show(number)
-                level, parts = w * rank.levels[number], rank.parts[number]
+                level, parts, open_ = rank.levels[number], rank.parts[number], rank.open[number]
+                rows = [(entry, j) for entry, j in zip(rank.entries, rank.js) if j in open_]
+                total, each = math.fsum(given[j] for _, j in rows), {}
+                carried = self.cached[part][self.mixes[part].corners.index(number) if number else 0][0]
                 for entry, j in zip(rank.entries, rank.js):
                     n = members[id(rank.block), entry]
-                    push(self.c, part, first, j, level * parts[j], self.pushes[n], self.values[n])
-                if len({*rank.entries}) == len(rank.block.members):
-                    continue  # the shares of an end have the sum one, as an equation says
-                given, total = rank.given(number), math.fsum(rank.block.shares[e] for e in {*rank.entries})
-                for entry in {*rank.entries} if total > 0 else ():
+                    if carried[j] < rank.most[number][j] * (1 - 1e-9):
+                        self.needy.add(n)
+                    if given[j] > 0:
+                        self.edge[n] = max(self.edge[n], 1.0 if j in open_ else carried[j] / given[j])
+                for entry, j in rows:
                     n = members[id(rank.block), entry]
-                    for j, v in given.items():
-                        push(self.c, part, first, j, -w * v / total, self.pushes[n], self.values[n])
+                    each[n] = each.get(n, 0.0) + level * parts[j]
+                    push(self.c, part, first, j, w * level * parts[j], self.pushes[n], self.values[n])
+                for n, more in each.items() if total > 0 else ():
+                    for _, j in rows:
+                        less = -w * more * given[j] / total
+                        push(self.c, part, first, j, less, self.pushes[n], self.values[n])
 
     # ---- the equations
 
@@ -706,6 +752,7 @@ class Rests:
         c = self.c
         views = [c.quantities(number) for number in range(len(c.corners))] if c.rests else [c.quantities(0)]
         self.slopes, c.still = [], [bool(h) for h in c.H]
+        self.same.clear()
         for u in self.unknowns:
             if u[0] == 'member':
                 self.slopes.append(Slope(key_of(c, u[3], views[0][0])))
@@ -729,6 +776,16 @@ class Rests:
                 found = q
             slope = Slope(found)
             self.slopes.append(slope)
+            for number, (_, compared) in enumerate(views if item.held.tied else ()):
+                for m, (q, *_) in enumerate(
+                    compared[item.slot]
+                ):  # another gap of the read can be this surface there
+                    if (
+                        q is not None
+                        and not q.holds
+                        and parallel(slope.at(c.cells.V), Slope(q).at(c.cells.V))
+                    ):
+                        self.same.add((item.slot, m, number))
             if any(i in c.output_place for i in slope.weights or slope.leaves):
                 raise NotCovered('a rest on a switch that reads a rate')
             if slope.weights is not None and len(slope.weights) == 1 and 0 not in slope.weights:
@@ -738,68 +795,40 @@ class Rests:
             ladder.instant = any(q is not None and any(i in c.output_place for i in leaves(q)) for q in keys)
 
     def rows(self, x):
-        """The motion of each surface, its size, and how the shares push it: the equations at these shares."""
+        """The motion of each surface, and how the shares push it. A rest has the motion of its gap, up from its lower
+        side; a member has that of its key, or its value where the ladder is `instant`. The size of a motion is that of
+        the terms that make it, here and as the shares move it: at the shares that hold a surface each term can be
+        zero."""
         c, V, n = self.c, self.c.cells.V, len(self.unknowns)
         if self.slopes is None:
             self.surfaces()
         d, gross = c.net(x)
-        F, size, matrix, uses = np.zeros(n), np.full(n, 1e-300), np.zeros((n, n)), {}
-        held = c.H
-
-        def use(row, i, w, sign=1.0):
-            """The row reads the leaf i with a weight."""
-            if i == 0:
-                F[row] += sign * w
-                size[row] += abs(w)
-            elif i in c.place:
-                k = c.place[i]
-                if not held[k]:
-                    F[row] += sign * w * d[k]
-                    size[row] += abs(w) * gross[k]
-                    uses.setdefault(k, []).append((row, sign * w))
-
-        rated, row = {}, 0
-        while row < n:
-            u, slope = self.unknowns[row], self.slopes[row]
-            if u[0] == 'rest':
-                if slope is None:
-                    k = u[1].stock
-                    F[row], size[row] = d[k], gross[k]
-                    uses.setdefault(k, []).append((row, 1.0))
-                else:
-                    for i, w in slope.at(V).items():
-                        use(row, i, w)
-                row += 1
+        F, size, matrix, uses, rated = np.zeros(n), np.zeros(n), np.zeros((n, n)), {}, {}
+        held = {k for k, h in enumerate(c.H) if h} - {rest.stock for rest in c.rests if rest.what == 'bound'}
+        for row, (u, slope) in enumerate(zip(self.unknowns, self.slopes)):
+            if slope is None:  # a bound: the levels within it are on its upper side
+                k = u[1].stock
+                way = -1.0 if u[1].held == 2 else 1.0
+                F[row], size[row] = way * d[k], gross[k]
+                uses.setdefault(k, []).append((row, way))
                 continue
-            _, ladder, block, _ = u
-            count = len(block.members)
-            matrix[row, row : row + count] = 1.0
-            F[row], size[row] = math.fsum(block.shares.values()) - 1.0, 1.0
-            weights = [s.at(V) for s in self.slopes[row : row + count]]
-            still = [m for m in range(count) if self.unmoved(row + m, weights[m], ladder)]
-            for m in range(1, count):
-                at = row + m
-                if (
-                    m in still and m != still[0]
-                ):  # nothing drives these two together: they share in proportion
-                    a, b = block.members[still[0]], block.members[m]
-                    one, other = self.asked(block, a), self.asked(block, b)
-                    F[at] = block.shares[b] * one - block.shares[a] * other
-                    size[at] = one + other
-                    matrix[at, row + still[0]], matrix[at, at] = -other, one
-                    continue
-                for w, sign, s in ((weights[m], 1.0, self.slopes[at]), (weights[0], -1.0, self.slopes[row])):
-                    if ladder.instant:
-                        v = s.value(V)
-                        F[at] += sign * v
-                        size[at] += abs(v)
-                        for i, z in w.items():
-                            if i in c.output_place:
-                                rated.setdefault(i, []).append((at, sign * z))
-                    else:
-                        for i, z in w.items():
-                            use(at, i, z, sign)
-            row += count
+            weights = slope.at(V)
+            if u[0] == 'member' and u[1].instant:
+                F[row] = slope.value(V)
+                size[row] = abs(F[row])
+                for i, w in weights.items():
+                    if i in c.output_place:
+                        rated.setdefault(i, []).append((row, w))
+                continue
+            for i, w in weights.items():
+                k = c.place.get(i)
+                if i == 0:
+                    F[row] += w
+                    size[row] += abs(w)
+                elif k is not None and k not in held:
+                    F[row] += w * d[k]
+                    size[row] += abs(w) * gross[k]
+                    uses.setdefault(k, []).append((row, w))
         for column, push in enumerate(self.pushes):
             for k, v in c.net_of(push).items():
                 for row, w in uses.get(k, ()):
@@ -807,114 +836,322 @@ class Rests:
             for i, v in self.values[column].items() if rated else ():
                 for row, w in rated.get(i, ()):
                     matrix[row, column] += w * v
-        return F, size, matrix
-
-    def unmoved(self, column, weights, ladder):
-        """Whether the share of a member does not move its own key."""
-        c = self.c
-        if ladder.instant:
-            return not any(self.values[column].get(i) and w for i, w in weights.items())
-        push = c.net_of(self.pushes[column])
-        return not any(
-            i in c.place and not c.H[c.place[i]] and push.get(c.place[i]) and w for i, w in weights.items()
-        )
-
-    def asked(self, block, member):
-        """What a member asks for at the ends that rank it."""
-        V = self.c.cells.V
-        return sum(
-            abs(V[made.requests[j]])
-            for n, rank in block.ranks
-            for made in [self.c.sets[n]]
-            for m, j in zip(rank.entries, rank.js)
-            if m == member
-        )
+        reach = np.abs(matrix)  # a share of a rest can change by one, and that of a member by itself
+        reach[:, len(c.rests) :] *= np.abs(self.now[len(c.rests) :])
+        return F, np.maximum(size, reach.max(axis=1, initial=0.0)) + 1e-300, matrix
 
     # ---- the solution
 
     def solve(self, instant):
-        """The rates with the shares that hold each surface, or None where a rate has no value or no shares do."""
-        c, shares = self.c, np.array(self.shares)
-        last, inside = None, self.curved
-        self.failed, self.moved, checked = None, None, not instant
+        """The rates with the shares that hold the surfaces, or None where a rate has no value or no shares are found.
+
+        **At an instant** each surface is held or left, in one problem: a share is between its ends and its surface does
+        not move, or it is at an end and the surface moves to that side, or not at all. So the keys of the members with
+        a share move alike, one that gets nothing is not slower, and one that has all that it can carry is not faster.
+        The rates are continuous in the shares, so there is an answer (`settled`). `moved` then names the rests that
+        the state leaves, and `parted` the members.
+
+        **In a step** nothing is left: the margins say where a share comes to its end."""
+        c, shares, last, halved, least = self.c, np.array(self.shares), None, 0, FEW
+        self.failed, self.moved, self.parted, self.loose = None, [], [], False
         for turn in range(TURNS):
             c.cells.run.count['mixes'] += 1
-            x = self.rates(shares.tolist(), turn == 0 or self.linked, instant)
+            if instant:
+                np.maximum(shares, least, out=shares, where=self.floor)
+            x = self.rates(shares, turn == 0 or self.linked or self.tied, instant)
             if x is None:
                 return None
             try:
-                F, size, matrix = self.rows(x)
+                motion = self.rows(x)
             except SimulationError:  # past the end of a formula, which shortens a step
                 if instant:
                     raise
                 return None
-            off = np.abs(F) / size
-            if not (off > CLOSED).any() or (turn > 3 and not (off > 100 * CLOSED).any()):
-                self.found = shares
-                if (
-                    not checked and self.stepped(matrix, F, size) is None
-                ):  # other shares hold the surfaces too
-                    return None
-                return x
-            if last is not None and not off.max() <= last[3]:
-                # The shares meet their surfaces by a curve that can be flat, as where a limit binds at most corners.
-                step, before, was, best = last
-                step = 0.5 * step
-                shares, last = shares - step, (step, before, was, best)
-                continue
+            if not all(np.isfinite(part).all() for part in motion):
+                self.failed = 'a rate has no value'
+                return None
             if last is not None and self.linked:  # what the matrix leaves out is in the last step (Broyden)
                 step, before, was, _ = last
-                matrix = was + np.outer(F - before - was @ step, step) / (step @ step)
-            step = self.stepped(matrix, F, size)
-            if step is None:
+                F, size, _ = motion
+                motion = F, size, was + np.outer(F - before - was @ step, step) / (step @ step)
+            if instant and self.eased(shares, *motion[:2]):
+                last = None
+                continue
+            system = System(self, shares, *motion, instant)
+            off = system.off
+            if not off > CLOSED or (turn > 3 and not off > 100 * CLOSED):
                 self.found = shares
-                return None
-            if inside:  # a sum of products can be zero outside the range of the shares too
-                part = self.within(shares, step)
-                inside = part > 0
-                step = part * step if inside else step
-            last = step, F, matrix, off.max()
+                if instant:
+                    self.settled(system, shares)
+                return x if self.failed is None else None
+            if off <= 10 * FEW or turn > WHOLE:
+                least = LAST
+            if last is not None and not off <= last[3] and halved < HALVES and (turn > WHOLE or not instant):
+                # The shares meet their surfaces by a curve that can be flat, as where a limit binds at most corners.
+                step, before, was, best = last
+                step, halved = 0.5 * step, halved + 1
+                shares, last = shares - step, (step, before, was, best)
+                continue
+            step = system.step()
+            last, halved = (step, motion[0], motion[2], off), 0
             shares = shares + step
-        self.failed = 'their shares have no solution'
-        self.found = shares
+        self.failed, self.found = 'no shares that hold it are found', shares
+        if instant:
+            # Members with traces of a share divide what is left where the first of them ask for nothing: only the
+            # ratio of the traces counts there. They are a rank of their own, after the others.
+            self.parted = [(m, 'back', False) for m in np.flatnonzero(shares <= 10 * FEW) if self.floor[m]]
+            self.speeds = {u[3]: v for u, v in zip(self.unknowns, system.F) if u[0] == 'member'}
         return None
 
-    def within(self, shares, step):
-        """The part of a step that leaves the share of each rest in its range."""
-        n = len(self.c.rests)
-        now, more = shares[:n], step[:n]
-        with np.errstate(divide='ignore', invalid='ignore'):
-            room = np.where(more > 0, (1.0 - now) / more, np.where(more < 0, -now / more, 1.0))
-        return float(min(1.0, room.min(initial=1.0)))
+    def eased(self, shares, F, size):
+        """Whether a member has a share past what it can carry though its key is not slower than the others: the share then
+        goes down to where it begins to matter."""
+        found = False
+        for block in self.blocks:
+            some = [m for m in block if self.edge[m] >= 1]
+            if not some:
+                continue
+            first = max(some, key=shares.__getitem__)
+            for m in block:
+                if 0 < self.edge[m] < 1 and F[m] >= F[first] - 100 * CLOSED * (size[m] + size[first]):
+                    shares[m] *= self.edge[m]
+                    found = True
+            shares[block] /= shares[block].sum()
+        return found
 
-    def stepped(self, matrix, F, size):
-        """The step of Newton, or None where the shares are not determined."""
-        if not np.isfinite(matrix).all() or not np.isfinite(F).all():
-            self.failed = 'a rate has no value'
+    def settled(self, system, shares):
+        """What the shares of an instant say: the surfaces that the state leaves; and whether other shares hold the
+        surfaces too, with other rates."""
+        self.moved, self.parted = system.left()
+        self.speeds = {u[3]: v for u, v in zip(self.unknowns, system.F) if u[0] == 'member'}
+        if system.unique():
+            return
+        rows = {}  # {a rate of a connection, or the value of a flow: how each share changes it}
+        for column in range(len(shares)):
+            for what, pushes in enumerate((self.pushes[column], self.values[column])):
+                for i, v in pushes.items():
+                    rows.setdefault((what, i), np.zeros(len(shares)))[column] = v
+        if rows and system.loose(np.array(list(rows.values()))):
+            self.failed, self.loose = 'other shares hold it too, with other rates', True
+            self.parted = [one for one in self.parted if not one[2]]
+
+
+class System:
+    """The surfaces at some shares as one problem of complements: unknowns u between 0 and a sum, and for each a motion
+    f(u) that is zero, or not below zero where u is 0, or not above where u is at its other end.
+
+    The share of a rest is an unknown for itself: f is the motion of its surface. The members of a block have one sum. The
+    member with the largest share gets what the others leave, and f of another is how much faster its key is. A member
+    that has all that it can carry at each corner is no unknown while its key is not faster (`whole`)."""
+
+    def __init__(self, ready, shares, F, size, matrix, instant):
+        self.ready, self.shares, self.instant = ready, shares, instant
+        n = len(ready.c.rests)
+        self.places, self.others, self.groups = list(range(n)), [-1] * n, [[k] for k in range(n)]
+        self.F, self.sizes = F, size
+        self.whole = {}  # {a member that has all it can carry: the member that gets what the others leave}
+        for block in ready.blocks:
+            some = [m for m in block if ready.edge[m] >= 1]
+            if not some:  # there is enough for all
+                self.whole.update(dict.fromkeys(block))
+                self.groups.append([])
+                continue
+            first = max(some, key=shares.__getitem__)
+            mine = []
+            for m in block:
+                if instant and ready.edge[m] < 1:
+                    self.whole[m] = first
+                elif m != first:
+                    mine.append(len(self.places))
+                    self.places.append(m)
+                    self.others.append(first)
+            self.groups.append(mine)
+        a, b = np.array(self.places, dtype=int), np.array(self.others, dtype=int)
+        self.f, self.size, rows, self.unit = F[a], size[a], matrix[a], np.ones(len(a))
+        if len(a) > n:
+            pair = b >= 0
+            self.f[pair] -= F[b[pair]]
+            self.size[pair] += size[b[pair]]
+            rows[pair] -= matrix[b[pair]]
+        self.J = rows[:, a]
+        if len(a) > n:
+            self.J[:, pair] -= rows[:, b[pair]]
+            # The unknowns of a block are parts of their sum, which can be almost nothing beside a member that has all.
+            for g in self.groups[n:]:
+                self.unit[g] = shares[a[g]].sum() + shares[b[g[0]]] if g else 1.0
+            self.J *= self.unit
+        self.a, self.b, self.u = a, b, shares[a] / self.unit
+        # A motion that no share changes, but for rounding, has no scale of its own.
+        top = np.abs(self.J).max(axis=1, initial=0.0)
+        self.J[top <= 1e-12 * self.size] = 0.0
+        self.top = np.where(top > 1e-12 * self.size, top, self.size)
+        off = self.f / self.size
+        if instant:
+            off = self.u - np.clip(self.u - off, 0.0, 1.0)
+        self.off = float(np.abs(off).max(initial=0.0))
+
+    def step(self):
+        """The change of the shares to the solution of the problem that is linear in them. The surfaces that are left, or
+        held, are first taken to be those of now; where that is no solution, the pivots find them (`complements`)."""
+        a, f, goal = self.J / self.top[:, None], self.f / self.top, self.u.copy()
+        if len(f) == len(self.shares) == 1 and a[0, 0] > 0:  # one rest
+            goal = goal - f / a[0]
+            return (np.clip(goal, 0.0, 1.0) if self.instant else goal) - self.u
+        free = np.ones(len(f), dtype=bool)
+        if self.instant:
+            ahead = self.u - self.f / self.size
+            free = (ahead > 0) & (ahead < 1)
+            goal[ahead <= 0], goal[ahead >= 1] = 0.0, 1.0
+        some = a[np.ix_(free, free)]
+        rest = f[free] + a[np.ix_(free, ~free)] @ (goal - self.u)[~free]
+        left, values, right = np.linalg.svd(some)
+        keep = values > values.max(initial=0.0) / (10 * SINGULAR)
+        goal[free] -= right.T[:, keep] @ ((left.T @ rest)[keep] / values[keep])
+        if self.instant:
+            after = f + a @ (
+                goal - self.u
+            )  # what is left of each motion, without those that go to their sides
+            after = np.where(
+                goal <= 0, np.minimum(after, 0.0), np.where(goal >= 1, np.maximum(after, 0.0), after)
+            )
+            if not (
+                (goal >= 0).all()
+                and all(goal[g].sum() <= 1 for g in self.groups)
+                and (np.abs(after) * self.top <= CLOSED * self.size).all()
+                and (not keep.all() or np.linalg.det(some) > 0)
+            ):
+                goal = self.complements(a, f - a @ self.u)
+        step = np.zeros(len(self.shares))
+        step[self.a] = change = (goal - self.u) * self.unit
+        pair = self.b >= 0
+        np.subtract.at(step, self.b[pair], change[pair])
+        return step
+
+    def complements(self, a, f):
+        """The unknowns u >= 0, with a sum of each group up to one, for which each f + a u is zero, or as `System`
+        says: with a multiplier v of each sum, `u >= 0` and `f + a u + v >= 0` have the product zero, and so have
+        `v >= 0` and `1 - sum u >= 0`. As u is bounded there is a solution, and the pivots of Lemke end at
+        one. Among several it finds one that small changes of the numbers keep."""
+        n, count = len(f), len(self.groups)
+        sums = np.zeros((count, n))
+        for row, g in enumerate(self.groups):
+            sums[row, g] = 1.0
+        M = np.block([[a, sums.T], [-sums, np.zeros((count, count))]])
+        z = lemke(M, np.r_[f, np.ones(count)], n)
+        if z is None:
+            raise SimulationError('the shares of a rest are not found', kind='sliding_undetermined')
+        return z[:n]
+
+    def left(self):
+        """([(a rest, whether the state goes to its upper side)], [(a member, the side on which it leaves, whether its
+        key moves as that of the others)])."""
+        n, near = len(self.ready.c.rests), 100 * CLOSED * self.size
+        moved = [
+            (k, bool(self.f[k] > 0))
+            for k in range(n)
+            if abs(self.f[k]) > near[k] and not CLOSED < self.u[k] < 1 - CLOSED
+        ]
+        parted = []
+        for m, first in self.whole.items():  # one that asks for nothing goes to where its key goes
+            behind = first is not None and not self.ready.edge[m] and self.F[m] > self.F[first]
+            alike = first is not None and abs(self.F[m] - self.F[first]) <= 100 * CLOSED * (
+                self.sizes[m] + self.sizes[first]
+            )
+            parted.append((m, 'back' if behind else 'front', alike))
+        for m in (m for block in self.ready.blocks for m in block if m not in self.whole):
+            k = self.places.index(m) if m in self.places else None
+            if k is not None and self.u[k] <= 100 * CLOSED:
+                parted.append((m, 'back', abs(self.f[k]) <= near[k]))
+            elif m not in self.ready.needy:  # it has just what it can carry
+                parted.append((m, 'front', True))
+        return moved, parted
+
+    def unique(self):
+        """Whether these are the only shares near by, as where each surface answers to its own share more than to the
+        others. The share of a member counts by itself: beside a small one the others change little."""
+        self.zero = np.flatnonzero(np.abs(self.f) <= 100 * CLOSED * self.size)
+        self.by = np.where(self.b >= 0, np.minimum(self.u, 1.0), 1.0)[self.zero]
+        a = self.J[np.ix_(self.zero, self.zero)] * self.by
+        a = self.K = a / np.maximum(np.abs(a).max(axis=1, initial=0.0), 1e-12 * self.size[self.zero])[:, None]
+        return not len(a) or np.linalg.eigvalsh(a + a.T)[0] > 1 / SINGULAR
+
+    def loose(self, rows):
+        """Whether the shares can change so that they are a solution still, but some rate is another one (`rows` gives how
+        each share changes each rate). A surface without motion can go on so, or take the side at which its share is."""
+        pair, some = self.b >= 0, rows[:, self.a] * self.unit
+        some[:, pair] -= rows[:, self.b[pair]] * self.unit[pair]
+        some = some[:, self.zero] * self.by
+        top = np.abs(some).max(axis=1, initial=0.0)
+        kept = top > 1e-12 * np.abs(rows).max(
+            axis=1
+        )  # else it is the rounding of a rate that no share changes
+        some = some[kept] / top[kept, None]
+        u = self.u[self.zero]
+        ends = np.flatnonzero((u <= CLOSED) | (u >= 1 - CLOSED))
+        inside = np.setdiff1d(np.arange(len(u)), ends)
+        if len(ends) > ENDS:
+            raise NotCovered(f'more than {ENDS} surfaces without motion at the ends of their shares')
+        for count in range(len(ends) + 1):
+            for more in itertools.combinations(ends.tolist(), count):
+                here = np.array(sorted([*inside, *more]), dtype=int)
+                if len(here) and self.changes(here, ends, u, some):
+                    return True
+        return False
+
+    def changes(self, here, ends, u, rows):
+        """Whether the shares `here` can change with no motion of their surfaces, and with another rate."""
+        J, rows = self.K[:, here], rows[:, here]
+        _, values, right = np.linalg.svd(J[here])
+        free = right[values <= values[0] / (10 * SINGULAR)].T
+        change = rows @ free
+        change = change[(np.abs(change) > 1 / SINGULAR).any(axis=1)]
+        if not change.size:
+            return False
+        way = np.where(u <= CLOSED, -1.0, 1.0)  # to its end: no share goes past it, and none there moves back
+        past = [way[k] * free[n] for n, k in enumerate(here) if k in ends]
+        past += [way[k] * (J[k] @ free) for k in ends if k not in here]
+        _, sizes, ways = np.linalg.svd(
+            change / np.abs(change).max(axis=1, keepdims=True), full_matrices=False
+        )
+        limits = (np.array(past), np.zeros(len(past))) if past else (None, None)
+        for goal in ways[sizes > sizes[0] / SINGULAR]:
+            for sign in (1.0, -1.0):
+                found = linprog(sign * goal, *limits, bounds=(-1.0, 1.0))
+                if found.status or found.fun < -1 / SINGULAR:
+                    return True
+        return False
+
+
+def lemke(M, q, count):
+    """z >= 0 with w = M z + q >= 0 and z w = 0, by the pivots of Lemke; None where they end on a ray. Of equal
+    ratios the rows of the start decide, one after the other, so the pivots never come round again. The path starts far out
+    in the first `count` rows, for which the others are the bounds."""
+    n = len(q)
+    if (q >= 0).all():
+        return np.zeros(n)
+    table = np.hstack([q[:, None], np.eye(n), -M, -np.ones((n, 1))])
+    table[count:, -1] = 0.0
+    basis, entering = list(range(1, n + 1)), 2 * n + 1
+    row = min(range(count), key=lambda r: tuple(table[r, : n + 1]))
+    while True:
+        table[row] /= table[row, entering]
+        others = np.arange(n) != row
+        table[others] -= np.outer(table[others, entering], table[row])
+        basis[row], out = entering, basis[row]
+        if out == 2 * n + 1:
+            z = np.zeros(2 * n + 2)
+            z[basis] = table[:, 0]
+            return np.maximum(z[n + 1 : 2 * n + 1], 0.0)
+        entering = out + n if out <= n else out - n
+        column = table[:, entering]
+        rows = np.flatnonzero(column > 1e-11)
+        if not len(rows):
             return None
-        top = np.abs(matrix).max(axis=1)  # a surface has a unit of its own, and a share has none
-        if (top <= 1e-12 * size).any():
-            self.failed = 'no share moves one of the surfaces'
-            n = int(np.argmax(np.where(top <= 1e-12 * size, np.abs(F) / size, 0.0)))
-            if n < len(self.c.rests) and abs(F[n]) > CLOSED * size[n]:
-                self.moved = [(n, F[n] > 0)]
-            return None
-        own = matrix.diagonal()
-        if (
-            np.count_nonzero(matrix) == np.count_nonzero(own) == len(F)
-        ):  # each share moves its own surface alone
-            return -F / own
-        a = matrix / top[:, None]
-        condition = np.linalg.cond(a)
-        if not condition <= SINGULAR * 10:
-            self.failed = f'the condition number of the matrix of their shares is {condition:.3g}'
-            # No share moves this sum of the surfaces. Where it moves, no shares hold them, and they are left together.
-            whole = np.linalg.svd(a)[0][:, -1]
-            drift, some = whole @ (F / top), np.flatnonzero(np.abs(whole) > 1 / SINGULAR)
-            if abs(drift) > 100 * CLOSED * (np.abs(whole) @ (size / top)) and some[-1] < len(self.c.rests):
-                self.moved = [(int(n), whole[n] * drift > 0) for n in some]
-            return None
-        return np.linalg.solve(a, -F / top)
+        ratios = table[rows, : n + 1] / column[rows, None]
+        low = ratios[:, 0].min()
+        near = [k for k in range(len(rows)) if ratios[k, 0] <= low + 1e-12 * (1 + abs(low))]
+        extra = [k for k in near if basis[rows[k]] == 2 * n + 1]
+        row = rows[extra[0] if extra else min(near, key=lambda k: tuple(ratios[k]))]
 
 
 def leaves(q):

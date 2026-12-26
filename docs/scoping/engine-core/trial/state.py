@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from functools import partial
+from types import SimpleNamespace
 
 import numpy as np
 from scipy.integrate import DOP853, Radau
@@ -23,12 +25,15 @@ from scipy.integrate._ivp.base import ConstantDenseOutput
 from scipy.integrate._ivp.radau import RadauDenseOutput
 from scipy.integrate._ivp.rk import Dop853DenseOutput
 
+from napkin.engine.timeline.checkpoints import Breaks as Checks
+from napkin.engine.timeline.plan import name_of
+from napkin.engine.timeline.run import Run as Engine
 from napkin.engine.timeline.saved import KINDS
 from napkin.program.canonical import decode, value_bytes
 from napkin.program.checkpoint import CheckpointError, Stop
 from napkin.program.record import Key
 
-from . import jets
+from . import NotCovered, jets
 from .emit import MISSING, Held
 from .pools import summed
 
@@ -170,17 +175,23 @@ class Breaks:
     def edit(self, stop, edit):
         """A person gives a stored value another value."""
         run, cells = self.run, self.run.cells
-        name, v, scale = edit.target, edit.value, 1.0
-        if isinstance(name, Key):
-            name = '.'.join((name.owner, *name.steps) if name.owner else name.steps)
-            unit = run.plan.values[name].unit if name in run.plan.values else ''
-            scale = float(run.plan.units.scale(unit)) if unit else 1.0
+        name = name_of(edit.target) if isinstance(edit.target, Key) else edit.target
         i = next((i for i, found in enumerate(cells.names) if found == name), None)
         if i is None or i in cells.cell or i in cells.rates:
             raise CheckpointError(f'{name}: an edit changes a stored value')
-        if not isinstance(v, (bool, str)):
-            v = float(v) * scale
+        if name not in run.plan.values:
+            raise NotCovered('an edit of a value of an occurrence that the run made')
         old = cells.pull(i)
+        # The rules of today's engine for an edit, over what they read of a run.
+        there = SimpleNamespace(
+            plan=run.plan,
+            present=lambda _: old,
+            bounds={name: cells.bounds[i]},
+            stock_state=SimpleNamespace(bounds=lambda _: cells.bounds[i]),
+            occurrences=SimpleNamespace(frozen=lambda _: None),  # `Checkpoint.edit` refuses these
+        )
+        there.range_endpoint = partial(Engine.range_endpoint, there)
+        _, v = Checks.checked(SimpleNamespace(run=there), edit)
         cells.put(i, v)
         new = cells.V[i]
         details = ('breakpoint', stop.breakpoint.at), ('target', name), ('old', old), ('new', new)
@@ -211,6 +222,7 @@ PARTS = {
 AGAIN = {
     'Component': {
         'guards': None,
+        'came': None,
         'loud': None,
         'reached': None,
         'found': None,
@@ -224,6 +236,8 @@ AGAIN = {
         'shown': None,
         'reaching': None,
         'legged': None,
+        'carried': None,
+        'served': None,
         'columns': None,
         'gapped': None,
         'gapping': None,
@@ -237,6 +251,7 @@ AGAIN = {
     },
     'Arm': {'arrays': None, 'last': None},
     'FlowSet': {'state': lambda: (0, None)},
+    'LocalSet': {'state': lambda: (0, None), 'parts': dict},
     'Sharing': {'plans': dict, 'islands': dict, 'proofs': dict, 'units': dict, 'network': None, 'last': None},
     'Watch': {'checks': None},
     'DecidedSet': {'layouts': dict, 'walks': list, 'follows': None, 'last': None, 'margin': None},
@@ -254,10 +269,10 @@ def classes():
     from . import allocate, arms, cells, component, decide, flows, lines, moment, pools, rests, watch
 
     found = (
-        cells.Member, cells.Group, cells.Asked, cells.Fold, cells.HeldGroup, cells.HeldFold, cells.HeldTable, cells.HeldRace, flows.Connection,
+        cells.Member, cells.Group, cells.Asked, cells.Fold, cells.Choiceless, cells.HeldFold, cells.HeldTable, cells.HeldRace, flows.Connection,
         flows.Flow, flows.FlowSet, flows.Item, lines.Lines, component.Component, allocate.Sharing,
         allocate.Web, allocate.Unit, allocate.Members, arms.Arm,
-        moment.Occurrence, moment.Phase, watch.Watch, decide.Decision, decide.DecidedSet, decide.Active,
+        moment.Occurrence, moment.Phase, watch.Watch, decide.Decision, decide.DecidedSet, decide.LocalSet, decide.Active,
         allocate.Rank, pools.Pool, rests.Rest, rests.Block, rests.Ladder,
     )  # fmt: skip
     return {kind.__name__: kind for kind in found}

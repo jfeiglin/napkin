@@ -156,7 +156,10 @@ def record(made, pause=None):
         method=made.configuration.method,
         numerics=made.configuration.numerics,
     )
-    return requested(Record(manifest, tuple(histories), tuple(trace), failure), plan.program)
+    found = requested(Record(manifest, tuple(histories), tuple(trace), failure), plan.program)
+    if sum(len(history.pieces) for history in found.histories) > request.pieces:
+        raise NotCovered('a record past its budget of pieces')
+    return found
 
 
 def piece(row):

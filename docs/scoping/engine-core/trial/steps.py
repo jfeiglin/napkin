@@ -1,8 +1,9 @@
 """The steps of a component: the start of a mode, the arms that hold in it, the solver, and the polynomials of a
 step.
 
-A step is a part of one step of the solver. Its levels are those of the solver, and its rates are read at eight
-times (`sample`). `holds.py` says up to where it is right. There the step ends, and where that is a change of the mode
+A step is a part of one step of the solver. Its levels are those of the solver, and its rates are read at nine
+times (`sample`): eight give the polynomials, and the last says how far they are from the rates. `holds.py` says up to
+where the step is right. There it ends, and where that is a change of the mode
 the component decides again (`settle.py`)."""
 
 from __future__ import annotations
@@ -14,18 +15,21 @@ from scipy.integrate import DOP853, Radau
 from scipy.integrate._ivp.base import ConstantDenseOutput
 
 from napkin.engine.failures import SimulationError
+from napkin.engine.numerics import STALLED_STEPS
 
 from . import NotCovered, jets
 from .allocate import LEGS, ROUTE, Unproved
 from .arms import Arm
 from .emit import FAULTS
-from .holds import AGAIN, APART, BENT, ROUGH
+from .holds import AGAIN, APART, BENT, ROUGH, SHORTEST
 from .jets import INF
 from .lines import Lines
 from .margins import Margins
 
 LATER = 1e-11, 1e-9, 1e-8  # of the size of a time: how far after a time its arm is read, the last a crossing
 STIFF_EACH = 20  # steps between two looks at the stiffness
+BEARS = 4.5  # a step of DOP853 that its stability holds is between this and 6.4, its limit, over the largest growth
+HELD = 3  # looks in a row
 PARTS = 12  # the times in a row that a step is cut for the polynomials of its rates
 
 
@@ -52,9 +56,11 @@ class Stepping:
             d = self.lead(t, y, d)
         self.arms(t, y, d)
         if self.moves:
-            self.line = self.sol = None
+            self.line = None
             self.hold(y)
-            horizon = self.numerics.horizon
+            if going and self.pursued(t, y):
+                return
+            horizon, self.sol = self.numerics.horizon, None
             reach = [
                 (low - v) / r if r < 0 else (high - v) / r
                 for v, r, low, high in zip(y, d, self.low, self.high)
@@ -64,7 +70,24 @@ class Stepping:
             self.solver = self.integrator(t, y or [0.0], max(first, 1e-6))
         else:
             rates = {i: self.cells.V[i] for i in self.outputs}
-            self.solver, self.line = None, Lines(t, y, d, rates, self.low, self.high)
+            self.solver, self.sol, self.line = None, None, Lines(t, y, d, rates, self)
+
+    def pursued(self, t, y):
+        """Whether the last step of the solver, which goes on past t, is right in the new mode too. A flow that takes over
+        from another one at its switch can leave each net rate as it was. Then the solver needs no new start: the rest of
+        its step is a step like any other, which `refused` compares with the integral of its rates. First the rates at
+        its end say whether that is worth a look."""
+        m, sol = self.solver, self.sol
+        if sol is None or not t < sol.t or sol.t != m.t or (self.stocks and y != sol(t).tolist()):
+            return False
+        there, n = self.field(m.t, m.y), self.numerics
+        if self.stocks:  # a level that is held does not move at all
+            bears = np.where(self.still, 0.0, n.atol_factor * self.scale + n.rtol * np.abs(m.y))
+            if not (np.abs(there - m.f) * (m.t - t) <= bears).all():
+                return False
+        self.cells.run.count['pursued'] += 1
+        m.f, self.reach = there, sol.t
+        return True
 
     def arms(self, t, y, d):
         """What each set holds during the steps from t, at each corner of the rests that it reads: its rates, where its
@@ -72,8 +95,9 @@ class Stepping:
 
         At t itself two things can set the same rate, as where one takes over from the other. So the arm is the one
         a little later on the present motion. A tie that this does not resolve is a slow one: the arm ends when it
-        is past its edge, and the next one is right."""
-        self.unproved, curved, unproved = None, [], None
+        is past its edge, and the next one is right. Where the rule has no answer at any of these times, the run ends
+        there: the state at t can be the only one because a stock that leaves its bound was still on it."""
+        self.unproved, curved, unproved, refusal = None, [], None, None
         bending, V = {*map(id, self.bending)}, self.cells.V
         for made in self.sets:
             made.held, made.asked = {}, None
@@ -99,6 +123,7 @@ class Stepping:
         self.show(0)
         for later in (*(n * (1 + t) for n in LATER), 0.0) if curved else ():
             if self.directed('keep', t + later, [v + later * r for v, r in zip(y, d)]) is None:
+                refusal = refusal or self.refusal
                 continue
             try:
                 for made, n in curved:
@@ -112,10 +137,10 @@ class Stepping:
                 self.show(0)
             if self.evaluate(t, y) is None:
                 continue
-            if all(made.held[n].holds(made.held[n].last, 1e-7) for made, n in curved):
+            if all(made.held[n].holds(made.held[n].last, 1e-7, max(made.bands)) for made, n in curved):
                 break
         if any(n not in made.held for made, n in curved):
-            raise unproved or NotCovered(Unproved.what)
+            raise unproved or refusal or NotCovered(Unproved.what)
 
     def corners_of(self, made):
         """(the number of a corner, (the rate of each connection or None, the value of each flow)) of each corner of the
@@ -183,8 +208,11 @@ class Stepping:
             if self.reach == self.sol.t:  # a rate has no value inside a step whose ends have one
                 self.reach = 0.5 * (self.start + self.reach)
             y = self.sol(self.start) if self.start > self.sol.t_old else self.solver.y_old
-            if found is APART and self.start == self.sol.t_old:
-                self.stiffen(self.sol.t - self.start)
+            if self.sol.t - self.start <= SHORTEST * (1 + self.start):  # no shorter one says more
+                self.end_of_field(self.start, y.tolist())
+                return
+            if found is APART:
+                self.stiffen(refused=True)
             self.solver = self.integrator(self.start, y, self.reach - self.start)
             self.reach = self.end = self.start
         self.ended, self.end = None, self.full
@@ -192,10 +220,14 @@ class Stepping:
         if self.loud:
             np.maximum.at(self.crests, self.louds, np.abs(self.heard).max(axis=0))
         if found is not None:
-            self.short = self.short + 1 if found - self.start < self.numerics.crossing else 0
             self.end, self.pending = found, True
-            if self.short > 1000:
-                raise SimulationError(f'the rates switch without end at {found}', kind='chattering')
+        self.short = self.short + 1 if self.end - self.start < self.numerics.crossing else 0
+        if self.short == STALLED_STEPS:
+            raise SimulationError(
+                f'{STALLED_STEPS} steps in a row at {self.end} are each shorter than the crossing tolerance: the rates '
+                'switch without end, or one of them has no end',
+                kind='chattering',
+            )
 
     def end_of_field(self, t, y):
         """The solver has no step from t: a rate has no value past it, or no step is short enough. Where a branch
@@ -214,7 +246,7 @@ class Stepping:
             if guard.what == 'side':
                 gap, width = gaps.get(guard.key, (None, 0.0))
                 if gap is not None and abs(gap) <= width:
-                    self.turned += (guard.key,)
+                    self.meet_sides([guard])
         self.start = self.end = self.full = self.reach = t
         self.sol = ConstantDenseOutput(t, t, np.array(y, dtype=float))
         self.levels, self.pending = None, True
@@ -224,13 +256,15 @@ class Stepping:
         rate has no value at a read. They are those of a shorter part of the step where they are not near the
         rates, or where the ends of the margins are not clear or one lies in the first half: this changes no level."""
         length = self.full - self.start
-        if length <= 1e-13 * (1 + self.full):
+        if length <= SHORTEST * (1 + self.full):
             cuts = 0
         self.margins = Margins(self.holders())
         values, heard, nets = [], [], []
         self.legged = np.zeros(len(self.shown) + 1)  # the largest sizes in the step of the requests of legs
+        self.served = np.ones(len(self.loud))  # the largest part of each setting that its flows carry
+        carried = []  # the rate of each connection
         V = self.cells.V
-        for part in jets.READS:
+        for part in jets.TIMES:
             t = float(self.start + part * length)
             x = self.evaluate(t, self.sol(t).tolist())
             if x is None:
@@ -245,25 +279,32 @@ class Stepping:
                 np.maximum(
                     self.legged[:-1], [abs(one.get(i, V[i])) for i in self.shown], out=self.legged[:-1]
                 )
+            carried.append(x)
             self.moved = self.net(x)
             self.margins.read()
             if self.moves and cuts > 1 and part < 0.5 and self.margins.passed():
                 self.full = t
                 return self.sample(cuts - 1)
             nets.append([0.0 if h else v for h, v in zip(self.still, self.moved[0])])
-        values = np.array(values, dtype=float)
+        values, asks = np.array(values, dtype=float), np.array(heard, dtype=float).reshape(len(heard), -1)
+        ks, js = self.carried
+        if len(ks):
+            most, asked = np.array(carried)[:, js], np.abs(asks[:, ks])
+            self.served[ks] = 0.0
+            part = np.divide(most, asked, out=np.ones_like(asked), where=most < asked)
+            np.maximum.at(self.served, ks, part.max(axis=0))
         clear = self.margins.clear()
-        if self.moves and cuts > 1 and (not clear or (np.abs(jets.LAST @ values) > self.near(values)).any()):
+        if self.moves and cuts > 1 and (not clear or (jets.missed(values) > self.near(values)).any()):
             self.full = self.start + 0.5 * length
             return self.sample(cuts - 1)
-        self.values, self.heard = jets.fitted(values), np.array(heard, dtype=float).reshape(len(values), -1)
+        self.values, self.heard = jets.fitted(values), asks
         self.levels = np.zeros((jets.DEGREE + 1, 0))
         if self.stocks:
             t, whole = self.sol.t_old, self.sol.t - self.sol.t_old
             self.levels = jets.dense(self.sol)
             if self.start > t or self.full < self.sol.t:
                 self.levels = jets.restricted(self.levels, (self.start - t) / whole, (self.full - t) / whole)
-        self.nets = jets.fitted(np.array(nets, dtype=float).reshape(len(jets.READS), -1))
+        self.nets = jets.fitted(np.array(nets, dtype=float).reshape(len(jets.TIMES), -1))
         return True
 
     def gaps_now(self):
@@ -293,24 +334,28 @@ class Stepping:
         bands = np.concatenate((self.bands, np.zeros(more)))
         return np.maximum(ROUGH * np.maximum(np.abs(values).max(axis=0, initial=0.0), tops), bands)
 
-    def stiffen(self, refused=None):
-        """Change to Radau where the stability of DOP853 holds its steps: the step times the largest growth of the
-        rates (three turns of the power iteration) is past what DOP853 bears. A step whose levels do not move by the
-        integral of its rates is `refused`: it is a stiff one where that product is past one, as the rates then make
-        the error of the levels larger, and no shorter step ends this."""
-        self.tried += 1
+    def stiffen(self, refused=False):
+        """Change to Radau where the stability of DOP853 holds its steps: `HELD` looks in a row find the step times the
+        largest growth of the rates (three turns of the power iteration) past what DOP853 bears. One long step alone
+        says nothing. It looks after `STIFF_EACH` steps, and at each one that is `refused`, as its levels do not move by
+        the integral of its rates: in a stiff set the steps between two of these can be short."""
         m = self.solver
-        if self.stiff or m.t_old is None or not self.stocks or (self.tried < STIFF_EACH and refused is None):
+        if self.stiff or m.t_old is None or not self.stocks:
             return
-        self.tried = 0
+        self.tried = 0 if refused else self.tried + 1
+        if self.tried < STIFF_EACH and not refused:
+            return
         v = np.random.default_rng(0).standard_normal(len(m.y))
         growth = 0.0
         for _ in range(3):
             v = 1e-7 * v / (np.linalg.norm(v) + 1e-300)
             w = (self.field(m.t, m.y + v * self.scale) - m.f) / self.scale
             growth, v = np.linalg.norm(w) / 1e-7, w
-        if (refused or m.t - m.t_old) * growth > 3:
+        if not BEARS < (m.t - m.t_old) * growth < INF:  # also where the rates have no value
+            self.tried = self.held = 0
+            return
+        self.held += 1
+        if self.held == HELD:
             self.cells.run.count['stiff'] += 1
             self.stiff = True
-            if refused is None:
-                self.solver = self.integrator(m.t, m.y, m.h_abs)
+            self.solver = self.integrator(m.t, m.y, m.h_abs)

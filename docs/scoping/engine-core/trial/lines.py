@@ -30,10 +30,11 @@ class Lines:
     """The levels of a component while its rates hold: of each stock the time `since` which it goes on its present
     line, its level `y` then, its net rate `d`, and the time `until` which it can go on to the bound `edge`. `ends`
     orders these times; one of a line that is no more does not count. `rates` gives the rate of each flow by its slot.
-    The log does not have the lines `new` yet, nor the rates `turned`."""
+    The log does not have the lines `new` yet, nor the rates `turned`. The bounds are those of the `component`, which a
+    pool can change."""
 
-    def __init__(self, t, y, d, rates, low, high):
-        self.rates, self.low, self.high = rates, low, high
+    def __init__(self, t, y, d, rates, component):
+        self.rates, self.component = rates, component
         self.since, self.y, self.d, self.until = [t] * len(y), list(y), list(d), [INF] * len(y)
         self.edge = [INF] * len(y)
         self.ends, self.new, self.turned = [], {}, dict.fromkeys(rates)
@@ -49,7 +50,7 @@ class Lines:
     def turn(self, k, t, y, d):
         """Stock k goes on another line from t on."""
         self.since[k], self.y[k], self.d[k], self.until[k], self.new[k] = t, y, d, INF, None
-        edge = self.low[k] if d < 0 else self.high[k] if d > 0 else INF
+        edge = self.component.low[k] if d < 0 else self.component.high[k] if d > 0 else INF
         self.edge[k] = edge
         if abs(edge) < INF:
             self.until[k] = max(t + (edge - y) / d, math.nextafter(t, INF))

@@ -423,6 +423,15 @@ class Group:
         rows = [(self.row(V, member), number) for number, member in self.loose(V)]
         return sorted([*self.order, *rows])
 
+    def equals(self, rows, k):
+        """The first and the last place of the keys that are equal to that at a place of `ordered`."""
+        side, low, high = self.rule.cells.tools.side, k, k
+        while low and side(rows[low - 1][0], rows[low][0], 0.0) == 0:
+            low -= 1
+        while high + 1 < len(rows) and side(rows[high][0], rows[high + 1][0], 0.0) == 0:
+            high += 1
+        return low, high
+
     def loose(self, V):
         """(number, member) of the members that are apart and that the tests keep."""
         members = self.members
@@ -438,11 +447,13 @@ class Group:
         return None if best < 0 else (best, self.members[best])
 
     def kept(self, V):
-        """(number, member) of all the members that the tests keep, in the order of their creation."""
+        """(number, member) of all the members that the tests keep, in the order of their creation. It reads no value of
+        a member, so the index can wait for one that is not known yet: the tests of what changed are asked again."""
+        changed, apart, rows = self.changed, self.apart, self.rows
         return [
             (n, m)
             for n, m in self.members.items()
-            if n in self.rows or (n in self.apart and self.keeps(V, m))
+            if (self.keeps(V, m) if n in changed or n in apart else n in rows)
         ]
 
     # ---- as a definition
@@ -483,7 +494,7 @@ class Group:
         return V[self.slot] + 1
 
     def held(self, moves, banded=False):
-        return HeldGroup()
+        return Choiceless()
 
 
 def summed(parts, x):
@@ -499,10 +510,14 @@ def summed(parts, x):
     return [*found, x] if x else found
 
 
-class HeldGroup:
-    """The members of a collection of which a value moves: each read looks at the members itself (`HeldFold`)."""
+class Choiceless:
+    """How a step holds a definition that has no choice of its own: what `emit.Held` says of its choices, for none. It
+    is that of the members of a collection of which a value moves: each read looks at the members itself (`HeldFold`)."""
 
-    count, text, tied = 0, None, False
+    count, text, tied, widths, ways = 0, None, False, (), None
+
+    def counting(self, V, b, S, c):
+        """See `emit.Held.counting`. Its value rises with each of its reads (None)."""
 
     def meets(self, j):
         return False
@@ -511,7 +526,7 @@ class HeldGroup:
         return 0.0
 
     def many(self, V, b, S, c):
-        return 0
+        return self.value(V, b, S, c)
 
     def start(self, V, b, S, c):
         pass
@@ -618,11 +633,11 @@ class Fold:
             k = bisect_right(rows, x, key=first)
             while k < len(rows) and side(x, rows[k][0], 0.0) >= 0:
                 k += 1
-            while (
-                k > 1 and side(rows[k - 2][0], rows[k - 1][0], 0.0) == 0 and rows[k - 2][1] > rows[k - 1][1]
-            ):
-                k -= 1
-            best = (rows[k - 1][1], group.members[rows[k - 1][1]]) if k else None
+            best = None
+            if k:
+                low, high = group.equals(rows, k - 1)
+                newest = max(number for _, number in rows[low : high + 1])
+                best = newest, group.members[newest]
         if best is None:
             raise NoValue('no member at or below the key')
         return best
@@ -643,19 +658,9 @@ class Fold:
         return HeldRace(self) if race else HeldTable(self)
 
 
-class HeldFold:
+class HeldFold(Choiceless):
     """A read of a collection while its values move: a sum is affine, an extreme has a jet, and a yes/no or a count
     changes only as its members do."""
-
-    count, text, tied = 0, None, False
-
-    def meets(self, j):
-        """See `emit.Held.meets`."""
-        return False
-
-    def loose(self, V, b, S, c, j):
-        """See `emit.Held.loose`."""
-        return 0.0
 
     def level(self, V, b, S, c, j):
         """See `emit.Held.level`."""
@@ -673,9 +678,6 @@ class HeldFold:
 
     def __init__(self, fold):
         self.fold, self.slots, self.seen = fold, (), None
-
-    def start(self, V, b, S, c):
-        """The choices that hold at a state, where the state alone decides them."""
 
     def rests(self, j, k):
         """See `emit.Held.rests`: the key above one place is the key of the next."""
@@ -703,12 +705,6 @@ class HeldFold:
                 return min(got) if op == 'min' else max(got)
         return fold.value(V, b)
 
-    def gaps(self, V, b, S, c):
-        return []
-
-    def side_of(self, S, c):
-        return ()
-
     def outputs(self, sums, V, b, S, c, slots):
         """(the quantity of the value, what each choice compares): see `emit.Held.outputs`."""
         op, fold = self.fold.rule.op, self.fold
@@ -718,9 +714,7 @@ class HeldFold:
             best = fold.group.newest(V)
             return self.read(sums, V, best[1].slot) if best else None, []
         mine = self.moved(V)
-        if op == 'count':
-            if any(slot is not None and fold.rule.cells.moving[slot] for slot in mine):
-                raise NotCovered('a count of yes/no values that move')
+        if op == 'count':  # it holds while the sides under its members do
             return Quantity({}, float(fold.value(V, b))), []
         parts = [self.read(sums, V, slot) for slot in mine]
         if op == 'sum':
@@ -745,36 +739,55 @@ class HeldFold:
 
 
 class HeldTable(HeldFold):
-    """A keyed read whose keys hold: `S[c]` is the place, in the order of the keys, of the member in force. The key
-    that the read asks stays at or above its key, and below the next."""
+    """A keyed read whose keys hold: `S[c]` is the place, in the order of the keys, of the key in force: the last of
+    those that are equal, of which the member created last is read. The key that the read asks stays at or above
+    this key, and below the next."""
 
     count, tied = 2, True  # its two gaps; `tied`: an equal key counts as passed
 
     def start(self, V, b, S, c):
-        S[c] = bisect_right(self.fold.group.ordered(V), self.fold.asked.value(V, b), key=first) - 1
+        rows = self.fold.group.ordered(V)
+        k = bisect_right(rows, self.fold.asked.value(V, b), key=first) - 1
+        S[c] = k if k < 0 else self.fold.group.equals(rows, k)[1]
+
+    def around(self, rows, k):
+        """The places of the key in force and of the next one, None for one that is not there."""
+        here = self.fold.group.equals(rows, k)[0] if k >= 0 else None
+        return here, k + 1 if k + 1 < len(rows) else None
 
     def value(self, V, b, S, c):
         if S[c] < 0:
             raise NoValue('no member at or below the key')
-        return V[self.fold.group.members[self.fold.group.ordered(V)[S[c]][1]].slot]
+        return V[self.member(self.fold.group.ordered(V), S[c]).slot]
+
+    def member(self, rows, k):
+        """The member created last of those with the key at a place."""
+        group = self.fold.group
+        return group.members[max(number for _, number in rows[group.equals(rows, k)[0] : k + 1])]
 
     def gaps(self, V, b, S, c):
-        rows, k = self.fold.group.ordered(V), S[c]
+        rows = self.fold.group.ordered(V)
         x = self.fold.asked.value(V, b)
-        return [x - rows[k][0] if k >= 0 else None, x - rows[k + 1][0] if k + 1 < len(rows) else None]
+        return [None if k is None else x - rows[k][0] for k in self.around(rows, S[c])]
 
     def side_of(self, S, c):
         return 1, -1
 
     def turn(self, S, c, j, side):
-        S[c] += -1 if j == 0 else 1
+        group = self.fold.group  # its keys hold, so all are in the index
+        if j == 0:
+            S[c] = group.equals(group.order, S[c])[0] - 1
+        else:
+            S[c] = group.equals(group.order, S[c] + 1)[1]
 
     def sides_at(self, place, seen):
         """See `emit.Held.sides_at`: the asked key rests on the key between two places."""
-        low = min(value for _, value in seen)
-        if {value for _, value in seen} != {low, low + 1}:
+        group, places = self.fold.group, {value for _, value in seen}
+        low = min(places)
+        high = group.equals(group.order, low + 1)[1] if low + 1 < len(group.order) else None
+        if places != {low, high}:
             raise NotCovered('a rest of a keyed read on more than two members')
-        return 1, place, low, low + 1
+        return 1, place, low, high
 
     widths = (0.0, 0.0)
 
@@ -787,13 +800,13 @@ class HeldTable(HeldFold):
         held = asked.held(moves)
         x, _ = held.outputs(sums, V, b, S, c, [r for r, m in zip(reads, moves) if m])
         gaps = []
-        for place in (k, k + 1):
-            if x is None or not 0 <= place < len(rows):
+        for place in self.around(rows, k):
+            if x is None or place is None:
                 gaps.append((None,))
             else:
                 key = Quantity({}, rows[place][0])
                 gaps.append((add([x, key], [1.0, -1.0]), x, key))
-        return self.read(sums, V, fold.group.members[rows[k][1]].slot) if k >= 0 else None, gaps
+        return self.read(sums, V, self.member(rows, k).slot) if k >= 0 else None, gaps
 
 
 class HeldRace(HeldFold):

@@ -10,7 +10,7 @@ from __future__ import annotations
 from napkin.core.union_find import UnionFind
 from napkin.engine.timeline.network import _cycles as cycles
 
-from . import NotCovered
+from . import Mutual
 from .allocate import LEGS
 from .cells import Linked
 from .component import Component
@@ -433,7 +433,7 @@ class Network:
         groups = {}
         for block in cycles(len(sets), after):
             if len(block) > 1:
-                raise NotCovered('rates of sets that read each other')
+                raise Mutual
             groups.setdefault(together.find(block[0]), []).append(sets[block[0]])
         made = []
         for mine in sorted(groups.values(), key=lambda group: min(f[0].number for f in group)):

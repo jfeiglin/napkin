@@ -21,7 +21,9 @@ from napkin.core import expr as X
 from napkin.core.comparisons import collapsed_interval
 from napkin.core.evaluation import value as folded
 from napkin.engine.failures import SimulationError
+from napkin.engine.numerics import SUM_ROUNDOFF
 from napkin.engine.solve import FLOW, INTERNAL, OTHER, Problem
+from napkin.engine.solve.scaled import row_max
 from napkin.engine.timeline import network as engine
 
 from . import NotCovered
@@ -30,6 +32,8 @@ from .cells import HUGE, Fold, Formula, Linked
 from .emit import FAULTS, MISSING, NoValue
 from .jets import INF
 
+LEAST = 1e-12  # the part of the size of its terms by which a margin may be below zero
+RAISED = 1e-6  # the least part of its row that the solve library is sure to see: ten times the tolerance of its rows
 ONE = ()  # the product of no slot
 REST = None  # the column of the part of an affine form that has no unknown
 
@@ -474,6 +478,8 @@ def chosen(fold, V):
     """The numbers of the members that count in a read of a collection, and the part of those that no longer change."""
     group = fold.group
     try:
+        if fold.rule.op in ('at', 'latest'):
+            group.renew()  # the index of these holds keys, which read no unknown
         if fold.rule.op == 'at':
             return (fold.selected(V)[0],), ()
         if fold.rule.op == 'latest':
@@ -711,6 +717,10 @@ class Layout:
         ]
         self.C = _Pattern(self, costs, (len(self.walk.objectives), self.n))
         self.kind = np.array([*self.kinds, *[INTERNAL] * self.first], dtype=np.int8)
+        self.sizes = np.zeros(self.n)  # that of the unit of each rate
+        for slot, j in self.columns.items():
+            if self.kind[j] == FLOW:
+                self.sizes[j] = self.unit(slot)
         # The numbers as sums of products of slots.
         slots = {ONE: 0}
         for product in self.products:
@@ -722,8 +732,15 @@ class Layout:
         for k, product in enumerate(self.products):
             for d, i in enumerate(product):
                 self.factors[d, k] = slots[i]
-        places = {i for part in (self.A, self.F, self.C) for i in part.at.tolist()}
+        # The numbers that multiply the unknowns, by the row of each, and which of them move.
+        parts = self.A, self.F, self.C
+        self.multiply = np.concatenate([part.at for part in parts])
+        counts = np.concatenate([np.diff(part.indptr) for part in parts])
+        self.lines = np.repeat(np.arange(len(counts)), counts)
+        places = set(self.multiply.tolist())
         by = {i: None for product, k in zip(self.products, self.index) if k in places for i in product}
+        move = {k for product, k in zip(self.products, self.index) if product}
+        self.movers = np.array([n for n, k in enumerate(self.multiply.tolist()) if k in move], dtype=int)
         self.by = list(by)  # the slots that the numbers follow that multiply the unknowns
         # The numbers that keep the problem convex: those of a positive part in a relation or in an objective.
         inner = [self.C.at[self.kind[self.C.indices] == INTERNAL]]
@@ -733,9 +750,17 @@ class Layout:
         self.coefs, self.index = np.array(self.coefs), np.array(self.index, dtype=int)
         self.out = [self.columns[i] for i in self.made.outputs]
         self.ways = self.signs()
+        there = np.array(
+            [1.0, *map(self.unit, self.slots)]
+        )  # each number where each slot is the unit of its own
+        self.units = np.bincount(self.index, np.abs(self.coefs) * there[self.factors].prod(axis=0), self.size)
+
+    def unit(self, slot):
+        """The size of the unit of a slot."""
+        return self.made.cells.least(slot) / self.made.cells.tools.factor
 
     def signs(self):
-        """The slots whose sign the pattern takes, and the sign of each: (slots, an array of 1 and -1)."""
+        """The slots whose sign the pattern takes, the sign of each, 1 or -1, and the size of its unit."""
         made, (_, asks, opens, wants, rooms, _, _) = self.made, self.pattern
         found = {}
         for i, back, asked in zip(made.requests, made.backward, asks):
@@ -745,7 +770,8 @@ class Layout:
                 found[i, there] = None
         for ends, answers in ((made.wants, wants), (made.limits, rooms)):
             found.update(((i, there), None) for (_, i, _), there in zip(ends, answers))
-        return [i for i, _ in found], np.array([1.0 if way else -1.0 for _, way in found])
+        units = np.array([self.unit(i) for i, _ in found])
+        return [i for i, _ in found], np.array([1.0 if way else -1.0 for _, way in found]), units
 
     def edges_of(self, items):
         """The places of the bounds of some items (`decide.Active`) in `Point.edges`."""
@@ -757,14 +783,14 @@ class Layout:
     def places(self, polys):
         return np.array([self.number(p) for p in polys], dtype=int)
 
-    def at(self, V):
-        """The numbers of the problem at a state of the slots."""
+    def at(self, V, none=None):
+        """The numbers of the problem at a state of the slots. `none`: see `Point`."""
         there = np.empty(len(self.slots) + 1)
         there[0], there[1:] = 1.0, [V[i] for i in self.slots]
         found = self.coefs
         for row in self.factors:
             found = found * there[row]
-        return Point(self, np.bincount(self.index, weights=found, minlength=self.size))
+        return Point(self, np.bincount(self.index, weights=found, minlength=self.size), found, none)
 
 
 class _Pattern:
@@ -774,9 +800,9 @@ class _Pattern:
         self.shape = shape
         entries = sorted(((r, c, layout.number(p)) for r, c, p in entries), key=lambda e: e[:2])
         self.at = np.array([i for _, _, i in entries], dtype=int)
-        self.indptr = np.r_[0, np.cumsum(np.bincount([r for r, _, _ in entries], minlength=shape[0]))].astype(
-            int
-        )
+        self.indptr = np.append(
+            0, np.cumsum(np.bincount([r for r, _, _ in entries], minlength=shape[0]))
+        ).astype(int)
         self.indices = np.array([c for _, c, _ in entries], dtype=int)
         self.last = self.size = None
 
@@ -789,15 +815,36 @@ class _Pattern:
         return self.last
 
 
-class Point:
-    """The numbers of a problem at one state, as the arrays of `Layout` place them."""
+def larger(M):
+    """The coefficients of a matrix, each of its sign and, where it is any, at least `RAISED` of the largest of its
+    row."""
+    least = RAISED * np.repeat(row_max(M), np.diff(M.indptr))
+    return np.where(np.abs(M.data) < least, np.sign(M.data) * least, M.data)
 
-    def __init__(self, layout, numbers):
-        self.layout, self.numbers = layout, numbers
+
+class Point:
+    """The numbers of a problem at one state, as the arrays of `Layout` place them. A number that multiplies an unknown
+    has a `share` of the largest of its row, and one that is only the roundoff of the others is `none`: it is zero.
+    An answer that is kept keeps which are none (`decide.Active`)."""
+
+    def __init__(self, layout, numbers, terms, none=None):
+        self.layout, self.raw, self.terms = layout, numbers, terms
+        self.gross = np.bincount(layout.index, weights=np.abs(terms), minlength=layout.size)
+        self.share = numbers[layout.multiply]
+        if len(self.share):
+            most = np.zeros(layout.lines[-1] + 1)
+            np.maximum.at(most, layout.lines, np.abs(self.share))
+            self.share = self.share / np.where(most > 0, most, 1.0)[layout.lines]
+        self.none = np.abs(self.share) <= SUM_ROUNDOFF if none is None else none
+        self.numbers = numbers = numbers.copy()
+        numbers[layout.multiply[self.none]] = 0.0
+        # The weight of a positive part that is below zero by its rounding is zero.
+        low = layout.convex[(numbers[layout.convex] < 0) & self.weightless(layout.convex)]
+        numbers[low] = 0.0
         inner, zeros = np.zeros(layout.first), np.zeros(layout.first)
-        self.lower = np.r_[numbers[layout.low_at], inner]
-        self.upper = np.r_[numbers[layout.high_at], inner + INF]
-        self.target = np.r_[numbers[layout.target_at], zeros]
+        self.lower = np.concatenate((numbers[layout.low_at], inner))
+        self.upper = np.concatenate((numbers[layout.high_at], inner + INF))
+        self.target = np.concatenate((numbers[layout.target_at], zeros))
         self.row_lower, self.row_upper = numbers[layout.row_low_at], numbers[layout.row_high_at]
         self.request = numbers[layout.request_at]
         scale = np.where(layout.scale_at < 0, np.nan, np.abs(numbers[layout.scale_at]))
@@ -811,22 +858,64 @@ class Point:
                     self.lower[j] = self.upper[j] = low = high = near[0]
             if np.isnan(scale[j]):
                 scale[j] = high - low if 0 < high - low < INF else 1.0
-        self.scale = np.r_[scale, np.ones(layout.first)]
+        self.scale = np.concatenate((scale, np.ones(layout.first)))
         self.A, self.F = layout.A.of(numbers), layout.F.of(numbers)
         self.A_size, self.F_size = layout.A.size, layout.F.size
+        self.whole = self.wide = self.edge = None
         self.edges = np.concatenate(  # the number on which an item of an answer rests (`Layout.edges_of`)
             [self.lower, self.upper, self.row_lower, self.row_upper, self.request, [0.0]]
         )
+
+    def weightless(self, places):
+        """Whether some numbers are zero but for the rounding of the terms that give them."""
+        return np.abs(self.raw[places]) <= LEAST * np.maximum(self.gross, self.layout.units)[places]
+
+    def keeping(self, none):
+        """The same state with others that are none."""
+        same = np.array_equal(none, self.none)
+        return self if same else Point(self.layout, self.raw, self.terms, none)
+
+    def rows(self, dense):
+        """The rows of all bounds, rows and claims over the unknowns (`Layout.edges_of`), as an array or CSR."""
+        if self.whole is None:
+            unit = sp.eye_array(self.layout.n, format='csr')
+            self.whole = sp.vstack([unit, self.A, self.F], format='csr')
+        if not dense:
+            return self.whole
+        if self.wide is None:
+            self.wide = self.whole.toarray()
+        return self.wide
+
+    def edge_sizes(self):
+        """The size of the terms of each of the `edges`."""
+        if self.edge is not None:
+            return self.edge
+        layout, size = self.layout, self.gross
+        inner = np.zeros(layout.first)
+        parts = layout.low_at, layout.high_at, layout.row_low_at, layout.row_high_at, layout.request_at
+        low, high, *rest = (size[at] for at in parts)
+        self.edge = np.concatenate([low, inner, high, inner, *rest, [0.0]])
+        return self.edge
 
     def fixed(self):
         """The numbers that multiply the unknowns, as bytes: the ranks hold while these do."""
         layout, numbers = self.layout, self.numbers
         return b''.join(numbers[part.at].tobytes() for part in (layout.A, layout.F, layout.C))
 
-    def problem(self):
-        """The problem for the solve library."""
+    def raises(self):
+        """Whether `problem` has a number that `raised` makes larger."""
+        return bool(((np.abs(self.share) < RAISED) & ~self.none).any())
+
+    def without(self):
+        """The same state without the numbers that `raised` makes larger."""
+        return self.keeping(self.none | (np.abs(self.share) < RAISED))
+
+    def problem(self, raised=False):
+        """The problem for the solve library; with `raised`, one in which no coefficient is too small for it."""
         layout, problem = self.layout, Problem()
         A, costs, first, n = self.A, layout.C.of(self.numbers), layout.first, layout.n - layout.first
+        if raised:
+            A, costs = (sp.csr_array((larger(M), M.indices, M.indptr), shape=M.shape) for M in (A, costs))
         convex = layout.kind == INTERNAL
         part = A[first:].tocoo()
         both = np.isfinite(self.row_lower[first:])

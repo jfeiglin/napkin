@@ -85,6 +85,21 @@ def test_an_event_reads_and_writes_a_large_stock():
     )
 
 
-@pytest.mark.parametrize('text', [rooms(300), rooms(1000, EVENT)], ids=['runs empty', 'an event writes it'])
+STEADY = '    flow out: this.w -> SINK\n        request = 30 L/h\n'
+
+
+def test_a_steady_flow_uses_more_than_its_first_part_of_a_large_stock():
+    """The steady flow takes 30 t of 2000 L, and its component goes on from one allowance to the next."""
+    _, read = ran(rooms(2000, STEADY))
+    times = [2, 9, 20]
+    assert read('plant.w', times) == pytest.approx([2000 - 30 * t - taken(t) for t in times], abs=1e-7)
+
+
+# In the last one the resumed line of the steady flow must see the allowance that the pool gives it later.
+@pytest.mark.parametrize(
+    'text',
+    [rooms(300), rooms(1000, EVENT), rooms(2000, STEADY)],
+    ids=['runs empty', 'an event writes it', 'one flow is steady'],
+)
 def test_a_run_that_stops_goes_on_with_the_same_bytes(text):
     resumed(text)

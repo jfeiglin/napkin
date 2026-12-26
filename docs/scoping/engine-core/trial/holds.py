@@ -13,17 +13,16 @@ import numpy as np
 from napkin.engine.failures import SimulationError
 
 from . import NotCovered, jets
-from .decide import NEAR
 from .emit import FAULTS
 from .guards import ULP, Guard, Guards, Hull, Sums, toward
 from .jets import INF
-from .margins import Holder
+from .margins import ROUGH, Holder
 from .orders import order_guards
 from .quiet import Quiet, Walk
 
 OFF = 1e-12  # the part of the gross rate of a held stock that is the roundoff of its net rate
-ROUGH = 1e-7  # the part of its size that the polynomial of a rate may differ from it
 BETWEEN = 10.0  # the tolerances of a step that a level may be off between its ends: 1e-8 of it by the default
+SHORTEST = 1e-13  # of the size of a time: a step so short is not cut again
 AGAIN, APART, BENT = 'again', 'apart', 'bent'  # what `Component.checked` says of a step that does not stand
 
 
@@ -99,6 +98,21 @@ class Holding:
         self.floors = np.array([cells.least(i) for _, i in self.loud])
         at = {i: k for k, i in enumerate(self.settings)}
         self.louds = [at[i] for _, i in self.loud]
+        # Of each of these that is only a request of flows: its connections, by their numbers.
+        carried, first = {}, 0
+        for made in self.sets:
+            for j, i in enumerate(made.requests):
+                carried.setdefault(i, []).append(None if made.decides else first + j)
+            for i in (*made.capacities, *(i for _, i, _ in (*made.limits, *made.wants)), *made.more()):
+                carried.setdefault(i, []).append(None)
+            first += len(made.requests)
+        rows = [
+            (k, j)
+            for k, (_, i) in enumerate(self.loud)
+            if not self.rests and None not in carried[i]
+            for j in carried[i]
+        ]
+        self.carried = np.array(rows, dtype=int).reshape(-1, 2).T
 
     def holders(self):
         """What holds of the present mode while numbers are not below zero (`margins.py`)."""
@@ -117,9 +131,10 @@ class Holding:
             return np.hstack([mine, 1 - mine]), 1e-9 * both, ROUGH * both
 
         def certified(states):
-            m, near = (np.array([np.concatenate([one[k] for one in row]) for row in states]) for k in (0, 1))
-            near = near.max(axis=0)
-            return m, near, ROUGH / NEAR * near
+            m, near, rough = (
+                np.array([np.concatenate([one[k] for one in row]) for row in states]) for k in range(3)
+            )
+            return m, near.max(axis=0), rough.max(axis=0)
 
         holders = [arm.holder(ROUGH, max(made.bands)) for made, arm in self.armed()]
         if held:
@@ -151,7 +166,13 @@ class Holding:
         V, held, guards = self.cells.V, item.held, []
         gaps, sides = held.gaps(V, item.b, S, item.c), held.side_of(S, item.c)
         for j, (gap, side, parts) in enumerate(zip(gaps, sides, compared)):
-            if gap is None or gap != gap or parts[0] is None or parts[0].holds or (item.slot, j) in fixed:
+            if (
+                gap is None
+                or gap != gap
+                or parts[0] is None
+                or parts[0].holds
+                or (item.slot, j, number) in fixed
+            ):
                 continue
             width, key = max(held.widths[j], 1e-300), (item.slot, j, number)
             if side:
@@ -175,6 +196,8 @@ class Holding:
         except SimulationError as raised:  # it counts where the step has seen its settings
             found, error = None, raised
         end = self.full if found is None else min(found, self.full)
+        if self.beyond(end):
+            return AGAIN
         cut = self.unseen(end)
         if cut is not None:
             self.cells.run.count['cuts'] += 1
@@ -187,9 +210,28 @@ class Holding:
             raise error
         return found
 
+    def beyond(self, end):
+        """Whether the largest numbers of the step come only after its end, where a mode that no longer holds can take
+        them anywhere: each tolerance is a part of the size of its number, so the step reads itself again, up to a
+        time near its end."""
+        part = (end - self.start) / (self.full - self.start)
+        if part >= 0.25 or not self.moves or end - self.start <= SHORTEST * (1 + end):
+            return False
+        fits = (self.values, self.fits) if self.loud else (self.values,)
+        most, before = (
+            np.abs(np.hstack([one if whole else jets.restricted(one, 0.0, part) for one in fits])).max(axis=0)
+            for whole in (True, False)
+        )
+        floors = np.concatenate((self.bands, np.zeros(len(self.rests)), self.floors if self.loud else ()))
+        if not (most > BETWEEN * np.maximum(before, floors)).any():
+            return False
+        self.cells.run.count['beyond'] += 1
+        self.full = self.start + 2 * (end - self.start)
+        return True
+
     def passed(self):
         """The first time at which a guard is passed in the step, or None."""
-        self.landed, self.turned, self.met, hits = (), (), (), []
+        self.landed, self.turned, self.edges, self.met, hits = (), (), {}, (), []
         near, last = 1e-6 * (self.full - self.start), INF
         more, leaves = self.margins.guards()
         hull = Hull(self.leaves() | leaves, self.full - self.start)
@@ -214,9 +256,18 @@ class Holding:
         limit = t + ULP * (1 + t)
         now = [(guard.what, guard.key) for at, guard in hits if at <= limit]
         self.landed = tuple(key[0] for what, key in now if what == 'bound')
-        self.turned = tuple(key for what, key in now if what == 'side')
+        self.meet_sides([guard for at, guard in hits if at <= limit and guard.what == 'side'])
         self.met = (*((what, key) for what, key in now if what == 'order'), *self.met)
         return t
+
+    def meet_sides(self, guards):
+        """The step ends at these switches: `edges` are the levels there of the stocks of which a switch reads no other."""
+        self.turned += tuple(guard.key for guard in guards)
+        for guard in guards:
+            if guard.root is not None and not guard.quantity.nodes and len(guard.quantity.weights) == 1:
+                ((i, w),) = guard.quantity.weights.items()
+                if i in self.place:
+                    self.edges[self.place[i]] = -guard.quantity.rest / w
 
     def placed(self, t, columns):
         """The first time near t at which one of some margins is at its end, by the state there and not by the polynomial
@@ -330,6 +381,10 @@ class Holding:
                 self.legged[there] / np.maximum(np.maximum(self.legged[here], heights[k]), 1e-300),
             )
             np.minimum.at(amounts, k, tolerance[s] / np.maximum(ratio, 1e-300))
+            # Where a flow carries less than its request, as at its capacity, its rate moves by no larger part than the
+            # request does: only what it carries counts.
+            with np.errstate(over='ignore'):
+                amounts /= np.maximum(self.served, 1e-300)
         amounts, heights = amounts.tolist(), heights.tolist()
         reads, start, length = self.fits, self.start, self.full - self.start
 

@@ -9,7 +9,9 @@ import random
 import numpy as np
 import pytest
 
-from trial import guards, jets
+from napkin.model.compile import compile_text
+from tests.engine.random_programs import UNITS
+from trial import door, guards, jets
 
 from .test_rests import near, plant, readings
 
@@ -142,3 +144,207 @@ flow gate: this.a -> this.b
     )
     rate = readings(text, ['plant.gate.actual_rate'], [1, 4, 6, 9])[0]
     assert rate == near([2 * math.exp(-abs(t - 5) / 5) for t in (1, 4, 6, 9)])
+
+
+def test_a_switch_that_leaves_the_net_rates_costs_no_new_start_of_the_solver():
+    """a and b go round a circle, and 12 pairs of flows move z by k (b - 10) + (a - 10): one flow of a pair fills it
+    where this is above zero and the other one empties it below. So z has no bend where one takes over."""
+    pairs = ''.join(
+        f"""flow in{k}: SOURCE -> this.z
+    request = formula(max(0 L/h, ({k} * (this.b - 10 L) + this.a - 10 L) / (1 h)))
+flow out{k}: this.z -> SINK
+    request = formula(max(0 L/h, -({k} * (this.b - 10 L) + this.a - 10 L) / (1 h)))
+"""
+        for k in range(1, 13)
+    )
+    text = plant(
+        """
+a: L = 10 L in [0 L,]
+b: L = 13 L in [0 L,]
+z: L = 500 L in [0 L,]
+flow a_in: SOURCE -> this.a
+    request = formula(this.b / (1 h))
+flow a_out: this.a -> SINK
+    request = 10 L/h
+flow b_in: SOURCE -> this.b
+    request = 10 L/h
+flow b_out: this.b -> SINK
+    request = formula(this.a / (1 h))
+"""
+        + pairs,
+        hours=20,
+    )
+    times = [3, 9.1, 14, 20]
+    found = readings(text, ['plant.z'], times)[0]
+    assert found == near([500 + 78 * 3 * math.sin(t) + 12 * 3 * (1 - math.cos(t)) for t in times], 5e-7)
+    model = compile_text(text, UNITS)
+    run = door.started(model.program, model.configuration)
+    run.go()
+    assert run.count['contacts'] > 70 and run.count['pursued'] > 0.5 * run.count['contacts']
+
+
+def test_one_long_step_is_not_a_stiff_set():
+    """Four pairs of stocks that go round and meet at one stock. The explicit method takes about 60 steps for each, some
+    of them as long as its stability allows; the implicit one takes 400."""
+    text = """scenario "x"
+    horizon 100 h
+Pair:
+    a: L = 40 L in [0 L,]
+    b: L = 9 L in [0 L,]
+    pace = 1
+    flow birth: SOURCE -> this.a
+        request = formula(0.1 * this.pace * this.a / (1 h))
+    flow meet: this.a -> plant.w
+        request = formula(0.02 * this.a * (this.b / (1 L)) / (1 h))
+    flow grow: SOURCE -> this.b
+        request = formula(0.01 * this.a * (this.b / (1 L)) / (1 h))
+    flow die: this.b -> plant.w
+        request = formula(0.3 * this.b / (1 h))
+plant:
+    w: L = 100 L in [0 L,]
+""" + ''.join(f'r{k}: Pair\n    pace = {1 + k / 10}\n' for k in range(4))
+    model = compile_text(text, UNITS)
+    run = door.started(model.program, model.configuration)
+    run.go()
+    assert run.count['stiff'] == 0 and run.count['steps'] < 300
+
+
+@pytest.mark.parametrize('center', [4.5, 4.517, 6.313])
+@pytest.mark.parametrize('width', [1e-3, 1e-4, 1e-5])
+@pytest.mark.parametrize('form', ['max(0, {p})', '({p} if {p} > 0 else 0)'])
+def test_a_narrow_parabola_cut_at_zero_is_not_lost(form, width, center):
+    """x passes its center at 1 L/h, so the integral of `max(0, 1 - ((x - c) / w) ** 2)` is 4 w / 3. At the root of the
+    parabola the request is zero by its rounding, on one side or the other: the arm that carries nothing there ends
+    where the request rises."""
+    parabola = f'1 - ((this.x - {center} L) / ({width:f} L)) ** 2'
+    text = f"""scenario "a narrow parabola"
+    horizon 10 h
+m:
+    x: L = 1 L in [0 L,] scale 0.00001 L
+    y: L = 0 L in [0 L,]
+    flow a: SOURCE -> this.x
+        request = 1 L/h
+    flow b: SOURCE -> this.y
+        request = formula(1 L/h * {form.format(p=parabola)})
+"""
+    model = compile_text(text, UNITS)
+    record = door.run(model.program, model.configuration)
+    (y,) = (h for h in record.histories if h.key.owner == 'm' and h.key.steps == ('y',))
+    level = door.read(record, model.program, [y.key], [10.0])[0].values[0]
+    assert record.failure is None and level == pytest.approx(4 * width / 3, rel=1e-4)
+
+
+def moved(rows, hours=10):
+    """A run of a store x that these rows move."""
+    model = compile_text(f'scenario "a rate"\n    horizon {hours} h\nm:\n{rows}', UNITS)
+    record = door.run(model.program, model.configuration)
+    (x,) = (h.key for h in record.histories if h.key.owner == 'm' and h.key.steps == ('x',))
+    return record, lambda times: door.read(record, model.program, [x], times)[0].values
+
+
+@pytest.mark.parametrize(
+    ('start', 'ends', 'asked', 'at'),
+    [
+        # The integral of 1 / (3 - t), and of its square, has no end at 3 h.
+        (0, 'SOURCE -> this.x', '(1 h) / (3 h - t)', 3),
+        (0, 'SOURCE -> this.x', '((1 h) / (3 h - t)) ** 2', 3),
+        # x' = x ** 2 / 3 from 1 L is x = 1 / (1 - t / 3).
+        (1, 'SOURCE -> this.x', '(this.x / (1 L)) ** 2 / 3', 3),
+        # x' = -1 / x from 3 L is x ** 2 = 9 - 2 t.
+        (3, 'this.x -> SINK', '(1 L) / this.x', 4.5),
+    ],
+)
+def test_a_rate_without_an_end_stops_the_run_in_bounded_work(start, ends, asked, at):
+    """There is no solution past the time at which the rate has no end. The steps get shorter towards it. The last
+    one is the 1,000th in a row below the crossing tolerance, as in the engine, or one that cannot be shorter."""
+    record, _ = moved(
+        f'    x: L = {start} L in [0 L,]\n    flow f: {ends}\n        request = formula(1 L/h * ({asked}))\n'
+    )
+    assert record.failure.detail('kind') in ('chattering', 'integration_failed')
+    assert float(record.failure.t) == pytest.approx(at, abs=1e-8)
+
+
+def test_only_what_a_flow_carries_counts_for_the_error():
+    """The request grows without an end while the capacity binds. x' = exp(x / 0.05) gives x = -0.05 ln(1 - t / 0.05)
+    up to the capacity of 100000 L/h, at 0.05 (1 - 1e-5) h. From there x rises at the capacity to its bound of 4 L,
+    where the request is exp(80) L/h. By the clock, exp(t) reaches 1000 at ln 1000 h, where x is 999 L."""
+    _, read = moved(
+        """    x: L = 0 L in [0 L, 4 L]
+    flow f: SOURCE -> this.x
+        request = formula(1 L/h * exp(this.x / (0.05 L)))
+        capacity = 100000 L/h
+"""
+    )
+    end = 0.05 * (1 - 1e-5)
+    found = read([0.04, end + 1e-5, 10])
+    want = [-0.05 * math.log(0.2), 0.05 * math.log(1e5) + 1, 4]
+    assert found == pytest.approx(want, rel=1e-6)
+    _, read = moved(
+        """    x: L = 0 L in [0 L,]
+    flow f: SOURCE -> this.x
+        request = formula(1 L/h * exp(t / (1 h)))
+        capacity = 1000 L/h
+""",
+        hours=60,
+    )
+    assert read([60]) == pytest.approx([999 + 1000 * (60 - math.log(1000))], rel=1e-8)
+
+
+@pytest.mark.parametrize('solver', [False, True])
+def test_rates_that_are_even_about_the_middle_of_a_step(solver):
+    """f asks (t - 4) (t - 6), or nothing between 4 h and 6 h, and g asks 3, under one limit of 2 L/h. So f gets
+    2 r / (r + 3) of its request r. This is even about 5 h, and so is each step from 0 h to 10 h and between the two
+    contacts: the last coefficient of its polynomial is zero, however far the polynomial is from it."""
+    text = f"""scenario "x"
+    horizon 10 h
+a:
+    w: L = 5 L in [0 L,]
+{'' if solver else '        inflow.capacity = 2 L/h'}
+    flow f: SOURCE -> this.w
+        request = formula(max(0 L/h, (1 L/h) * (t / (1 h) - 4) * (t / (1 h) - 6)))
+    flow g: SOURCE -> this.w
+        request = 3 L/h
+"""
+    if solver:
+        text += """p:
+    s1 = solver:
+        solve_for:
+            a.f.actual_rate
+            a.g.actual_rate
+        constraints:
+            a.f.actual_rate + a.g.actual_rate <= 2 L/h
+"""
+    times = [0.1 * k + 0.013 for k in range(99)]
+    asked = [max(0.0, (t - 4) * (t - 6)) for t in times]
+    found = readings(text, ['a.f.actual_rate'], times)[0]
+    assert found == pytest.approx([2 * r / (r + 3) for r in asked], abs=2e-6)
+
+
+def test_a_peak_in_the_middle_of_a_step_moves_the_level():
+    """x = 0.2 / (0.05 + (t - 5)^2) L/h, and g gets 4 L/h less x, at most its request of 1 L/h: less from 5 - s to 5 + s,
+    with s^2 = 0.05 / 3. There the integral of x is 2 (0.2 / r) atan(s / r) with r^2 = 0.05."""
+    text = """scenario "x"
+    horizon 10 h
+a:
+    w: L = 0 L in [0 L,]
+    flow g: SOURCE -> this.w
+        request = 1 L/h
+p:
+    s1 = solver:
+        solve_for:
+            a.g.actual_rate
+            x: L/h
+        constraints:
+            (0.05 + (t / (1 h) - 5) * (t / (1 h) - 5)) * x == 0.05 * (4 L/h)
+            x + a.g.actual_rate <= 4 L/h
+"""
+    s, r = math.sqrt(0.05 / 3), math.sqrt(0.05)
+    want = 10 - 2 * s + 2 * s * 4 - 2 * (0.2 / r) * math.atan(s / r)
+    assert readings(text, ['a.w'], [10.0])[0] == pytest.approx([want], abs=1e-7)
+
+
+@pytest.mark.parametrize('degree', [8, 9, 10, 11])
+def test_what_a_polynomial_misses_is_seen_for_each_symmetry(degree):
+    """The next terms of a series, even and odd about the middle of the step: none is hidden."""
+    reads = np.cos(degree * np.arccos(np.clip(2 * jets.TIMES - 1, -1, 1)))
+    assert jets.missed(reads[:, None])[0] > 0.8

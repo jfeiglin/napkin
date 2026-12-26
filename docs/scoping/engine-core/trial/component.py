@@ -23,7 +23,7 @@ import numpy as np
 
 from napkin.engine.failures import SimulationError
 
-from . import jets
+from . import NotCovered, jets
 from .allocate import LEGS, ROUTE, Unproved
 from .emit import FAULTS, MISSING, NoValue
 from .flows import Item, needed
@@ -175,13 +175,14 @@ class Component(Settling, Stepping, Straight, Holding):
         self.y0, self.begun = [0.0 if k in self.pools else V[i] for k, i in enumerate(self.stocks)], now
         self.logged = [(i, self.number) if k in self.pools else i for k, i in enumerate(self.stocks)]
         self.pending, self.decided, self.version = True, False, 0
-        self.landed, self.turned = (), ()
+        self.landed, self.turned, self.edges = (), (), {}
         # What a new solver takes over from the last one, also from those of the components that this one replaces:
         # the method, the steps since the last look at the stiffness, and the length of a step where the error limits it.
         before = {cells.home.get(i): None for k, i in enumerate(self.stocks) if k not in self.pools}
         before.pop(None, None)
         self.stiff = any(c.stiff for c in before)
         self.tried = max((c.tried for c in before), default=0)
+        self.held = max((c.held for c in before), default=0)
         self.stride = min((c.stride for c in before), default=INF)
         self.ended, self.short, self.unproved, self.asleep, self.refusal = None, 0, None, False, None
         self.levels = self.values = None  # the polynomials of the present step
@@ -218,7 +219,10 @@ class Component(Settling, Stepping, Straight, Holding):
         value. `instant`: by the rule at this state, where a level past its bound reads as the bound; else by
         what the step holds, which goes on past the bounds (but for a rounding): a solver that reads there sees
         no bend."""
-        V, x = self.cells.V, []
+        V, x, run = self.cells.V, [], self.cells.run
+        run.count['evaluations'] += 1
+        if run.count['evaluations'] > run.configuration.numerics.max_evaluations:
+            raise NotCovered('a run past its budget of evaluations')
         V[0], self.refusal = t, None
         for i, v, low, high, (a, b) in zip(self.stocks, y, self.low, self.high, self.near_bounds):
             V[i] = v
@@ -231,27 +235,31 @@ class Component(Settling, Stepping, Straight, Holding):
                 self.ready = Rests(self)
             return self.ready.solve(instant)
         for items, part in self.blocks:
-            self.evaluate_items(items, self.S)
+            self.evaluate_items(items, self.S, instant)
             found = self.shared(part, self.H, instant)
             if found is None:
                 x = None
             elif x is not None:
                 x += found
-        self.evaluate_items(self.rankers, self.S)
+        self.evaluate_items(self.rankers, self.S, instant)
         return x
 
-    def evaluate_items(self, items, S):
-        """Write the values of definitions on the sides S."""
+    def evaluate_items(self, items, S, instant=False):
+        """Write the values of definitions on the sides S. `instant`: a definition has a value only where each number
+        that it compares has one, also the one that its side does not take, as the operand `1 L / x` of a `min`
+        where x is zero."""
         V = self.cells.V
         for item in items:
             try:
                 v = item.held.value(V, item.b, S, item.c)
+                if instant and any(gap != gap for gap in item.held.gaps(V, item.b, S, item.c)):
+                    v = MISSING
                 V[item.slot] = MISSING if v.__class__ is float and v - v != 0 else v
             except FAULTS:
                 V[item.slot] = MISSING
 
-    def evaluate_item(self, item, S):
-        self.evaluate_items((item,), S)
+    def evaluate_item(self, item, S, instant=False):
+        self.evaluate_items((item,), S, instant)
 
     def shared(self, part, H, instant, number=0):
         """The rate of each connection of a set at a corner, or None; the values of its flows are in V."""
@@ -306,13 +314,14 @@ class Component(Settling, Stepping, Straight, Holding):
         return np.array([0.0 if h else v for h, v in zip(self.still, d)] or [0.0])
 
     def fixed(self):
-        """The choices on whose surfaces the component rests: (slot, number of the gap)."""
+        """The choices on whose surfaces the component rests: (slot, number of the gap, number of the corner)."""
         return {
-            (item.slot, j)
+            (item.slot, j, number)
             for rest in self.rests
             for item, k, _, _, _ in rest.choices
             for j in range(item.held.count)
-            if item.held.rests(j, k)
+            for number in range(len(self.corners))
+            if item.held.rests(j, k) or (self.ready is not None and (item.slot, j, number) in self.ready.same)
         }
 
     def views(self):
@@ -334,7 +343,7 @@ class Component(Settling, Stepping, Straight, Holding):
         for number, S, _, items in self.views():
             self.show(number)
             for gap in self.gaps_of([item for item in items if item.held.count], S):
-                if (gap[4].slot, gap[5]) not in fixed:
+                if (gap[4].slot, gap[5], number) not in fixed:
                     yield *gap, number
         self.show(0)
 
@@ -424,20 +433,20 @@ class Component(Settling, Stepping, Straight, Holding):
         V = cells.V
         self.level()
         y = [V[i] for i in self.stocks]
-        if self.pools:
-            there = self.at(t)
-            for k in self.pools:
-                y[k] = there[k]
-        going = self.decided and self.end > self.born and y == self.at(t)
+        there = self.at(t)
+        for k in self.pools:
+            y[k] = there[k]
+        going = self.decided and self.end > self.born and y == there
         if self.end > t + self.numerics.crossing:
             self.landed = self.turned = self.met = ()  # the step ends at a contact that it does not reach
+            self.edges = {}
+        self.edges = {k: v for k, v in self.edges.items() if y[k] == there[k]}  # a moment wrote the others
         if self.keys:
             give_tiers(self)
         if self.ready is not None:  # a value that a surface reads can be another one
             self.ready.slopes = None
         self.version += 1
         self.begin(t, y, going)
-        self.sol = None
         for i, v in zip(self.stocks, self.y0):
             V[i] = v
         self.evaluate(t, self.y0)
@@ -458,7 +467,7 @@ class Component(Settling, Stepping, Straight, Holding):
         self.version = -1
 
     def record(self, t):
-        """Keep the present step up to t."""
-        if t > self.kept and self.sol is not None:
+        """Keep the present step up to t. Where the field ended a step has no length, and what held before goes on."""
+        if t > self.kept and (self.line is not None or self.levels is not None):
             self.cells.run.log.step(self, self.kept, t)
             self.kept = t

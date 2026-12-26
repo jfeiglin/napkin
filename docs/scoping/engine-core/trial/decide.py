@@ -22,14 +22,29 @@ ranks themselves change, is there a whole solve.
 from __future__ import annotations
 
 import hashlib
+from functools import lru_cache
+from itertools import chain
 
 import numpy as np
 import scipy.sparse as sp
+from scipy.sparse.csgraph import connected_components
 
 from napkin.core.errors import digits
 from napkin.engine.failures import SimulationError
-from napkin.engine.numerics import DISTANCE_REGULARIZATION
-from napkin.engine.solve import FLOW, INFEASIBLE, OTHER, SolveFailure, Solver, exact
+from napkin.engine.numerics import DISTANCE_REGULARIZATION, EXACT_DENSE, SUM_ROUNDOFF
+from napkin.engine.solve import (
+    DROPPED,
+    FLOW,
+    INFEASIBLE,
+    INTERNAL,
+    OTHER,
+    UNBOUNDED,
+    SolveFailure,
+    Solver,
+    exact,
+)
+from napkin.engine.solve.highs import SMALLEST
+from napkin.engine.solve.scaled import row_max
 from napkin.engine.solve.solver import Basis
 from napkin.engine.timeline import network as engine
 from napkin.engine.timeline.network import CLAIM_FLOOR
@@ -38,18 +53,49 @@ from . import NotCovered
 from .allocate import LEGS, ROUTE, Unproved
 from .emit import NoValue
 from .flows import FlowSet
-from .problem import Layout, Walk
+from .margins import PAST, ROUGH
+from .problem import LEAST, Layout, Walk
 
 SOLVER = 'solver'  # the kind of a `Decision` among the flows of a set
-NEAR = 1e-9  # the part of its terms by which a margin may be below zero
-LEAST = 1e-12  # the same, as a part of the largest rate of the set
+NEAR = 1e-9  # the part of its size by which a value of the solve library may be off its bound
 EXACT = (
     100  # the weight of an equation in the certificate: it holds or it does not, so it is never near its edge
 )
-PAST = 10  # the sizes by which a margin is clear of zero: a step ends where one is just past its own size
 KEPT = 8  # the answers, and the patterns, that a set keeps
 ROUNDS = 30  # the systems that the search for the multipliers of one answer may solve
-SOFT = 1e-10  # the weight of an unknown that a distance does not weigh, in the first solve of its system
+SOFT = 1e-10  # the weight of an unknown that a distance does not weigh, and of what the sum of a rank misses
+
+
+def sized(size, least=0.0):
+    """How large a value is, as a row for each: the size of the terms that give it, and the least size that counts."""
+    return np.stack(np.broadcast_arrays(np.abs(size), least), axis=1)
+
+
+def margin(values, sizes):
+    """(some margins, how far below zero each may be, how far the polynomial of its reads may be from it): the one
+    definition of how near is near. `sizes` are the terms that give each of them (`sized`)."""
+    near = LEAST * sizes[:, 0] + sizes[:, 1] + 1e-300
+    return values, near, np.maximum(ROUGH * sizes[:, 0], near)
+
+
+def holding(off, near):
+    """`margin` of equations that are `off` by so much, and that hold within `near`: by the ratio of the two, as `near`
+    is a size of roundoff that no polynomial follows."""
+    ratio = np.minimum(off, 2.0 * near) / near
+    return EXACT * (1.0 - ratio), np.ones(len(off)), np.full(len(off), EXACT / 2.0)
+
+
+def joined(parts):
+    """The parts of a certificate as one."""
+    return tuple(np.concatenate(part) for part in zip(*parts))
+
+
+@lru_cache(64)
+def noise(shape):
+    """Numbers of either sign and of size about one, the same at each call: what they give is the size of a sum of
+    terms, as no sum of two of them is near zero."""
+    rng = np.random.default_rng(0)
+    return rng.uniform(1.0, 2.0, shape) * rng.choice([-1.0, 1.0], shape)
 
 
 class Decision:
@@ -86,14 +132,78 @@ def allocated(cells, flows, place, network, names):
         return [FlowSet(flows, place, network.ends, names)]
     named, found = set(decision.statement.flows), []
     if any(flow.primary not in named for flow in flows):
-        share = FlowSet(flows, place, network.ends, names)
         for flow in flows:
             if flow.primary not in decision.local:
                 decision.local[flow.primary] = cells.add(None, 0.0)
-        share.outputs = [decision.local[flow.primary] for flow in flows]
-        share.counts = False
-        found.append(share)
+        found.append(LocalSet(flows, place, network.ends, names, named, decision.local, cells.add(None, 0.0)))
     return [*found, DecidedSet(cells, decision, flows, place, network.ends, names)]
+
+
+class LocalSet(FlowSet):
+    """The flows of a declared solver by local sharing, for those that it does not name. The others count only where
+    they meet one of these: at an end with an amount of its own, or at a stock on its bound. Elsewhere they are closed
+    (the capacity `nothing`), as local sharing of them can have no answer, or several."""
+
+    counts = False
+
+    def __init__(self, flows, place, ends, names, named, local, nothing):
+        super().__init__(flows, place, ends, names)
+        self.outputs = [local[flow.primary] for flow in flows]
+        self.wanted, self.nothing = [k for k, flow in enumerate(flows) if flow.primary not in named], nothing
+        self.whole, self.parts = (self.capacities, self.limits, self.wants), {}
+        self.asks = super().settings()
+
+    def settings(self):
+        return self.asks
+
+    def part(self, H):
+        """Only the flows that count while these stocks are on a bound have a capacity and an end that asks."""
+        key = tuple([H[s] for s in self.stocks])
+        if key not in self.parts:
+            capacities, limits, wants = self.whole
+            shared, seen, waiting = (
+                {end for end, _, _ in (*limits, *wants)},
+                set(self.wanted),
+                list(self.wanted),
+            )
+            met = set()
+            while waiting:
+                for j in self.groups[waiting.pop()]:
+                    for end in ((0, self.source[j]), (1, self.sink[j])):
+                        met.add(end)
+                        both = end[1] >= 0 and H[end[1]]
+                        near = [(0, end[1]), (1, end[1])] if both else [end] if end in shared else []
+                        more = {
+                            self.sharing.owner[i] for e in near for i in self.sharing.at.get(e, ())
+                        } - seen
+                        seen |= more
+                        waiting += more
+            limits, wants = ([each for each in some if each[0] in met] for some in (limits, wants))
+            self.parts[key] = {
+                'capacities': [
+                    i if k in seen else self.nothing for i, k in zip(capacities, self.sharing.owner)
+                ],
+                'limits': limits,
+                'wants': wants,
+                'amounts': [i for _, i, _ in (*limits, *wants)],
+                'barred': [
+                    i for _, i, js in wants if any(self.connections[j].flow.kind == ROUTE for j in js)
+                ],
+            }
+        vars(self).update(self.parts[key])
+
+    def rates(self, V, H, instant):
+        self.part(H)
+        return super().rates(V, H, instant)
+
+    def turned(self, V, H, stocks):
+        self.part(H)
+        self.asked = None
+        return super().turned(V, H, stocks)
+
+    def keep(self, V, H):
+        self.part(H)
+        return super().keep(V, H)
 
 
 # ---- the answer while its bounds, rows and claims hold ------------------------------------------------------------
@@ -106,13 +216,28 @@ class Active:
 
     `pins` hold for every answer of the ranks. `ones` and `twos` hold with equality by the distance of the flows, and
     of the others. `floors` and `zeros` are the claims served in full and not at all, `order` pairs of the leading
-    claims of a level and of the one that its part had reached before (-1: none), and `probes` the optimum of each
-    claim that nothing serves, as a sum over items. `pattern` and `fixed` say for which problem all this holds. Where
-    the numbers that multiply the unknowns move, `fixed` is None, and `ranks` says for each rank what gives its duals:
-    `(what, number, claims, before, new)`, with the items that were equalities before the rank and those that it made
-    so. `what` is an objective ('C'), a claim that nothing serves ('z') or the `claims` of one level ('t')."""
+    claims of a level and of the one that its part had reached before (-1: none), `small` the claims whose request is
+    too small for the library to share it (change 45), and `probes` the optimum of each claim that nothing serves, as a
+    sum over items. `signs` are those of the numbers that multiply the unknowns, zero for one that is nothing beside its row. `pattern`
+    and `fixed` say for which problem all this holds. Where the numbers that multiply the unknowns move, `fixed` is
+    None, and `ranks` says for each rank what gives its duals: `(what, number, claims, before, new)`, with the items
+    that were equalities before the rank and those that it made so. `what` is an objective ('C'), a claim that nothing
+    serves ('z') or the `claims` of the levels of one program ('t'), `number` how many each of them has."""
 
-    __slots__ = ('fixed', 'floors', 'ones', 'order', 'pattern', 'pins', 'probes', 'ranks', 'twos', 'zeros')
+    __slots__ = (
+        'fixed',
+        'floors',
+        'ones',
+        'order',
+        'pattern',
+        'pins',
+        'probes',
+        'ranks',
+        'signs',
+        'small',
+        'twos',
+        'zeros',
+    )
 
     def copy(self):
         """One that can rest on others by the distances."""
@@ -151,21 +276,74 @@ class Normals:
         ties = [(r, n + m + item[1], n + m + item[2]) for r, item in enumerate(items) if item[0] == 't']
         self.plain = np.array(plain, dtype=int).reshape(-1, 2).T
         self.ties = np.array(ties, dtype=int).reshape(-1, 3).T
-        self.unit = sp.eye_array(n, format='csr')
+        self.levels = np.unique(self.ties[2], return_inverse=True)[
+            1
+        ]  # of each tie, by the claim that they share
+        self.dense = n + len(items) < EXACT_DENSE  # as `exact.Factor` takes a system
 
     def asked(self, point):
         """The requests of the two claims of each tie."""
         return point.request[self.ties[1:] - self.first]
 
+    def led(self, point):
+        """(the ties, the requests of their two claims) with the largest claim of each level as the one that gives the
+        others their part of it: by a small one, the largest would have no digits."""
+        (r, a, b), (mine, lead) = self.ties, self.asked(point)
+        if (mine > lead).any():
+            top, order = np.zeros(len(r), dtype=int), np.argsort(mine, kind='stable')
+            top[self.levels[order]] = order
+            top = top[self.levels]
+            turned = mine[top] > lead
+            own = turned & (top == np.arange(len(r)))
+            a, mine = np.where(own, b, a), np.where(own, lead, mine)
+            b, lead = (
+                np.where(turned, self.ties[1][top], b),
+                np.where(turned, self.asked(point)[0][top], lead),
+            )
+        return r, a, b, mine, lead
+
     def at(self, point):
-        r, a, b = self.ties
-        mine, lead = self.asked(point)
+        r, a, b, mine, lead = self.led(point)
         size = np.maximum(np.abs(mine), np.abs(lead))
         size = np.where(size > 0, size, 1.0)
-        rows, columns = self.plain
-        values = np.r_[np.ones(len(rows)), lead / size, -mine / size]
-        pick = sp.csr_array((values, (np.r_[rows, r, r], np.r_[columns, a, b])), shape=self.shape)
-        return sp.csr_array(pick @ sp.vstack([self.unit, point.A, point.F], format='csr'))
+        (rows, columns), whole = self.plain, point.rows(self.dense)
+        if self.dense:
+            found = np.empty((self.shape[0], whole.shape[1]))
+            found[rows] = whole[columns]
+            found[r] = (lead / size)[:, None] * whole[a] - (mine / size)[:, None] * whole[b]
+            return found
+        values = np.concatenate((np.ones(len(rows)), lead / size, -mine / size))
+        pick = sp.csr_array(
+            (values, (np.concatenate((rows, r, r)), np.concatenate((columns, a, b)))), shape=self.shape
+        )
+        return sp.csr_array(pick @ whole)
+
+
+def scaled(M, rows, columns):
+    """A matrix (CSR, or an array) with each row and each column times a factor."""
+    if not sp.issparse(M):
+        return rows[:, None] * M * columns
+    data = M.data * np.repeat(rows, np.diff(M.indptr)) * columns[M.indices]
+    return sp.csr_array((data, M.indices, M.indptr), shape=M.shape)
+
+
+def largest(M):
+    """The largest size of a number of each row, or zero."""
+    return row_max(M) if sp.issparse(M) else np.abs(M).max(axis=1, initial=0.0)
+
+
+def conditions(M, weight, shift):
+    """The factorized conditions of the least sum of squares, with weights, under the rows M. `shift` is added to the
+    diagonal of the unknowns for the factors alone."""
+    rows, k = M.shape
+    shift = np.concatenate((shift, np.full(rows, -DISTANCE_REGULARIZATION)))
+    if sp.issparse(M):
+        whole = sp.block_array([[sp.diags_array(weight), M.T], [M, sp.csr_array((rows, rows))]], format='csc')
+        return exact.Factor(whole, sp.csc_array(whole + sp.diags_array(shift)))
+    whole = np.zeros((k + rows, k + rows))
+    whole[k:, :k], whole[:k, k:] = M, M.T
+    whole.flat[:: k + rows + 1] = np.concatenate((weight, np.zeros(rows)))
+    return exact.Factor(whole, whole + np.diag(shift))
 
 
 class Rank:
@@ -178,55 +356,72 @@ class Rank:
         items = [*(('s', c) for c in claims), *new, *before]
         self.claims, self.signed = len(claims), len(claims) + len(new)
         self.asked = np.array(claims, dtype=int)
+        self.starts = np.cumsum([0, *number[:-1]]) if what == 't' else np.zeros(0, dtype=int)
+        self.level = np.repeat(np.arange(len(self.starts)), number if what == 't' else 0)
         self.normals, self.edges = Normals(layout, items), layout.edges_of(items)
         self.ways, self.key = np.array([SIGNS.get(item[0], 0.0) for item in items[: self.signed]]), None
-        self.target = Normals(layout, [('z', number)]) if what == 'z' else None
 
-    def margins(self, point, most, count):
-        """See `Follow.margins`."""
-        C = self.layout.C.of(point.numbers)
-        key = point.A.data, point.F.data, C.data, point.request, point.scale
-        if self.key is None or not all(np.array_equal(a, b) for a, b in zip(key, self.key)):
-            count['factorizations'] += 1
-            self.key = key
-            self.duals(point, C)
-        y, off, near = self.y, self.off, self.near
-        values = self.ways * y[: self.signed]
-        parts = [(values, NEAR * np.abs(values)), (EXACT * (near - off), near)]
+    def margins(self, point, count):
+        """See `Follow.margins`. An item is an equality from this rank on only while its multiplier is something: where
+        it comes to nothing, the rank says nothing of the item, and a later one decides."""
+        self.duals(point, count)
+        new, nothing = slice(self.signed), self.nothing
+        values, near, rough = margin(self.ways * self.y[new], sized(self.sizes[new], nothing[new]))
+        if self.what != 'z':
+            values = values - 2 * PAST * near
+        parts = [(values, near, rough), holding(self.off, self.near)]
         if self.what == 'z':
-            terms = y / self.size * point.edges[self.edges]
-            parts.append((np.array([terms.sum()]), np.array([NEAR * np.abs(terms).sum() + LEAST * most])))
-        return np.concatenate([m for m, _ in parts]), np.concatenate([t for _, t in parts])
+            by, most = self.y / self.size, (np.abs(self.y) + nothing) / self.size
+            size = most @ point.edge_sizes()[self.edges]
+            parts.append(margin(np.array([by @ point.edges[self.edges]]), sized([size])))
+        return joined(parts)
 
-    def duals(self, point, C):
-        """The multiplier of each item, and how far their sum is from the target of the rank."""
-        n, rows = self.layout.n, self.normals.shape[0]
-        M, extra = self.normals.at(point), np.zeros(rows)
-        target, one = np.zeros(n), 0.0
-        if self.what == 'C':
-            target = C[[self.number]].toarray()[0]
-        elif self.what == 'z':
-            target = -self.target.at(point).toarray()[0]
-        else:  # the levels rise together, so the duals of the claims weigh one level
-            asked, one = point.request[self.asked], 1.0
-            extra[: self.claims] = asked
-        scale = point.scale if self.what != 't' else point.scale / asked.max()
-        extra /= 1.0 if self.what != 't' else asked.max()
-        M = sp.csr_array(sp.hstack([M @ sp.diags_array(scale), extra[:, None]]))
-        target = np.r_[target * scale, one]
-        by = max(np.abs(target).max(), 1e-300)
-        size, filled = np.ones(rows), np.flatnonzero(np.diff(M.indptr))
-        if len(filled):
-            size[filled] = np.maximum.reduceat(np.abs(M.data), M.indptr[filled])
-        M = sp.csr_array(sp.diags_array(1.0 / size) @ M)
-        whole = sp.block_array([[sp.eye_array(n + 1), M.T], [M, sp.csr_array((rows, rows))]], format='csc')
-        shift = np.r_[np.zeros(n + 1), np.full(rows, -DISTANCE_REGULARIZATION)]
-        z = exact.Factor(whole, sp.csc_array(whole + sp.diags_array(shift))).solve(
-            np.r_[target / by, np.zeros(rows)]
-        )
-        self.y, self.size = z[n + 1 :] * by, size
-        sums = abs(M).T @ np.abs(z[n + 1 :])
-        self.off, self.near = np.abs(z[: n + 1]), NEAR * (sums + np.abs(target) / by) + LEAST
+    def duals(self, point, count):
+        """The multiplier of each item, as a part of the target of the rank, and how far their sum is from it. They are
+        found again where the numbers of the rank are others. Each row counts as a part of its largest number, and so
+        does the target. The equations are solved in the units of `balanced`."""
+        n, rows, scale = self.layout.n, self.normals.shape[0], point.scale
+        target, extra = np.zeros(n), np.zeros((rows, len(self.starts)))
+        if self.what == 't':  # the claims of a level rise together, so their duals weigh one level
+            asked = point.request[self.asked]
+            extra[np.arange(self.claims), self.level] = (
+                asked / np.maximum.reduceat(asked, self.starts)[self.level]
+            )
+            scale = scale / asked.max()
+        else:
+            costs, k = (
+                (self.layout.C.of(point.numbers), self.number) if self.what == 'C' else (point.F, self.number)
+            )
+            there = slice(costs.indptr[k], costs.indptr[k + 1])
+            target[costs.indices[there]] = costs.data[there] if self.what == 'C' else -costs.data[there]
+        target, width = np.concatenate((target * scale, np.ones(len(self.starts)))), n + len(self.starts)
+        target /= max(np.abs(target).max(), 1e-300)
+        key = point.A.data, point.F.data, self.normals.asked(point), scale, extra
+        fresh = self.key is None or not all(np.array_equal(a, b) for a, b in zip(key, self.key))
+        if not fresh and np.array_equal(target, self.aim):
+            return
+        self.aim, self.key = target, key
+        if fresh:
+            count['factorizations'] += 1
+            M = self.normals.at(point)
+            M = np.hstack([M, extra]) if self.normals.dense else sp.hstack([M, extra], format='csr')
+            M = scaled(M, np.ones(rows), np.concatenate((scale, np.ones(len(self.starts)))))
+            self.size = largest(M)
+            self.size[self.size == 0] = 1.0
+            M = scaled(M, 1.0 / self.size, np.ones(width))
+            self.rows, self.columns = balanced(M)
+            self.M = scaled(M, self.rows, self.columns)
+            self.factor = conditions(self.M, np.full(width, SOFT), np.zeros(width))
+        target = target * self.columns
+        most = np.abs(target).max() or 1.0
+        target, back = target / most, self.rows * most
+        z = self.factor.solve(np.concatenate((target, np.zeros(rows))))
+        y, off = z[width:], SOFT * np.abs(z[:width])
+        sums = abs(self.M).T @ np.abs(y) + np.abs(target)
+        moved = self.factor.once(np.concatenate((sums * noise(width), np.zeros(rows))))
+        self.y, self.sizes = y * back, (np.abs(y) + np.abs(moved[width:])) * back
+        self.nothing = SUM_ROUNDOFF**2 * np.abs(y).max(initial=1.0) * back  # a value with no digit is zero
+        self.off, self.near = off, PAST * SUM_ROUNDOFF + LEAST * sums
 
 
 class System:
@@ -267,20 +462,16 @@ class System:
         self.by = np.where(factors < 0, 1.0, point.numbers[factors])
         self.N = self.normals.at(point)
         self.scale = point.scale[self.free]
-        M = sp.csr_array(self.N[:, self.free] @ sp.diags_array(self.scale))
-        size, filled = np.zeros(len(self.rows)), np.flatnonzero(np.diff(M.indptr))
-        size[filled] = np.maximum.reduceat(np.abs(M.data), M.indptr[filled]) if len(filled) else 0.0
+        M = scaled(self.N[:, self.free], np.ones(len(self.rows)), self.scale)
+        size = largest(M)
         self.held = np.flatnonzero(size > 0)
         self.row_by = 1.0 / size[self.held]
-        M = sp.csr_array(sp.diags_array(self.row_by) @ M[self.held])
-        self.turned = sp.csr_array(self.N[self.held].T)
-        self.factor, k, rows = None, len(self.free), len(self.held)
-        if k and (rows or not self.weight.all()):
+        self.turned = self.N[self.held].T
+        self.N_size, self.turned_size, self.factor = abs(self.N), abs(self.turned), None
+        if len(self.free) and (len(self.held) or not self.weight.all()):
             count['factorizations'] += 1
-            nothing = sp.csr_array((rows, rows))
-            whole = sp.block_array([[sp.diags_array(self.weight), M.T], [M, nothing]], format='csc')
-            shift = np.r_[np.where(self.weight > 0, 0.0, SOFT), np.full(rows, -DISTANCE_REGULARIZATION)]
-            self.factor = exact.Factor(whole, sp.csc_array(whole + sp.diags_array(shift)))
+            M = scaled(M[self.held], self.row_by, np.ones(len(self.free)))
+            self.factor = conditions(M, self.weight, np.where(self.weight > 0, 0.0, SOFT))
 
     def solve(self, point, count, x=None):
         """(the unknowns, the multiplier of each item) at a state."""
@@ -294,7 +485,12 @@ class System:
             z = right = self.weight * target[self.free] / self.scale
             if self.factor is not None:
                 rows = (edges[self.rows] - self.N @ found)[self.held] * self.row_by
-                z = self.factor.solve(np.r_[right, rows])
+                z = self.factor.solve(np.concatenate((right, rows)))
+                # In the unit of a large column a small number has few digits: what each row misses is given back.
+                found[self.free] = z[: len(self.free)] * self.scale
+                missed = (edges[self.rows] - self.N @ found)[self.held] * self.row_by
+                if (np.abs(missed) > LEAST * np.abs(rows)).any():
+                    z = z + self.factor.solve(np.concatenate((0.0 * right, missed)))
                 y = z[len(self.free) :] * self.row_by
             found[self.free] = z[: len(self.free)] * self.scale
         pull = self.weighed * (found - target) / point.scale
@@ -303,6 +499,35 @@ class System:
             multipliers[self.rows[self.held]] = -y
         multipliers[items] = pull[places] / self.by
         return found, multipliers
+
+    def sizes(self, point, multipliers, sizes):
+        """The sizes (`sized`) of each unknown and of each multiplier of an answer: how far they move where the terms of
+        each equation move by their own size. So an unknown that a small row of its own gives is small beside a large
+        one, and one that is the rest of a large sum is as large as the sum. `sizes` are those of the unknowns alone."""
+        items, places, _ = self.column
+        edges, by, k = sized(point.edge_sizes()[self.edges]), np.abs(self.by)[:, None], len(self.free)
+        sizes, pressed = sizes.copy(), sized(multipliers)
+        sizes[places] = np.maximum(sizes[places], edges[items] / by)
+        weight, scale = (self.weighed / point.scale)[:, None], point.scale[:, None]
+        pulls = 0.0
+        if self.factor is not None:
+            row_by, free = self.row_by[:, None], self.free
+            asked = weight * (sizes + sized(point.target))
+            pulls = self.turned_size @ pressed[self.rows[self.held]]
+            rows = (self.N_size @ sizes + edges[self.rows])[self.held] * row_by
+            moved = self.moved(np.vstack([(asked + pulls * scale)[free], rows]))
+            sizes[free] = np.maximum(sizes[free], moved[:k] * scale[free])
+            asked = weight * (sizes + sized(point.target))
+            moved = self.moved(np.vstack([(asked + pulls * scale)[free], 0.0 * rows]))
+            pressed[self.rows[self.held]] += moved[k:] * row_by
+            pulls = self.turned_size @ pressed[self.rows[self.held]]
+        asked = weight * (sizes + sized(point.target))
+        pressed[items] = (asked + pulls * scale)[places] / by
+        return sizes, pressed
+
+    def moved(self, sizes):
+        """How far the solution moves where the right sides move by these sizes."""
+        return np.abs(self.factor.once(sizes * noise(len(sizes))[:, None]))
 
 
 class Follow:
@@ -316,84 +541,121 @@ class Follow:
     # ---- the equations
 
     def solved(self, items, point, x=None):
-        """`System.solve` for items that are asked for once."""
+        """The answer by `System.solve` for items that are asked for once: the unknowns, the multipliers, and how near
+        to zero each of these is nothing."""
         weighed, given = (self.flow, None) if x is None else (self.other, self.flow)
-        return System(self.layout, items, weighed, given).solve(point, self.count, x)
+        system = System(self.layout, items, weighed, given)
+        found, multipliers = system.solve(point, self.count, x)
+        _, pressed = system.sizes(point, multipliers, self.plain(point, found))
+        return found, multipliers, margin(multipliers, pressed)[1]
+
+    def plain(self, point, x):
+        """The sizes of the unknowns alone."""
+        return sized(x, LEAST * self.layout.sizes)
 
     def systems(self):
         """Make the two distances of the present items."""
         active = self.active
         items = [*active.pins, *active.ones]
+        first = self.layout.n - self.layout.first
+        self.above = np.ones(self.layout.first, dtype=bool)
+        for what, i, *_ in (*items, *active.twos):
+            if (what == 'l' and i >= first) or (what == 'L' and i < self.layout.first):
+                self.above[i - first if what == 'l' else i] = False
         self.first = System(self.layout, items, self.flow, None)
         if self.other.any():
             self.second = System(self.layout, [*items, *active.twos], self.other, self.flow)
 
     def answer(self, point):
-        """(the unknowns, the multipliers of `ones`, those of `twos`)."""
+        """(the unknowns, the multipliers of all items by the first distance, those by the second)."""
         if self.first is None:
             self.systems()
-        pins, ones = len(self.active.pins), len(self.active.ones)
         x, first = self.first.solve(point, self.count)
         second = np.zeros(0)
         if self.second is not None:
             x, second = self.second.solve(point, self.count, x)
-            second = second[pins + ones :]
         parts = self.layout.first
-        if parts:  # a positive part that no rank weighs can be anywhere above its value
+        if parts:  # a positive part that no item holds can be anywhere above its value
             for a, b in zip(self.layout.levels, self.layout.levels[1:]):
-                rows = point.A[a:b]
+                rows, there = point.A[a:b], np.arange(a, b)[self.above[a:b]]
                 first_part = self.layout.n - parts
-                x[first_part + a : first_part + b] = 0.0
-                x[first_part + a : first_part + b] = np.maximum(0.0, point.row_lower[a:b] - rows @ x)
-        return x, first[pins:], second
+                x[first_part + there] = 0.0
+                x[first_part + there] = np.maximum(0.0, point.row_lower[there] - (rows @ x)[there - a])
+        return x, first, second
+
+    def sizes(self, point, found):
+        """The sizes (`sized`) of what `answer` gives."""
+        x, first, second = found
+        plain, pressed = self.plain(point, x), np.zeros((0, 2))
+        sizes, pushed = self.first.sizes(point, first, plain)
+        if self.second is not None:
+            sizes, pressed = self.second.sizes(point, second, np.where(self.flow[:, None], sizes, plain))
+        first_part = self.layout.n - self.layout.first
+        for a, b in zip(self.layout.levels, self.layout.levels[1:]):
+            sizes[first_part + a : first_part + b] = point.A_size[a:b] @ sizes + sized(point.row_lower[a:b])
+        return sizes, pushed, pressed
 
     # ---- the certificate
 
     def margins(self, point, V, found):
-        """(the numbers of the certificate, how far each may be below zero). `found` is what `answer` gives."""
+        """The numbers of the certificate, with their sizes (`margin`). `found` is what `answer` gives. It holds while
+
+        - each bound, row and claim that the answer does not rest on holds;
+        - the levels of fair sharing keep their order, and none is above one;
+        - a claim whose request is too small for the library to share is still that small;
+        - the multipliers of the two distances have the signs of their sides, and all that the answer rests on holds;
+        - what nothing serves stays so, the ranks keep their duals (`Rank`), and the problem stays convex;
+        - each number that multiplies an unknown keeps its sign, and one that is nothing beside its row stays so;
+        - what is above zero, and what is not, stays so: the requests, the capacities and the amounts of the ends."""
         x, first, second = found
-        layout, active = self.layout, self.active
-        A, F = point.A, point.F
-        there = np.abs(x)
-        most = max(there[self.flow].max(initial=0.0), np.abs(point.target[self.flow]).max(initial=0.0))
-        each = np.where(self.other, point.scale, most)
-        reach = NEAR * there + LEAST * each
+        layout, active, asked = self.layout, self.active, point.request
         if self.places is None:
             self.watch(point)
         low, high, row_low, row_high, floors, zeros = self.places
-        ax, ar = A @ x, point.A_size @ reach
-        fx, fr = F @ x, point.F_size @ reach
+        sizes, pushed, pressed = self.sizes(point, found)
+        ax, a_size, fx, f_size = point.A @ x, point.A_size @ sizes, point.F @ x, point.F_size @ sizes
+        edges = np.split(sized(point.edge_sizes()), np.cumsum([layout.n, layout.n, layout.m, layout.m]))
+        lower, upper, row_lower, row_upper, wanted = edges
         parts = [
-            (x[low] - point.lower[low], reach[low] + NEAR * np.abs(point.lower[low])),
-            (point.upper[high] - x[high], reach[high] + NEAR * np.abs(point.upper[high])),
-            (ax[row_low] - point.row_lower[row_low], ar[row_low] + NEAR * np.abs(point.row_lower[row_low])),
-            (
-                point.row_upper[row_high] - ax[row_high],
-                ar[row_high] + NEAR * np.abs(point.row_upper[row_high]),
-            ),
-            (fx[floors] - point.request[floors], fr[floors] + NEAR * point.request[floors]),
-            (-fx[zeros], fr[zeros]),
+            margin(x[low] - point.lower[low], sizes[low] + lower[low]),
+            margin(point.upper[high] - x[high], sizes[high] + upper[high]),
+            margin(ax[row_low] - point.row_lower[row_low], a_size[row_low] + row_lower[row_low]),
+            margin(point.row_upper[row_high] - ax[row_high], a_size[row_high] + row_upper[row_high]),
+            margin(fx[floors] - asked[floors], f_size[floors] + wanted[floors]),
+            margin(-fx[zeros], f_size[zeros]),
         ]
-        a, b, asked = *self.order, point.request
-        parts.append((fx[b] * asked[a] - fx[a] * asked[b], fr[b] * asked[a] + fr[a] * asked[b]))
-        leads = self.leads
-        parts.append((asked[leads] - fx[leads], fr[leads] + NEAR * asked[leads]))
-        for ways, multipliers, size in zip(self.ways, (first, second), (most, 1.0)):
-            values = ways * multipliers
-            parts.append((values, NEAR * np.abs(values) + 1e-10 * size))
+        a, b, leads, small = *self.order, self.leads, self.small
+        size = f_size[b] * asked[a, None] + f_size[a] * asked[b, None]
+        parts.append(margin(fx[b] * asked[a] - fx[a] * asked[b], size))
+        parts.append(margin(asked[leads] - fx[leads], f_size[leads] + wanted[leads]))
+        parts.append(margin(self.shared * SMALLEST - asked[small], sized(asked[small])))
+        for ways, multipliers, size in zip(self.ways, (first, second), (pushed, pressed)):
+            n = len(multipliers) - len(ways)
+            parts.append(margin(ways * multipliers[n:], size[n:]))
         before = len(parts)
-        parts.append(self.rested(point, x, ax, fx, ar, fr))
+        parts.append(self.rested(point, x, ax, fx, np.vstack([sizes, a_size, f_size])))
         if active.probes and active.fixed is not None:
-            parts.append(self.unserved(point, most))
+            terms, size = (
+                self.probe_by * edges[self.probe_edges] for edges in (point.edges, point.edge_sizes())
+            )
+            count = len(active.probes)
+            size = np.bincount(self.probes, np.abs(size), count)
+            parts.append(margin(np.bincount(self.probes, terms, count), sized(size)))
         if active.fixed is None:
-            parts += [rank.margins(point, most, self.count) for rank in self.ranks]
-            parts.append((point.numbers[layout.convex], np.zeros(len(layout.convex))))
-        slots, ways = layout.ways
-        parts.append(
-            (np.array([V[i] for i in slots], dtype=float) * ways, np.full(len(slots), LEAST * most + 1e-300))
-        )
-        self.after = sum(len(m) for m, _ in parts[before:])  # how many come after the multipliers
-        return np.concatenate([m for m, _ in parts]), np.concatenate([t for _, t in parts]) + 1e-300
+            parts += [rank.margins(point, self.count) for rank in self.ranks]
+            convex = point.numbers[layout.convex]
+            parts.append(
+                margin(convex, sized(point.gross[layout.convex], LEAST * layout.units[layout.convex]))
+            )
+            share, signs = point.share[layout.movers], active.signs[layout.movers]
+            clear = np.where(signs, signs * share, LEAST - np.abs(share))
+            parts.append(margin(clear, sized(share, SUM_ROUNDOFF / 2)))
+        slots, ways, units = layout.ways
+        signed = np.array([V[i] for i in slots], dtype=float) * ways
+        most = max(np.abs(x[self.flow]).max(initial=0.0), np.abs(point.target[self.flow]).max(initial=0.0))
+        parts.append(margin(signed, sized(signed, LEAST * np.where(units > 0, units, most))))
+        self.after = sum(len(m) for m, *_ in parts[before:])  # how many come after the multipliers
+        return joined(parts)
 
     def watch(self, point):
         """Make what the certificate reads: the bounds and the rows that must hold and that the answer does not rest
@@ -419,6 +681,7 @@ class Follow:
         self.rest_edges = layout.edges_of([items[k] for k in plain])
         self.ties = np.array([item[1:] for item in items if item[0] == 't'], dtype=int).reshape(-1, 2).T
         self.leads = np.array([c for c, _ in active.order], dtype=int)
+        self.small, self.shared = np.array(active.small, dtype=int), widest(point.F)[active.small]
         self.order = np.array([(a, c) for c, a in active.order if a >= 0], dtype=int).reshape(-1, 2).T
         self.ways = [np.array([SIGNS[item[0]] for item in part]) for part in (active.ones, active.twos)]
         terms = [(k, w, item) for k, probe in enumerate(active.probes) for item, w in probe]
@@ -427,31 +690,24 @@ class Follow:
         self.probe_by = np.array([w for _, w, _ in terms], dtype=float)
         self.probe_edges = layout.edges_of([item for _, _, item in terms])
 
-    def rested(self, point, x, ax, fx, ar, fr):
+    def rested(self, point, x, ax, fx, sizes):
         """How far each item that the answer rests on is from holding, as a margin: a system whose rows contradict
         one another has no answer. One that holds is far from its edge."""
-        values, sizes = np.r_[x, ax, fx][self.rests], np.r_[np.zeros(len(x)), ar, fr][self.rests]
-        edges = point.edges[self.rest_edges]
-        near = sizes + NEAR * np.abs(edges) + LEAST * np.abs(x).max(initial=0.0)
+        values, sizes = np.concatenate((x, ax, fx)), np.vstack([sizes, np.zeros((1, 2))])
+        off = np.abs(values[self.rests] - point.edges[self.rest_edges])
+        _, near, _ = margin(off, sizes[self.rests] + sized(point.edge_sizes()[self.rest_edges]))
         a, b = self.ties
-        asked = point.request
-        off = np.abs(fx[a] * asked[b] - fx[b] * asked[a])
-        width = fr[a] * asked[b] + fr[b] * asked[a]
-        return EXACT * np.r_[near - np.abs(values - edges), width - off], np.r_[near, width]
-
-    def unserved(self, point, most):
-        """The optimum of each claim that nothing serves, as a sum over bounds: it must stay at zero or above."""
-        values, count = self.probe_by * point.edges[self.probe_edges], len(self.active.probes)
-        size = NEAR * np.bincount(self.probes, np.abs(values), count) + LEAST * most
-        return np.bincount(self.probes, values, count), size
+        asked, first = point.request, len(values) - len(fx)
+        apart = np.abs(fx[a] * asked[b] - fx[b] * asked[a])
+        size = sizes[first + a] * asked[b, None] + sizes[first + b] * asked[a, None]
+        return holding(np.concatenate((off, apart)), np.concatenate((near, margin(apart, size)[1])))
 
     # ---- the search of what an answer rests on
 
     def tight(self, point, x, pinned):
-        """The items, no pins, on which the answer x is."""
-        active = self.active
-        most = max(np.abs(x[self.flow]).max(initial=0.0), np.abs(point.target[self.flow]).max(initial=0.0))
-        reach = 10 * (NEAR * np.abs(x) + LEAST * np.where(self.other, point.scale, most))
+        """The items, no pins, on which the answer x of the library is."""
+        active, (size, least) = self.active, self.plain(point, x).T
+        reach = 10 * (NEAR * size + least)
         A, F = point.A, point.F
         ax, ar, fx, fr = A @ x, point.A_size @ reach, F @ x, point.F_size @ reach
         found = []
@@ -475,26 +731,24 @@ class Follow:
             ]
         return found
 
-    def weigh(self, point, target, tight):
+    def weigh(self, point, tight):
         """Find which of the items `tight` the two distances press on: those whose multiplier has the sign of its side.
-        An item with none, or with the other sign, is let go. `target` gives the size of the unknowns. Whether they
-        are found."""
+        An item with none, or with the other sign, is let go. Whether they are found."""
         active, first = self.active, None
         active.ones, active.twos = [], []
         for stage in ('ones', 'twos'):
             if stage == 'twos' and not self.other.any():
                 break
             kept = [item for item in tight if item not in active.ones]
-            weighed = self.flow if stage == 'ones' else self.other
-            size = np.abs((target - point.target) / point.scale)[weighed].max(initial=0.0)
             for _ in range(ROUNDS):
                 items = [*active.pins, *active.ones, *kept]
-                found, multipliers = self.solved(items, point, first)
-                mine = multipliers[len(items) - len(kept) :] * np.array([SIGNS[what] for what, _ in kept])
-                worst = mine.min(initial=0.0)
-                if worst >= -1e-10 * size - 1e-300:
-                    kept = [item for item, v in zip(kept, mine) if v > 1e-10 * size + 1e-300]
+                found, multipliers, near = self.solved(items, point, first)
+                n = len(items) - len(kept)
+                mine, near = multipliers[n:] * np.array([SIGNS[what] for what, _ in kept]), near[n:]
+                if (mine >= -near).all():
+                    kept = [item for item, v, w in zip(kept, mine, near) if v > w]
                     break
+                worst = mine.min()
                 kept = [item for item, v in zip(kept, mine) if v > 0.5 * worst]
             else:
                 return False
@@ -510,7 +764,7 @@ class Follow:
         made, seen = self, set()
         while True:
             found = made.answer(point)
-            m, near = made.margins(point, V, found)
+            m, near, _ = made.margins(point, V, found)
             passed = np.flatnonzero(~(m >= -PAST * near))
             if not len(passed):
                 return made.active, made, found[0]
@@ -523,12 +777,12 @@ class Follow:
                 return None
             seen.add(key)
             made = Follow(self.layout, made.active.copy(), self.count)
-            if not made.weigh(point, found[0], tight):
+            if not made.weigh(point, tight):
                 return None
 
 
 def follow(layout, point, V, answer, count, loose):
-    """(the `Active` of an answer of the library, its `Follow`), or None where no certificate is found within
+    """(the `Active` of an answer of the library, its `Follow`, the answer by it), or None where no certificate is found within
     `ROUNDS`. `loose`: a number that multiplies an unknown moves, so the certificate finds the duals of the ranks at
     each state."""
     account, active = answer.account, Active()
@@ -539,46 +793,137 @@ def follow(layout, point, V, answer, count, loose):
     pins.update((item, n) for item, n in account.pins if (side.get(item[0], item[0]), item[1]) not in pins)
     pins.update(ties)
     active.pattern, active.fixed = layout.pattern, None if loose else signature(point.fixed())
-    active.pins = list(pins)
+    active.pins, active.signs = list(pins), np.sign(point.share) * ~point.none
     active.floors, active.zeros = account.served, list(account.unserved)
-    active.order = [
-        (level.claims[0], account.levels[level.above].claims[0] if level.above >= 0 else -1)
-        for level in account.levels
-    ]
+    steps = stairs(layout, point, account, pins, answer.x) if loose else []
+    above = [level.above for level in account.levels] + [-1]
+    for stair in steps:
+        for k, lower in zip(stair, [-1, *stair]):
+            above[k] = lower
+    leads = [level.claims[0] for level in account.levels] + [-1]
+    active.order = [(c, leads[k]) for c, k in zip(leads[:-1], above)]
+    shared = {*active.floors, *active.zeros, *(c for level in account.levels for c in level.claims)}
+    none = np.flatnonzero(point.request <= SMALLEST * widest(point.F)).tolist()
+    active.small = [c for c in none if c not in shared]
     active.probes = [terms for _, terms in account.unserved.values()]
-    active.ranks = ranks(account, pins) if loose else []
-    made = Follow(layout, active, count)
-    try:
-        x = answer.x
-        if not made.weigh(point, x, made.tight(point, x, {item[:2] for item in active.pins})):
-            return None
-        found = made.answer(point)
-        off, size = np.abs(found[0] - x) / point.scale, np.abs(x / point.scale).max(initial=0.0)
-        if (off > 1e-6 * (1.0 + size))[made.flow | made.other].any():
-            return None
-        m, near = made.margins(point, V, found)
-    except exact.Singular:
-        return None
-    return (active, made) if (m >= -PAST * near).all() else None
+    active.ranks = ranks(layout, point, account, pins, steps, count) if loose else []
+    made, x = Follow(layout, active, count), answer.x
+    # A value of the library that is near a bound can also be on none.
+    for tight in (made.tight(point, x, {item[:2] for item in active.pins}), []):
+        try:
+            found = made.weigh(point, tight) and made.turned(point, V)
+        except exact.Singular:
+            continue
+        if found:
+            return found
+    return None
 
 
-def ranks(account, pins):
-    """What gives the duals of each rank (`Active.ranks`). `pins` gives the program of each."""
+def balanced(M):
+    """A factor of each row and of each column of a matrix that bring its numbers near to one another."""
+    parts = sp.coo_array(M)
+    there = parts.data != 0
+    places, size = (parts.row[there], parts.col[there]), np.log(np.abs(parts.data[there]))
+    found = [np.zeros(n) for n in M.shape]
+    counts = [np.maximum(np.bincount(place, minlength=n), 1) for place, n in zip(places, M.shape)]
+    for _ in range(ROUNDS):
+        if not len(size) or np.ptp(size) < 1.0:
+            break
+        for place, by, count in zip(places, found, counts):
+            mean = np.bincount(place, size, len(by)) / count
+            by[:] -= mean
+            size -= mean[place]
+    return [np.exp(by) for by in found]
+
+
+def widest(F):
+    """The largest coefficient of each claim."""
+    return np.maximum.reduceat(np.append(np.abs(F.data), 0.0), F.indptr[:-1]) * (np.diff(F.indptr) > 0)
+
+
+def stairs(layout, point, account, pins, x):
+    """The levels of parts that do not meet now, but that can: a coefficient between them is nothing at present, or was when the
+    library shared. Each list has the numbers of such levels from the lowest one up. There each level has its own
+    duals, which rest on what lower ones fixed and on nothing of a higher one (`ranks`)."""
+    found, levels = [], account.levels
+    for tier in {layout.tiers[level.claims[0]] for level in levels}:
+        mine = [k for k, level in enumerate(levels) if layout.tiers[level.claims[0]] == tier]
+        tops = [levels[k].above for k in mine if not levels[k].fixed]
+        if len(set(tops)) == len(tops):
+            continue
+        first = min(levels[k].program for k in mine)
+        free = np.ones(layout.n)
+        free[[i for (what, i, *_), n in pins.items() if what in ('l', 'u') and n < first]] = 0.0
+        F = point.F[[c for k in mine for c in levels[k].claims]]
+        joined = [sp.csr_array((np.ones(len(M.indices)), M.indices, M.indptr), M.shape) for M in (point.A, F)]
+        joined = sp.csr_array(sp.vstack(joined) @ sp.diags_array(free))
+        joined.eliminate_zeros()
+        label = connected_components(sp.block_array([[None, joined], [joined.T, None]]), directed=False)[1]
+        places = layout.m + np.cumsum([0, *(len(levels[k].claims) for k in mine[:-1])])
+        part = dict(zip(mine, label[places].tolist()))
+        value, served = {-1: 0.0}, point.F @ x
+        for k in mine:  # a level is not below that which its part had reached
+            c = levels[k].claims[0]
+            value[k] = max(served[c] / point.request[c], value[levels[k].above])
+        for here in set(part.values()):
+            stair = [k for k in mine if part[k] == here]
+            tops = [levels[k].above for k in stair if not levels[k].fixed]
+            if len(set(tops)) < len(tops):
+                found.append(sorted(stair, key=lambda k: (value[k], k)))
+    return found
+
+
+def ranks(layout, point, account, pins, steps, count):
+    """What gives the duals of each rank (`Active.ranks`). `pins` gives the program of each, `steps` the `stairs`."""
 
     def rank(what, number, claims, program, new=None):
         """The rank of a program; with `new`, of one after it that gives no equalities."""
         before = [item for item, n in pins.items() if n < program or (new is not None and n == program)]
         if new is None:
-            new = [item for item, n in pins.items() if n == program and item[0] != 't']
+            new = [item for item, n in pins.items() if n == program and item[0] != 't' and item not in given]
         return what, number, tuple(claims), before, new
 
-    found = [
-        rank('t', 0, level.claims, level.program, [] if level.fixed else None) for level in account.levels
+    # One program can raise the levels of several parts that do not meet: which gives an item its dual, the sum says.
+    raised, given, found = {}, set(), []
+    for stair in steps:
+        first = min(account.levels[k].program for k in stair)
+        before = [item for item, n in pins.items() if n < first]
+        for k in stair:
+            claims, new = tuple(account.levels[k].claims), []
+            if not account.levels[k].fixed:
+                new = own(layout, point, account, pins, k, count)
+            found.append(('t', (len(claims),), claims, list(before), new))
+            given.update(new)
+            before += [*new, *(item for item in pins if item[0] == 't' and item[1] in claims)]
+    for k, level in enumerate(account.levels):
+        if not any(k in stair for stair in steps):
+            raised.setdefault((level.program, k if level.fixed else -1), []).append(level.claims)
+    found += [
+        rank('t', tuple(map(len, parts)), chain(*parts), program, None if fixed < 0 else [])
+        for (program, fixed), parts in raised.items()
     ]
     found += [rank('C', k, (), n) for k, n in enumerate(account.objectives)]
     for c, (n, terms) in account.unserved.items():
         found.append(rank('z', c, (), n, [i for i, _ in terms if i[0] != 't' and pins.get(i, n + 1) > n]))
     return found
+
+
+def own(layout, point, account, pins, k, count):
+    """The items that the program of a level made equalities for this level: those with the largest dual in its sum."""
+    program = account.levels[k].program
+    before = [item for item, n in pins.items() if n < program]
+    new = [item for item, n in pins.items() if n == program and item[0] != 't']
+    others = [n for n, level in enumerate(account.levels) if level.program == program and not level.fixed]
+    if len(others) == 1:
+        return new
+    sums = []
+    for n in others:
+        claims = account.levels[n].claims
+        made = Rank(layout, None, 't', (len(claims),), tuple(claims), before, new)
+        made.duals(point, count)
+        sums.append(np.abs(made.y[len(claims) : made.signed]))
+    there = np.argmax(sums, axis=0) == others.index(k)
+    return [item for item, mine in zip(new, there.tolist()) if mine]
 
 
 class Unsolved(Unproved):
@@ -698,7 +1043,7 @@ class DecidedSet(FlowSet):
         if self.active is None:
             raise NotCovered('a moving solver whose answer has no certificate')
         layout = self.laid(self.active.pattern)
-        point, follower = layout.at(V), self.follower(layout)
+        point, follower = layout.at(V, self.active.signs == 0), self.follower(layout)
         self.cells.run.count['followed'] += 1
         try:
             found = follower.answer(point)
@@ -721,7 +1066,7 @@ class DecidedSet(FlowSet):
         None."""
         follower = self.follower_at(layout, point)
         try:
-            made = follower and follower.turned(point, V)
+            made = follower and follower.turned(point.keeping(self.active.signs == 0), V)
         except exact.Singular:
             return None
         if made is None:
@@ -735,9 +1080,10 @@ class DecidedSet(FlowSet):
         point = layout.at(V)
         follower = self.follower_at(layout, point)
         try:
-            m, near = (
-                follower.margins(point, V, follower.answer(point)) if follower else (np.full(1, -1.0), 0.0)
-            )
+            if follower is None:
+                return False
+            point = point.keeping(self.active.signs == 0)
+            m, near, _ = follower.margins(point, V, follower.answer(point))
         except exact.Singular:
             return False
         return bool((m >= PAST * near).all())
@@ -761,35 +1107,82 @@ class DecidedSet(FlowSet):
             count['solves'] += 1
             self.solved += 1
             self.origin, self.last = (key, self.decision.basis), None
-            self.last, basis = self.search(point)
+            x, basis = self.search(point)
             self.decision.basis = basis and (basis.columns, basis.rows)
-            x = self.found[key] = self.last.x.tolist()
+            self.found[key] = x
             while len(self.found) > KEPT:
                 del self.found[next(iter(self.found))]
         if self.way:
             if self.last is None:  # after a resume: the same solve again, from the same basis
-                self.last, _ = self.search(point)
-            made = follow(layout, point, V, self.last, count, self.loose(layout))
+                self.search(point)
+            try:
+                made = self.last[1] or self.proven(point, self.last[0])
+            except SolveFailure as failure:
+                raise self.told(failure) from None
             if made is None:
                 raise NotCovered('a moving solver whose answer has no certificate')
-            self.active, self.follows = made
+            self.active, self.follows, _ = made
         return layout, x
 
+    def proven(self, point, answer):
+        """(what an answer of the library rests on, its equations, the answer by them), or None. The library drops a
+        coefficient of 1e-9 of its row, and takes a multiplier of that size for none. Where that hides what the answer
+        rests on, it is found again from a problem without these, and from one in which they are larger. The certificate
+        is that of the problem as it is, so it says whether this is the answer."""
+        layout, V, count = point.layout, self.cells.V, self.cells.run.count
+        made = answer and follow(layout, point, V, answer, count, self.loose(layout))
+        if made:
+            off, size = (
+                np.abs(made[2] - answer.x) / point.scale,
+                np.abs(answer.x / point.scale).max(initial=0.0),
+            )
+            if (off > 1e-6 * (1.0 + size))[layout.kind != INTERNAL].any():
+                made = None
+        if made is not None or not point.raises():
+            return made
+        count['raised'] += 1
+        for problem, raised in ((point.without().problem(), False), (point.problem(raised=True), True)):
+            try:
+                answer = Solver(self.cells.run.configuration.budgets).solve(problem)
+            except SolveFailure as failure:
+                if raised and failure.name == UNBOUNDED:  # and so it is with the numbers as they are
+                    raise
+                continue
+            made = follow(layout, point, V, answer, count, True)
+            if made:
+                return made
+        return None
+
     def search(self, point):
-        """The whole solve of the last problem (`origin`): its answer, and the basis for the next one."""
-        name, basis = self.statement.declared.id, self.origin[1]
+        """The whole solve of the last problem (`origin`): its answer, and the basis for the next one. `last` is what the
+        library says, and the certificate where it says nothing without one."""
+        basis = self.origin[1]
         solver = Solver(self.cells.run.configuration.budgets)
         solver.start_from(basis and Basis(*basis))
         problem = point.problem()
         try:
-            return solver.solve(problem), solver.basis
+            try:
+                answer = solver.solve(problem)
+                self.last = answer, None
+                return answer.x.tolist(), solver.basis
+            except SolveFailure as failure:
+                made = self.proven(point, None) if failure.name == DROPPED else None
+                if made is None:
+                    raise
+                self.last = None, made
+                return made[2].tolist(), basis and Basis(*basis)
         except SolveFailure as failure:
-            words = ''
-            if failure.name == INFEASIBLE and self.undecided:
-                there = ', '.join(self.names[k] for k in self.undecided)
-                words = f'; the flows that it does not name keep local sharing ({there})'
-            raise SimulationError(
-                f'the solver {name} cannot answer at t = {digits(float(self.cells.V[0]))} h: {failure}{words}',
-                kind='solve_failed',
-                details={'solve': failure.name, 'step': failure.step},
-            ) from None
+            raise self.told(failure) from None
+
+    def told(self, failure):
+        """A failure of the library as one of the run."""
+        words = ''
+        if failure.name == INFEASIBLE and self.undecided:
+            there = ', '.join(self.names[k] for k in self.undecided)
+            words = f'; the flows that it does not name keep local sharing ({there})'
+        name, t = self.statement.declared.id, digits(float(self.cells.V[0]))
+        return SimulationError(
+            f'the solver {name} cannot answer at t = {t} h: {failure}{words}',
+            kind='solve_failed',
+            details={'solve': failure.name, 'step': failure.step},
+        )

@@ -16,7 +16,7 @@ units needs no long row of answers (`Block.jump`).
 - `tree`: its units and flows make no cycle.
 - `common`: each flow has one level at all of its units: the weighted max-min share.
 - `network`: its flows are pipes, each out of one endpoint and into one, or meet one of its units only, and at
-  each end the ranks do not mix a unit that raises with one that limits. Then the determinant of the levels is
+  no end can one unit raise a flow while another one limits a flow (`_both`). Then the determinant of the levels is
   zero or above for each choice of what sets each flow. **The levels** of the units that bind solve `J level =
   b`, one balance for each unit. `J` is a sum over the flows, so its determinant is a sum over the choices of
   one flow for each unit: a product of weights, times the determinant of a part of the incidence matrix of the
@@ -25,14 +25,16 @@ units needs no long row of answers (`Block.jump`).
   capacity of one of its endpoints have rows whose difference is the row of the other endpoint, so the two
   together are the two ends of the stock.) So the map from the values to their answers, made smaller by any
   part, has one fixed point, by its degree; and in the limit the states of the block are one connected set. A
-  state whose own `J` has an inverse is alone near itself, so it is the only one.
+  state that is alone near itself is the only one (`Block.alone`).
 - `signs`: the determinants of all these choices are computed, and none is below zero. This holds for flows with
   legs too: the argument needs the signs only. A leg counts by its request, so a sign can depend on them.
 
+A stock on both bounds can also balance at several states where its two sides want exactly the same (`Unit.torn`).
+
 **A tie of ranks that move** (`Rank`, change 52). Where the shares of a rest divide what an end has among members with
-equal keys, each member counts by its request times a factor, in place of its request. So they are a tier as any
-other: the proofs need no more of the weights than that they are not below zero, but for `common`, which needs one
-weight of a flow at all of its units.
+equal keys, each member counts by its request times a factor, in place of its request, up to what it can carry. So
+they are a tier as any other: the proofs need no more of the weights than that they are not below zero, but for
+`common`, which needs one weight of a flow at all of its units.
 
 A block with no proof goes to the exact search of the engine (`Sharing.searched`), which finds all the states of an
 instant and applies the rules of the language for several. A search says nothing about the next instant. So where the
@@ -42,7 +44,8 @@ rates move, such a block has no arm (`arms.py`), and the component stops with `N
 from __future__ import annotations
 
 import math
-from itertools import pairwise, product
+from itertools import accumulate, pairwise, product
+from operator import itemgetter
 
 import numpy as np
 
@@ -60,7 +63,6 @@ REGULAR = 1e-9  # the least determinant of the levels, as a part of the product 
 DIRECTED, ROUTE, LEGS = 'directed', 'route', 'legs'
 TREE, COMMON, NETWORK, SIGNS = 'tree', 'common', 'network', 'signs'  # the proofs
 NEAR = 1e-9  # the part of its size within which a value is a tie of two things that can set it
-NOTHING = 1e-13  # a level that is only what the rounding of the responses leaves of zero
 ROUTES = 3  # the most routes of a set whose two ways are both tried
 TIED = 64  # the most ways to set the flows of a block whose values are ties
 OWN, EXCESS, FULL = (
@@ -81,20 +83,23 @@ class Rank:
     holds the entries and, while their keys stay equal by their shares, the share of each (`rests.py`). It is a tier of
     the end.
 
-    By the number of a corner: `pinned`, whether the shares divide what the end has for the rank, also past what a
-    member can carry, so that a step can see that it is past; `most`, what each connection can carry; `binds`, what the
-    members get in all, where the end cannot give them more; `levels`, what the end gives for a share of one, and
-    `parts`, the part of each connection in the share of its entry. `raised`: an end asks its members for more. `ladder` is the number of its ladder."""
+    By the number of a corner: `most`, what each connection can carry; `binds`, what the members get in all, where the
+    end cannot give them more; `levels`, what the end then gives for a share of one, `parts`, the part of each
+    connection in the share of its entry, and `open`, the connections that carry what their share gives them: the
+    others cannot. `raised`: an end asks its members for more. `ladder` is the number of its ladder."""
 
     __slots__ = (
-        'binds', 'block', 'corner', 'end', 'entries', 'js', 'ladder', 'levels', 'most', 'parts', 'pinned',
-        'raised',
+        'binds', 'block', 'corner', 'end', 'entries', 'js', 'ladder', 'levels', 'most', 'open', 'parts', 'raised',
     )  # fmt: skip
 
-    def __init__(self, ladder, block, end, entries, js, pinned):
-        self.ladder = ladder
-        self.block, self.end, self.entries, self.js, self.pinned = block, end, entries, js, pinned
-        self.corner, self.binds, self.levels, self.most, self.parts, self.raised = 0, {}, {}, {}, {}, False
+    def __init__(self, ladder, block, end, entries, js):
+        self.ladder, self.block, self.end, self.entries, self.js = ladder, block, end, entries, js
+        self.clear()
+
+    def clear(self):
+        """Forget what the corners say: they are others from now on."""
+        self.corner, self.raised = 0, False
+        self.binds, self.levels, self.most, self.parts, self.open = {}, {}, {}, {}, {}
 
     def __iter__(self):
         return iter(self.js)
@@ -105,7 +110,7 @@ class Rank:
     @property
     def divides(self):
         """Whether the shares divide what the end has."""
-        return self.block.shares is not None and self.pinned.get(self.corner, False)
+        return self.block.shares is not None
 
     def factors(self, requests):
         """{connection: the factor of its request}, which makes the weights of each entry its share. The members of an
@@ -118,9 +123,10 @@ class Rank:
         return {j: shares[e] / total[e] if total[e] > 0 else 0.0 for e, j in pairs}
 
     def given(self, corner):
-        """{connection: what its share gives it at a corner}, or None where no share says it."""
+        """{connection: what its share gives it at a corner, where it can carry that}, or None where the end gives all
+        what they can carry."""
         level = self.levels.get(corner)
-        if level is None or not self.pinned.get(corner):
+        if level is None or self.block.shares is None:
             return None
         shares, parts = self.block.shares, self.parts[corner]
         return {j: level * shares[e] * parts[j] for e, j in zip(self.entries, self.js)}
@@ -148,27 +154,25 @@ def offers(carried, weights, supply, tiers):
 
     The tiers have the supply in their order: first each up to its weight (its request), then each beyond it. In
     the tier where the supply ends, each member gets the same part of its weight, or the same amount beyond it. The
-    supply always ends at a tier that shares divide; a weight there can be below zero while the shares are not found."""
+    weights of a tier that shares divide only say how: its members want what they would carry."""
     if sum(carried) <= supply:
         return None
     rest, found = supply, [0.0] * len(carried)
     for n, tier in enumerate(tiers):
-        need = sum(min(weights[i], carried[i]) for i in tier)
-        if need <= rest and not divided(tier):
+        whole = divided(tier)
+        need = sum(carried[i] if whole else min(weights[i], carried[i]) for i in tier)
+        if need <= rest:
             rest -= need
             for i in tier:
-                found[i] = weights[i]
+                found[i] = INF if whole else weights[i]
             continue
         members = sorted((carried[i] / weights[i], weights[i], carried[i]) for i in tier if weights[i] > 0)
-        total, level = math.fsum(weights[i] for i in tier), 1.0
-        for at, w, u in members:
-            if total <= 0:
-                break
+        level, sums = 1.0, list(accumulate(w for _, w, _ in reversed(members)))
+        for (at, _, u), total in zip(members, reversed(sums)):
             level = rest / total
             if at >= level:
                 break
             rest -= u
-            total -= w
         for i in tier:
             found[i] = level * weights[i]
         return found, (OWN, n, level)
@@ -265,8 +269,14 @@ class Members:
 
 
 def formed(form, requests):
-    """The value of a form: the sum of a number times some requests."""
-    return sum(d * math.prod(requests[j] for j in js) for d, js in form)
+    """The value of a form: the sum of a number times some requests, with the right sign (its rounding does not depend on
+    the order of its terms)."""
+    return math.fsum(d * math.prod(requests[j] for j in js) for d, js in form)
+
+
+def none(*key):
+    """The fact that an amount is not above zero (`Sharing.single`)."""
+    return ((-1, (key if len(key) > 1 else key[0],)),)
 
 
 class Unit:
@@ -335,6 +345,48 @@ class Unit:
             found[b][0] = offers(carried, weights[b], brought, self.sides[b].tiers)
         return found
 
+    def torn(self, limits, wishes, weights, carried, held=(), asked=()):
+        """Whether a stock on both bounds can balance at other states near this one, where it carries `carried`.
+
+        Where its two sides want the same, the pull can raise some flows by what the face takes from others, for each
+        amount up to a last one. There each flow of the other side is at its limit, or another unit of the block can hold
+        it (`held`). A flow that another unit raises too (`asked`) can want all that it can carry: what the face takes
+        from it can keep that unit from its target. In a tier the face leaves each flow at most one amount beyond its
+        weight, and the pull gives each at least one amount beyond it."""
+        if not (self.lower and self.upper and all(side.flows for side in self.sides)):
+            return False
+        near = NEAR * max(map(sum, carried))
+        for side, low, want, w, v, *there in zip(
+            self.sides, limits, wishes, weights, carried, self.sides[::-1], limits[::-1], wishes[::-1]
+        ):
+            if any(b < a - near and k not in held for a, b, k in zip(there[1], there[2], there[0].flows)):
+                continue
+            some = [
+                dict.fromkeys((min(a, b), a if k in asked else min(a, b)))
+                for a, b, k in zip(low, want, side.flows)
+            ]
+            if math.prod(map(len, some)) > TIED:
+                return True
+            beyond = [a - b for a, b in zip(v, w)]
+            for mine in product(*some):
+                if abs(sum(mine) - sum(v)) > near:
+                    continue
+                for i, k in product(range(len(v)), repeat=2):
+                    if (
+                        i != k
+                        and low[i] > mine[i]
+                        and not side.legs[i]
+                        and mine[k] > w[k]
+                        and side.tier[i] <= side.tier[k]
+                        and all(
+                            (a <= u + near or (n == side.tier[k] and abs(e - beyond[k]) <= near))
+                            and (a >= u - near or (n == side.tier[i] and abs(e - beyond[i]) <= near))
+                            for a, u, e, n in zip(mine, v, beyond, side.tier)
+                        )
+                    ):
+                        return True
+        return False
+
 
 class Block:
     """Units that settle together, and the flows whose values they set; `proof` says why it has one state, or None,
@@ -361,6 +413,8 @@ class Block:
             for i, k in enumerate(side.flows):
                 v = wishes[k] if ask is None else max(wishes[k], ask[0][i])
                 values[k] = min(limits[k], v if offer is None else min(v, offer[0][i]))
+        if unit.torn(low, want, weights, [[values[k] for k in side.flows] for side in unit.sides]):
+            raise Unproved('two sides of a stock that want the same')
 
     def settle(self, limits, wishes, values, requests, amounts, legs, factors):
         """Change `values` to the state of the block, given the values of the flows that others set.
@@ -393,7 +447,8 @@ class Block:
                     low, want = min(low, other[0]), max(want, other[1])
             return low, want
 
-        def respond(n):
+        def reads(n):
+            """The limits and the wishes that a unit reads at each of its sides, in rates."""
             unit, low, want = self.units[n], [], []
             for side, own, scale, sets in zip(unit.sides, mine[n], scales[n], self.mine[n]):
                 pairs = [
@@ -402,7 +457,10 @@ class Block:
                 ]
                 low.append([a * z for (a, _), z in zip(pairs, scale)])
                 want.append([b * z if b < INF else INF for (_, b), z in zip(pairs, scale)])
-            self.said[n] = unit.answer(low, want, weights[n], amounts)
+            return low, want
+
+        def respond(n):
+            self.said[n] = self.units[n].answer(*reads(n), weights[n], amounts)
             for own, scale, pair in zip(mine[n], scales[n], self.said[n]):
                 for i, answer in enumerate(pair):
                     none = 0.0 if i else INF
@@ -447,9 +505,32 @@ class Block:
             if len(order) == 1 or still:
                 found = dict(zip(self.flows, said[-len(self.flows) :]))
                 if self.proof in (NETWORK, SIGNS) and not self.alone(
-                    limits, wishes, found, values, weights, scales, mine, amounts
+                    limits, wishes, found, values, weights, scales, amounts
                 ):
                     raise Unproved('a state that is not alone')
+                if any(
+                    unit.torn(
+                        *reads(n),
+                        weights[n],
+                        [
+                            [found.get(k, values[k]) * z for k, z in zip(side.flows, scale)]
+                            for side, scale in zip(unit.sides, scales[n])
+                        ],
+                        *(
+                            {
+                                k
+                                for other in self.units
+                                if other is not unit
+                                for k, *does in other.touched
+                                if does[i]
+                            }
+                            for i in (0, 1)
+                        ),
+                    )
+                    for n, unit in enumerate(self.units)
+                    if unit.place is None
+                ):
+                    raise Unproved('two sides of a stock that want the same')
                 for k, v in found.items():
                     values[k] = v
                 return
@@ -459,29 +540,27 @@ class Block:
                 self.jump(limits, wishes, values, weights, scales, mine, amounts)
         raise Unproved('responses that do not settle')
 
-    def sources(self, limits, wishes, weights, scales, mine):
-        """For each flow the ways to set its value: {flow: ((value, how) of each limit, the same of each wish)}. A way
-        is None for the flow's own amount, else (unit, side, place, 0 for an offer and 1 for an ask)."""
+    def sources(self, limits, wishes, scales, said):
+        """For each flow the ways to set its value, by what the units say: {flow: ((value, how) of each limit, the same
+        of each wish)}. A way is None for the flow's own amount, else (unit, side, place, 0 for an offer and 1 for an
+        ask)."""
         found = {k: ([(limits[k], None)], [(wishes[k], None)]) for k in self.flows}
         for n, unit in enumerate(self.units):
-            for h, side in enumerate(unit.sides):
-                for i, k in enumerate(side.flows):
-                    if k in found:
-                        offer, ask = mine[n][h][i]
-                        if offer < INF:
-                            found[k][0].append((offer, (n, h, i, 0)))
-                        if ask > 0:
-                            found[k][1].append((ask, (n, h, i, 1)))
+            for h, (side, pair) in enumerate(zip(unit.sides, said[n])):
+                for which, answer in enumerate(pair):
+                    for i, k in enumerate(side.flows) if answer is not None else ():
+                        if k in found and scales[n][h][i]:
+                            found[k][which].append((answer[0][i] / scales[n][h][i], (n, h, i, which)))
         return found
 
-    def follows(self, how, weights, scales):
+    def follows(self, how, weights, scales, said):
         """(the unit whose level the way `how` follows, the rate of the flow at level 0, its slope); None and zeros
         where it holds while the level moves."""
         if how is not None:
             n, h, i, which = how
-            kind, tier, _ = self.said[n][h][which][1]
+            kind, tier, _ = said[n][h][which][1]
             w, scale = weights[n][h][i], scales[n][h][i]
-            if kind != FULL and self.units[n].sides[h].tier[i] == tier and scale:
+            if kind != FULL and self.units[n].sides[h].tier[i] == tier and scale and (w or kind == EXCESS):
                 return (n, 0.0, w / scale) if kind == OWN else (n, w / scale, 1.0 / scale)
         return None, 0.0, 0.0
 
@@ -514,10 +593,10 @@ class Block:
         """Solve the levels of the units together, while each flow keeps what sets it now, and change what the
         units say to that of these levels. The next answers show whether it is the state."""
         shapes, which = {}, {}
-        for k, (lows, wants) in self.sources(limits, wishes, weights, scales, mine).items():
+        for k, (lows, wants) in self.sources(limits, wishes, scales, self.said).items():
             low, want = min(lows, key=lambda pair: pair[0]), max(wants, key=lambda pair: pair[0])
             v, how = low if low[0] < want[0] else want
-            shapes[k] = self.follows(how, weights, scales) if v < INF else (None, 0.0, 0.0)
+            shapes[k] = self.follows(how, weights, scales, self.said) if v < INF else (None, 0.0, 0.0)
             if shapes[k][0] is None:
                 shapes[k] = None, v, 0.0
             else:
@@ -540,99 +619,147 @@ class Block:
                 if side.tier[i] == tier and scale:
                     box[q] = (levels[r] * w if kind == OWN else w + levels[r]) / scale
 
-    def dry(self, n, found, values, scales):
-        """Whether nothing comes to a stock on a bound, and nothing goes."""
-        unit = self.units[n]
-        return unit.place is None and not any(
-            found.get(k, values[k]) * z
-            for side, row in zip(unit.sides, scales[n])
-            for k, z in zip(side.flows, row)
-        )
+    def alone(self, limits, wishes, found, values, weights, scales, amounts):
+        """Whether the state `found` ({flow: value}) is alone near itself.
 
-    def opened(self, n, shapes, found, values, weights, scales):
-        """Add to `shapes` that a unit to which nothing comes sets its flows as soon as something comes: a part of
-        the weight of a flow that it limits, and all of a flow that it raises from nothing."""
-        unit = self.units[n]
-        for (k, limited, raised), w, z in zip(
-            unit.touched, [w for row in weights[n] for w in row], [z for row in scales[n] for z in row]
-        ):
-            if k in shapes and z:
-                shapes[k] = [shape for shape in shapes[k] if shape[0] != n]
-                if limited:
-                    shapes[k].append((n, 0.0, w / z))
-                elif raised and not w:
-                    shapes[k].append((n, 0.0, 1.0 / z))
-
-    def alone(self, limits, wishes, found, values, weights, scales, mine, amounts):
-        """Whether the state `found` ({flow: value}) is alone near itself: the levels have an inverse, and have one
-        for each other way to set a flow whose value is a tie. A unit that sets nothing and whose sum is just its
-        supply or its target is such a way too, for all of its flows."""
-        shapes, capped = {}, set()  # `capped`: the flows whose value is at a limit
-        for k, (lows, wants) in self.sources(limits, wishes, weights, scales, mine).items():
-            v = found[k]
-            if min(u for u, _ in lows) <= v * (1 + NEAR):
-                capped.add(k)
-            above = max(u for u, _ in wants) >= v * (1 - NEAR)
-            shapes[k] = [
-                self.follows(how, weights, scales)
-                for ways, holds in ((lows, True), (wants, above))
-                for u, how in ways
-                if holds and abs(u - v) <= NEAR * abs(v)
-            ]
-        for n, unit in enumerate(self.units):
-            if self.dry(n, found, values, scales):
-                self.opened(n, shapes, found, values, weights, scales)
-                continue
-            for side, pair in zip(unit.sides, self.said[n]):
-                for answer in pair:
-                    kind, tier, level = (FULL, 0, 0.0) if answer is None else answer[1]
-                    if kind == OWN and level > 0 and any(map(divided, side.tiers[tier : tier + 1])):
-                        continue  # the arm says how long each member can carry its share
-                    if (kind == OWN and not (NEAR if tier else NOTHING) <= level <= 1 - NEAR) or (
-                        kind == EXCESS
-                        and level <= NEAR * max(abs(found.get(k, values[k])) for k in side.flows)
-                    ):
-                        return False  # between two tiers, or nothing comes
-            full = any(pair[1] is not None and pair[1][1][0] == FULL for pair in self.said[n])
-            if full and unit.place is None and not any(pair[0] for pair in self.said[n]):
-                return False  # all that is wanted comes, so the raise is between its end and its limits
-            if full and unit.place is not None:
-                there = sum(found.get(k, values[k]) * a for k, a in zip(unit.sides[0].flows, scales[n][0]))
-                if there >= amounts[unit.place] * (1 - NEAR):
-                    return False
-            if any(answer is not None for pair in self.said[n] for answer in pair):
-                continue
-            rates = [
-                [found.get(k, values[k]) * scale for k, scale in zip(side.flows, row)]
-                for side, row in zip(unit.sides, scales[n])
-            ]
-            sums = [sum(row) for row in rates]
-            other = amounts[unit.place] if unit.place is not None else sums[1]
-            if abs(sums[0] - other) > NEAR * max(sums[0], other):
-                continue
-            return False  # the others just meet its sum: with it in their place, the shares can be others
-        alone = {ways[0][0] for ways in shapes.values() if len({n for n, _, _ in ways}) == 1}
-        for n, pairs in enumerate(self.said):
-            if n not in alone and any(a is not None and a[1][0] != FULL for pair in pairs for a in pair):
-                return False  # another unit says just the same for each flow that this one sets
-        for unit, pairs in zip(self.units, self.said):
-            for side, (_, ask) in zip(unit.sides, pairs):
-                if ask is not None and ask[1][0] == EXCESS:
-                    tier = side.tiers[ask[1][1]]
-                    if capped.issuperset(side.flows[i] for i in tier):
-                        return False  # the raise meets its target with all that this tier has
-        ways = {k: list(dict.fromkeys((n, slope) for n, _, slope in each)) for k, each in shapes.items()}
-        if math.prod(len(each) for each in ways.values()) > TIED:
+        Another state beside it has the same things that set each value, or others that tie with them here: another tier
+        or side at which a unit stops (`beside`), and another limit or wish of a flow. For each choice of them the change
+        from the one state to the other solves the balances of the levels with nothing on their right side. So there is
+        none where these balances have an inverse for each choice."""
+        says, near = self.beside(limits, wishes, found, values, weights, scales, amounts)
+        if says is None:
             return False
-        for chosen in product(*ways.values()):
-            each = self.balances(
-                {k: (n, 0.0, slope) for k, (n, slope) in zip(ways, chosen)}, values, scales, amounts
+        count = 0
+        for said in product(*(answers.values() for answers in says)):
+            ways = {}
+            for k, some in self.sources(limits, wishes, scales, said).items():
+                v = found[k]
+                lows, wants = (
+                    [(0.0 if self.same(u, v, how, near, scales) else u - v, how) for u, how in each]
+                    for each in some
+                )
+                least, most = min(u for u, _ in lows), max(u for u, _ in wants)
+                if least < 0 or most < 0:
+                    break  # these answers do not give the state
+                ways[k] = {
+                    (n, slope): None
+                    for u, how in (*lows, *(wants if most == 0 else ()))
+                    if u == 0
+                    for n, _, slope in (self.follows(how, weights, scales, said),)
+                }
+            else:
+                for chosen in product(*ways.values()):
+                    count += 1
+                    if count > TIED:
+                        return False
+                    shapes = {k: (n, 0.0, slope) for k, (n, slope) in zip(ways, chosen)}
+                    balances = self.balances(shapes, values, scales, amounts)
+                    if balances is None:
+                        return False
+                    if len(balances[0]):
+                        size = np.diag(balances[0])
+                        if (size <= 0).any() or np.linalg.det(balances[0] / size) < REGULAR:
+                            return False
+        return count > 0
+
+    @staticmethod
+    def same(u, v, how, near, scales):
+        """Whether what a way gives a flow (`sources`) ties with its value."""
+        more = 0.0 if how is None else 2 * near[how[0]] / scales[how[0]][how[1]][how[2]]
+        return u == v or abs(u - v) <= NEAR * abs(v) + more
+
+    def beside(self, limits, wishes, found, values, weights, scales, amounts):
+        """([{a name: an answer}] of each unit just beside a state, how far each of them can be from that of the state), or
+        (None, None) where they are too many. The name says where the unit stops, and how its offers and asks compare with
+        the values of the flows.
+
+        A unit can stop elsewhere where there is a little more or less on one of its sides, or where another unit does."""
+        meets, near, says = {}, [], [{} for _ in self.units]
+        for n, unit in enumerate(self.units):
+            rates = [amounts[unit.place]] if unit.place else [0.0]
+            for h, side in enumerate(unit.sides):
+                rates.append(math.fsum(found.get(k, values[k]) * z for k, z in zip(side.flows, scales[n][h])))
+                for i, k in enumerate(side.flows):
+                    if self.mine[n][h][i] and scales[n][h][i]:
+                        meets.setdefault(k, []).append((n, h, i))
+            near.append(
+                0.1 * NEAR * (max(rates) or max(map(max, filter(None, weights[n])), default=0.0) or 1.0)
             )
-            if each is not None and len(each[0]):
-                size = np.diag(each[0])
-                if (size <= 0).any() or np.linalg.det(each[0] / size) < REGULAR:
-                    return False
-        return True
+
+        def reads(n, h, i, k):
+            """The (limit, wish) of a flow that a unit can read, in rates there."""
+            z, v = scales[n][h][i], found.get(k, values[k])
+            if not (self.mine[n][h][i] and z):
+                return [(v * z, v * z)]
+            pairs = {(limits[k], wishes[k]): None}
+            for m, g, j in meets[k]:
+                if m != n and says[m]:
+                    there = {}
+                    for said in says[m].values():
+                        offer, ask = (None if a is None else a[0][j] / scales[m][g][j] for a in said[g])
+                        ties = [
+                            u is not None and self.same(u, v, (m, g, j), near, scales) for u in (offer, ask)
+                        ]
+                        offer = INF if offer is None else v if ties[0] else offer
+                        ask = 0.0 if ask is None else v if ties[1] else ask
+                        there.setdefault((round_off(offer), round_off(ask)), (offer, ask))
+                    pairs = {(min(a, c), max(b, d)): None for a, b in pairs for c, d in there.values()}
+            return [(a * z, b * z if b < INF else INF) for a, b in pairs]
+
+        def note(n, said):
+            """Keep an answer, where it lets each flow carry what it has."""
+            name = []
+            for h, (side, pair) in enumerate(zip(self.units[n].sides, said)):
+                for which, answer in enumerate(pair):
+                    ties = []
+                    for i, k in enumerate(side.flows) if answer else ():
+                        v, u, z = found.get(k, values[k]), answer[0][i], scales[n][h][i]
+                        tie = not z or self.same(u / z, v, (n, h, i), near, scales)
+                        ties.append(0 if tie else 1 if u > v * z else -1)
+                    if not which and -1 in ties:
+                        return
+                    name.append(answer and (answer[1][:2], tuple(ties)))
+            says[n].setdefault(tuple(name), said)
+
+        waiting = dict.fromkeys(range(len(self.units)))
+        for n, said in enumerate(self.said):
+            note(n, said)
+        while waiting:
+            n = next(iter(waiting))
+            del waiting[n]
+            unit, before = self.units[n], len(says[n])
+            sides = [
+                [reads(n, h, i, k) for i, k in enumerate(side.flows)] for h, side in enumerate(unit.sides)
+            ]
+            if math.prod(len(pairs) for side in sides for pairs in side) > TIED:
+                return None, None
+            more = [(0, 0.0)]
+            if not any(
+                divided(tier) for side in unit.sides for tier in side.tiers
+            ):  # the arm says how long it is so
+                more += [(h, up) for h in range(len(sides)) for up in (near[n], -near[n])]
+            for pairs in product(*(pairs for side in sides for pairs in side)):
+                each = iter(pairs)
+                rows = [[next(each) for _ in side] for side in sides]
+                for h, up in more:
+                    low, want = (
+                        [
+                            [max(pair[q] + up / len(row), 0.0) if side == h else pair[q] for pair in row]
+                            for side, row in enumerate(rows)
+                        ]
+                        for q in (0, 1)
+                    )
+                    note(n, unit.answer(low, want, weights[n], amounts))
+            if len(says[n]) > before:
+                waiting.update((m, None) for k in unit.flows for m, _, _ in meets.get(k, ()) if m != n)
+        if math.prod(map(len, says)) > TIED:
+            return None, None
+        return says, near
+
+
+def round_off(v):
+    """A number without its last digits, so that two that differ by a tie are the same key in most cases."""
+    return v if not 0 < v < INF else float(f'{v:.7g}')
 
 
 class Island:
@@ -673,18 +800,16 @@ class Island:
 class State:
     """The state of a set, with what its arm needs (`arms.py`): the value of each flow, whether each connection can
     carry (`carries`), how many of them each point has (`count`), the flows that a stock with no other side holds at
-    zero (`idle`), the way of each route and the bounds and the forms that show it (`Sharing.ways`), and the islands of
-    the points that bind (None: the exact search gave the state, or a change of the state before). `own` is what the
-    units share: the limit and the wish of each flow, and the ends that bind. `turns`: the flows that could go the
-    other way, and what gives the state for each choice of their ways, first the one of this state."""
+    zero (`idle`), the way of each route and the facts that show both (`Sharing.ways`), and the islands of the points
+    that bind (None: the exact search gave the state, or a change of the state before). `own` is what the units share:
+    the limit and the wish of each flow, and the ends that bind. `turns`: the flows that could go the other way, and
+    what gives the state for each choice of their ways, first the one of this state."""
 
-    __slots__ = ('bounds', 'carries', 'count', 'forms', 'idle', 'islands', 'own', 'turns', 'values', 'ways')
+    __slots__ = ('carries', 'count', 'facts', 'idle', 'islands', 'own', 'turns', 'values', 'ways')
 
-    def __init__(
-        self, values, carries=None, count=None, idle=(), islands=None, ways=(), bounds=(), forms=(), own=None
-    ):
+    def __init__(self, values, carries=None, count=None, idle=(), islands=None, ways=(), facts=(), own=None):
         self.values, self.carries, self.count, self.idle, self.islands = values, carries, count, idle, islands
-        self.ways, self.bounds, self.forms, self.own, self.turns = ways, bounds, forms, own, ((), ())
+        self.ways, self.facts, self.own, self.turns = ways, facts, own, ((), ())
 
 
 class Web:
@@ -973,7 +1098,7 @@ class Sharing:
 
     def known(self, *settings):
         """The state that a proof shows to be the only one, or None."""
-        ways = (), (), None, ()
+        ways = (), None, ()
         if self.routes or settings[-2] or settings[-1]:
             ways = self.ways(*settings)
         if ways is None:
@@ -987,9 +1112,10 @@ class Sharing:
         """The state where some routes could go both ways, or None where it has no proof.
 
         A state of the rule is one for the way in which each route carries, and one for both ways of a route that
-        carries nothing. So where each choice of the ways has one state, these are all there are: the state is the
-        one in which each such route carries. Each other one has a route with nothing that carries the other way
-        round."""
+        carries nothing. So where each choice of the ways has one state, these are all there are. A choice in which
+        each such route carries gives a state. One in which some of them carry nothing gives one only where all the
+        choices that differ in the ways of these routes give the same: not where one of them carries the other way round.
+        So there is one state where the choices that give a state are those of one state."""
         places = [n for n, way in enumerate(found[0]) if not way]
         flows = [self.routes[n] for n in places]
         if len(places) > ROUTES or self.ranks:
@@ -1003,19 +1129,27 @@ class Sharing:
             state = self.local(requests, capacities, limits, wants, lower, upper, how)
             if state is None:
                 return None
-            states[choice] = [state.values[k] != 0 for k in flows], how
-        whole = [choice for choice, (carries, _) in states.items() if all(carries)]
-        if len(whole) != 1:
-            return None
-        for choice, (carries, _) in states.items():
-            if choice != whole[0] and not any(
-                not here and states[(*choice[:n], -choice[n], *choice[n + 1 :])][0][n]
-                for n, here in enumerate(carries)
-            ):
+            states[choice] = [abs(v) for v in state.values], how
+        mine = None
+        for choice, (values, _) in states.items():
+            free = [n for n, k in enumerate(flows) if not values[k]]
+            turned = [
+                c for c in states if all(a == b or n in free for n, (a, b) in enumerate(zip(c, choice)))
+            ]
+            if any(states[c][0][flows[n]] for c in turned for n in free):
+                continue  # one that carries nothing carries the other way round
+            near = NEAR * max(values)
+            if any(abs(a - b) > near for c in turned for a, b in zip(values, states[c][0])):
                 return None
-        mine = states.pop(whole[0])[1]
-        state = self.local(requests, capacities, limits, wants, lower, upper, mine)
-        state.turns = flows, (mine, *(how for _, how in states.values()))
+            if mine is None:
+                mine = turned
+            elif choice not in mine:
+                return None
+        if mine is None:
+            return None
+        hows = [states[c][1] for c in (*mine, *(c for c in states if c not in mine))]
+        state = self.local(requests, capacities, limits, wants, lower, upper, hows[0])
+        state.turns = flows, hows
         return state
 
     def told(self, state, requests):
@@ -1044,10 +1178,15 @@ class Sharing:
                         rank.raised = True
                         continue
                     weights = side.weights(requests)
-                    rank.binds[corner] = sum(
-                        abs(state.values[side.flows[i]]) * (weights[i] if side.legs[i] else 1.0) for i in tier
-                    )
+                    carried = {
+                        js[0]: abs(state.values[side.flows[i]]) * (weights[i] if side.legs[i] else 1.0)
+                        for i, js in zip(tier, tier.js)
+                    }
+                    rank.binds[corner] = sum(carried.values())
                     rank.levels[corner] = min(answer[1][2], rank.levels.get(corner, INF))
+                    if rank.divides:
+                        given = rank.given(corner)
+                        rank.open[corner] = {j for j, v in carried.items() if v >= given[j] * (1 - NEAR)}
 
     def supposed(self, state, requests, capacities):
         """A state of the exact search, which says of a rank only what its members carry."""
@@ -1063,59 +1202,72 @@ class Sharing:
                 rank.binds[corner] = sum(rates.values())
         return state
 
+    def shut(self, j, requests, capacities, limits):
+        """The facts by which a connection cannot carry (a capacity of zero, its own or of an endpoint that it meets, or a
+        leg that asks nothing), or None where it can."""
+        if capacities[j] <= 0:
+            return [none('capacity', j)]
+        for e in self.meets(j):
+            if limits.get(e, 1.0) <= 0:
+                return [none('limit', e)]
+        return [none(j)] if self.legs[self.owner[j]] and requests[j] <= 0 else None
+
     def live(self, requests, capacities, limits, lower, upper):
-        """Whether each connection can carry by what is closed, and the forms that this needs. Nothing comes out of an
-        empty stock that nothing fills, or goes into a full one that nothing drains, with all that follows for
+        """Whether each connection can carry by what is closed, and the facts that this needs (`single`). Nothing comes
+        out of an empty stock that nothing fills, or goes into a full one that nothing drains, with all that follows for
         the others. Each connection of a route counts for itself.
 
         **A circle.** Of a set of empty stocks that only fill each other, nothing flows out in all. So where one of
         them has an outflow out of the set that would get a part of what comes, nothing comes there; and nothing comes
         to one that would give it a part, and so on (and the same for full stocks that only drain into each other)."""
         at, owner, kinds, connections = self.at, self.owner, self.kinds, self.connections
-        found, forms = [], {}
-        for j, c in enumerate(capacities):
-            flows = c > 0 and all(limits.get(e, 1.0) > 0 for e in self.meets(j))
-            found.append(flows and (requests[j] > 0 or not self.legs[owner[j]]))
+        shut = [self.shut(j, requests, capacities, limits) for j in range(len(owner))]
+        found, facts = [why is None for why in shut], {fact: None for why in shut if why for fact in why}
         ends = (self.source, self.sink)
 
-        def others(side, s, k):
-            """Whether another flow can carry at an endpoint, or more of the same one than at the other side."""
+        def alone(side, s, k):
+            """The facts by which no other flow can carry at an endpoint, and no more of the same one than at the other
+            side; None where something can."""
             net = []
             for i in at.get((side, s), ()):
                 if found[i] and self.source[i] != self.sink[i]:
                     if owner[i] != k:
-                        return True
+                        return None
                     if kinds[k] == LEGS:
                         net.append((-1, (i,)))
             if not net:
-                return False
+                return []
             net += [(1, (i,)) for i in at.get((1 - side, s), ()) if owner[i] == k]
-            if formed(net, requests) <= 0:
-                return True
-            forms[tuple(net)] = None
-            return False
+            return [tuple(net)] if formed(net, requests) > 0 else None
 
-        def possible(j):
+        def stopped(j):
+            """The facts by which nothing can flow there now, or None where something can."""
             a, b, k = self.source[j], self.sink[j], owner[j]
             if a == b and a >= 0:
-                return True
-            if (a in lower and not others(1, a, k)) or (b in upper and not others(0, b, k)):
-                return False
+                return None
+            for side, s, bound in ((1, a, lower), (0, b, upper)):
+                if s in bound and (why := alone(side, s, k)) is not None:
+                    return why
             if kinds[k] == LEGS:
-                return all(found[i] for i in connections[k] if requests[i] > 0)
-            return (
-                kinds[k] != ROUTE
-                or requests[j] > 0
-                or (a in upper and others(1, a, k))
-                or (b in lower and others(0, b, k))
-            )
+                return None if all(found[i] for i in connections[k] if requests[i] > 0) else []
+            if kinds[k] != ROUTE or requests[j] > 0:
+                return None
+            facts = [self.unasked(j)]
+            for side, s, bound in ((1, a, upper), (0, b, lower)):  # what pushes it, and what pulls it
+                if s in bound:
+                    why = alone(side, s, k)
+                    if why is None:
+                        return None
+                    facts += why
+            return facts
 
         waiting = [j for j, flows in enumerate(found) if flows]
         while waiting:
             while waiting:
                 j = waiting.pop()
-                if found[j] and not possible(j):
+                if found[j] and (why := stopped(j)) is not None:
                     found[j] = False
+                    facts.update(dict.fromkeys(why))
                     waiting += [i for i in connections[owner[j]] if found[i]]
                     for s in (self.source[j], self.sink[j]):
                         waiting += [i for side in (0, 1) for i in at.get((side, s), ()) if found[i]]
@@ -1142,9 +1294,14 @@ class Sharing:
                                     if far in bound and self._shares(side, n, requests, limits, opposite):
                                         dry.append(far)  # it would give a part of all that comes to it
                             waiting += [n for n in at.get((side, e), ()) if found[n]]
-                        forms.update(dict.fromkeys(needs))
+                        facts.update(dict.fromkeys(needs))
                         break
-        return found, tuple(forms)
+        return found, tuple(facts)
+
+    def unasked(self, j):
+        """The fact that the request of a route does not ask for its connection j: it asks nothing, or the other way."""
+        one, two = self.connections[self.owner[j]]
+        return ((1, (two if j == one else one,)),)
 
     def _others(self, side, s):
         """The connections of an endpoint that do not lead back to the same stock."""
@@ -1152,7 +1309,7 @@ class Sharing:
 
     def circles(self, side, bound, found, requests):
         """The stocks on a bound that get only from each other (for the side 1: that give only to each other), and
-        the forms that this needs."""
+        the facts that this needs."""
         far = self.source if side == 0 else self.sink
         ends = {s: [j for j in self._others(1 - side, s) if found[j]] for s in bound}
         inside, forms = {s for s, js in ends.items() if js}, {}
@@ -1213,23 +1370,20 @@ class Sharing:
         return first is None or j in first[0]
 
     def ways(self, requests, capacities, limits, wants, lower, upper):
-        """(the direction in which each route can go (1 forward, 0 both), the bounds that this needs, whether each
-        connection can carry, the forms that this needs), or None where both ways of a route ask.
+        """(the direction in which each route can go (1 forward, 0 both), whether each connection can carry, the facts
+        that this needs), or None where both ways of a route ask.
 
         A route goes the way that its request asks. A stock on its upper bound pushes a route out of it where
         something else fills the stock, and one on its lower bound pulls a route into it where something else
         drains it. So a route has one way, whatever the state is, where nothing asks it to go the other way, or
-        nothing can come that way (`live`).
-
-        A bound (stock, side, the flows) says more: a push asks for what comes in, so it raises nothing where the
-        others can bring no more than what the others take away in any state (and a pull the other way round)."""
+        nothing can come that way (`live`), or what could push or pull it cannot (`bound`)."""
         lower, upper, owner = {*lower}, {*upper}, self.owner
-        open_, forms = self.live(requests, capacities, limits, lower, upper)
+        open_, facts = self.live(requests, capacities, limits, lower, upper)
 
         def others(side, s, k):
             return any(open_[i] and owner[i] != k for i in self.at.get((side, s), ()))
 
-        found, bounds = [], []
+        found, facts = [], dict.fromkeys(facts)
         for k in self.routes:
             one, two = self.connections[k]
             if open_[one] and open_[two]:
@@ -1245,40 +1399,43 @@ class Sharing:
                 if None in mine:
                     found.append(0)
                 else:
-                    bounds += mine
+                    facts.update(dict.fromkeys([self.unasked(j), *(fact for some in mine for fact in some)]))
                     found.append(-1 if j == one else 1)
             elif open_[one] or open_[two]:
                 found.append(1 if open_[one] else -1)
             else:
                 found.append(1 if requests[one] >= requests[two] else -1)
-        return found, bounds, open_, forms
+        return found, open_, tuple(facts)
 
     def bound(self, side, s, k, open_, requests, capacities, limits, wants, lower, upper):
-        """(the connections whose requests or capacities, as `most` says, bound what comes, the connections whose
-        rates bound what goes) where a stock at its bound asks nothing of a route on its side `side`; or None."""
-        most, least, total, taken = [], [], 0.0, 0.0
+        """The facts by which a stock at its bound asks nothing of a route on its side `side`, or None. A push asks for
+        what wants to come in. So it raises nothing where the most that the others can bring is no more than the least
+        that the others want to take away, in any state (and a pull the other way round). What an inflow wants is at
+        most its capacity, and at most its request where nothing raises it; an outflow that no endpoint and no bound
+        holds back wants at least the smaller of its request and its capacity."""
+        form, facts, opposite = [], [], upper if side == 0 else lower
         for i in self.at.get((1 - side, s), ()):
             if open_[i] and self.owner[i] != k:
                 far, kind = self.source[i] if side == 0 else self.sink[i], self.kinds[self.owner[i]]
-                raised = kind == ROUTE or (
-                    kind == DIRECTED
-                    and (
-                        wants.get((1 - side, s), 0.0) > 0
-                        or wants.get((side, far), 0.0) > 0
-                        or far in (upper if side == 0 else lower)
-                    )
-                )
-                asks = not raised and requests[i] <= capacities[i]
-                total += requests[i] if asks else capacities[i]
-                most.append((i, asks))
+                ends = [e for e in ((1 - side, s), (side, far)) if e in wants] if kind == DIRECTED else []
+                raised = kind == ROUTE or (kind == DIRECTED and far in opposite)
+                if raised or requests[i] > capacities[i] or any(wants[e] > 0 for e in ends):
+                    form.append((-1, (('capacity', i),)))
+                else:
+                    form.append((-1, (i,)))
+                    facts += [none('want', e) for e in ends]
         for i in self.at.get((side, s), ()):
             if open_[i] and self.owner[i] != k and self.kinds[self.owner[i]] == DIRECTED:
                 far = self.sink[i] if side == 0 else self.source[i]
-                bound = far >= 0 and ((1 - side, far) in limits or far in (upper if side == 0 else lower))
-                if not bound and (side, s) not in limits:
-                    taken += min(requests[i], capacities[i])
-                    least.append(i)
-        return (most, least) if total <= taken else None
+                held = far >= 0 and ((1 - side, far) in limits or far in opposite)
+                if not held and (side, s) not in limits:
+                    less, more = i, ('capacity', i)
+                    if requests[i] > capacities[i]:
+                        less, more = more, less
+                    form.append((1, (less,)))
+                    facts.append(((1, (more,)), (-1, (less,))))
+        total = sum(d * (requests[i] if i.__class__ is int else capacities[i[1]]) for d, (i,) in form)
+        return [*facts, tuple(form)] if total >= 0 else None
 
     def meets(self, j):
         """The endpoints of a connection."""
@@ -1288,7 +1445,7 @@ class Sharing:
 
     def local(self, requests, capacities, limits, wants, lower, upper, found):
         """The state from the blocks where each route goes one way, or None where one of them has no proof."""
-        ways, bounds, open_, forms = found
+        ways, open_, facts = found
         closed = {self.connections[k][1 if way > 0 else 0] for k, way in zip(self.routes, ways)}
         points = len(self.points)
         count, load, room, least = [0] * points, [0.0] * points, [INF] * points, [0.0] * points
@@ -1316,17 +1473,11 @@ class Sharing:
                         want[j] = max(want[j], least[p])
         for rank in self.ranks:
             rank.most[rank.corner] = {j: min(cap[j], want[j]) for j in rank.js}
-        for j in self.factors:
-            if carries[j]:  # its share gives it its rate, whatever it can carry
-                cap[j] = want[j] = INF
-                for p in self.ends[j]:
-                    load[p] = INF
         most, wish = [], []
         for js, legs in zip(self.connections, self.legs):
             if legs:
                 parts = [cap[j] / requests[j] for j in js if requests[j] > 0]
-                whole = INF if self.factors and not self.factors.keys().isdisjoint(js) else 1.0
-                most.append(min(whole, *parts) if parts else 0.0)
+                most.append(min(1.0, *parts) if parts else 0.0)
                 wish.append(INF)
             else:  # a route has one open connection
                 j = js[0] if len(js) == 1 or carries[js[0]] or not carries[js[1]] else js[1]
@@ -1351,7 +1502,7 @@ class Sharing:
                 not leg and wish[k] > requests[js[0]]
                 for k, (js, leg) in enumerate(zip(self.connections, self.legs))
             )
-            signs = tuple(self.signs(requests)) if self.legged else ()
+            signs = tuple(self.signs(requests, (*lower, *upper))) if self.legged else ()
             live = [c and self.owner[j] not in idle for j, c in enumerate(carries)] if idle else carries
             divides = tuple(rank.divides for rank in self.ranks)
             key = tuple(live), tight, asked, low, high, raisable, lifted, signs, divides
@@ -1367,13 +1518,47 @@ class Sharing:
         for k, way in zip(self.routes, ways):
             if way < 0:
                 values[k] = -values[k]
-        return State(values, carries, count, idle, plan, ways, bounds, forms, own)
+        return State(values, carries, count, idle, plan, ways, facts, own)
 
-    def single(self, state, requests, limits, wants, lower, upper):
-        """The forms that must not be below zero for the set to have one state for all amounts with this structure,
-        and not only for those of an instant: each point that could bind is a unit, and each flow without legs can
-        be raised. None where nothing shows it."""
-        carries, count = state.carries, state.count
+    def single(self, state, requests, capacities, limits, wants, lower, upper):
+        """The **facts** by which the set has one state: while they hold, a state that its own arm gives (`arms.py`) is
+        the only one. This is the one place where they are listed.
+
+        A fact is a form that is not below zero. A term of it is a number times some amounts, and the name of an amount is
+        that of a connection (its request), or ('capacity', a connection), ('limit', an endpoint), ('want', an endpoint).
+
+        The proof of a block (see the module) holds for all amounts with one **structure**. So the facts are those that
+        keep the structure:
+
+        1. Which connections carry: what is closed stays closed (`shut`), with all that follows from it (`live`).
+           One that carries can only close where its amount comes to zero, and there it carries nothing.
+        2. The way of each route (`ways`).
+        3. Which endpoints ask: one that asks nothing goes on so. For one that asks or has a capacity it does not matter
+           whether it binds, as the proof takes each of them as a unit.
+        4. On which side of a stock on a bound the net of a flow with legs is (`signs`).
+        5. The forms of the proof itself (`_signed`).
+
+        Which stocks are on a bound is the mode of the component, which has guards of its own. Where the structure with
+        all the endpoints and with each flow raised has no proof, that of the state can have one. Then two facts more are
+        in it: which endpoints cannot bind, and which flows nothing can raise."""
+        carries, count, facts = state.carries, state.count, dict.fromkeys(state.facts)
+        for j, flows in enumerate(carries):
+            if not flows:
+                facts.update(dict.fromkeys(self.shut(j, requests, capacities, limits) or ()))
+                if (
+                    requests[j] <= 0 and self.kinds[self.owner[j]] != ROUTE
+                ):  # one that rises from zero carries
+                    facts[none(j)] = None
+        facts.update((none('want', e), None) for e, v in wants.items() if v <= 0)
+        signs = tuple(self.signs(requests, (*lower, *upper))) if self.legged else ()
+        for k, s, sign in signs:
+            net = [
+                (d, (j,))
+                for j in self.connections[k]
+                for d, e in ((1, self.source[j]), (-1, self.sink[j]))
+                if e == s
+            ]
+            facts.update((tuple((d * way, js) for d, js in net), None) for way in (1, -1) if way * sign >= 0)
         live = [c and self.owner[j] not in state.idle for j, c in enumerate(carries)]
         ends = [
             tuple(
@@ -1383,7 +1568,6 @@ class Sharing:
         ]
         low = tuple(s for s in lower if (0, s) in self.points and count[self.points[0, s]])
         high = tuple(s for s in upper if (1, s) in self.points and count[self.points[1, s]])
-        signs = tuple(self.signs(requests)) if self.legged else ()
         lifted = tuple(
             not leg and any(count[p] == 1 and wants.get(e, 0.0) > 0 for j in js for e, p in self.places(j))
             for js, leg in zip(self.connections, self.legs)
@@ -1396,24 +1580,56 @@ class Sharing:
             proved = all(block.proof is not None for block in blocks)
             self.proofs[key] = [form for block in blocks for form in block.forms] if proved else None
         forms = self.proofs[key]
-        return forms if forms is None or all(formed(form, requests) >= 0 for form in forms) else None
+        if forms is None or any(formed(form, requests) < 0 for form in forms):
+            blocks = [block for island in state.islands for block in island.blocks]
+            forms = [form for block in blocks for form in block.forms]
+            forms += self._shape(state, requests, capacities, limits, wants)
+        facts.update(dict.fromkeys(forms))
+        return list(facts)
+
+    def _shape(self, state, requests, capacities, limits, wants):
+        """The facts by which the points of a state are all that can bind, and nothing raises more flows than there."""
+        facts, tight = [], {e for island in state.islands for e in island.tight}
+        for e, v in limits.items():
+            js = [j for j in self.at[e] if state.carries[j]]
+            if len(js) > 1 and e not in tight and v < INF:
+                facts.append(((1, (('limit', e),)), *((-1, (('capacity', j),)) for j in js)))
+        for k, js in enumerate(self.connections):
+            open_js = [j for j in js if state.carries[j]]
+            if self.legs[k] or not open_js or k in state.idle:
+                continue
+            j = open_js[0]
+            lone = [e for e, p in self.places(j) if state.count[p] == 1]
+            lows = [
+                (capacities[j], ('capacity', j)),
+                *((limits[e], ('limit', e)) for e in lone if e in limits),
+            ]
+            tops = [(requests[j], j), *((wants[e], ('want', e)) for e in lone if e in wants)]
+            (low, least), (top, most) = min(lows, key=itemgetter(0)), max(tops, key=itemgetter(0))
+            if low <= top and low < INF:
+                facts.append(((1, (most,)), (-1, (least,))))
+            if most == j:
+                facts += [((1, (j,)), (-1, (other,))) for _, other in tops[1:]]
+        return facts
 
     def places(self, j):
         """The endpoints of a connection, each with the number of its point."""
         return [(e, self.points[e]) for e in self.meets(j)]
 
-    def signs(self, requests):
-        """The way in which each flow with legs moves each stock that it both draws from and fills."""
+    def signs(self, requests, held):
+        """(a flow with legs, a stock of `held` that it both draws from and fills, the sign of its net there: 1 where it
+        draws more). A flow with no net is no member of the stock."""
         for k, js in enumerate(self.connections):
             if self.legs[k]:
                 nets = {}
                 for j in js:
-                    for sign, s in ((1, self.source[j]), (-1, self.sink[j])):
-                        if s >= 0:
-                            nets.setdefault(s, []).append((sign, j))
-                for s, parts in nets.items():
-                    if len({sign for sign, _ in parts}) > 1:
-                        yield k, s, sum(sign * requests[j] for sign, j in parts) > 0
+                    for d, s in ((1, self.source[j]), (-1, self.sink[j])):
+                        if s in held:
+                            nets.setdefault(s, []).append((d, (j,)))
+                for s, net in nets.items():
+                    if len({d for d, _ in net}) > 1:
+                        v = formed(net, requests)
+                        yield k, s, (v > 0) - (v < 0)
 
     def members(self, end, flows, which):
         """The members of a unit at one end, from its flows, each with its connections there and their signs.
@@ -1492,7 +1708,7 @@ class Sharing:
                 for j in js:
                     nets.setdefault(self.owner[j], []).append((sign, j))
             for k, parts in nets.items():
-                net = sum(sign * (requests[j] if self.legs[k] else 1.0) for sign, j in parts)
+                net = math.fsum(sign * (requests[j] if self.legs[k] else 1.0) for sign, j in parts)
                 if net > 0:
                     sides[0].append((k, parts))
                 elif net < 0:
@@ -1543,7 +1759,7 @@ class Sharing:
             mine = [units[n] for n in sorted(block)]
             proof, forms = self.proved(units, sorted(block), sets, raises, limits, raisable, lifted), ()
             if proof == SIGNS:
-                forms = self._signed(units, sorted(block), sets, raises, limits)
+                forms = self._signed(units, sorted(block), raises, limits, lifted)
                 proof = None if forms is None else SIGNS
             blocks.append(Block(mine, list(flows), proof, forms or ()))
         return blocks
@@ -1573,14 +1789,17 @@ class Sharing:
         """Why a block has one state (`tree`, `common`, `network`: see the module), None where it can have
         several, and `signs` where only the signs can tell."""
         inside = set(block)
-        for n in block:
-            unit = units[n]
+        for unit in (units[n] for n in block if len(block) > 1):  # alone, `Unit.torn` tells
             if unit.place is None and unit.lower and unit.upper and all(side.flows for side in unit.sides):
                 for side in unit.sides:
-                    if (len(side.tiers) > 1 and sum(raisable[k] for k in side.flows) > 1) and any(
-                        not self.legs[k] and (raises.get(k, set()) - {n} or lifted[k]) for k in side.flows
+                    first = min((t for t, k in zip(side.tier, side.flows) if raisable[k]), default=INF)
+                    if any(
+                        t > first and not leg and (len(raises.get(k, ())) > 1 or lifted[k])
+                        for t, k, leg in zip(side.tier, side.flows, side.legs)
                     ):
-                        return None  # the pull raises one tier while the face limits another
+                        return (
+                            None  # the pull can raise a flow by what the face takes from one that comes later
+                        )
         joined = UnionFind()
         if all(
             joined.join(('unit', n), ('flow', k))
@@ -1598,34 +1817,42 @@ class Sharing:
             for k in dict.fromkeys(units[n].flows)
             if self.legs[k] and sets.get(k, set()) & inside
         ]
-        if len(set(met)) == len(met) and not self._mixed(units, block, limits):
+        if len(set(met)) == len(met) and not self._mixed(units, block, raises, limits, lifted):
             return NETWORK
         return SIGNS
 
-    def _mixed(self, units, block, limits):
-        """Whether an end of a stock with several tiers has a unit that raises and one that limits its flows."""
-        kinds = {}
+    def _mixed(self, units, block, raises, limits, lifted):
+        """Whether two units at one end can set flows of it at the same time, the one by a limit and the other by a
+        raise (`_both`)."""
+        ends = {}
         for n in block:
             unit = units[n]
-            if unit.place is not None:
-                side, s, capacity = unit.place
-                kinds.setdefault((side, s), set()).add((capacity, 'end', len(unit.sides[0].tiers)))
-                continue
-            for side, members in enumerate(unit.sides):
-                if members.flows:
-                    for on, offers in ((unit.lower, side == 0), (unit.upper, side == 1)):
-                        if on and (not offers or any(n in limits.get(k, ()) for k in members.flows)):
-                            kinds.setdefault((side, unit.stock), set()).add(
-                                (offers, 'stock', len(members.tiers))
-                            )
+            for h, side in enumerate(unit.sides):
+                ends.setdefault((h, unit.stock) if unit.place is None else unit.place[:2], []).append(
+                    (n, side)
+                )
         return any(
-            a[0] and not b[0] and a[1] != b[1] and max(a[2], b[2]) > 1
-            for found in kinds.values()
-            for a in found
-            for b in found
+            n != m
+            and n in limits.get(k, ())
+            and m in raises.get(i, ())
+            and self._both(a, k, m, i, raises, lifted)
+            for found in ends.values()
+            for n, a in found
+            for m, b in found
+            for k in a.flows
+            for i in b.flows
         )
 
-    def _signed(self, units, block, sets, raises, limits):
+    def _both(self, side, k, m, i, raises, lifted):
+        """Whether a unit can limit the flow k of its `side` while the unit m raises the flow i at the same end. What m
+        raises gets more than its weight. So the limit gives more than the weights: k wants more than its weight too, by
+        something else than m, and it is in no tier before that of i, which gets all that it asks."""
+        if i == k or self.legs[k] or not (lifted[k] or raises.get(k, set()) - {m}):
+            return False
+        tier = dict(zip(side.flows, side.tier))
+        return tier.get(i, 0) <= tier[k]
+
+    def _signed(self, units, block, raises, limits, lifted):
         """The forms that must not be below zero, so that no choice of what sets the flows of a block gives the
         levels a determinant below zero; or None where one always does, or there are too many.
 
@@ -1633,9 +1860,9 @@ class Sharing:
         and the determinant a sum over the choices of one connection for each: a whole number times the
         requests of these connections. Where some of the numbers are below zero, the sum is a form. Two units
         at one end that both limit, or both raise, do not set flows at the same time where their tiers are the
-        same: one of them has the least offers (the largest asks) for all members. With one tier the same
-        holds for one that limits and one that raises. And where a stock limits one side, each flow of the
-        other carries all that it can: none raises it."""
+        same: one of them has the least offers (the largest asks) for all members. For one that limits and one that
+        raises see `_both`. And where a stock limits one side, each flow of the other carries all that it can: none
+        raises it."""
         rows, options = {}, {}
         for n in block:
             unit, row = units[n], {}
@@ -1649,22 +1876,34 @@ class Sharing:
                 for k in side.flows:
                     for limited, by in ((True, limits), (False, raises)):
                         if n in by.get(k, ()):
-                            order = [{side.flows[i] for i in tier} for tier in side.tiers]
+                            order = [
+                                {(side.flows[i], *side.connections[i]) for i in tier} for tier in side.tiers
+                            ]
                             full = unit.sides[1 - h].flows if limited and unit.place is None else ()
-                            options[n].append((k, 1 if h == 0 else -1, end, limited, order, full))
+                            options[n].append((k, 1 if h == 0 else -1, end, limited, order, full, side))
         batches, total, forms = {}, 0, []
         chosen = [[]]
         for n in block:
             grown = []
             for picks in chosen:
                 for option in options[n]:
-                    k, _, end, limited, order, full = option
+                    k, _, end, limited, order, full, side = option
                     if any(
                         k == p[0]
-                        or (end == p[2] and (order == p[4] if limited == p[3] else len(order) == 1))
+                        or (end == p[2] and limited == p[3] and order == p[4])
+                        or (
+                            end == p[2]
+                            and limited > p[3]
+                            and not self._both(side, k, m, p[0], raises, lifted)
+                        )
+                        or (
+                            end == p[2]
+                            and limited < p[3]
+                            and not self._both(p[6], p[0], n, k, raises, lifted)
+                        )
                         or (not p[3] and p[0] in full)
                         or (not limited and k in p[5])
-                        for _, p in picks
+                        for m, p in picks
                     ):
                         continue
                     grown.append([*picks, (n, option)])

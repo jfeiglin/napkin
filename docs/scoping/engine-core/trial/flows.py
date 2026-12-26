@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from napkin.engine.failures import SimulationError
 
-from . import NotCovered
+from . import Mutual, NotCovered
 from .allocate import LEGS, ROUTE, Sharing, Unproved
 from .arms import Arm
 from .jets import INF
@@ -96,10 +96,9 @@ class FlowSet:
             for i, v in zip(self.outputs, values):
                 V[i] = v
             return x
-        capacities = [INF if i is None else V[i] for i in self.capacities]
-        requests = [-V[i] if backward else V[i] for i, backward in zip(self.requests, self.backward)]
+        requests, capacities = self.wished(V)
         if instant:
-            requests, capacities = ([v if v > 0 else 0.0 for v in some] for some in (requests, capacities))
+            requests, capacities = map(positive, (requests, capacities))
             x, values = self.now(V, H, requests, capacities)
         else:
             amounts = [V[i] for i in self.amounts]
@@ -108,11 +107,16 @@ class FlowSet:
             x, values = held.rates(
                 requests, capacities, amounts, self.sharing.shares(requests) if ranks else {}
             )
-            for n, u in held.tied:
-                ranks[n].levels[self.corner] = held.last[1][u]
+            for n, u, js in held.tied:
+                ranks[n].levels[self.corner], ranks[n].open[self.corner] = held.last[1][u], js
         for i, v in zip(self.outputs, values):
             V[i] = v
         return x
+
+    def wished(self, V):
+        """The request and the capacity of each connection in V, where a step can be past the time of a zero."""
+        requests = [-V[i] if backward else V[i] for i, backward in zip(self.requests, self.backward)]
+        return requests, [INF if i is None else V[i] for i in self.capacities]
 
     def now(self, V, H, requests, capacities):
         """(the rate of each connection, the value of each flow) by rule E at the state in V."""
@@ -165,11 +169,7 @@ class FlowSet:
         """Share again the rates that hold, where only the bounds of some stocks are others; the flows that change."""
         x, values = self.held[0]
         if self.asked is None:
-            requests = [
-                max(-V[i] if backward else V[i], 0.0) for i, backward in zip(self.requests, self.backward)
-            ]
-            capacities = [INF if i is None else V[i] for i in self.capacities]
-            self.asked = requests, capacities, *self.bounds(V, H)[:2]
+            self.asked = *map(positive, self.wished(V)), *self.bounds(V, H)[:2]
         requests, capacities, *_ = self.asked
         found = self.sharing.turn(self.asked, {s: H[s] for s in stocks})
         if found is None:
@@ -188,7 +188,7 @@ class FlowSet:
 
     def bounds(self, V, H):
         """The amounts of the endpoints that have one, and the stocks on each bound."""
-        limits, wants = ({end: V[i] for end, i, _ in ends} for ends in (self.limits, self.wants))
+        limits, wants = ({end: float(V[i]) for end, i, _ in ends} for ends in (self.limits, self.wants))
         return limits, wants, [s for s in self.stocks if H[s] & 1], [s for s in self.stocks if H[s] & 2]
 
     def raises(self, V, end):
@@ -205,31 +205,39 @@ class FlowSet:
 
     def keep(self, V, H):
         """The arm that the state in V has, which `now` has just found."""
-        requests = [-V[i] if backward else V[i] for i, backward in zip(self.requests, self.backward)]
-        capacities = [INF if i is None else V[i] for i in self.capacities]
-        bounds = self.bounds(V, H)
+        requests, capacities = self.wished(V)
+        asked, bounds = positive(requests), self.bounds(V, H)
         corner, state = self.state  # the parts of a state say what the last one found
         if (
             corner != self.corner or state is None or state.islands is None
         ):  # nothing binds, or a part was solved
-            state = self.sharing.solve([max(v, 0.0) for v in requests], capacities, *bounds, whole=True)
+            state = self.sharing.solve(asked, capacities, *bounds, whole=True)
             self.state = self.corner, state  # what is solved now takes the parts of the last state
         if state.islands is None:
             raise NotCovered(Unproved.what)
         factors = self.sharing.shares(requests) if self.sharing.ranks else {}
         settings, (turns, ways) = (requests, capacities, *bounds, factors), state.turns
         others, share = [], self.sharing.local
-        asked = [max(v, 0.0) for v in requests]
         for how in ways[1:]:
-            others.append(Arm(self.sharing, share(asked, capacities, *bounds, how), *settings, turns))
+            others.append(self.arm(share(asked, capacities, *bounds, how), asked, settings, turns))
         if others:  # the units say what they said last
             state = share(asked, capacities, *bounds, ways[0])
-        return Arm(self.sharing, state, *settings, turns, others)
+        return self.arm(state, asked, settings, turns, others)
+
+    def arm(self, state, asked, settings, turns, others=()):
+        """The arm of a state, with the facts by which there is no other one."""
+        facts = self.sharing.single(state, asked, *settings[1:-1])
+        return Arm(self.sharing, state, *settings, facts, turns, others)
 
     def turn(self, number):
         """The set is at another corner of the rests from now on."""
         self.corner = number
         self.sharing.corner(number)
+
+
+def positive(amounts):
+    """Amounts that are not below zero, each a float: the record tells an integer 0 from 0.0."""
+    return [float(v) if v > 0 else 0.0 for v in amounts]
 
 
 class Item:
@@ -267,7 +275,7 @@ def needed(cells, roots, done, reads, start=0, leaves=None):
             done.add(i)
             continue
         if i not in cells.cell:
-            raise NotCovered('rates of sets that read each other')
+            raise Mutual
         definition, b, all_reads = cells.cell[i]
         more = [r for r in all_reads if moving[r] and r not in done]
         if more:

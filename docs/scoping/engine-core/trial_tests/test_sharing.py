@@ -8,6 +8,7 @@ import pytest
 from napkin.engine import SimulationError, read
 from napkin.model.compile import compile_text
 from tests.engine.random_programs import UNITS
+from tests.trial.test_rests import resumed
 from trial import door
 from trial.allocate import Sharing
 
@@ -257,3 +258,244 @@ def test_a_stock_that_leaves_its_bound_leaves_the_rates_as_they_are():
 """
     (side,) = levels(body, [3.5, 8.0], ['a.side'], horizon=10)
     assert side == pytest.approx([8 / 15, 8 / 15 * 5.5], rel=1e-9)
+
+
+def test_a_push_that_could_turn_a_route_ends_the_one_answer():
+    """`full` stays full while 1 L/h by the link and 0.5 L/h by the fill ask into it and the drain takes 1 - t / 2. From
+    1 h on the drain takes less than the fill alone brings. So there is a second state: the fill turns the link, which
+    carries 0.5 - (1 - t / 2) away. Neither state is the greatest, and the run ends there."""
+    body = """a:
+    full: L = 12 L in [0 L, 12 L]
+    other: L = 20 L in [0 L,]
+    flow link: this.full <-> this.other
+        request = -1 L/h
+    flow drain: this.full -> SINK
+        request = formula(1 L/h - 1 L/h * (t / (2 h)))
+    flow fill: SOURCE -> this.full
+        request = 0.5 L/h
+"""
+    model = compile_text(f'scenario "x"\n    horizon 1.5 h\n{body}', UNITS)
+    record = door.run(model.program, model.configuration)
+    assert record.failure.detail('kind') == 'sharing_undetermined'
+    assert float(record.end) == pytest.approx(1.0, rel=1e-8)
+
+
+LEGS = """a:
+    pool: L = 0 L in [0 L,]
+    used: L = 0 L in [0 L,]
+    pumped: L = 0 L in [0 L,]
+    flow feed: SOURCE -> this.pool
+        request = 1 L/h
+        capacity = 1 L/h
+    flow use: this.pool -> this.used
+        request = 5 L/h
+    flow pump:
+        flow draw: this.pool -> this.pumped
+            request = 2 L/h
+        flow back: SOURCE -> this.pool
+            request = formula({})
+"""
+
+
+def test_a_flow_with_legs_begins_to_bring_more_than_it_takes():
+    """The pump takes 2 and brings 1 + t. Until 1 h it is a net draw on the empty pool, and both draws get the part f
+    with 5 f + 2 f = 1 + (1 + t) f, so f = 1 / (6 - t). From 1 h on it is a net gain, so nothing holds it: it runs in
+    full, and the use gets 1 + (1 + t) - 2 = t."""
+    used, pumped = levels(LEGS.format('1 L/h + 1 L/h * (t / (1 h))'), [1.0, 2.0], ['a.used', 'a.pumped'])
+    part = math.log(6 / 5)
+    assert used == pytest.approx([5 * part, 5 * part + 1.5], rel=1e-7)
+    assert pumped == pytest.approx([2 * part, 2 * part + 2], rel=1e-7)
+
+
+def test_a_flow_with_legs_begins_to_take_more_than_it_brings():
+    """The pump takes 2 and brings 3 - t: in full until 1 h, where the use gets 2 - t; then f = 1 / (4 + t)."""
+    used, pumped = levels(LEGS.format('3 L/h - 1 L/h * (t / (1 h))'), [1.0, 2.0], ['a.used', 'a.pumped'])
+    part = math.log(6 / 5)
+    assert used == pytest.approx([1.5, 1.5 + 5 * part], rel=1e-7)
+    assert pumped == pytest.approx([2, 2 + 2 * part], rel=1e-7)
+
+
+def test_the_net_of_a_flow_with_legs_changes_its_sign_at_a_junction():
+    """`one` brings 2 and takes 1; `two` brings 1 + t and takes 2. Until 1 h `two` takes the net 1 - t and `one` brings
+    just that. From 1 h on both bring more than they take, and nothing can pass."""
+    body = """a:
+    node: L = 0 L in [0 L, 0 L]
+    end: L = 0 L in [0 L,]
+    flow one:
+        flow bring: SOURCE -> this.node
+            request = 2 L/h
+        flow take: this.node -> this.end
+            request = 1 L/h
+    flow two:
+        flow bring: SOURCE -> this.node
+            request = formula(1 L/h + 1 L/h * (t / (1 h)))
+        flow take: this.node -> SINK
+            request = 2 L/h
+"""
+    (end,) = levels(body, [0.5, 1.0, 2.0], ['a.end'])
+    assert end == pytest.approx([0.375, 0.5, 0.5], rel=1e-7)
+
+
+@pytest.mark.parametrize('asked', ['-1 L/h', 'formula(0 L/h - 1 L/h * (t / (1 h)))'])
+def test_a_stock_that_nothing_asks_is_not_taken_as_free_where_that_leaves_no_answer(asked):
+    """The route q between two junctions asks nothing. With k free, q could bring j whatever the use wants, and there is
+    no one answer. But k is empty and nothing fills it: q carries nothing, and the use pulls its 0.5 L/h out of the tank
+    through r, against the request of r."""
+    body = f"""a:
+    tank: L = 50 L in [0 L, 90 L]
+    j: L = 0 L in [0 L, 0 L]
+    k: L = 0 L in [0 L, 0 L]
+    end: L = 0 L in [0 L,]
+    flow r: this.tank <-> this.j
+        request = {asked}
+    flow use: this.j -> this.end
+        request = 0.5 L/h
+    flow q: this.j <-> this.k
+"""
+    end, tank = levels(body, [1.0], ['a.end', 'a.tank'], horizon=1)
+    assert end + tank == pytest.approx([0.5, 49.5], rel=1e-9)
+
+
+def test_two_ways_to_set_the_levels_where_only_one_has_an_inverse():
+    """The mixer brings a = 4 - 2 t - 2 t^2 and takes b = 2 + 4 t (1 - t) of a stock that is empty, whose outflow
+    carries C = 1 + 8 t (1 - t) at most. `use` gets what the mixer leaves, so the part f of the mixer solves
+    f b + f (a - b) = C: f = C / a, until a = b at (3 - sqrt(5)) / 2 h. After that nothing comes."""
+    u = '(t / (1 h))'
+    body = f"""a:
+    tank: L = 0 L in [0 L, 900 L]
+        outflow.capacity = formula(1 L/h + 8 L/h * {u} * (1 - {u}))
+    flow mixer:
+        flow one: SOURCE -> this.tank
+            request = formula(max(0 L/h, 3 L/h - 2 L/h * {u} * {u}))
+        flow two: SOURCE -> this.tank
+            request = formula(max(0 L/h, 1 L/h - 2 L/h * {u}))
+        flow out: this.tank -> SINK
+            request = formula(2 L/h + 4 L/h * {u} * (1 - {u}))
+    flow use: this.tank -> SINK
+        request = formula(3 L/h - 1 L/h * {u})
+"""
+    part, use = levels(body, [0.2, 0.45], ['a.mixer.served_fraction', 'a.use.actual_rate'], horizon=1)
+    assert part == pytest.approx([2.28 / 3.52, 0], abs=1e-9)
+    assert use == pytest.approx([2.28 / 3.52 * 0.88, 0], abs=1e-9)
+
+
+def test_a_rate_that_comes_to_zero_is_the_same_zero_after_a_resume():
+    """The pump brings 1 L/h to `far` and 1.5 L/h to `near`, which is full after 0.075 h: its two pipes then carry the
+    1.5 L/h away by the one that can. From 1 h on `far` is full, so the pump stands and the pipes carry 0.0: a float, as
+    at the start, also where an event makes one of them ask."""
+    resumed("""scenario "x"
+    horizon 6 h
+plant:
+    far: L = 0 L in [0 L, 1 L]
+        inflow.request = 1 L/h
+    empty: L = 0 L in [0 L, 1.5 L]
+    full: L = 4.5 L in [3 L, 4.5 L]
+    near: L = 0.8875 L in [0 L, 1 L]
+    flow drain: this.near -> SINK
+    flow pipe: this.near -> this.full
+    flow pump:
+        flow one: SOURCE -> this.far
+            request = 1 L/h
+        flow two: SOURCE -> this.near
+            request = 1.5 L/h
+    flow spare: this.empty -> this.far
+    poke = event():
+        when t >= 4 h:
+            this.poke.start()
+        after 0 h:
+            this.pipe.request = 0.5 L/h
+""")
+
+
+def test_a_request_of_an_endpoint_and_a_face_that_both_set_the_ways_out_of_a_stock():
+    """`on` and `back` make a circle through two junctions. With nothing in it, `b` asks 2 L/h of its ways out, which
+    share the 0 L/h that come. With 2 L/h in it, `back` has its capacity, `b` asks no more of `waste`, and `on` brings the
+    2 L/h of `back` on. Each flow carries at least as much there, so that is the answer."""
+    body = """a:
+    a: L = 0 L in [0 L, 0 L]
+    b: L = 0 L in [0 L, 0 L]
+        outflow.request = 2 L/h
+    flow back: this.b -> this.a
+        capacity = 2 L/h
+    flow waste: this.b -> SINK
+        capacity = 6 L/h
+    flow on: this.a -> this.b
+        request = 4 L/h
+        capacity = 4 L/h
+"""
+    names = ['a.back.actual_rate', 'a.waste.actual_rate', 'a.on.actual_rate']
+    assert levels(body, [0.5], names) == [[2.0], [0.0], [2.0]]
+
+
+@pytest.mark.parametrize(('capacity', 'answers'), [('capacity = 12 L/h', 0), ('capacity = 13 L/h', 1)])
+def test_a_junction_whose_two_sides_want_the_same(capacity, answers):
+    """The main brings 12 L/h, which is what the use takes. Where 12 is all that the use can take, the junction can also
+    take v less of the main and as much of the spare, for each v up to 2: then the main and the spare have the same 2 L/h
+    beyond their requests of 8 and 0. No state is the greatest. Where the use can take more, the face of the junction does
+    not limit the main, as something that it feeds is not at its limit."""
+    body = f"""a:
+    node: L = 0 L in [0 L, 0 L]
+    tank: L = 100 L in [0 L, 200 L]
+        outflow.request = 12 L/h
+    flow spare: SOURCE -> this.node
+        capacity = 5 L/h
+    flow main: this.tank -> this.node
+        request = 8 L/h
+        capacity = 20 L/h
+    flow use: this.node -> SINK
+        request = 12 L/h
+        {capacity}
+"""
+    model = compile_text(f'scenario "x"\n    horizon 1 h\n{body}', UNITS)
+    record = door.run(model.program, model.configuration)
+    if not answers:
+        assert record.failure.detail('kind') == 'sharing_undetermined'
+        return
+    assert record.failure is None
+    ((main,), (spare,)) = levels(body, [0.5], ['a.main.actual_rate', 'a.spare.actual_rate'])
+    assert (main, spare) == (12.0, 0.0)
+
+
+def test_two_nets_that_come_to_zero_at_the_end_of_the_run():
+    """The net of `one` at the junction is 8 t (1 - t), and that of `two` is 2 + t^2 - (0.5 + 2.5 t) = (1 - t) (1.5 - t).
+    Both bring more than they take, so nothing passes, up to 1 h, where both are zero and the run ends."""
+    u = '(t / (1 h))'
+    body = f"""a:
+    node: L = 0 L in [0 L, 0 L]
+    side: L = 450 L in [0 L, 900 L]
+    flow one:
+        flow take: this.node -> SINK
+            request = 1 L/h
+        flow bring: SOURCE -> this.node
+            request = formula(1 L/h + 8 L/h * {u} * (1 - {u}))
+    flow two:
+        flow bring: SOURCE -> this.node
+            request = formula(2 L/h + 1 L/h * {u} * {u})
+        flow take: this.node -> this.side
+            request = formula(0.5 L/h + 2.5 L/h * {u})
+"""
+    assert levels(body, [0.5, 1.0], ['a.side'], horizon=1) == [[450.0, 450.0]]
+
+
+def test_a_circle_whose_junction_takes_from_one_way_in_what_it_pulls_by_the_other():
+    """What leaves `b` is 3 L/h. `on` can bring 2 L/h of it, as the return has 4/6 of the 3. But `on` can also bring v
+    less, for each v up to 0.5: then the return, which only `on` carries off, is v less, the use v more, and `b` pulls v
+    more from the spare, whose amount beyond its request is still not above that of `on`. No state is the greatest."""
+    body = """a:
+    a: L = 0 L in [0 L, 0 L]
+    b: L = 0 L in [0 L, 0 L]
+        outflow.capacity = 3 L/h
+        outflow.request = 4 L/h
+    flow on: this.a -> this.b
+        capacity = 3 L/h
+    flow spare: SOURCE -> this.b
+        request = 0 L/h
+    flow back:
+        flow only: this.b -> this.a
+            request = 4 L/h
+    flow use: this.b -> SINK
+        request = 2 L/h
+        capacity = 7 L/h
+"""
+    model = compile_text(f'scenario "x"\n    horizon 1 h\n{body}', UNITS)
+    assert door.run(model.program, model.configuration).failure.detail('kind') == 'sharing_undetermined'

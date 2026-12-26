@@ -17,6 +17,12 @@ go on past the switch. So a step can go past a switch, and the walk of `guards.p
 
 - a **rate** also holds the side of each `min`, `max`, `abs` and `clip`, whose gap changes sign at a root;
 - a **condition** (`banded`) reads those as jets, and needs the two operands of each comparison for the band.
+
+**Ways.** A condition on a value that moves has a first instant or not by its whole truth value. So the writer keeps the
+**way** of the place at which it is: 1 where the answer of the definition can rise with what is written there, -1 where
+it can fall with it, and 2 or -2 where a number is between the two, which jumps. A `not` turns it over, and so do a
+sign, the right side of a `>=` and the arms of a choice. What the core has no rule for counts as rising. `Held.ways`
+gives the ways of the comparisons and of the reads.
 """
 
 from __future__ import annotations
@@ -169,14 +175,28 @@ class Term:
 class Side:
     """One held choice: its operands, its gap, the width of its floor, and the condition under which it counts."""
 
-    __slots__ = ('gap', 'operands', 'path', 'pick', 'strict', 'width')
+    __slots__ = ('gap', 'operands', 'path', 'pick', 'way', 'width')
 
-    def __init__(self, operands, gap, width, path, pick):
-        self.operands, self.gap, self.width, self.path, self.pick = operands, gap, width, path, pick
-        self.strict = False
+    def __init__(self, operands, gap, width, path, pick, way):
+        self.operands, self.gap, self.width, self.path, self.pick, self.way = (
+            operands,
+            gap,
+            width,
+            path,
+            pick,
+            way,
+        )
 
 
 TESTS = {'ge': '>=0', 'gt': '>0', 'le': '<=0', 'lt': '<0', 'eq': '==0', 'ne': '!=0'}
+OPEN = 'gt', 'lt', 'ne'  # the comparisons that begin to hold where the two values leave their band
+
+
+def along(one, other):
+    """The way of a place in a place (`Writer.way`)."""
+    return max(-2, min(2, one * other))
+
+
 SMOOTH = ('exp', 'expm1', 'ln', 'log1p', 'sqrt', 'erf')  # the functions of one number with one jet each
 
 
@@ -189,6 +209,7 @@ class Writer:
         self.reads = {n: k for k, n in enumerate(reads)}
         self.held, self.banded, self.plain = held, banded, plain
         self.sides, self.path = {}, ()
+        self.way, self.ways = 1, {}  # {(what, its number, its way): the condition under which it counts}
         self.kept, self.rows, self.row_of, self.lines, self.tests = [], [], {}, [], []
 
     # ---- help for the handlers
@@ -237,6 +258,25 @@ class Writer:
         self.path = kept
         return found
 
+    def turned(self, node, way):
+        """The term of an operand that takes the way `way` in what reads it."""
+        kept, self.way = self.way, along(self.way, way)
+        found = self.write(node)
+        self.way = kept
+        return found
+
+    def counts(self, what, k, way):
+        """The comparison or the read number k counts here, with a way."""
+        key = what, k, way
+        self.ways[key] = self.path if self.ways.get(key, self.path) == self.path else ()
+
+    def literal(self, node):
+        """The value of an expression that reads no name, where a step holds sides; else None."""
+        try:
+            return folded(node, {}, self.units) if self.held and not X.names(node) else None
+        except Exception:  # it has no value
+            return None
+
     def width(self, a, b):
         """The text of the width of the floor of a comparison."""
         try:
@@ -244,17 +284,21 @@ class Writer:
         except Exception:  # operands that are no numbers have no floor
             return '0.0'
 
-    def held_side(self, a, b, pick):
-        """The place of the side of two operands, of which one moves: one place for each pair of operands."""
+    def held_side(self, a, b, pick, way=1):
+        """The place of the side of two operands, of which one moves: one place for each pair of operands. The first
+        takes the way `way`, and the second the other one."""
         key = a, b, pick
         found = self.sides.get(key)
         if found is None:
-            left, right = self.write(a), self.write(b)
+            left, right = self.turned(a, way), self.turned(b, way if pick else -way)
             gap = self.sum(((1, left), (-1, right)))
             k = len(self.sides)
-            self.sides[key] = found = k, Side((left, right), gap, self.width(a, b), self.path, pick)
-        elif found[1].path != self.path:
-            found[1].path = ()  # it counts on two ways, so always
+            place = self.path, pick, along(self.way, way)
+            self.sides[key] = found = k, Side((left, right), gap, self.width(a, b), *place)
+        elif found[1].path != self.path or found[1].way != along(self.way, way):
+            if found[1].path != self.path:
+                found[1].path = ()  # it counts under two conditions, so always
+            self.turned(a, way), self.turned(b, way if pick else -way)  # for what they count (`counts`)
         return found
 
     def picked(self, test, one, other):
@@ -315,6 +359,8 @@ class Writer:
         if isinstance(node, X.Ref):
             text = self.name(node.name)
             k = self.reads.get(node.name)
+            if k is not None:
+                self.counts('read', k, self.way)
             return self.still(text) if k is None else Term(text, ({k: '1.0'}, '0.0'))
         if not X.names(node):
             return self.still(self.number(node))
@@ -351,10 +397,15 @@ class Writer:
     def order(self, op, a, b):
         """The text of a comparison of two operands."""
         if self.held and (self.moving(a) or self.moving(b)) and not (self.texts(a) or self.texts(b)):
-            k, side = self.held_side(a, b, False)
-            side.strict = side.strict or op in ('gt', 'lt')
+            k, _ = self.held_side(a, b, False, -2 if op in ('le', 'lt') else 2)
+            self.counts('open' if op in OPEN else 'closed', k, self.way)
             return f'S[c+{k}]{TESTS[op]}'
-        return f'side({self.write(a).text},{self.write(b).text},{self.width(a, b)}){TESTS[op]}'
+        # Of a yes/no and a literal one, the comparison is the value or its `not`.
+        one, other = (
+            2 if not isinstance(v, bool) else 1 if v == (op == 'eq') else -1
+            for v in map(self.literal, (b, a))
+        )
+        return f'side({self.turned(a, one).text},{self.turned(b, other).text},{self.width(a, b)}){TESTS[op]}'
 
     def texts(self, node):
         """Whether an expression gives a text or a yes/no by its form. A name that moves and holds one has no
@@ -380,19 +431,20 @@ class Writer:
         return self.truth(f' {op} '.join(parts), node)
 
     def on_not(self, node):
-        return self.truth(f'not {self.write(node.operand).text}', node)
+        return self.truth(f'not {self.turned(node.operand, -1).text}', node)
 
     def on_pos(self, node):
         return self.write(node.operand)
 
     def on_neg(self, node):
-        return self.sum(((-1, self.write(node.operand)),))
+        return self.sum(((-1, self.turned(node.operand, -1)),))
 
     def on_add(self, node):
         """A sum or a difference of any length, from the left."""
         parts = []
         while isinstance(node, X.Binary) and node.op in ('add', 'sub'):
-            parts.append((1 if node.op == 'add' else -1, self.write(node.right)))
+            sign = 1 if node.op == 'add' else -1
+            parts.append((sign, self.turned(node.right, sign)))
             node = node.left
         return self.sum([(1, self.write(node)), *reversed(parts)])
 
@@ -402,7 +454,10 @@ class Writer:
         return self.sum([(1, self.write(a)) for a in node.args])
 
     def on_mul(self, node):
-        x, y = self.write(node.left), self.write(node.right)
+        one, other = (
+            -1 if v is not None and v < 0 else 1 for v in map(self.literal, (node.right, node.left))
+        )
+        x, y = self.turned(node.left, one), self.turned(node.right, other)
         text = f'({x.text}*{y.text})'
         if not y.moves and x.row is not None:
             return self.scaled(x, y.text, text)
@@ -413,7 +468,8 @@ class Writer:
         return found
 
     def on_div(self, node):
-        x, y = self.write(node.left), self.write(node.right)
+        under = self.literal(node.right)
+        x, y = self.turned(node.left, -1 if under is not None and under < 0 else 1), self.write(node.right)
         text = f'({x.text}/{y.text})'
         if not y.moves and x.row is not None:
             return self.scaled(x, y.text, text, divide=True)
@@ -441,7 +497,9 @@ class Writer:
         return self.curved(text, node.function, x) if x.moves else self.still(text)
 
     def on_if(self, node):
-        test = self.write(node.test).text
+        one, other = map(self.literal, (node.body, node.orelse))
+        falls = one is not None and other is not None and not isinstance(one, str) and one < other
+        test = self.turned(node.test, -1 if falls else 1).text
         return self.picked(test, self.under(test, node.body), self.under(f'(not {test})', node.orelse))
 
     def extreme(self, node, first, last, largest):
@@ -509,7 +567,7 @@ class Held:
     """The functions of one definition while some of its reads move.
 
     `count` is the number of its sides. `value(V, b, S, c)` is the value on the held sides, and `text` its text.
-    `gaps(V, b, S, c)` gives the gap of each side, None where the side does not count or has no gap.
+    `gaps(V, b, S, c)` gives the gap of each side: None where the side does not count, NaN where an operand has no value.
     `forms(V, b, S, c)` gives what a step holds: the weights and the rest of each row, and the tests of the jets.
     `row_reads` gives the reads of each row, by their numbers. `jets(L, T)` gives the curved outputs from the jets
     of the rows. An output is `('row', k)`, `('jet', k, None)`, `('jet', k, form)` with the form of its term over
@@ -519,6 +577,7 @@ class Held:
     def __init__(self, writer, node, tools, slots):
         term = writer.write(node)
         sides = [side for _, side in writer.sides.values()]
+        self.ways, self.counted = writer.ways, None
         self.text, self.count, self.sides, self.sizes, self.tools = term.text, len(sides), sides, {}, tools
         self.slots = slots
         self.widths, self.array = [float(side.width) for side in sides], None
@@ -545,7 +604,7 @@ class Held:
         self.side_out = [(output(s.gap), *(map(output, s.operands) if writer.banded else ())) for s in sides]
         for k, side in enumerate(sides):
             path = f' if {" and ".join(side.path)} else None' if side.path else ''
-            gaps.append(f'\n  try: g[{k}]={side.gap.text}{path}\n  except FAULTS: pass')
+            gaps.append(f'\n  try: g[{k}]={side.gap.text}{path}\n  except FAULTS: g[{k}]=NAN')
         self.gaps = tools.compiled('V,b,S,c', f'\n  g=[None]*{len(sides)}{"".join(gaps)}\n  return g', slots)
         kept = ''.join(f'\n  try: {name}={text}\n  except FAULTS: {name}=NAN' for name, text in writer.kept)
         rows = ''.join(
@@ -568,6 +627,17 @@ class Held:
         self.reaches = tools.compiled('L,T', text, how='reaches')
 
     tied = False  # an equal gap is a side of its own, or stays where it is
+
+    def counting(self, V, b, S, c):
+        """The ways (`Writer.ways`) of the comparisons and of the reads that count on the present sides."""
+        if self.counted is None:
+            text = ''.join(
+                f'\n  try: g[{k}]={" and ".join(path) or True}\n  except FAULTS: pass'
+                for k, path in enumerate(self.ways.values())
+            )
+            text = f'\n  g=[False]*{len(self.ways)}{text}\n  return g'
+            self.counted = self.tools.compiled('V,b,S,c', text, self.slots)
+        return [way for way, counts in zip(self.ways, self.counted(V, b, S, c)) if counts]
 
     def many(self, V, b, S, c):
         """The values at many states at once: each slot that moves holds an array. The branches are held, so the

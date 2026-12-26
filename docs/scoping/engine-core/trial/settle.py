@@ -19,7 +19,8 @@ on it.
    Tests: `test_a_held_level_leaves_where_its_rates_move_it_off`, `test_a_switch_puts_a_level_on_its_bound`.
 4. *By what asks.* A stock on its bound that nothing asks anything of is free, unless something asks just after. A
    level that starts to rise later in the step then needs no contact of its own, and one from which something starts
-   to draw has nothing to give at once.
+   to draw has nothing to give at once. This is a supposition that saves a contact, and it changes no rate: where the
+   rule has no answer with the stock free, the stock is held.
    Tests: `test_an_empty_stock_that_nothing_asks_needs_no_contact`,
    `test_an_empty_stock_that_something_starts_to_ask_is_held`.
 
@@ -33,6 +34,7 @@ from napkin.engine.failures import SimulationError
 
 from . import NotCovered
 from .emit import FAULTS, MISSING
+from .guards import ULP
 from .holds import OFF
 from .orders import Order
 from .rests import Rest, Slope, alike, together
@@ -61,14 +63,8 @@ class Settling:
             if what == 'share':
                 self.leave([(rests[key[0]], key[1])])
         order = Order(self, met, going)
-        for guard in self.guards or () if self.turned else ():  # a level that comes to a switch is on it
-            weights = guard.quantity.weights
-            if guard.what != 'side' or guard.root is None or guard.quantity.nodes or len(weights) != 1:
-                continue
-            if guard.key in self.turned:
-                ((i, w),) = weights.items()
-                if i in self.place:
-                    y[self.place[i]] = -guard.quantity.rest / w
+        for k, level in self.edges.items():  # a level that comes to a switch is on it
+            y[k] = level
         near = [self.on_bound(k, v) for k, v in enumerate(y)]
         for k, (h, low, high) in enumerate(zip(near, self.low, self.high)):
             if h and (k in self.landed or not low <= y[k] <= high):
@@ -82,17 +78,19 @@ class Settling:
         while True:
             self.hold_bounds([0 if k in passing else h for k, h in enumerate(near)])
             d = self.settle(t, y, near, passing, going, order)
-            still = {
-                k
-                for k in passing
-                if (d[k] if near[k] & 1 else -d[k])
-                >= -self.cells.tools.factor
-                * max(self.scale[k], abs(self.low[k] if near[k] & 1 else self.high[k]))
-            }
+            still = (
+                set()
+            )  # those that do not go on, and those that are at the bound within the rounding of the time
+            for k in passing:
+                bound, way = (self.low[k], d[k]) if near[k] & 1 else (self.high[k], -d[k])
+                least = self.cells.tools.factor * max(self.scale[k], abs(bound))
+                if way >= -least or abs(y[k] - bound) <= -way * ULP * (1 + t):
+                    y[k] = bound if way < -least else y[k]
+                    still.add(k)
             if not still:
                 break
             passing -= still
-        self.landed = self.turned = ()
+        self.landed, self.turned, self.edges = (), (), {}
         for number, _, _, items in self.views():
             self.show(number)
             here = {item.slot for item in items} if number else ()
@@ -102,7 +100,7 @@ class Settling:
                 v = self.cells.V[i]
                 if v is MISSING:
                     raise SimulationError(f'{self.cells.names[i]} has no value at {t}', kind='evaluation')
-                if v < -width:
+                if v < -width and not (going and v >= -width - self.rounding(t, y, i, number)):
                     raise SimulationError(
                         f'{self.cells.names[i]} = {v} is below zero at {t}', kind='bad_setting'
                     )
@@ -111,6 +109,20 @@ class Settling:
             if rest.key not in [one.key for one in rests]:
                 self.cells.run.entry('rest', self.surface(rest), '', (('alpha', rest.share),), t)
         return y, [0.0 if h else v for h, v in zip(self.still, d)]
+
+    def rounding(self, t, y, i, number):
+        """How far a setting can be off by the rounding of the time and of the levels that a step found: at the root of
+        a switch it is this far past zero, on the one side or the other."""
+        value, off = self.cells.V[i], 0.0
+        for k in (None, *range(len(y))):
+            near = [v + (n == k) * ROUND * abs(v) for n, v in enumerate(y)]
+            self.evaluate(t if k is not None else t + ROUND * abs(t), near, instant=True)
+            self.show(number)
+            if self.cells.V[i] is not MISSING:
+                off += abs(self.cells.V[i] - value)
+        self.evaluate(t, y, instant=True)
+        self.show(number)
+        return off
 
     def hold_bounds(self, H):
         """Hold these bounds; one on which the component rests stays so."""
@@ -143,7 +155,7 @@ class Settling:
         self.rests, self.corners, self.ready = rests, [(self.S, list(self.H))], None
         for made in self.sets:
             for rank in made.sharing.ranks:
-                rank.corner = 0
+                rank.clear()
         self.still = [bool(h) for h in self.H]
 
     def leave(self, gone):
@@ -189,8 +201,18 @@ class Settling:
         with the motion there; the net rates. Where choices that turn together come round again, they turn one after
         the other (`alone`), which finds sides that hold, if a turn of one leads there. Only what comes round again
         then is a rest."""
-        calm, crossed, tried, history, idled = set(), {key[0] for key in self.turned}, set(), [], set()
+        calm, crossed, tried, history, idled = (
+            set(),
+            {key[0] for key in self.turned},
+            {None: self.stands()},
+            [],
+            set(),
+        )
         fallen = set()  # the keyed reads that got back the member whose key is equal
+        self.came = []  # all that turned here
+        on = {
+            (item.slot, j) for rest in self.rests for item, j, *_ in rest.choices
+        }  # where the last step rested
         alone, most = False, TURNS + 20 * (len(order.entries) + len(self.choosing) + len(self.stocks))
         for _ in range(most):
             self.unproved = None
@@ -200,12 +222,16 @@ class Settling:
                 continue
             if self.unproved:
                 raise NotCovered(self.unproved)
-            if x is None and self.ready is not None and self.ready.moved is not None:
-                if not self.strayed(calm):
-                    self.leave(self.past())
-                continue
+            if x is None and self.refusal is not None:
+                asleep = {k: near[k] for k in idled if near[k] and not self.H[k]}
+                if asleep:  # only supposed free, and the rule has no answer then: they are held, as they were
+                    self.hold_at(asleep)
+                    continue
             if x is None and self.ready is not None and self.ready.failed:
                 if order.relieved():
+                    tried.clear()
+                    continue
+                if self.resolved():
                     continue
                 if not self.rests:
                     raise NotCovered('equal moving keys that no shares keep equal')
@@ -214,6 +240,8 @@ class Settling:
                     'that the switches rest one at a time',
                     kind='sliding_undetermined',
                 )
+            if x is not None and order.fresh and order.ranked():
+                continue
             gone = self.off_surface()
             if gone is not None:
                 self.leave([gone])
@@ -235,6 +263,7 @@ class Settling:
                             continue
                         self.rest(t, history, key, mine, tried, near, calm)
                     history.append((key, mine))
+                    self.came += mine
                     continue
             wrong, ties = [], []
             for gap, side, width, tied, item, j, n in self.gaps():
@@ -247,7 +276,7 @@ class Settling:
                 if sign:
                     if sign != side:
                         wrong.append((item, j, sign, n))
-                elif not (going and (item.slot, j, n) not in self.turned and gap * side > 0):
+                elif not going or gap * side <= 0 or (item.slot, j, n) in self.turned or (item.slot, j) in on:
                     ties.append((gap, side, width, tied, item, j, n))
             if not wrong and x is None:  # a formula can have no value on the one side of a tie, as at `x > 0`
                 wrong = [(item, j, 0, n) for _, side, _, tied, item, j, n in ties if side and not tied]
@@ -301,6 +330,7 @@ class Settling:
                 )  # each side gives the same value here
                 wrong = [(item, j, 0, n) for item, j, _, n in wrong]
             history.append((key, mine))
+            self.came += mine
             turned = {item.slot for item, _, _, _ in wrong if item.held.tied}
             for rest in list(self.rests):
                 if turned.intersection(item.slot for item, *_ in rest.choices):
@@ -350,7 +380,8 @@ class Settling:
         """The free stocks on their bounds of which nothing asks anything at t, and something does just after, more than
         comes to them. They are held from t on: a level that falls through its band can give one leg of a flow so
         little that the other legs carry far too much. What asks can itself start from nothing. So the state ahead is
-        found again from the rates that it has, until this wakes no other stock."""
+        found again from the rates that it has, until this wakes no other stock. Where the rule has no answer there with
+        these stocks free, they are held too."""
 
         def idle(k):
             return gross[k] == 0 and all(self.cells.V[i] == 0 for i in self.asks[k])
@@ -361,6 +392,7 @@ class Settling:
             ahead = [v if h else v + r * AHEAD for v, r, h in zip(y, d, self.still)]
             x = self.evaluate(t + AHEAD, ahead, instant=True)
             if x is None:
+                before, found = asleep, sorted(asleep) if self.refusal is not None else []
                 break
             before, (d, gross) = asleep, self.net(x)
             asleep = {k for k in before if idle(k)}
@@ -406,72 +438,120 @@ class Settling:
             item, j, _, _, _ = rest.choices[0]
             gap = slope.value(V)
             size = self.numerics.rtol * item.held.loose(V, item.b, self.S, item.c, j)
+            if item.held.tied:  # as near as the levels behind the keys are known
+                weights = slope.at(V)
+                size = self.cells.tools.factor * sum(
+                    abs(weights.get(i, 0.0)) * v for i, v in zip(self.stocks, self.scale)
+                )
             if abs(gap) > 100 * max(item.held.widths[j], size):
                 return rest, 'lower' if gap < 0 else 'upper'
         return None
 
+    def resolved(self):
+        """Leave the rests whose surface no longer moves, as bounds hold all its levels: the state is on it by itself, with
+        the side that the comparison takes at equality. Whether there was one."""
+        held = {0, *(i for i, k in self.place.items() if self.H[k])}
+        gone = [
+            rest
+            for rest, slope in zip(self.rests, self.ready.slopes)
+            if slope is not None
+            and 0 not in slope.at(self.cells.V)
+            and held.issuperset(slope.at(self.cells.V))
+        ]
+        if gone:
+            self.leave([(rest, 'lower') for rest in gone])
+        for rest in gone:
+            for item, j, *_ in rest.choices:
+                self.turn(item, j, 0, 0)
+        return bool(gone)
+
     def past(self):
-        """The rests to leave, each with its side: those that no shares hold (`Rests.stepped`), or the one whose share
-        is the farthest outside its range."""
-        if not self.rests:
-            return []
-        if self.ready.moved is not None:
-            found = []
-            for n, up in self.ready.moved:
-                rest = self.rests[n]
-                inside = up if rest.what == 'side' else up == (rest.held == 1)
-                found.append((rest, 'upper' if inside else 'lower'))
-            return found
-        shares = self.ready.found[: len(self.rests)]
-        n = int(np.argmax(np.abs(shares - 0.5)))
-        if abs(shares[n] - 0.5) <= 0.5 + 1e-9:
-            return []
-        return [(self.rests[n], 'lower' if shares[n] > 0.5 else 'upper')]
+        """The rests that the state leaves, each with its side (`Rests.solve`)."""
+        moved = self.ready.moved if self.rests else ()
+        return [(self.rests[n], 'upper' if up else 'lower') for n, up in moved]
 
     def rest(self, t, history, key, mine, tried, near, calm):
         """The choices came round again: rest on each surface that turned since they were so, but where both sides give
         the same rates. False where there is none."""
         since = [row[0] for row in history].index(key)
-        turned = [*mine, *(one for _, some in history[since:] for one in some)]
-        bounds = dict.fromkeys(one[1] for one in turned if one[0] == 'bound')
-        places = {}
-        for _, item, j, _, (place, value) in (one for one in turned if one[0] == 'side'):
-            if not item.held.meets(j):
-                places.setdefault(place, (item, []))[1].append((j, value))
+        bounds, places = self.surfaces([*mine, *(one for _, some in history[since:] for one in some)])
         if not bounds and not places:
             return False
-        inner = self.inner([(item, seen[0][0]) for item, seen in places.values() if not item.held.tied], near)
-        if inner:
+        inner = self.inner(
+            [(item, seen[0][0]) for item, seen in places.values() if not item.held.tied], bounds, near
+        )
+        if any((item.slot, j, 0) not in calm for item, j, _, _ in inner):
             for item, j, side, k in inner:
                 for number in range(len(self.corners)):
                     self.turn(item, j, side, number)
                     calm.add((item.slot, j, number))
                 self.hold_at({k: near[k]})
             return True
-        choices = [(item, *item.held.sides_at(place, seen)) for place, (item, seen) in places.items()]
+        one_sided = {(item.slot, j) for item, j, _, _ in inner}
+        choices = [
+            (item, *item.held.sides_at(place, seen))
+            for place, (item, seen) in places.items()
+            if (item.slot, seen[0][0]) not in one_sided
+        ]
         self.rest_on(t, bounds, choices, tried)
         return True
 
-    def inner(self, choices, near):
+    def surfaces(self, turned):
+        """(the stocks whose bounds turned, {the place in S: (the item, what turned there)})."""
+        places = {}
+        for _, item, j, _, (place, value) in (one for one in turned if one[0] == 'side'):
+            if not item.held.meets(j):
+                places.setdefault(place, (item, []))[1].append((j, value))
+        return dict.fromkeys(one[1] for one in turned if one[0] == 'bound'), places
+
+    def inner(self, choices, bounds, near):
         """The choices whose switch is the bound of a level that is there, each with the side of the levels within the
         bound, and the place of the stock. No level is past a bound, so such a switch has one side, and the bound holds
         the level with the rates of that side."""
         found, (rows, _, _) = [], self.gradients(choices)
         for (item, j), row in zip(choices, rows):
-            if not row or len(row) != 1:
+            if row and len(row) > 1:  # a level that a bound holds all the while does not move the switch
+                held = {i for i, k in self.place.items() if self.H[k] and k not in bounds}
+                moving = [(i, w) for i, w in row.items() if i not in held]
+            else:
+                moving = [*(row or {}).items()]
+            if len(moving) != 1:
                 continue
-            ((i, w),) = row.items()
+            ((i, w),) = moving
             k = self.place.get(i)
             if k is not None and near[k] in (1, 2) and k not in {rest.stock for rest in self.rests}:
                 found.append((item, j, 1 if (w > 0) == (near[k] == 1) else -1, k))
         return found
 
+    def stands(self):
+        """(the stocks whose bounds the component rests on, the choices)."""
+        bounds = [rest.stock for rest in self.rests if rest.what == 'bound']
+        return bounds, [choice for rest in self.rests for choice in rest.choices]
+
     def rest_on(self, t, bounds, choices, tried):
         """Rest also on some bounds and at some choices: (the item, the number of the gap, the place in S, the value
-        there below the switch, that above it)."""
-        rests = [rest for rest in self.rests if rest.what == 'bound']
-        rests += [Rest('bound', stock=k, held=self.on_bound(k, self.cells.V[self.stocks[k]])) for k in bounds]
-        choices = [*(choice for rest in self.rests for choice in rest.choices), *choices]
+        there below the switch, that above it). Where these rests were left before, the state stands on more surfaces:
+        the shares of all that were `tried`, or that turned here (`came`), say which of them hold it."""
+        bounds, choices = ([*now, *more] for now, more in zip(self.stands(), (bounds, choices)))
+        name = frozenset([*bounds, *((item.slot, place) for item, _, place, _, _ in choices)])
+        if name in tried:
+            bounds = [*bounds, *(k for some, _ in tried.values() for k in some)]
+            choices += [choice for _, some in tried.values() for choice in some]
+            more, places = self.surfaces(self.came)
+            bounds += more
+            choices += [
+                (item, *item.held.sides_at(place, seen))
+                for place, (item, seen) in places.items()
+                if not item.held.tied
+            ]
+        tried[name] = bounds, choices
+        rests = [
+            Rest('bound', stock=k, held=self.on_bound(k, self.cells.V[self.stocks[k]]))
+            for k in dict.fromkeys(bounds)
+        ]
+        choices = list(
+            {(item.slot, place): choice for choice in choices for item, _, place, _, _ in [choice]}.values()
+        )
         known = {(item.slot, place) for item, _, place, _, _ in choices}
         for item, _, place, low, _ in choices:
             if item.held.tied:  # its surface is the gap above the member below, so it is read from there
@@ -503,7 +583,8 @@ class Settling:
                 item, j, place, low, high = choices[n]
                 found.append((item, j, place, *((low, high) if way > 0 else (high, low))))
             rests.append(Rest('side', found))
-            rests[-1].share = before.get((found[0][0].slot, found[0][2]), 0.5)
+            first = found[0][0].slot, found[0][2]
+            rests[-1].share = before[first] if first in before else self.equal_side(rests[-1])
         name = frozenset(rest.key for rest in rests)
         if name in tried:
             self.rests = rests
@@ -512,8 +593,24 @@ class Settling:
                 'model so that the switches rest one at a time',
                 kind='sliding_undetermined',
             )
-        tried.add(name)
+        tried[name] = (), ()
         self.rested(rests)
+
+    def equal_side(self, rest):
+        """The share from which the search of a new rest starts: that of the side which its comparisons take at equality,
+        where they take one. A state whose sides both hold goes on there (docs/language/numerics.md)."""
+        V, S, found = self.cells.V, list(self.S), set()
+        for item, _, place, low, high in rest.choices:
+            values = []
+            for S[place] in (0, low, high):
+                try:
+                    values.append(item.held.value(V, item.b, S, item.c))
+                except (*FAULTS, SimulationError):
+                    values.append(None)
+            S[place] = self.S[place]
+            if not item.held.tied and values[1] != values[2] and values[0] in values[1:]:
+                found.add(1.0 if values[0] == values[1] else 0.0)
+        return found.pop() if len(found) == 1 else 0.5
 
     def gradients(self, choices):
         """Of each (item, number of its gap): how the gap moves with each leaf, or None where it does not count, and the
@@ -601,15 +698,15 @@ class Settling:
         answer at t can be on the edge of two of them. The motion says which one holds: that of the state a little
         ahead, which must give the answer at t too. Where no state ahead does, the rates jump just after t, and what
         holds ahead must hold along its own motion (`driven`). If none does, the answers switch back and forth."""
-        before, failure = [self.cells.V[i] for made in self.deciders for i in made.outputs], None
+        before, failures = [self.cells.V[i] for made in self.deciders for i in made.outputs], []
         if all(made.steady(self.cells.V, self.H) for made in self.deciders):
             return d
-        for part in (1.0, 1e-2, 1e-4):
-            failure = self.ahead(t, y, d, part * AHEAD)
-            if failure is None and (now := self.agreed(t, y, before)) is not None:
+        for part in (1.0, 1e-2, 1e-4, 1e-7):
+            failures.append(self.ahead(t, y, d, part * AHEAD))
+            if failures[-1] is None and (now := self.agreed(t, y, before)) is not None:
                 return now
-        if failure is not None:
-            raise failure
+        if None not in failures:  # else some state was too near to tell, and what one farther says stands
+            raise failures[-1]
         for part in (1.0, 1e-2):
             found = self.driven(t, y, d, part * AHEAD)
             if found is not None:
@@ -644,7 +741,10 @@ class Settling:
     def ahead(self, t, y, d, step):
         """Find what the answers rest on a little ahead along the motion; the failure of the state there, or None."""
         there = [v if h else v + r * step for v, r, h in zip(y, d, self.still)]
-        x = self.directed('look', t + step, there)
+        try:
+            x = self.directed('look', t + step, there)
+        except NotCovered as refused:
+            return refused
         if x is not None:
             return None
         return self.refusal or SimulationError(f'a rate has no value just after {t}', kind='evaluation')
@@ -665,8 +765,7 @@ class Settling:
         if x is None:
             return None
         after = [self.cells.V[i] for made in self.deciders for i in made.outputs]
-        near = 1e-7 * max(map(abs, before))
         bands = [self.cells.least(i) for made in self.deciders for i in made.outputs]
-        if any(abs(a - b) > near + w for a, b, w in zip(before, after, bands)):
+        if any(abs(a - b) > 1e-7 * max(abs(a), abs(b)) + w for a, b, w in zip(before, after, bands)):
             return None
         return [0.0 if h else v for h, v in zip(self.still, self.net(x)[0])]

@@ -12,16 +12,15 @@ what is closed stays closed. The rows are margins of the step (`margins.py`): wh
 finds the next arm.
 
 **A tie of ranks that shares divide** (`allocate.Rank`). Each member gets the level of its unit times its request and
-its factor, whatever it can carry. The rows that say that it can carry this, and that it gets something, name the
-member and the side on which it leaves the tie (`members`).
+its factor, up to what it can carry. The rows that say that it can carry this, and that it gets something, name the
+member and the side on which it can leave the tie (`members`).
 
 **A route that could go both ways** (`Sharing.turned`). The arm holds the arms of the `others`, one for each other
 choice of the ways, whose rows are rows of the arm too. In each of them such a route goes on to carry nothing, or
 to carry, so that none of them is a state.
 
-**Why one arm is enough.** `Sharing.single` proves that the set has one state for all amounts with the same points,
-so a state whose rows hold is the state. Where the proof needs that a point cannot bind at all, or that a flow
-cannot be raised, the arm gets a row for that too.
+**Why one arm is enough.** The rows say that the arm gives a state of the rule. `Sharing.single` lists the facts by
+which there is no other one, and each of them is a row too (`facts`).
 
 An arm is data that reading functions of Python follow, and not a compiled formula: a set can have as many arms in
 a run as it has flows, and each arm would compile as many terms.
@@ -32,7 +31,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 import numpy as np
-from scipy.linalg import lu_factor
+from scipy.linalg.lapack import dgetrf, dgetrs
 from scipy.sparse import csc_matrix
 from scipy.sparse.linalg import splu
 
@@ -54,7 +53,19 @@ class Arm:
     number that gives its size)."""
 
     def __init__(
-        self, sharing, state, requests, capacities, limits, wants, lower, upper, factors, turns=(), others=()
+        self,
+        sharing,
+        state,
+        requests,
+        capacities,
+        limits,
+        wants,
+        lower,
+        upper,
+        factors,
+        facts,
+        turns=(),
+        others=(),
     ):
         self.others = others
         self.kinds, self.groups, self.free = sharing.kinds, sharing.connections, []
@@ -68,7 +79,6 @@ class Arm:
         z += factors.values()
         z += [requests[j] * f for j, f in factors.items()]  # the weight of each
         self.base = len(z)
-        self.divided, self.members = {}, []  # {flow: its connection in a tie}, (row, ladder, entry, side)
         said = [
             (unit, answers) for island in state.islands for block in island.blocks
             for unit, answers in zip(block.units, block.said)
@@ -79,26 +89,21 @@ class Arm:
             if not left:
                 break
             silent |= left
-        self.points(sharing, state, z, limits, wants, lower, upper)
-        forms = sharing.single(state, requests, limits, wants, lower, upper)
-        if forms is None:
-            self.shape(sharing, state, z, limits, wants)
-            forms = [form for island in state.islands for block in island.blocks for form in block.forms]
-        for form in (*forms, *state.forms):
-            self.derived.append((FORM, tuple(d for d, _ in form), tuple(js for _, js in form)))
-            here = self.width + len(self.derived) - 1
-            self.rows.append((here, ZERO, 1.0, here))
+        self.points(sharing, state, lower, upper)
+        for fact in facts:
+            more, less = (self.side([(d * way, js) for d, js in fact if d * way > 0]) for way in (1, -1))
+            self.rows.append((more, less, 1.0, more))
         for k in turns:
             here = self.v0 + k
             self.rows.append((here, ZERO, 1.0, here) if state.values[k] else (ZERO, here, 1.0, ZERO))
         self.levels = len(self.units)
-        self.divided = {k: self.factors[j] for k, j in self.divided.items()}
-        # The numbers of the ranks that shares divide, and of the levels that they have.
+        # The numbers of the ranks that shares divide, of the levels that they have, and of the connections that they set.
         self.tied = [
-            (sharing.ranks.index(rank), u)
+            (sharing.ranks.index(rank), u, frozenset(self.divided.values()) & frozenset(rank.js))
             for u, (*_, tier) in enumerate(self.units)
             if (rank := self.rank_of(u, tier)) is not None
         ]
+        self.divided = {k: self.factors[j] for k, j in self.divided.items()}
         del self.held, self.full, self.units, self.at_limit, self.at_want  # an arm is plain numbers
         self.arrays = self.last = None
 
@@ -129,6 +134,7 @@ class Arm:
         self.width = self.x0 + m
         numbers = [*z, *levels, *([0.0] * (self.count + m))]
         self.derived, self.rows, known = [], [], {}
+        self.divided, self.members = {}, []  # {flow: its connection in a tie}, (row, ladder, entry, side)
         sets = [[] for _ in levels]
         self.own, self.parts, self.routes, self.mute, turn = [], [], [], [], 0
 
@@ -153,7 +159,9 @@ class Arm:
                 way, turn = state.ways[turn], turn + 1
                 j, other = js if way > 0 else js[::-1]
                 self.routes.append((k, float(way), j))
-                if z[2 + j] < 0:  # it can go only against its request, which asks nothing then
+                if k in state.idle:
+                    pass  # the facts say so
+                elif z[2 + j] < 0:  # it can go only against its request, which asks nothing then
                     self.mute.append(j)
                     self.rows.append((2 + other, ZERO, 1.0, 2 + other))
                     z[2 + j] = numbers[2 + j] = 0.0
@@ -181,7 +189,7 @@ class Arm:
                     if state.count[p] == 1:
                         lows += [self.at_limit[e]] if e in limits else []
                         tops += [self.at_want[e]] if e in wants else []
-            setter, tied = {}, None  # `tied`: (the place of what its share gives it, its rank)
+            setter, tied = {}, {}  # `tied`: {the place of what a share gives it: (its rank, the connection)}
             unbounded = bool(full.get(k))  # what a unit that is not full yet asks has no end
             for u, mine, how, tier, which in member[k]:
                 if which and legs:
@@ -198,12 +206,16 @@ class Arm:
                     if rank is not None:
                         i = next(i for i in js if i in rank.js)
                         place = made(TIMES, level, self.factors[i] + (0 if legs else len(self.factors)))
-                        setter[place], tied, self.divided[k] = u, (place, rank, i), i
+                        setter[place], tied[place] = u, (rank, i)
                     elif mine == tier:
                         place = level if legs else made(TIMES, level, 2 + j)
                         setter[place] = u
+                    elif mine > tier:
+                        place = ZERO
+                    elif divided(self.units[u][1].sides[self.units[u][2]].tiers[mine]):
+                        continue  # there is enough for all that its rank can carry
                     else:
-                        place = (ONE if legs else 2 + j) if mine < tier else ZERO
+                        place = ONE if legs else 2 + j
                     lows.append(place)
                 elif mine >= tier and not legs:
                     place = made(PLUS, level, 2 + j) if mine == tier else 2 + j
@@ -214,9 +226,10 @@ class Arm:
             top = None if tops is None or unbounded else max(tops, key=numbers.__getitem__)
             if low is None and top is None:
                 raise Unproved('a flow without an end')
-            if tied is not None:
-                source, rank, i = tied
-                entry = rank.entries[rank.js.index(i)]
+            if low in tied and (top is None or numbers[low] < numbers[top]):
+                source = low
+                rank, i = tied[low]
+                self.divided[k], entry = i, rank.entries[rank.js.index(i)]
                 self.members.append((len(self.rows), rank.ladder, entry, 'back'))
                 self.rows.append((here, ZERO, 1.0, here))
                 for other in (
@@ -342,8 +355,31 @@ class Arm:
         self.derived.append((SUM, tuple(s for s, _ in terms), tuple(first + j for _, j in terms)))
         return self.width + len(self.derived) - 1
 
-    def points(self, sharing, state, z, limits, wants, lower, upper):
-        """The rows of the points that do not bind, and of what is closed."""
+    def side(self, terms):
+        """The place of a sum of terms (`Sharing.single`): (a number, the names of the amounts whose product it takes)."""
+        terms = [(d, tuple(map(self.place, js))) for d, js in terms]
+        if not terms:
+            return ZERO
+        if len(terms) == 1 and terms[0][0] == 1 and len(terms[0][1]) == 1:
+            return terms[0][1][0]
+        what = SUM if all(len(js) == 1 for _, js in terms) else FORM
+        ds, places = zip(*terms)
+        self.derived.append((what, ds, places if what == FORM else tuple(i for (i,) in places)))
+        return self.width + len(self.derived) - 1
+
+    def place(self, name):
+        """The place of an amount by its name in a fact."""
+        if name.__class__ is int:
+            return 2 + name
+        what, which = name
+        return (
+            2 + self.m + which
+            if what == 'capacity'
+            else (self.at_limit if what == 'limit' else self.at_want)[which]
+        )
+
+    def points(self, sharing, state, lower, upper):
+        """The rows of the points that do not bind."""
         active = {unit.place or unit.stock for _, unit, *_ in self.units}
         full = {unit.place for unit in self.full}
         for places, capacity in ((self.at_limit, True), (self.at_want, False)):
@@ -362,56 +398,6 @@ class Arm:
                 self.rows.append((b, a, 1.0, a))
             if s in upper:
                 self.rows.append((a, b, 1.0, a))
-            for k in {sharing.owner[j] for _, j in out} & {sharing.owner[j] for _, j in into}:
-                if sharing.kinds[k] == LEGS:  # it stays on its side of the stock
-                    net = [
-                        self.total([(1.0, j) for _, j in side if sharing.owner[j] == k], 2)
-                        for side in (out, into)
-                    ]
-                    ahead = sum(z[2 + j] for _, j in out if sharing.owner[j] == k) > sum(
-                        z[2 + j] for _, j in into if sharing.owner[j] == k
-                    )
-                    self.rows.append((*(net if ahead else net[::-1]), 1.0, net[0]))
-        for most, least in state.bounds:
-            place, terms = self.total([(1.0, j) for j in least], self.x0), []
-            for j, asks in most:  # what one asks and nothing raises, or what one can carry
-                terms.append((1.0, j if asks else self.m + j))
-            here = self.total(terms, 2)
-            self.rows.append((place, here, 1.0, here))
-        for j, open_ in enumerate(state.carries):
-            if not open_:
-                if z[2 + self.m + j] <= 0:
-                    self.rows.append((ZERO, 2 + self.m + j, 1.0, ZERO))
-                if z[2 + j] <= 0 and sharing.legs[sharing.owner[j]]:
-                    self.rows.append((ZERO, 2 + j, 1.0, ZERO))
-        self.rows += [(ZERO, self.at_limit[e], 1.0, ZERO) for e, v in limits.items() if v <= 0]
-        self.rows += [
-            (ZERO, i, 1.0, ZERO)
-            for e, i in self.at_want.items()
-            if wants[e] <= 0 and any(sharing.kinds[sharing.owner[j]] == ROUTE for j in sharing.at[e])
-        ]
-
-    def shape(self, sharing, state, z, limits, wants):
-        """What the proof of the present state needs beyond the arm: the points that cannot bind, and the flows that
-        nothing can raise."""
-        m0, tight = 2 + self.m, {e for island in state.islands for e in island.tight}
-        for e, place in self.at_limit.items():
-            js = [j for j in sharing.at[e] if state.carries[j]]
-            if len(js) > 1 and e not in tight:
-                self.rows.append((place, self.total([(1.0, j) for j in js], m0), 1.0, place))
-        for k, js in enumerate(sharing.connections):
-            open_js = [j for j in js if state.carries[j]]
-            if sharing.legs[k] or not open_js or k in state.idle:
-                continue
-            j = open_js[0]
-            lone = [e for e, p in sharing.places(j) if state.count[p] == 1]
-            lows = [i for i in (m0 + j, *(self.at_limit[e] for e in lone if e in limits)) if z[i] < INF]
-            tops = [2 + j, *(self.at_want[e] for e in lone if e in wants)]
-            top = max(tops, key=z.__getitem__)
-            if lows and z[low := min(lows, key=z.__getitem__)] <= z[top]:
-                self.rows.append((top, low, 1.0, low))
-            if top == 2 + j:
-                self.rows += [(top, other, 1.0, top) for other in tops[1:]]
 
     # ---- the rates
 
@@ -462,7 +448,7 @@ class Arm:
                 for _, _, sign, j in more:
                     weight += sign
                     left -= sign * requests[j]
-                found = [left / weight]
+                found = [float(left) / float(weight)]  # a number of numpy would divide by zero
             else:
                 found = self.together(z, x, requests, weights, places, fixed, own, more)
             for u, level in zip(units, found):
@@ -495,11 +481,15 @@ class Arm:
             raise ZeroDivisionError
         J = J / size
         if n > DENSE:
-            solved = splu(csc_matrix(J))
+            try:
+                solved = splu(csc_matrix(J))
+            except RuntimeError:
+                raise Unproved('levels that have no inverse') from None
             pivots, y = solved.U.diagonal(), solved.solve(b)
         else:
-            J = np.asarray(J.todense())
-            pivots, y = np.diag(lu_factor(J)[0]), np.linalg.solve(J, b)
+            lu, order, _ = dgetrf(J.todense())
+            pivots = np.diag(lu)
+            y = dgetrs(lu, order, b)[0] if pivots.all() else b
         if np.abs(pivots).min() < REGULAR:
             raise Unproved('levels that have no inverse')
         return (y / size).tolist()
@@ -542,7 +532,7 @@ class Arm:
                 more[:, where[SUM]] = (matrix @ np.where(np.isfinite(base), base, 0.0).T).T
             for n in where[FORM]:
                 _, ds, products = self.derived[n]
-                more[:, n] = sum(d * base[:, [2 + j for j in js]].prod(axis=1) for d, js in zip(ds, products))
+                more[:, n] = sum(d * base[:, js].prod(axis=1) for d, js in zip(ds, products))
             numbers = np.hstack([base, more])
             high, low = numbers[:, rows[:, 0]], signs * numbers[:, rows[:, 1]]
             off = high - low
@@ -555,10 +545,10 @@ class Arm:
             off, size = np.hstack([off, *(a for a, _ in more)]), np.hstack([size, *(b for _, b in more)])
         return off, size
 
-    def holds(self, state, part):
-        """Whether each row holds at one state, up to a part of its size."""
+    def holds(self, state, part, band):
+        """Whether each row holds at one state, up to a part of its size or the band of the rates (`holder`)."""
         off, size = self.differences([state])
-        return bool((off[0] >= -part * size - 1e-300).all())
+        return bool((off[0] >= -np.maximum(part * size, band) - 1e-300).all())
 
     def holder(self, rough, band):
         """What the rows say, as margins (`margins.py`). A row fails where it is below zero by a part of its size, or by

@@ -759,3 +759,392 @@ def resumed(text):
 )
 def test_a_run_that_stops_in_a_rest_goes_on_with_the_same_bytes(text):
     resumed(text)
+
+
+def pool(capacity, members, key='s', hours=9):
+    """Tanks {name: (start, what it asks, what it loses, its size)} at one supply, those with the lowest key first."""
+    text = f"""scenario "x"
+    horizon {hours} h
+big:
+    s: L = 100000 L in [0,]
+        outflow.capacity = formula({capacity})
+        outflow.allocation = priority(Tank.instances.by({key}).fill)
+Tank:
+    input start: L = 0 L
+    input size: 1 = 1
+    ask = formula(1 L/h)
+    out = formula(1 L/h)
+    s: L = this.start in [0 L,]
+    rel = formula(this.s / this.size)
+    flow fill: big.s -> this.s
+        request = formula(this.ask)
+    flow loss: this.s -> SINK
+        request = formula(this.out)
+"""
+    for name, (start, ask, out, *size) in members.items():
+        text += f'{name}: Tank\n    start = {start} L\n    ask = formula({ask})\n    out = formula({out})\n'
+        text += f'    size = {size[0]}\n' if size else ''
+    return text
+
+
+def test_a_rest_whose_inflow_ends():
+    """The tank rests at 5 L while 3 L/h come. From 1 h on nothing comes, and it falls at the 0.5 L/h of the lower side.
+    With the shares of the end every rate that is left is zero on one side."""
+    text = plant(
+        """
+a: L = 5 L
+flow feed: SOURCE -> this.a
+    request = formula(3 L/h if t < 1 h else 0 L/h)
+flow drain: this.a -> SINK
+    request = formula(4 L/h if this.a >= 5 L else 0.5 L/h)
+"""
+    )
+    assert readings(text, ['plant.a'], [0.5, 1.5, 3]) == [near([5, 4.75, 4])]
+
+
+def test_equal_keys_that_read_one_switch():
+    """a and b are equal and come to 5 L, where both ask 0.8 and no longer 6 L/h. They lose 1 and 1.5 L/h. Below, they
+    get the 4.5 L/h of the supply; above, 1.6 L/h, and c the 2.9 L/h that are left. So 0.9 / 2.9 of the time they are
+    below, and c gets 2 L/h."""
+    ask = '6 L/h if a.s <= 5 L else 0.8 L/h'
+    text = pool('4.5 L/h', {'a': (4, ask, '1 L/h'), 'b': (4, ask, '1.5 L/h'), 'c': (8, '10 L/h', '0 L/h')})
+    assert levels(text, 'abc', [2, 3]) == [near([5, 5]), near([5, 5]), near([10, 12])]
+
+
+@pytest.mark.parametrize('ask', [1.51, 1.6, 1.9, 2.1])
+def test_an_equal_key_that_a_request_limits_on_one_side(ask):
+    """a rests at 1 L on one half of its 2 L/h, so b and c get 2 or 4 L/h: 1.5 L/h each on the average. On the side of
+    4 L/h c can get only what it asks."""
+    members = {
+        'a': (1, '2 L/h if a.s <= 1 L else 0 L/h', '1 L/h'),
+        'b': (3, '10 L/h', '0 L/h'),
+        'c': (3, f'{ask} L/h', '0 L/h'),
+    }
+    assert levels(pool('4 L/h', members), 'abc', [1, 3.5]) == [
+        near([1, 1]),
+        near([4.5, 8.25]),
+        near([4.5, 8.25]),
+    ]
+
+
+def test_an_equal_key_that_stands_at_its_switch_without_a_flow():
+    """Three tanks rise together at 1 L/h. c stops at its switch, 1 L, where it needs nothing: a and b get 1.5 L/h."""
+    members = dict.fromkeys('ab', (0, '10 L/h', '0 L/h')) | {
+        'c': (0, '10 L/h if c.s <= 1 L else 0 L/h', '0 L/h')
+    }
+    assert levels(pool('3 L/h', members), 'abc', [2, 3]) == [near([2.5, 4]), near([2.5, 4]), near([1, 1])]
+
+
+def test_equal_keys_that_cross_a_switch_of_their_sum():
+    """a, b and c share 6.85 L/h, and b loses 1 L/h: each rises at 1.95 L/h. At 1 h a + b comes to 3.9 L, and c asks for
+    no more. Then a and b rise at 5.85 / 2 L/h, so the sum goes on and does not rest."""
+    members = {
+        'a': (0, '6 L/h', '0 L/h'),
+        'b': (0, '4 L/h', '1 L/h'),
+        'c': (0, '4 L/h if a.s + b.s <= 3.9 L else 0 L/h', '0 L/h'),
+    }
+    assert levels(pool('6.85 L/h', members), 'ab', [1, 2]) == [near([1.95, 4.875])] * 2
+
+
+def test_a_rest_that_meets_equal_keys():
+    """a follows b at 1 L below it. At 0.5 h they hold 1 and 2 L, and their keys, the levels by the sizes 1 and 2, are
+    equal. From there the 6 L/h keep the keys equal: 2 L/h to a and 4 to b."""
+    members = {'a': (0, '10 L/h if a.s <= b.s - 1 L else 0 L/h', '0 L/h', 1), 'b': (0, '10 L/h', '0 L/h', 2)}
+    assert levels(pool('6 L/h', members, 'rel', 6), 'ab', [0.5, 1, 2]) == [near([1, 2, 4]), near([2, 4, 8])]
+
+
+def test_a_switch_on_the_surface_of_equal_keys_takes_its_equality():
+    """b asks while it is not above a, and the keys of a and b are equal. Where both ask, their shares keep them so: the
+    3 L/h less the losses are 0.65 L/h for each. That side holds, so the switch does not rest (change 38)."""
+    members = {'a': (2, '2.5 L/h', '1 L/h'), 'b': (2, '2.5 L/h if b.s <= a.s else 0 L/h', '0.7 L/h')}
+    assert levels(pool('3 L/h', members), 'ab', [1, 4]) == [near([2.65, 4.6])] * 2
+
+
+def test_equal_keys_that_two_switches_hold_share_in_proportion():
+    """At 5 L a rests by the sum of the levels and b by their difference, and they need 1 and 0.7 L/h. The keys are equal
+    by these switches, so where both ask, 4 and 1.5 L/h, they share the 3 L/h by that (change 52): 24/11 and 9/11 L/h.
+    With the shares p and q of the sides where a and b ask
+
+        p (3 - 9/11 q) = 1    and    q (1.5 - 7.5/11 p) = 0.7
+
+    c gets 1 L/h where a does not ask, and nothing where it does."""
+    members = {
+        'a': (2, '4 L/h if a.s + b.s <= 10 L else 0 L/h', '1 L/h'),
+        'b': (2, '1.5 L/h if b.s <= a.s else 0 L/h', '0.7 L/h'),
+        'c': (8, '1 L/h', '0 L/h'),
+    }
+    p, _ = fsolve(
+        lambda x: (x[0] * (3 - 9 / 11 * x[1]) - 1, x[1] * (1.5 - 7.5 / 11 * x[0]) - 0.7),
+        (0.5, 0.5),
+        xtol=1e-13,
+    )
+    assert 1 - p == near(0.605484, 1e-6)
+    found = readings(pool('3 L/h', members), ['a.s', 'b.s', 'c.fill.actual_rate'], [8, 9])
+    assert found == [near([5, 5]), near([5, 5]), near([1 - p, 1 - p])]
+
+
+def test_three_switches_that_meet_in_one_point():
+    """a falls and b and c rise until at 3 h the three switches meet at 7, 6 and 6 L. Each tank then needs its loss,
+    one fourth of what it asks, and stands still."""
+    text = 'scenario "x"\n    horizon 8 h\n'
+    for name, start, low in (
+        ('a', 10, 'a.s <= b.s + 1 L'),
+        ('b', 4, 'a.s + b.s <= 13 L'),
+        ('c', 4, 'c.s <= b.s'),
+    ):
+        text += f"""{name}:
+    s: L = {start} L in [0 L,]
+    flow fill: SOURCE -> this.s
+        request = formula(4 L/h if {low} else 0 L/h)
+    flow loss: this.s -> SINK
+        request = 1 L/h
+"""
+    assert levels(text, 'abc', [4, 8]) == [near([7, 7]), near([6, 6]), near([6, 6])]
+
+
+def test_a_rest_that_another_key_passes():
+    """a rests at 7 L, where its key is 5, on 1 / 2.3 of its request. b rises at 1.3 L/h, and at 3 / 1.3 h its key is 5
+    too. From then on a goes first: b gets 1.4 L/h where a asks, and its 2.3 L/h where not."""
+    members = {'a': (7, '2.3 L/h if a.s <= 7 L else 0 L/h', '1 L/h', 1.4), 'b': (7, '2.3 L/h', '1 L/h', 2)}
+    late = 10 + (1.3 - 0.9 / 2.3) * (4 - 3 / 1.3)
+    assert levels(pool('3.7 L/h', members, 'rel', 5), 'ab', [2, 4]) == [near([7, 7]), near([9.6, late])]
+
+
+def test_a_rest_that_leaves_more_than_its_partner_can_carry():
+    """a and b rise together at 2.5 L/h to 5 L at 2 h. There b rests on 2/9 of its 4.5 L/h. a gets 1.5 L/h then, and
+    its 4 L/h where b does not ask."""
+    members = {'a': (0, '4 L/h', '0 L/h'), 'b': (0, '4.5 L/h if b.s <= 5 L else 0 L/h', '1 L/h')}
+    assert levels(pool('6 L/h', members), 'ab', [2, 3]) == [near([5, 9 - 5 / 9]), near([5, 5])]
+
+
+def test_equal_keys_that_meet_a_member_at_rest():
+    """a and b rest at 1 and 5 L on 1 and 0.5 L/h. c and d get 1 L/h each, lose 1.5, and come to the key of b at 6 h.
+    Then b, c and d get 2.5 L/h and lose 3.5 L/h: each falls at 1/3 L/h."""
+    members = {
+        'a': (1, '2 L/h if a.s <= 1 L else 0 L/h', '1 L/h'),
+        'b': (5, '2 L/h if b.s <= 5 L else 0 L/h', '0.5 L/h'),
+        'c': (8, '7 L/h', '1.5 L/h'),
+        'd': (8, '3 L/h', '1.5 L/h'),
+    }
+    late = near([5.5, 5 - 2 / 3])
+    assert levels(pool('3.5 L/h', members), 'abcd', [5, 8]) == [
+        near([1, 1]),
+        near([5, 5 - 2 / 3]),
+        late,
+        late,
+    ]
+
+
+def test_equal_keys_of_empty_tanks_with_a_member_that_needs_less():
+    """Three empty tanks share 3 L/h and lose 2, 2 and 0.5 L/h. An equal part, 1 L/h, would raise c. So c gets the 0.5
+    L/h that keep it empty. a and b stay empty whatever they get, and so share the rest in proportion."""
+    members = {'a': (0, '4 L/h', '2 L/h'), 'b': (0, '4 L/h', '2 L/h'), 'c': (0, '4 L/h', '0.5 L/h')}
+    paths = [f'{name}.{what}' for what in ('s', 'fill.actual_rate') for name in 'abc']
+    found = readings(pool('3 L/h', members), paths, [1, 9])
+    assert found == [*[near([0, 0])] * 3, near([1.25, 1.25]), near([1.25, 1.25]), near([0.5, 0.5])]
+
+
+def test_equal_keys_that_a_switch_holds_and_a_third_that_they_pass():
+    """b asks while it is not above c, and so rests on c: their keys are equal by the switch, and they share in
+    proportion. They pass a, which rests at 6 L on one half of its 2 L/h and goes first from then on. b and c ask 5 and
+    2.5 L/h, get 6 L/h or 4, and lose 1 and 1.5 L/h. With the share q of the side where b asks, b gets 10/3 q on the
+    average, and c 5/3 q + 2.5 (1 - q). So 10/3 q - 1 = 1 - 5/6 q."""
+    members = {
+        'a': (6, '2 L/h if a.s <= 6 L else 0 L/h', '1 L/h'),
+        'b': (5, '5 L/h if b.s <= c.s else 0 L/h', '1 L/h'),
+        'c': (5, '2.5 L/h', '1.5 L/h'),
+    }
+    a, b, c = levels(pool('6 L/h', members), 'abc', [5, 9])
+    assert a == near([6, 6])
+    assert b == near(c)
+    assert (b[1] - b[0]) / 4 == near(10 / 3 * 0.48 - 1)
+
+
+def test_a_keyed_read_that_drains_the_fullest():
+    """The pump drains the fuller of two tanks at 2.5 L/h, and each gets 1 L/h. b falls and a rises to 6.2 L at 1.2 h.
+    From there the read rests between the two, and both fall at 0.25 L/h."""
+    text = """scenario "x"
+    horizon 8 h
+Tank:
+    input start: L = 0 L
+    input isa = 0
+    input isb = 0
+    s: L = this.start in [0 L,]
+    flow fill: SOURCE -> this.s
+        request = 1 L/h
+a: Tank
+    start = 5 L
+    isa = 1
+b: Tank
+    start = 8 L
+    isb = 1
+pump:
+    flow one: a.s -> SINK
+        request = formula(2.5 L/h * Tank.instances.by(s).at(1000 L).isa)
+    flow two: b.s -> SINK
+        request = formula(2.5 L/h * Tank.instances.by(s).at(1000 L).isb)
+"""
+    assert levels(text, 'ab', [1.2, 2, 3]) == [near([6.2, 6, 5.75])] * 2
+
+
+def test_a_keyed_read_whose_asked_value_rests_on_a_key_that_moves():
+    """c takes 3 L/h below the level of `high` and 0.5 above it. `high` starts at 4 L and rises at 1 L/h, so c comes to
+    it at 2 h and follows it."""
+    text = """scenario "x"
+    horizon 8 h
+Lane:
+    input start: L = 0 L
+    input rise: L/h = 0 L/h
+    input give: L/h = 0 L/h
+    s: L = this.start in [0 L,]
+    flow up: SOURCE -> this.s
+        request = formula(this.rise)
+low: Lane
+    give = 3 L/h
+high: Lane
+    start = 4 L
+    rise = 1 L/h
+    give = 0.5 L/h
+c:
+    s: L = 0 L in [0,]
+    flow fill: SOURCE -> this.s
+        request = formula(Lane.instances.by(s).at(this.s).give)
+"""
+    assert levels(text, 'c', [1, 2.1, 7]) == [near([3, 6.1, 11])]
+
+
+def test_cycles_that_add_up_to_a_finite_time():
+    """Two-way flows bring material back and forth between m and x through l, which holds nothing. m has 0.1 L, and
+    0.8 L/h leave the three stocks: all is empty from 0.125 h on."""
+    text = """scenario "x"
+    horizon 2 h
+l:
+    s: L = 0 L in [0 L, 0 L]
+x:
+    s: L = 0 L in [0 L,]
+    flow back: l.s <-> x.s
+        request = -1 L/h
+m:
+    s: L = 0.1 L in [0 L,]
+    flow forth: l.s <-> m.s
+        request = -0.4 L/h
+    flow use: m.s -> SINK
+        request = 0.8 L/h
+"""
+    x, m = levels(text, 'xm', [0.1, 1])
+    assert x[0] + m[0] == near(0.02)
+    assert [x[1], m[1]] == near([0, 0])
+
+
+def test_equal_keys_of_full_tanks_whose_supply_ends():
+    """Three tanks of 0.5 L, the fullest first. The last fills at 0.0037503 L/h, and its 0.25 L are there just as the
+    0.25 L of its supply end. From then on nothing moves, and the keys, |0.5 - s|, differ by the rounding of a level."""
+    text = """scenario "x"
+    horizon 100 h
+a: Tank
+    above = c
+    s = 0.25 L
+b: Tank
+    above = b
+c: Tank
+    above = b
+m:
+    w: L = 0 L in [0 L,]
+    flow first: SOURCE -> m.w
+        capacity = formula(0.1032 L/h if a.s <= 0.3854 L else 0.0258 L/h)
+        request = 0.0171 L/h
+    flow second: SOURCE -> m.w
+        capacity = formula(0.27 / (big.s / (0.5 L) + 0.5) * 0.05592 L/h)
+Tank:
+    above: Tank
+    gap = formula(abs(0.5 L - this.s) / (0.5 L))
+    s: L = 0.5 L in [0 L, 0.5 L]
+    flow fill: big.s -> this.s
+        request = formula(1.5 * (0.0025002 L/h))
+big:
+    s: L = 0.25 L in [0 L, 0.75 L]
+        outflow.allocation = priority(Tank.instances.by(gap).fill)
+"""
+    want = [near([0.25 + 0.0037503 * t for t in (3, 66)] + [0.5]), near([0.5] * 3), near([0.5] * 3)]
+    assert levels(text, 'abc', [3, 66, 80]) == want
+
+
+def test_a_rest_on_the_level_of_another_ends_where_both_are_empty():
+    """b follows a down by 2 L/h until both are empty at 1 h, and gets 1 L/h of its loss. An empty tank asks for what it
+    loses, so from then on b gets its 3 L/h."""
+    text = """scenario "x"
+    horizon 3 h
+a:
+    s: L = 2 L in [0 L,]
+    flow loss: this.s -> SINK
+        request = 2 L/h
+b:
+    s: L = 1 L in [0 L,]
+    lost: L = 0 L in [0 L,]
+    flow fill: SOURCE -> this.s
+        request = formula(4 L/h if b.s <= a.s else 0 L/h)
+    flow loss: this.s -> b.lost
+        request = 3 L/h
+"""
+    found = readings(text, ['a.s', 'b.s', 'b.lost', 'b.fill.actual_rate'], [0.5, 2, 3])
+    assert found == [near([1, 0, 0]), near([1, 0, 0]), near([1.5, 6, 9]), near([1, 3, 3])]
+
+
+def test_a_switch_between_two_empty_tanks_takes_the_side_that_the_bound_holds():
+    """b asks 1.3 L/h while it is not above a, which lifts it off its bound, and 0.1 L/h above, which holds it there
+    (docs/language/numerics.md): so the supply gives 1 L/h to a and 0.1 L/h to b."""
+    members = {'a': (0, '1 L/h', '1 L/h'), 'b': (0, '1.3 L/h if b.s <= a.s else 0.1 L/h', '1 L/h')}
+    ask = 'request = formula(this.ask)\n'
+    text = pool('9 L/h', members).replace(ask, ask + '        capacity = formula(this.ask)\n')
+    assert readings(text, ['big.s', 'a.s', 'b.s'], [4]) == [near([1e5 - 4 * 1.1]), near([0]), near([0])]
+
+
+FALLING = """scenario "x"
+    horizon 9 h
+a:
+    s: L = 11 L in [0 L,]
+    seen = 0
+    late = event():
+        after 5 h:
+            a.seen += 1
+        after 1 h:
+            a.s += {} L
+    flow fill: SOURCE -> this.s
+        request = formula(3 L/h if a.s <= 5 L else 0 L/h)
+    flow loss: this.s -> SINK
+        request = 1 L/h
+a.late.start()
+"""
+
+
+def test_an_event_at_the_time_of_a_contact_writes_the_level():
+    """a falls at 1 L/h to its switch, 5 L, at 6 h. Then an event adds 2 L, so it comes to the switch at 8 h."""
+    assert levels(FALLING.format(2), 'a', [5, 6, 7, 9]) == [near([6, 7, 6, 5])]
+
+
+def test_a_run_that_stops_before_a_contact_goes_on_with_the_same_bytes():
+    """a comes to its switch, 5 L, at 6 h, and the last stop before that is at 5.43 h."""
+    text = """scenario "x"
+    horizon 9 h
+a:
+    s: L = 11 L in [0 L,]
+    seen = 0
+    tick = event():
+        when t >= 0.4 h:
+            this.tick.start()
+            reset after 0.7 h
+        after 0.13 h:
+            a.seen += 1
+    flow fill: SOURCE -> this.s
+        request = formula(3 L/h if a.s <= 5 L else 0 L/h)
+    flow loss: this.s -> SINK
+        request = 1 L/h
+"""
+    model = compile_text(text, UNITS)
+    whole = value_bytes(door.run(model.program, model.configuration))
+    found = door.run(
+        model.program, model.configuration, [Breakpoint(origin) for origin in stages(model.program)]
+    )
+    while isinstance(found, Checkpoint):
+        found = door.resume(model.program, found)
+    assert value_bytes(found) == whole

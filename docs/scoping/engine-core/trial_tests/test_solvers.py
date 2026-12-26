@@ -214,6 +214,44 @@ p:
         assert found.values[0] == pytest.approx(16 - 8 * math.exp(-(6 - (8 - n) / 2) / 4), abs=1e-7)
 
 
+@pytest.mark.parametrize('count', [3, 9])
+def test_each_member_of_a_collection_limits_the_solver(count):
+    """Place k gets 0.4 L/h until k h and then all that it asks, (50 L - a) / 10 h; so does place 0 from the start. Each
+    change of `on` makes the read of the places out of date, and none of them may lose its limit by it."""
+    text = """scenario "places with a limit each"
+    horizon 6 h
+Place:
+    input stop_at: h = 0 h
+    on: bool = true
+    a: L = 10 L in [0 L, 50 L]
+    flow fill: SOURCE -> this.a
+        request = formula((50 L - this.a) / (10 h))
+    kept = formula(this.fill.actual_rate <= (0.4 L/h if this.on else 5 L/h))
+    turn = event():
+        when t >= this.stop_at:
+            this.turn.start()
+        after 0 h:
+            this.on = false
+{places}
+p:
+    plan = solver:
+        inputs:
+            places = Place.instances
+        solve_for:
+            places.fill.actual_rate
+        constraints:
+            all(places.kept)
+"""
+    places = '\n'.join(f'x{n}: Place\n    stop_at = {n} h' for n in range(count))
+    _, record, model = ran(text.replace('{places}', places))
+    assert record.failure is None
+    for n in range(count):
+        (found,) = door.read(record, model.program, [f'x{n}.a'], [6.0])
+        begun = min(n, 6)
+        value = 50 - (40 - 0.4 * begun) * math.exp((begun - 6) / 10)
+        assert found.values[0] == pytest.approx(value, abs=1e-7)
+
+
 def test_answers_that_drive_one_another_back_end_by_name():
     """More of a makes fb the better of the two, and then a falls and fa is the better one again."""
     text = PRICE.format(a=8, aim='maximize(p.fa.actual_rate + 1.05 * p.cost * p.fb.actual_rate)')

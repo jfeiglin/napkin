@@ -4,17 +4,23 @@ A `Ladder` (`rests.py`) holds the entries of keys that rank together, in blocks.
 where two of them meet. The members that meet, or that start equal, are a `Meeting`. It finds who goes first from how
 the keys move (their **speed**; for a key that reads a rate of its own members, their value):
 
-1. All are one rank and share in proportion. Where what a member gets does not move its key, or moves it the other
-   way, the ranks follow the speeds, and equal speeds stay one rank.
+1. All are one rank and share in proportion. Where the keys stay equal so, by themselves or because the state rests on
+   other surfaces, this is the answer. But a switch whose surface is that of two equal keys is no rest while the side
+   of its equality holds with the shares of rule 2 (`Order.stands`). Where what a member gets does not move its key, or
+   moves it the other way, the ranks follow the speeds, and equal speeds stay one rank.
 2. Else the ranks drive the keys together. The members rest on their equal keys: each has the share that keeps them
-   equal. A member that cannot carry its share falls behind, so it goes first; one that would need less than nothing
-   goes last. At the end those that go first are not faster than the rest, and those that go last not slower.
+   equal, by the search that finds the shares of the other surfaces (`rests.Rests.solve`). A member that cannot carry
+   its share falls behind, so it goes first; one that would need less than nothing goes last. So a meeting has tiers,
+   each with shares of its own, and at the end no tier is faster than the next. Members whose keys the other surfaces
+   keep equal whatever the shares are have one share together, which they divide in proportion (`Order.group`).
 """
 
 from __future__ import annotations
 
 import itertools
 import math
+
+import numpy as np
 
 from napkin.core.union_find import UnionFind
 from napkin.engine.failures import SimulationError
@@ -23,12 +29,10 @@ from . import NotCovered
 from .allocate import Rank
 from .emit import MISSING
 from .guards import Guard, add, toward
-from .jets import INF
-from .rests import Block, Ladder, Slope, key_of, leaves, push
+from .rests import Block, Ladder, Slope, key_of, leaves, parallel, push
 
 EQUAL = 1e-9  # the part of its size by which two speeds, or a share and what a member can carry, differ and are equal
 UNSHARED = 'equal keys at an end of a declared solver, which its rates can move'
-MET = 1e-6  # the same after a step that ended where a member left: its polynomials say the rates to `ROUGH`
 
 
 def ladders(ordered, moving):
@@ -55,10 +59,7 @@ def ladders(ordered, moving):
 def give_tiers(c):
     """Give each end its tiers, by the keys that hold and by the order of those that move."""
     blocks = [block for ladder in c.ladders for block in ladder.blocks]
-    before = {}
     for block in blocks:
-        for number, rank in block.ranks:
-            before[id(block), number, rank.js[0]] = rank.pinned
         block.ranks = []
     at = {}
     for number, ladder in enumerate(c.ladders):
@@ -86,15 +87,8 @@ def give_tiers(c):
                                 raise NotCovered(UNSHARED)
                             tiers.append([j for _, j in some])
                             continue
-                        pinned = before.get((id(block), number, some[0][1]), {})
-                        rank = Rank(
-                            at[some[0][0]][0],
-                            block,
-                            end,
-                            [k for k, _ in some],
-                            [j for _, j in some],
-                            pinned,
-                        )
+                        entries = [block.lead[k] for k, _ in some]
+                        rank = Rank(at[some[0][0]][0], block, end, entries, [j for _, j in some])
                         block.ranks.append((number, rank))
                         tiers.append(rank)
             if any(len(tier) for tier in tiers):
@@ -103,6 +97,13 @@ def give_tiers(c):
             made.ranked()
         made.sharing.rank(found)
     c.ready = None
+
+
+def known(c, one, other, values):
+    """How near two keys (their slopes and values) are known: as the numbers, and as the levels behind them."""
+    a, b = one.at(c.cells.V), other.at(c.cells.V)
+    size = math.fsum(abs(a.get(i, 0.0) - b.get(i, 0.0)) * v for i, v in zip(c.stocks, c.scale))
+    return max(1e-300, c.cells.tools.factor * max(size, *map(abs, values)))
 
 
 def order_guards(c):
@@ -119,9 +120,7 @@ def order_guards(c):
                 return
             gap, width = now[b] - now[a], max(1e-300, F * abs(now[a]), F * abs(now[b]))
             if equal:  # as near as the levels behind the keys are known
-                weights = Slope(q).at(V)
-                size = math.fsum(abs(weights.get(i, 0.0)) * v for i, v in zip(c.stocks, c.scale))
-                away = max(width, F * size) + 2 * abs(gap)
+                away = known(c, Slope(keys[a]), Slope(keys[b]), (now[a], now[b])) + 2 * abs(gap)
                 guards.append(Guard('order', (number, a, b), q, -away, away, root=None))
             else:
                 guards.append(toward('order', (number, a, b), q, gap, 1, width))
@@ -129,24 +128,33 @@ def order_guards(c):
         for one, following in itertools.pairwise(ladder.blocks):
             compare(one.members[0], following.members[0], False)
         for block in ladder.blocks:
-            if block.shares is None:
-                for m in block.members[1:]:
-                    compare(block.members[0], m, True)
+            for m in block.members:
+                first = block.members[0] if block.shares is None else block.lead[m]
+                if m != first:
+                    compare(first, m, True)
     return guards
 
 
 class Meeting:
-    """Members whose keys are equal, while their order is not found. `front` go first, `inside` share, `back` go
-    last. `binding` gives the ends and corners at which the members get less than they can carry."""
+    """Members whose keys are equal, while their order is not found: `tiers` of them, the first first. The members of a
+    tier share so that their keys stay equal while the `phase` is 'rest'."""
 
-    def __init__(self, members, phase='equal', binding=None):
-        self.members, self.phase, self.binding, self.seen = list(members), phase, binding, set()
-        self.front, self.inside, self.back, self.blocks, self.near = [], list(members), [], [], EQUAL
+    def __init__(self, members, phase='equal'):
+        self.members, self.phase, self.seen = list(members), phase, set()
         self.block = Block(self.members)
-        self.blocks = [self.block]
+        self.blocks, self.tiers = [self.block], [self.members]
+        self.lead = {}  # the members that share in proportion, as other surfaces keep their keys equal (`Block`)
 
     def state(self):
-        return self.phase, tuple(self.front), tuple(self.inside), tuple(self.back)
+        return self.phase, tuple(map(tuple, self.tiers)), tuple(self.lead.items())
+
+    def spread(self, tiers):
+        """Take these tiers, each with its block."""
+        self.tiers = tiers
+        self.blocks = [
+            Block(tier, self.phase == 'rest', {m: self.lead[m] for m in tier if m in self.lead})
+            for tier in tiers
+        ]
 
 
 class Order:
@@ -156,6 +164,7 @@ class Order:
         self.c, self.parts, self.meetings = component, [list(x.blocks) for x in component.ladders], []
         self.entries = [m for ladder in component.ladders for m in ladder.entries]
         self.fresh = {n for n in range(len(self.parts)) if not going}
+        self.stood = {}  # {the key of a rest that was left for the tie on its surface: the meeting, until it rests again}
         for what, key in met if going else ():
             if what == 'share':
                 continue
@@ -164,8 +173,6 @@ class Order:
                 self.fresh.add(number)
             elif what == 'order':
                 self.merge(number, key[1:])
-            else:
-                self.left(number, *key[1:])
         if self.meetings:
             self.renew()
 
@@ -192,37 +199,6 @@ class Order:
         some = parts[min(at) : max(at) + 1]
         self.meet(number, [m for part in some for m in part.members], some)
 
-    def left(self, number, member, side):
-        """A member leaves the block in which it rests."""
-        part = self.holder(number, member)
-        if isinstance(part, Meeting):
-            if part.phase == 'rest' and member in part.inside:
-                self.move(part, member, side)
-            return
-        binding = {(n, rank.end): {k for k, v in rank.pinned.items() if v} for n, rank in part.ranks}
-        meeting = self.meet(number, part.members, [part], phase='rest', binding=binding)
-        meeting.near = MET
-        self.move(meeting, member, side)
-
-    def move(self, meeting, member, side):
-        for some in (meeting.front, meeting.inside, meeting.back):
-            if member in some:
-                some.remove(member)
-        getattr(meeting, side).append(member)
-        self.spread(meeting)
-
-    def spread(self, meeting, front=None, back=None):
-        """The blocks of a meeting that rests."""
-        inside = []
-        if meeting.inside:
-            shares = None
-            if len(meeting.inside) > 1:
-                shares = dict.fromkeys(meeting.inside, 1.0 / len(meeting.inside))
-            inside = [Block(meeting.inside, shares)]
-        front = [[m] for m in meeting.front] if front is None else front
-        back = [[m] for m in meeting.back] if back is None else back
-        meeting.blocks = [*map(Block, front), *inside, *map(Block, back)]
-
     def renew(self):
         """Give the component the blocks of the present parts."""
         c = self.c
@@ -231,23 +207,14 @@ class Order:
                 block for part in parts for block in (part.blocks if isinstance(part, Meeting) else [part])
             ]
         give_tiers(c)
-        for meeting in self.meetings:
-            for block in meeting.blocks:
-                if block.shares is not None:
-                    for n, rank in block.ranks:
-                        there = meeting.binding.get((n, rank.end), ())
-                        rank.pinned = {k: k in there for k in range(len(c.corners))}
 
     # ---- the search
 
-    def changed(self, d, gross):
-        """Whether the order had to change, by the net and the gross rates of the present one."""
+    def ranked(self):
+        """Whether the blocks had to be sorted by the values of their keys: at a start, before any motion counts."""
         c = self.c
-        if not c.ladders:
-            return False
         found = c.quantities(0)[0]
         self.slopes = [{m: Slope(key_of(c, m, found)) for m in ladder.entries} for ladder in c.ladders]
-        self.d, self.gross = d, gross
         for number, ladder in enumerate(c.ladders):
             self.reads(ladder, self.slopes[number])
             if number in self.fresh or not self.sorted(number):
@@ -255,9 +222,23 @@ class Order:
                 self.sort(number)
                 self.renew()
                 return True
+        return False
+
+    def changed(self, d, gross):
+        """Whether the order had to change, by the net and the gross rates of the present one."""
+        c = self.c
+        if not c.ladders:
+            return False
+        self.d, self.gross = d, gross
+        if self.ranked():
+            return True
+        if self.returned():
+            return True
+        for number in range(len(c.ladders)):
             for part in self.parts[number]:
-                if not isinstance(part, Meeting) and part.shares is not None and self.broken(part):
-                    self.meet(number, part.members, [part])
+                if not isinstance(part, Meeting) and part.shares is not None and self.parted(part):
+                    meeting = self.meet(number, part.members, [part], phase='rest')
+                    meeting.spread(meeting.tiers)
                     self.renew()
                     return True
         for meeting in self.meetings:
@@ -271,6 +252,9 @@ class Order:
                 meeting.seen.add(meeting.state())
                 self.renew()
                 return True
+        if any(self.together(number) for number in range(len(c.ladders))):
+            self.renew()
+            return True
         return False
 
     def names(self, meeting):
@@ -302,20 +286,33 @@ class Order:
 
     def sorted(self, number):
         """Whether the keys are in the order of the blocks, as near as steps keep them."""
-        F = self.c.cells.tools.factor
-        high = None
+        slopes, last = self.slopes[number], None
         for part in self.parts[number]:
-            if isinstance(part, Meeting):
-                values = [self.value(number, m) for m in part.members]
-            else:
-                values = [self.value(number, m) for m in part.members]
-            near = 1000 * F * max(abs(v) for v in values)
             if self.c.ladders[number].instant and isinstance(part, Meeting):
                 return True
-            if max(values) - min(values) > near or (high is not None and min(values) < high - near):
-                return False
-            high = max(values)
+            row = sorted(((self.value(number, m), n) for n, m in enumerate(part.members)))
+            (low, a), (high, b) = ((v, part.members[n]) for v, n in (row[0], row[-1]))
+            pairs = [((low, a), (high, b))] + ([((low, a), last)] if last else [])
+            for (v, m), (w, k) in pairs:
+                if w - v > 1000 * known(self.c, slopes[m], slopes[k], (v, w)):
+                    return False
+            last = high, b
         return True
+
+    def together(self, number):
+        """Whether two parts have equal keys that stay equal, as on other surfaces that the component has come to since:
+        then they are one meeting from now on."""
+        slopes = self.slopes[number]
+        for one, other in itertools.pairwise(self.parts[number]):
+            a, b = (x.tiers if isinstance(x, Meeting) else [x.members] for x in (one, other))
+            a, b = a[-1][-1], b[0][0]
+            values = self.value(number, a), self.value(number, b)
+            if values[1] - values[0] <= known(self.c, slopes[a], slopes[b], values):
+                (u, size), (v, more) = self.speed(number, a), self.speed(number, b)
+                if abs(u - v) <= EQUAL * max(size, more):
+                    self.meet(number, [*one.members, *other.members], [one, other])
+                    return True
+        return False
 
     def sort(self, number):
         """The blocks by the values of the keys: those that are equal within their band meet."""
@@ -336,37 +333,11 @@ class Order:
             if len(block.members) > 1:
                 self.meet(number, block.members, [block])
 
-    def broken(self, block):
-        """Whether a member of a block that rests is past what it can carry, or an end starts to limit the block."""
-        over, under = self.misfits(block, MET)
-        return bool(over or under) or any(
-            k not in rank.pinned or (rank.binds.get(k) and not rank.pinned[k])
-            for _, rank in block.ranks
-            for k in range(len(self.c.corners))
-        )
-
-    def misfits(self, block, near):
-        """({member: how much more its share gives it than it carries}, {member: how far below zero its share is})."""
-        c, over, under = self.c, {}, {}
-        for n, rank in block.ranks:
-            made = c.sets[n]
-            mix = c.ready.mixes.get(made)
-            corners = mix.corners if mix is not None else [0]
-            for (rates, _), corner in zip(c.ready.cached.get(made, ()), corners):
-                given = rank.given(corner)
-                if given is None:
-                    continue
-                most = rank.most[corner]
-                size = sum(map(abs, given.values()))
-                for entry, j in zip(rank.entries, rank.js):
-                    if j not in given:
-                        continue
-                    more = given[j] - min(most[j], abs(rates[j]) if given[j] > 0 else INF)
-                    if more > near * size:
-                        over[entry] = over.get(entry, 0.0) + more
-                    elif given[j] < -near * size:
-                        under[entry] = under.get(entry, 0.0) - given[j]
-        return over, under
+    def parted(self, block):
+        """{a member of a block that rests: the side on which it leaves the block}."""
+        ready = self.c.ready
+        some = ((ready.unknowns[n], side) for n, side, _ in ready.parted)
+        return {member: side for (_, _, mine, member), side in some if mine is block}
 
     def speed(self, number, m):
         """(the speed of a key, its size)."""
@@ -386,11 +357,10 @@ class Order:
         return v, size
 
     def answers(self, meeting):
-        """{member: 1, 0 or -1}: whether its key moves up with what it gets, does not move with it, or moves down. The
-        meeting notes where its members get less than they can carry."""
+        """{member: 1, 0 or -1}: whether its key moves up with what it gets, does not move with it, or moves down."""
         c, found = self.c, {}
         slopes = self.slopes[meeting.number]
-        pushes, meeting.binding = {m: ({}, {}) for m in meeting.members}, {}
+        pushes = {m: ({}, {}) for m in meeting.members}
         starts = {}
         first = 0
         for n, made in enumerate(c.sets):
@@ -404,13 +374,11 @@ class Order:
             for corner, there in rank.binds.items():
                 if there <= 0:
                     continue
-                meeting.binding.setdefault((n, rank.end), set()).add(corner)
                 c.show(corner)
                 for entry, j in zip(rank.entries, rank.js):
                     if rank.most[corner][j] > 0:
                         push(c, c.sets[n], starts[n], j, 1.0, *pushes[entry])
         c.show(0)
-        self.unmoved(meeting, slopes)
         for m, (rates, values) in pushes.items():
             up = size = 0.0
             nets = c.net_of(rates)
@@ -461,78 +429,160 @@ class Order:
             return found
 
         if meeting.phase == 'equal':
-            ways = self.answers(meeting)
-            if any(way > 0 for way in ways.values()) and not any(way < 0 for way in ways.values()):
-                meeting.phase = 'rest'
-                meeting.inside = [m for m in meeting.members if ways[m] > 0]
-                meeting.back = [m for m in meeting.members if not ways[m]]
-                self.spread(meeting)
-                return True
+            self.unmoved(meeting, self.slopes[number])
             found = groups(meeting.members)
-            meeting.phase = 'found' if len(found) == 1 else 'order'
-            meeting.blocks = [Block(group) for group in found]
-            return len(found) > 1
-        if meeting.phase == 'order':
-            last = None
-            for block in meeting.blocks:
-                mine = [speeds[m][0] for m in block.members]
-                if (last is not None and min(mine) < last - EQUAL * scale) or max(mine) - min(
-                    mine
-                ) > EQUAL * scale:
-                    meeting.blocks = [Block(group) for group in groups(meeting.members)]
-                    meeting.front = [tuple(block.members) for block in meeting.blocks]
+            if len(found) == 1:  # the keys stay equal by themselves, or by other surfaces
+                if self.stands(meeting):
                     return True
-                last = max(mine)
+                meeting.phase = 'found'
+                return False
+            ways = self.answers(meeting)
+            rest = any(way > 0 for way in ways.values()) and not any(way < 0 for way in ways.values())
+            meeting.phase = 'rest' if rest else 'order'
+            meeting.spread([meeting.members] if rest else found)
+            return True
+        near = EQUAL * scale
+        ends = [(min(some), max(some)) for some in ([speeds[m][0] for m in tier] for tier in meeting.tiers)]
+        if meeting.phase == 'order':
+            if any(high - low > near for low, high in ends) or any(
+                one[1] > other[0] + near for one, other in itertools.pairwise(ends)
+            ):
+                meeting.spread(groups(meeting.members))
+                return True
             meeting.phase = 'found'
             return False
-        block = next((b for b in meeting.blocks if b.shares is not None), None)
-        if block is not None:
-            over, under = self.misfits(block, EQUAL)
-            if over or under:
-                some, side = (over, 'front') if sum(over.values()) >= sum(under.values()) else (under, 'back')
-                for m in some:
-                    self.move(meeting, m, side)
-                return True
-        if meeting.inside:
-            middle = [speeds[m][0] for m in meeting.inside]
-            low, high = min(middle), max(middle)
-        else:
-            low, high = -INF, INF
-            if meeting.front and meeting.back:
-                high = low = max(speeds[m][0] for m in meeting.front)
-        near = meeting.near * scale
-        wrong = [(speeds[m][0] - low, m) for m in meeting.front if speeds[m][0] > low + near]
-        wrong += [(high - speeds[m][0], m) for m in meeting.back if speeds[m][0] < high - near]
-        if wrong and (meeting.inside or (meeting.front and meeting.back)):
-            self.move(meeting, max(wrong, key=lambda row: row[0])[1], 'inside')
+        if self.split(meeting, speeds):
             return True
-        self.spread_found(meeting, groups(meeting.front, meeting.near), groups(meeting.back, meeting.near))
-        meeting.phase = 'found'
+        if any(high - low > near for low, high in ends):  # in proportion the keys are not equal
+            raise SimulationError(
+                f'the equal keys of {self.names(meeting)} at {self.c.cells.V[0]} rest on other surfaces, and more than one '
+                'set of shares holds them',
+                kind='sliding_undetermined',
+            )
+        tiers = []
+        for n, tier in enumerate(meeting.tiers):  # where the first are faster, they come together
+            if n and ends[n - 1][1] > ends[n][0] + near:
+                tiers[-1] = [*tiers[-1], *tier]
+            else:
+                tiers.append(tier)
+        if len(tiers) < len(meeting.tiers):
+            meeting.spread(tiers)
+            return True
+        meeting.phase, blocks = 'found', []
+        for block, (low, _) in zip(meeting.blocks, ends):  # those of one speed share in proportion
+            if blocks and block.shares is blocks[-1][0].shares is None and low <= blocks[-1][1] + near:
+                blocks[-1] = Block(blocks[-1][0].members + block.members), low
+            else:
+                blocks.append((block, low))
+        joined, meeting.blocks = len(blocks) < len(meeting.blocks), [block for block, _ in blocks]
+        return joined
+
+    def split(self, meeting, speeds):
+        """Whether members leave the tiers that share: those that go first and last, each by its speed."""
+        tiers = []
+        for tier, block in zip(meeting.tiers, meeting.blocks):
+            sides = self.parted(block) if block.shares is not None else {}
+            for side in ('front', None, 'back'):
+                some = [m for m in tier if sides.get(block.lead[m]) == side]
+                tiers += [some] if some and side is None else [[m] for m in sorted(some, key=speeds.get)]
+        if len(tiers) == len(meeting.tiers):
+            return False
+        meeting.spread(tiers)
         return True
 
-    def spread_found(self, meeting, front, back):
-        """The blocks of a meeting whose members have their places: the shares stay as they are."""
-        inside = [b for b in meeting.blocks if b.members and b.members[0] in meeting.inside]
-        meeting.blocks = [*map(Block, front), *inside, *map(Block, back)]
+    def stands(self, meeting):
+        """A switch whose surface is that on which two of the keys are equal has a side that holds, that of its equality,
+        where the shares of the keys hold them there. So it is no rest (change 38) before this is tried."""
+        c, V = self.c, self.c.cells.V
+        slopes = [self.slopes[meeting.number][m].at(V) for m in meeting.members]
+        for rest in c.rests:
+            if rest.what == 'bound' or rest.key in self.stood:
+                continue
+            (row,), _, _ = c.gradients([rest.choices[0][:2]])
+            some = [slope for slope in slopes if row and not row.keys().isdisjoint(slope)]
+            if any(
+                parallel(row, {i: one.get(i, 0.0) - other.get(i, 0.0) for i in {**one, **other}})
+                for one, other in itertools.combinations(some, 2)
+            ):
+                self.stood[rest.key] = meeting
+                c.leave([(rest, 'lower')])
+                for item, j, *_ in rest.choices:
+                    c.turn(item, j, 0, 0)
+                self.again(meeting, 'rest')
+                return True
+        return False
+
+    def group(self, meeting):
+        """The members of a tier whose keys the other surfaces keep equal, whatever the shares are, share in proportion:
+        the motion of the difference of two such keys follows from the motions of those surfaces. Whether there were
+        any that did not so far."""
+        c, V, rows, before = self.c, self.c.cells.V, [], len(meeting.lead)
+        for rest, slope in zip(c.rests, c.ready.slopes):
+            rows.append({c.stocks[rest.stock]: 1.0} if slope is None else slope.at(V))
+        leaves = {i: n for n, i in enumerate([0, *c.stocks])}
+
+        def vector(weights):
+            found = np.zeros(len(leaves))
+            for i, w in weights.items():
+                if i in leaves and not (i and c.H[c.place[i]]):
+                    found[leaves[i]] = w
+            return found
+
+        held = np.array([vector(row) for row in rows]).reshape(-1, len(leaves)).T
+        for block in meeting.blocks:
+            keys, first = {m: vector(self.slopes[meeting.number][m].at(V)) for m in block.members}, []
+            for m in block.members if block.shares is not None else ():
+                for one in first:
+                    way = keys[m] - keys[one]
+                    left = way - held @ np.linalg.lstsq(held, way)[0] if held.size else way
+                    if np.abs(left).max() <= EQUAL * max(np.abs(keys[m]).max(), np.abs(keys[one]).max()):
+                        meeting.lead[m] = one
+                        break
+                else:
+                    first.append(m)
+        if len(meeting.lead) == before:
+            return False
+        meeting.spread(meeting.tiers)
+        self.renew()
+        return True
+
+    def returned(self):
+        """Whether a rest came back that was left so: its side did not hold, and the keys share in proportion."""
+        for rest in self.c.rests:
+            meeting = self.stood.get(rest.key)
+            if meeting in self.meetings:
+                self.stood[rest.key] = None
+                self.again(meeting, 'equal')
+                return True
+        return False
+
+    def again(self, meeting, phase):
+        """Look for the places of the members of a meeting from the start."""
+        meeting.phase = phase
+        meeting.seen.clear()
+        meeting.lead.clear()
+        meeting.spread([meeting.members])
+        if phase == 'equal':
+            meeting.blocks = [meeting.block]
+        self.renew()
 
     def relieved(self):
-        """No shares hold the equal keys: where another end holds a member back from its share, the member leaves."""
-        for number, parts in enumerate(self.parts):  # one that was equal up to now meets again
+        """No shares hold the equal keys, or not only one set of them. A block that was equal up to now meets again. Where
+        the keys stay equal whatever the shares are, by other surfaces, the members share in proportion."""
+        ready = self.c.ready
+        if self.returned():
+            return True
+        for number, parts in enumerate(self.parts):
             for part in parts:
-                if not isinstance(part, Meeting) and part.shares is not None:
+                if isinstance(part, Meeting):
+                    if self.split(part, ready.speeds):
+                        self.renew()
+                        return True
+                    shared = ready.loose and any(block.shares is not None for block in part.blocks)
+                    if shared and (self.stands(part) or self.group(part)):
+                        return True
+                elif part.shares is not None:
                     self.meet(number, part.members, [part])
                     self.renew()
                     return True
-        for meeting in self.meetings:
-            block = next((b for b in meeting.blocks if b.shares is not None), None)
-            if meeting.phase != 'rest' or block is None:
-                continue
-            over, _ = self.misfits(block, EQUAL)
-            if over:
-                self.move(meeting, max(over, key=over.get), 'front')
-                if meeting.state() in meeting.seen:
-                    return False
-                meeting.seen.add(meeting.state())
-                self.renew()
-                return True
         return False

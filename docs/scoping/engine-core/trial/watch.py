@@ -4,14 +4,21 @@ A condition changes only where a comparison under it changes its side. A `Watch`
 equal within the band, 1) and finds the first time at which one changes, over the present steps of the components
 that the condition reads: a certified walk of each gap (`guards.entry`; change 46: at the band, or at the root where
 that is within the tolerance of a contact). It costs nothing between the changes of what it reads.
+
+**No first instant.** The run waits for the first instant at which a trigger, a gate or a reset holds. A comparison that
+moves holds from its band on where it is `<=`, `>=` or `==` (closed), and only past its band where it is `<`, `>` or
+`!=` (open); under a `not` it is the other way round. So by the ways of the whole condition (`emit.Writer.ways`), a
+comparison can make it true only past the band: then no first instant is there, and the run stops by name as soon as
+that comparison counts and moves (`strict`). A number that jumps where a closed comparison ends is no such place: the
+change is at the first time past the band.
 """
 
 from __future__ import annotations
 
-from napkin.engine.failures import SimulationError
+from contextlib import contextmanager
 
 from . import jets
-from .emit import FAULTS, MISSING
+from .emit import FAULTS, MISSING, along
 from .flows import needed
 from .guards import ULP, Program, Sums, compared, entry, first, side_at
 
@@ -27,13 +34,17 @@ class Watch:
         self.items, self.S, self.version = None, [], 0
         self.leaves, self.components = {}, {}
         self.clear, self.hit, self.crossed, self.checks, self.placed = 0.0, None, None, None, False
+        self.opens, self.halts = (
+            False,
+            False,
+        )  # whether a comparison has no first instant; one counts now, and moves
 
     def reset(self, now):
         """What the condition reads changed: it is searched again from now on."""
         for component in self.components:
             component.watches.pop(self, None)
         self.items, self.components, self.checks = None, {}, None
-        self.clear, self.hit, self.crossed, self.placed = now, None, None, False
+        self.clear, self.hit, self.crossed, self.placed, self.halts = now, None, None, False, False
         self.version += 1
 
     def close(self):
@@ -57,26 +68,47 @@ class Watch:
                     item.held.start(cells.V, item.b, self.S, item.c)
                 except FAULTS:
                     self.S[item.c] = -1
-            elif self.what != 'check' and any(side.strict for side in item.held.sides):
-                raise SimulationError(
-                    f'{cells.names[item.slot] or "a condition"}: a strict threshold on a value that moves has no first '
-                    'instant',
-                    kind='strict_threshold',
-                )
+        self.opens = self.what != 'check' and bool(self.strict(lambda item: item.held.ways))
+
+    def strict(self, counting):
+        """The comparisons, as (slot of the item, number), that can make the condition true only past their band, among
+        the ways that `counting` gives for an item (None: it rises with all that it reads)."""
+        found, ways = set(), {self.slot: {1}}
+        for item in reversed(self.items):
+            mine = ways.get(item.slot)
+            rows = counting(item) if mine else ()
+            for what, k, way in [('read', k, 1) for k in range(len(item.moves))] if rows is None else rows:
+                if what == 'read':
+                    ways.setdefault(item.moves[k], set()).update(along(way, w) for w in mine)
+                elif any(way * w > 0 if what == 'open' else way * w == -1 for w in mine):
+                    found.add((item.slot, k))
+        return found
+
+    def halted(self, leaves):
+        """Whether a comparison that has no first instant counts at the start of a piece, and moves on it."""
+        with self.sided() as V:
+            strict = self.strict(lambda item: item.held.counting(V, item.b, self.S, item.c))
+        for item, j, program, _ in self.checks:
+            if (item.slot, j) in strict and not program.inputs[program.first].holds:
+                rows = program.polynomials(leaves)
+                size = 1e-14 * max(abs(v) for c in rows for v in c)  # what rounding moves holds
+                if any(max(c) - min(c) > size for c in rows):
+                    return True
+        return False
 
     def compare(self):
         """The comparisons that count on the present sides: (the item, the number of its gap, the evaluation of the
         gap and its operands, the reading of the walk)."""
-        cells = self.cells
-        sums, self.checks = Sums([0, *self.leaves]), []
-        for item in self.items:
-            held = item.held
-            sums.found[item.slot], parts = held.outputs(sums, cells.V, item.b, self.S, item.c, item.moves)
-            for j, part in enumerate(parts):
-                if part[0] is not None:
-                    program = Program(list(part))
-                    reading = compared(program, held.widths[j], cells.tools.factor)
-                    self.checks.append((item, j, program, reading))
+        factor, sums, self.checks = self.cells.tools.factor, Sums([0, *self.leaves]), []
+        with self.sided() as V:
+            for item in self.items:
+                held = item.held
+                sums.found[item.slot], parts = held.outputs(sums, V, item.b, self.S, item.c, item.moves)
+                for j, part in enumerate(parts):
+                    if part[0] is not None:
+                        program = Program(list(part))
+                        reading = compared(program, held.widths[j], factor)
+                        self.checks.append((item, j, program, reading))
 
     def pieces(self, a, b):
         """The coefficients of each leaf over the times from a to b."""
@@ -118,6 +150,9 @@ class Watch:
         placed, self.placed = self.placed, True
         if self.place(leaves) and placed:
             return a  # what the condition reads jumps where a step begins
+        if self.opens and self.halted(leaves):
+            self.halts = True
+            return a
         best = None
         for item, j, program, read in self.checks:
             pieces, side = program.polynomials(leaves), item.held.side_of(self.S, item.c)[j]
@@ -140,6 +175,17 @@ class Watch:
         if len(self.S) > 1:  # what the other comparisons read can jump there
             self.place(self.pieces(t, limit))
         return t
+
+    @contextmanager
+    def sided(self):
+        """The slots, while those of the definitions under the condition have their answers on the present sides: a
+        number that jumps with a yes/no reads it there."""
+        V = self.cells.V
+        saved = [(item.slot, V[item.slot]) for item in self.items]
+        self.held()
+        yield V
+        for slot, v in saved:
+            V[slot] = v
 
     def held(self):
         """The answer of the condition on the present sides, at the levels that the slots hold."""

@@ -273,13 +273,12 @@ FIT = _POWERS @ np.linalg.inv(np.vander(READS, DEGREE + 1, increasing=True))
 
 
 def fitted(reads):
-    """The coefficients of the polynomials of some reads, a column each. What holds has the same coefficients to the
-    last bit: a comparison with no band sees no rounding."""
-    return reads[0] + FIT @ (reads - reads[0])
+    """The coefficients of the polynomials of some reads at `READS`, a column each; what comes after these is a check
+    (`missed`). What holds has the same coefficients to the last bit: a comparison with no band sees no rounding."""
+    return reads[0] + FIT @ (reads[: DEGREE + 1] - reads[0])
 
 
-# From the coefficients of a step to those of its Chebyshev series, and from the reads to the last of these: it says
-# how far the polynomial is from the rate.
+# From the coefficients of a step to those of its Chebyshev series.
 _NODES = np.cos(np.pi * (np.arange(DEGREE + 1) + 0.5) / (DEGREE + 1))
 _BINOMIALS = np.array([comb(DEGREE, k) for k in range(DEGREE + 1)], dtype=float)
 _BERNSTEIN = np.array(
@@ -294,7 +293,22 @@ def bernstein(x):
 
 
 SERIES = np.linalg.solve(np.polynomial.chebyshev.chebvander(_NODES, DEGREE), _BERNSTEIN)
-LAST = (SERIES @ FIT)[-1]
+
+# How far a polynomial is from the rate. The reads alone cannot say it: what is even about the middle of the step has a
+# last coefficient of zero, whatever it does between them. So a step has one read more, at a time that is no node and
+# that lies on one side. With the time cos(x), what the polynomial misses there is -2 sin(7 x) times the sum of
+# c_(7+j) sin(j x) over the terms of the series that it does not have: at x = 3 pi / 14 the first factor is the largest,
+# and the first four sines have one sign and none is small. So neither what is even nor what is odd is zero there.
+CHECK = INSET + (1 - 2 * INSET) * (1 + np.cos(3 * np.pi / 14)) / 2
+TIMES = np.array([*READS, CHECK])
+_LAST = np.array([*(SERIES @ FIT)[-1], 0.0])
+_CHECK = np.array([*(-bernstein(np.array([CHECK])) @ FIT)[0], 1.0])
+
+
+def missed(reads):
+    """How far the polynomial of each column may be from what it is read of, for reads at `TIMES`: the larger of the last
+    coefficient of its series and of what it misses at the last read."""
+    return np.maximum(np.abs(_LAST @ (reads - reads[0])), np.abs(_CHECK @ (reads - reads[0])))
 
 
 def dense(solution):
