@@ -1,0 +1,14 @@
+scenario "A truck fills from a tank"
+    horizon 10 h
+barn:
+    tank: L = 1500 L in [0 L, 9000 L]
+truck:
+    delivered: L = 0 L
+    visit = event():
+        cargo: L = 0 L in [0 L, 8000 L]
+        flow suck: barn.tank -> cargo
+            request = 600 L/h
+        after 1 h:
+            suck.capacity = 0 L/h
+            move cargo from cargo to this.delivered
+truck.visit.start()

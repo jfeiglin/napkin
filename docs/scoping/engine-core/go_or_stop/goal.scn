@@ -1,0 +1,6 @@
+scenario "x"
+    horizon 100 h
+m:
+    x: L = 0 L in [0 L,]
+    flow f: SOURCE -> this.x
+        request = formula((10 L - this.x) / (2 h))

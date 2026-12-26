@@ -1,0 +1,24 @@
+scenario "A village grid with solar, batteries and a diesel"
+    horizon 72 h
+Sun:
+    input hour: h = 0 h
+    input share = 0
+s9: Sun
+    share = 0.9
+clock:
+    midnight_at: h = 0 h
+    hour = formula(t - this.midnight_at)
+grid:
+    cloud = 1
+    bus: kWh = 0 kWh in [0 kWh, 0 kWh]
+    flow solar: SOURCE -> this.bus
+        capacity = formula(40 kW * this.cloud * Sun.instances.by(hour).at(clock.hour).share)
+Battery:
+    input size: kWh = 60 kWh
+    input power: kW = 10 kW
+    energy: kWh = 30 kWh in [0 kWh, this.size]
+    flow charge: grid.bus -> this.energy
+        request = this.power
+    flow discharge: this.energy -> grid.bus
+        capacity = this.power
+bank_a: Battery

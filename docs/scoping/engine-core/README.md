@@ -60,7 +60,8 @@ module of the present engine, what each holds, and what happens to it at the swi
 ## The trial
 
 `trial/` is one core made of the ideas below, for stage 2. It runs programs of the whole language, and what
-it cannot do yet it refuses by name (`NotCovered`). Its purpose is the numbers that decide "go" or "stop". Stage 3
+it cannot do yet it refuses by name (`NotCovered`). Its purpose is the numbers that decide "go" or "stop". They are in
+[go_or_stop/](go_or_stop/README.md). Stage 3
 writes the engine anew from it.
 
 | Part | Modules |

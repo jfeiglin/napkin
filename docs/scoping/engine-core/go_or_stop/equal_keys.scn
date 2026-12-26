@@ -1,0 +1,19 @@
+scenario "Two tanks that start equal, and one leaks more"
+    horizon 10 h
+Tank:
+    input leak: L/h = 1 L/h
+    level: L = 50 L in [0 L,]
+    flow fill: main.water -> this.level
+        request = 4 L/h
+    flow drip: this.level -> SINK
+        request = formula(this.leak)
+main:
+    water: L = 1000 L in [0 L,]
+        outflow.capacity = 5 L/h
+        outflow.allocation = priority(Tank.instances.by(level).fill)
+    kick = event():
+        after 2 h:
+            a.level -= 20 L
+a: Tank
+b: Tank
+main.kick.start()

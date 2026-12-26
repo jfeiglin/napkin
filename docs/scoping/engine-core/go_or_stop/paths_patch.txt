@@ -1,0 +1,20 @@
+"""my own patch of the path fault, in memory only, to look behind it (never used for a verdict)"""
+from trial import emit
+def merged(p,q):
+    if p==q: return p
+    if not p or not q: return ()
+    return ('(('+' and '.join(p)+') or ('+' and '.join(q)+'))',)
+def counts(self,what,k,way):
+    key=what,k,way
+    self.ways[key]=merged(self.ways[key],self.path) if key in self.ways else self.path
+def held_side(self,a,b,pick,way=1):
+    key=a,b,pick; found=self.sides.get(key)
+    if found is None:
+        left,right=self.turned(a,way),self.turned(b,way if pick else -way)
+        gap=self.sum(((1,left),(-1,right))); k=len(self.sides)
+        self.sides[key]=found=k,emit.Side((left,right),gap,self.width(a,b),self.path,pick,emit.along(self.way,way))
+    elif found[1].path!=self.path or found[1].way!=emit.along(self.way,way):
+        found[1].path=merged(found[1].path,self.path)
+        self.turned(a,way),self.turned(b,way if pick else -way)
+    return found
+emit.Writer.counts=counts; emit.Writer.held_side=held_side
